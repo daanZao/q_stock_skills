@@ -1,0 +1,279 @@
+# qfq 初始化、续跑与人工刷新 CLI 设计（#209）
+
+> **状态：设计定稿，尚未实现。** 本文中的 `qfq-backfill`、`qfq-refresh` 分别由 #211、#214 落地；在对应任务完成前，命令不可执行，不能据此声明工具或生产数据已存在。父 spec：#206；决策：ADR 0021、#222；实测依据：#208 及其研究报告。
+
+## 1. 适用场景与边界
+
+### 1.1 `qfq-backfill`
+
+用于：
+
+- 按现有股票清单 Universe 初始化 2005 年以来的 `stock_daily_qfq`；
+- 在隔离测试库做小样本或全市场演练；
+- 从同一运行工件的有效断点续跑；
+- 输出覆盖、失败、请求预算和业务哈希证据。
+
+不用于：
+
+- 扩大 raw 历史范围，写 hfq/B0/F/state，或恢复 legacy；
+- 扩大既定 Universe、自动纳入退市股票；
+- 每日事件重锚、抽样对账或 pending 补偿；
+- 生产切读、旧表删除或硬验收；
+- 在断点缺失、响应不完整或数据库状态不明时自动重新采集。
+
+### 1.2 `qfq-refresh`
+
+用于人工判断后，对一只或多只明确指定的股票重新抓取 2005 年至截止日的完整上游 qfq，恢复统一上游版本并清除该股票全部 pending。典型原因包括长期 pending、抽样超差、事件关系无法证明或操作者决定回到上游原值。
+
+不用于：
+
+- 全市场初始化；
+- 根据 pending 年龄、数量或超差自动触发；
+- 只刷新事件邻域或只改 `adjustment_status`；
+- 绕过生产确认、备份或恢复预检。
+
+### 1.3 共同数据语义
+
+- 唯一上游为 baostock `query_history_k_data_plus()`，frequency=d、adjustflag=2；不切换替代源。
+- 初始化和刷新只请求 qfq，不额外请求 raw 或因子。每日 raw_identity、fore-only 事件重锚和抽样对账属于其他任务。
+- backAdjustFactor/adjustFacto(r) 不参与初始化、刷新、计算或 pending 门禁。
+- 上游字段固定为 date/code/OHLC/preclose/volume/amount/adjustflag/turn/tradestatus/pctChg/isST。
+- 库内 date 使用 `yyyymmdd`，amount 由元转万元，volume 为股；价格使用 Decimal/numeric，保留上游 qfq 的 10 位精度，不经二进制 float 中转。
+- 空字符串按上游空值保存，不以 0 填充 volume、amount、turn、pctChg 或其他字段。
+- 业务键为 `(stock_code, trade_date)`。成功写入行均为 `source='baostock'`、`value_origin='upstream_qfq'`、`adjustment_status=NULL`；`qfq_anchor_date` 取该股票本次响应的实际最大交易日，而不是命令运行日或统一请求的 end。
+- raw、legacy、hfq 和旧 state 不被这两条命令修改。
+
+## 2. 命令与参数
+
+### 2.1 新建初始化运行
+
+```bash
+# 生产全市场形态；仅表示接口设计，执行仍须通过第 8 节全部门禁
+PG_DSN=... QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
+  qstock-scheduler qfq-backfill --all \
+  --start 20050101 --end 20261120 \
+  --max-runtime-seconds 7200 \
+  --report-dir files/qfq-backfill_20050101_20261120
+
+# 隔离测试库小样本
+PG_DSN=postgresql://localhost/qstock_test \
+  qstock-scheduler qfq-backfill \
+  --codes 600519,000001 --start 20050101 --end 20261120 \
+  --report-dir files/qfq-backfill-smoke
+```
+
+| 参数 | 语义 |
+| --- | --- |
+| `--all` | 使用当前股票清单的既有 A 股 Universe；与 `--codes` 互斥。生产初始化必须显式使用该参数 |
+| `--codes A,B` | 显式股票子集，仅允许 `qstock_test*`；代码排序去重后固定进 manifest |
+| `--start D` | 默认 20050101；生产初始化必须为 20050101，较晚起点只允许隔离测试 |
+| `--end D` | 必填；一次运行的固定数据截止日，不随执行时间前移。盘中或尚未形成完整日线时拒绝 |
+| `--report-dir PATH` | 运行工件目录；新建运行时目录必须不存在或为空。缺省 `files/qfq-backfill_<start>_<end>` |
+| `--throttle SECONDS` | 默认且最小 1.5，只能调高；login/query/page/logout 的实际发送起点都受此约束 |
+| `--max-runtime-seconds N` | 生产必填；到期后不再开始新股票，完成当前请求/事务并安全退出，可用 resume 继续 |
+| `--limit N` | 可选测试限制，仅允许 `qstock_test*`；结果恒为 limited/partial，不得用于生产完成声明 |
+
+新建运行必须显式选择 `--all` 或 `--codes`，没有隐式全市场默认。`--force` 故意不提供：确需重新采集时使用新工件目录并重新完成预检，不能绕过断点冲突。
+
+### 2.2 初始化续跑
+
+```bash
+PG_DSN=... qstock-scheduler qfq-backfill \
+  --resume --report-dir files/qfq-backfill_20050101_20261120
+```
+
+`--resume` 从 manifest 读取命令类型、Universe、窗口、字段、节流和生产参数，不得同时传入 `--all/--codes/--start/--end/--limit` 改写运行。目标数据库必须与 manifest 一致；任何不一致均零上游、零写入退出。
+
+### 2.3 人工刷新
+
+```bash
+# 生产形态；codes 和 reason 都是显式人工决定
+PG_DSN=... QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
+  qstock-scheduler qfq-refresh \
+  --codes 600519,000001 --end 20261120 \
+  --reason "事件对账异常，人工决定恢复上游 qfq" \
+  --max-runtime-seconds 600 \
+  --report-dir files/qfq-refresh-20261120T120000Z
+
+# 隔离测试库
+PG_DSN=postgresql://localhost/qstock_test \
+  qstock-scheduler qfq-refresh \
+  --codes 600519 --end 20261120 --reason test \
+  --report-dir files/qfq-refresh-smoke
+
+# 同一刷新运行续跑
+PG_DSN=... qstock-scheduler qfq-refresh \
+  --resume --report-dir files/qfq-refresh-20261120T120000Z
+```
+
+| 参数 | 语义 |
+| --- | --- |
+| `--codes A,B` | 新建 refresh 必填；无 `--all`，不允许隐式扩到全市场 |
+| `--end D` | 必填，且不得早于任一目标股票库内当前最大交易日，防止旧截止日覆盖较新事实 |
+| `--reason TEXT` | 生产必填并写 manifest/summary；记录人工触发原因 |
+| `--start` | 不提供；refresh 永远从 20050101 起获取完整单票历史 |
+| 其余参数 | report-dir/throttle/max-runtime/resume 与 backfill 同义 |
+
+## 3. 单票处理协议
+
+每只股票依次经过以下状态，状态持久化到该股票工件：
+
+```text
+pending → fetching → fetched_valid → committing → committed
+                   ↘ fetch_failed       ↘ commit_failed
+```
+
+1. **冻结身份**：将股票代码、窗口、字段和 Universe 项写入 manifest；运行中不刷新股票清单。
+2. **完整抓取**：一次逻辑查询展开全部分页。原始 fields/rows、页数、每页行数、终止页信息、请求耗时和错误写入暂存文件，文件以临时名写入后原子 rename。
+3. **响应校验**：至少验证：
+   - fields 与请求完全一致，每行 code 等于请求代码，adjustflag=2；
+   - 日期在窗口内、业务键无重复、顺序可规范化，行数与分页记录一致；
+   - 价格、数量和金额可按规定 Decimal 规则解析，空值保持空值；
+   - 成功空响应不视为可提交的完整历史，进入失败/待归因清单；
+   - 终止页行数、页码推进和错误码能够证明翻页正常结束。若最后满页无法区分“正常结束”和客户端静默截断，则标 `completeness_unverified`，不得提交。
+4. **提交前冲突检查**：若库内该股票最新日期晚于 end，或已存在不属于本运行的较新业务版本，停止该股票并报告 `window_behind_data` / `commit_conflict`，不得覆盖。
+5. **单事务替换**：在与事件管线共用的每股数据库咨询锁下，删除该股票 `[start,end]` 的旧 qfq 行并批量插入暂存行；窗口外行不动。refresh 在同一事务中清除该股票所有 qfq pending，但不删除前向因子审计事实。事务内回读行数、首末日期和业务哈希，与暂存结果一致后写 collection_log，再提交；不一致则整个事务回滚。
+6. **提交后确认**：只读复核已提交业务哈希、行数和首末日期，全部一致才写 committed 标记。若数据库已提交但本地确认失败，保留 committing 状态供 resume 只读核验，不得自动重抓或重复提交。
+7. **汇总**：单票失败不破坏其他已提交股票；最终只要有失败、跳过、limited、预算停止或运行时停止，整体就不是 ok。
+
+## 4. 断点、幂等与崩溃恢复
+
+### 4.1 manifest 是运行身份
+
+新建运行首先写 `manifest.json`，至少包含：
+
+- schema_version、issue、command、run_id、创建时间；
+- 目标数据库标识（不保存完整 DSN、密码或 token）；
+- start/end、排序后的 codes、Universe 数量与 SHA256；
+- fields、adjustflag、throttle、max-runtime、生产开关是否启用；
+- 实现版本、响应规范化版本和业务哈希算法版本。
+
+resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新上市或新增代码属于新运行。
+
+### 4.2 恢复矩阵
+
+| 中断位置 | 数据库应有状态 | resume 行为 | 上游请求 |
+| --- | --- | --- | --- |
+| fetching，尚无有效暂存 | 旧版本不变 | 重新请求该股票 | 会增加，并明确计数 |
+| fetched_valid，尚未提交 | 旧版本不变 | 校验暂存哈希后直接提交 | 0 |
+| 提交事务失败 | 旧版本完整保留 | 使用原暂存重试提交 | 0 |
+| 数据库已提交，committed 标记未写 | 可能已提交 | 只读比对行数、首末日期和业务哈希；一致则补标记 | 0 |
+| 上一行但哈希不一致/无法证明 | 状态不明 | 停止该股票，返回 `checkpoint_conflict`，人工核对 | 0，禁止自动重抓 |
+| 已 committed | 已完成 | 跳过 | 0 |
+| 暂存损坏、哈希不符或 manifest 不兼容 | 不依赖该暂存 | 停止并保留现场 | 0，禁止静默重抓 |
+| 日预算耗尽 | 已提交股票保留 | 次日按同一 manifest 续跑 | 本轮停止新请求 |
+| 运行时上限到达 | 当前事务完成后退出 | 同 manifest 续跑剩余股票 | 不再开始新股票 |
+
+因此“已提交但本地工件写失败”必须返回 `partial_error`、`committed=true`，不能按未提交处理。缺断点、断点冲突和响应不完整均不得转化为自动重新采集。
+
+### 4.3 幂等定义
+
+- 同一暂存响应重复提交，窗口内业务行和业务哈希相同，不产生重复键。
+- 同一运行 resume 不重复抓取有效暂存，不重复清除或叠加 pending 状态。
+- 不同运行即使窗口相同，也不复用彼此暂存；数据库冲突检查负责防止旧窗口覆盖新事实。
+- collection_log 是追加审计，重复补写 committed 工件不得伪造第二次上游成功。
+
+## 5. 请求、锁与进度纪律
+
+- CLI 首次实际抓取时自动 acquire 当前实例租约，整个运行复用单会话，正常或异常结束均 finally close/release；不使用独立三段式锁流程。
+- 锁冲突返回 `baostock_locked`，不重试、不换源、不 force。只有人工确认持有进程终止后才可按既有租约手册清理 stale。
+- 全程串行；login/query/page/logout 的实际发送起点间隔至少 1.5 秒。协议计数包括 login/logout/query/page，45,000 警告、50,000 停止。
+- #208 的正式样本只代表 20 只股票：单票 qfq 平均 2.2 页、13.527 秒，最大 25.183 秒。它只能用于预检估算，不能写成全市场工期或长期 TPS。
+- 生产不得与 morning/close/daily、另一回填/refresh 或其他 baostock 数据进程并发。数据库层面使用全局命令锁防止两个回填交错，并使用每股锁与事件管线互斥。
+- 日志写 stderr，stdout 只输出最终 JSON。每 50 只或 60 秒（先到者）输出进度：完成/失败/剩余、当前股票、协议动作、预算和预计断点。
+- `10001011` 等致命错误按既有契约零重试；普通瞬时错误只使用 BaostockApi 已有重试，不在 CLI 再叠加隐藏重试循环。
+
+## 6. 工件
+
+```text
+manifest.json
+preflight.json
+progress.jsonl
+stocks/<code>/response.json.gz
+stocks/<code>/validation.json
+stocks/<code>/commit.json
+failures.csv
+stock_hashes.csv
+summary.json
+backup/                 # 生产写前的备份及恢复工件
+```
+
+| 工件 | 必需内容 |
+| --- | --- |
+| preflight.json | 目标库、窗口、各相关表现有最大日期、Universe、预计各状态断点数、请求估算、写入表、运行时上限、备份/恢复位置及检查结果 |
+| response.json.gz | 上游 fields/原始字符串行、分页与校验元数据；不保存 token、密码或完整 DSN |
+| validation.json | 规范化行数、首末日期、空值统计、响应 SHA256、业务 SHA256、完整性证明或失败原因 |
+| commit.json | 提交状态、事务前后行数、业务哈希、实际 anchor、pending 清除数、提交时间和台账 id |
+| failures.csv | 股票、阶段、error_kind、错误、可否 resume、是否已提交、下一动作 |
+| stock_hashes.csv | 每票规范化业务行数、首末日期和 SHA256，不含运行时间戳 |
+| summary.json | 全部计数、状态、stage、请求/页数/预算、耗时、skip/failed/committed、工件路径和剩余风险 |
+
+所有工件原子写入。summary 必须区分 `selected/fetched/committed/skipped/failed/limited`，并分别记录 `logical_queries`、`pages`、`protocol_actions`、`budget_before/after`。不能用已选股票数代替已提交数。
+
+## 7. 输出与退出码
+
+- `status='ok', stage='ingested'`：backfill 选定股票全部提交；只表示数据处理完成。
+- `status='ok', stage='restored'`：refresh 选定股票全部恢复为上游版本并清除 pending。
+- `status='partial_error'`：部分提交、存在失败/limited/运行时或预算停止；summary 必须给剩余代码。
+- `status='error'`：预检失败、manifest/断点冲突、致命上游或清理失败，未形成可接受完整运行。
+- 退出码：0=上述两种 ok；1=预检/执行/partial/cleanup 失败；2=参数错误。
+- 两种 ok 都不输出 `verified`、“数据可以使用”或“已切读”。#217/#218/#219 分别承担硬验收、生产回填和生产切读。
+
+## 8. 操作手册
+
+### 8.1 测试库演练（#211/#214 实现后）
+
+前置：schema 已由 #210 建立，PG_DSN 明确指向 `qstock_test*`，不与 pytest/live-sample 共用测试库 runner。
+
+1. 用 600519、000001 跑小窗口 backfill，检查字段、10 位价格、amount 万元、volume 股和实际 anchor。
+2. 原样新建运行目录执行一次重复提交测试，再执行 resume；有效暂存的上游请求应为 0。
+3. 分别模拟 fetching、fetched_valid、committing、committed 后中断，按恢复矩阵核对；制造哈希不符时必须停止且零重抓。
+4. 制造分页失败、成功空响应、重复键、最后满页完整性不明和 end 落后库内数据，均不得提交半段或回退历史。
+5. 制造预算停止和 max-runtime 停止，确认当前事务完整、release 正常、resume 可继续。
+6. 给测试股票制造 pending 后执行 refresh，确认 2005 年整窗替换、upstream_qfq、统一 anchor 和 pending 清除；raw/前向因子审计不变。
+7. 重复 refresh 和恢复工件测试均通过后才进入 #211 的全市场测试库演练。
+
+### 8.2 生产执行前预检
+
+操作者必须把下列结果写进 preflight 和执行记录，任一项不符即停止：
+
+| 项目 | 必须明确的内容 |
+| --- | --- |
+| 目标库 | PG_DSN 指向的数据库名与预期一致；生产开关仅在本次人工批准后设置 |
+| 命令与窗口 | backfill --all + 20050101，或 refresh 明确 codes + 20050101；end 固定且不落后现有事实 |
+| 当前水位 | stock_daily_qfq 当前最大日期；refresh 还须逐票最大日期和 pending 数 |
+| 断点 | pending/fetched_valid/committing/committed/failed 的数量与代码，是否存在 checkpoint_conflict |
+| 上游请求 | 剩余逻辑查询数、login/logout 下界、按 #208 样本估算的页数区间、当日剩余预算；估算不得冒充实测保证 |
+| 写入表 | 仅 stock_daily_qfq 及必要 collection_log；raw/hfq/legacy/state 不写 |
+| 耗时上限 | max-runtime-seconds、预计单轮股票数、超时后的停止和续跑方式 |
+| 备份恢复 | stock_daily_qfq 写前备份、refresh 逐票备份、恢复工件路径和恢复核验方法 |
+| 并发与租约 | morning/close/daily/其他 baostock 作业已停止或错开；当前无活动租约冲突 |
+| 验收边界 | 本命令只完成数据处理，不替代 #217 硬验收或 #219 切读 |
+
+生产预检本身只读。备份完成、恢复路径验证、操作者确认之后才允许第一次上游请求和第一次写库。
+
+### 8.3 生产执行与结束
+
+1. 保存命令、manifest、preflight 和备份位置；确认报告目录未被其他运行占用。
+2. 启动固定命令，监视 stderr 进度和日预算；达到警告线、运行时上限或致命错误时停止新股票，不强行继续。
+3. 结束后保存 stdout 最终 JSON，检查 committed/selected、失败清单、预算和 cleanup。
+4. partial_error 时先按恢复矩阵分类；不得直接重跑全市场，不得删除报告目录重新开始。
+5. backfill 成功后另做覆盖/业务哈希核验并交 #217/#218；refresh 成功后交 #214 对账与人工复核。两者都不是生产切读。
+
+## 9. 备份与回滚
+
+- 生产 backfill 在第一次写入前备份 `stock_daily_qfq`；refresh 另保存每只股票写前完整业务行和哈希。collection_log 保留为审计，不因业务回滚而删除历史日志。
+- 回滚只恢复本命令写入的 qfq 业务版本，不触碰 raw、legacy、hfq/state，也不通过重抓上游“回滚”。
+- 单票事务提交前失败由数据库自动回滚；已提交股票需要回滚时，停止相关 qfq 写入方，核对 manifest/run_id/业务哈希后使用该运行生成的恢复工件。
+- 恢复后逐票比较行数、首末日期、业务哈希、来源、anchor 和 pending 快照；不一致则保持停止并报告，不能继续 backfill/refresh。
+- 若数据库已提交而工件失败，先按实际数据库状态补记，再决定恢复；禁止以“本地没有 committed 文件”为理由重复删除或重抓。
+- 具体备份/恢复脚本由 #211/#214 随实现交付并演练；本设计票不徒手执行任何数据库操作。
+
+## 10. 非目标与后续归属
+
+- #210：qfq/raw 表和单票 walking skeleton，是本设计的 schema 前置。
+- #211：实现 backfill、resume、工件、备份恢复和全市场测试库演练。
+- #212/#213：fore-only 每日事件与 pending；不得复用 backfill 作为每日重锚替代。
+- #214：实现 refresh、抽样对账、容差报告和人工恢复闭环。
+- #217/#218/#219：硬验收、生产回填、生产切读分别验收。
+- #205：close/morning 调度职责独立澄清。本设计不迁移、新增或删除任何调度入口。
