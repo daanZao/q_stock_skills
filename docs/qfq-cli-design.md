@@ -23,7 +23,7 @@
 
 ### 1.2 `qfq-refresh`
 
-用于人工判断后，对一只或多只明确指定的股票重新抓取 2005 年至截止日的完整上游 qfq，恢复统一上游版本并清除该股票全部 pending。典型原因包括长期 pending、抽样超差、事件关系无法证明或操作者决定回到上游原值。
+用于人工判断后，对一只明确指定的股票重新抓取 2005 年至截止日的完整上游 qfq，恢复统一上游版本并清除该股票全部 pending。典型原因包括长期 pending、抽样超差、事件关系无法证明或操作者决定回到上游原值。多票恢复必须拆成多次独立人工决定和独立工件，不能批量放大。
 
 不用于：
 
@@ -87,10 +87,10 @@ PG_DSN=... qstock-scheduler qfq-backfill \
 ### 2.3 人工刷新
 
 ```bash
-# 生产形态；codes 和 reason 都是显式人工决定
+# 生产形态；code 和 reason 都是显式人工决定
 PG_DSN=... QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
   qstock-scheduler qfq-refresh \
-  --codes 600519,000001 --end 20261120 \
+  --code 600519 --end 20261120 \
   --reason "事件对账异常，人工决定恢复上游 qfq" \
   --max-runtime-seconds 600 \
   --report-dir files/qfq-refresh-20261120T120000Z
@@ -98,7 +98,7 @@ PG_DSN=... QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 # 隔离测试库
 PG_DSN=postgresql://localhost/qstock_test \
   qstock-scheduler qfq-refresh \
-  --codes 600519 --end 20261120 --reason test \
+  --code 600519 --end 20261120 --reason test \
   --report-dir files/qfq-refresh-smoke
 
 # 同一刷新运行续跑
@@ -108,8 +108,8 @@ PG_DSN=... qstock-scheduler qfq-refresh \
 
 | 参数 | 语义 |
 | --- | --- |
-| `--codes A,B` | 新建 refresh 必填；无 `--all`，不允许隐式扩到全市场 |
-| `--end D` | 必填，且不得早于任一目标股票库内当前最大交易日，防止旧截止日覆盖较新事实 |
+| `--code A` | 新建 refresh 必填且只接受一个股票代码；无 `--all/--codes`，不允许批量或隐式扩到全市场 |
+| `--end D` | 必填，且不得早于目标股票库内当前最大交易日，防止旧截止日覆盖较新事实 |
 | `--reason TEXT` | 生产必填并写 manifest/summary；记录人工触发原因 |
 | `--start` | 不提供；refresh 永远从 20050101 起获取完整单票历史 |
 | 其余参数 | report-dir/throttle/max-runtime/resume 与 backfill 同义 |
@@ -132,7 +132,7 @@ pending → fetching → fetched_valid → committing → committed
    - 成功空响应不视为可提交的完整历史，进入失败/待归因清单；
    - 终止页行数、页码推进和错误码能够证明翻页正常结束。若最后满页无法区分“正常结束”和客户端静默截断，则标 `completeness_unverified`，不得提交。
 4. **提交前冲突检查**：若库内该股票最新日期晚于 end，或已存在不属于本运行的较新业务版本，停止该股票并报告 `window_behind_data` / `commit_conflict`，不得覆盖。
-5. **单事务替换**：在与事件管线共用的每股数据库咨询锁下，删除该股票 `[start,end]` 的旧 qfq 行并批量插入暂存行；窗口外行不动。refresh 在同一事务中清除该股票所有 qfq pending，但不删除前向因子审计事实。事务内回读行数、首末日期和业务哈希，与暂存结果一致后写 collection_log，再提交；不一致则整个事务回滚。
+5. **单事务替换**：进入 committing 前持久化写前业务哈希和暂存目标哈希。在与事件管线共用的每股数据库咨询锁下，删除该股票 `[start,end]` 的旧 qfq 行并批量插入暂存行；窗口外行不动。refresh 在同一事务中清除该股票所有 qfq pending，但不删除前向因子审计事实。事务内回读行数、首末日期和业务哈希，与暂存结果一致后写 collection_log，再提交；不一致则整个事务回滚。
 6. **提交后确认**：只读复核已提交业务哈希、行数和首末日期，全部一致才写 committed 标记。若数据库已提交但本地确认失败，保留 committing 状态供 resume 只读核验，不得自动重抓或重复提交。
 7. **汇总**：单票失败不破坏其他已提交股票；最终只要有失败、跳过、limited、预算停止或运行时停止，整体就不是 ok。
 
@@ -157,8 +157,9 @@ resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新
 | fetching，尚无有效暂存 | 旧版本不变 | 重新请求该股票 | 会增加，并明确计数 |
 | fetched_valid，尚未提交 | 旧版本不变 | 校验暂存哈希后直接提交 | 0 |
 | 提交事务失败 | 旧版本完整保留 | 使用原暂存重试提交 | 0 |
-| 数据库已提交，committed 标记未写 | 可能已提交 | 只读比对行数、首末日期和业务哈希；一致则补标记 | 0 |
-| 上一行但哈希不一致/无法证明 | 状态不明 | 停止该股票，返回 `checkpoint_conflict`，人工核对 | 0，禁止自动重抓 |
+| committing 硬崩溃，库匹配写前哈希 | 事务未提交，旧版本完整保留 | 使用原暂存重试提交 | 0 |
+| committing 硬崩溃，库匹配暂存目标哈希 | 事务已提交，仅本地标记缺失 | 只读复核行数、首末日期后补 committed 标记 | 0 |
+| committing 硬崩溃，库同时不匹配写前/目标哈希 | 状态不明 | 停止该股票，返回 `checkpoint_conflict`，人工核对 | 0，禁止自动重抓 |
 | 已 committed | 已完成 | 跳过 | 0 |
 | 暂存损坏、哈希不符或 manifest 不兼容 | 不依赖该暂存 | 停止并保留现场 | 0，禁止静默重抓 |
 | 日预算耗尽 | 已提交股票保留 | 次日按同一 manifest 续跑 | 本轮停止新请求 |
@@ -203,7 +204,7 @@ backup/                 # 生产写前的备份及恢复工件
 | preflight.json | 目标库、窗口、各相关表现有最大日期、Universe、预计各状态断点数、请求估算、写入表、运行时上限、备份/恢复位置及检查结果 |
 | response.json.gz | 上游 fields/原始字符串行、分页与校验元数据；不保存 token、密码或完整 DSN |
 | validation.json | 规范化行数、首末日期、空值统计、响应 SHA256、业务 SHA256、完整性证明或失败原因 |
-| commit.json | 提交状态、事务前后行数、业务哈希、实际 anchor、pending 清除数、提交时间和台账 id |
+| commit.json | committing/committed 状态、写前/暂存目标/实际业务哈希、事务前后行数、实际 anchor、pending 清除数、提交时间和台账 id |
 | failures.csv | 股票、阶段、error_kind、错误、可否 resume、是否已提交、下一动作 |
 | stock_hashes.csv | 每票规范化业务行数、首末日期和 SHA256，不含运行时间戳 |
 | summary.json | 全部计数、状态、stage、请求/页数/预算、耗时、skip/failed/committed、工件路径和剩余风险 |
@@ -213,7 +214,7 @@ backup/                 # 生产写前的备份及恢复工件
 ## 7. 输出与退出码
 
 - `status='ok', stage='ingested'`：backfill 选定股票全部提交；只表示数据处理完成。
-- `status='ok', stage='restored'`：refresh 选定股票全部恢复为上游版本并清除 pending。
+- `status='ok', stage='restored'`：refresh 的目标股票已恢复为上游版本并清除 pending。
 - `status='partial_error'`：部分提交、存在失败/limited/运行时或预算停止；summary 必须给剩余代码。
 - `status='error'`：预检失败、manifest/断点冲突、致命上游或清理失败，未形成可接受完整运行。
 - 退出码：0=上述两种 ok；1=预检/执行/partial/cleanup 失败；2=参数错误。
@@ -226,7 +227,7 @@ backup/                 # 生产写前的备份及恢复工件
 前置：schema 已由 #210 建立，PG_DSN 明确指向 `qstock_test*`，不与 pytest/live-sample 共用测试库 runner。
 
 1. 用 600519、000001 跑小窗口 backfill，检查字段、10 位价格、amount 万元、volume 股和实际 anchor。
-2. 原样新建运行目录执行一次重复提交测试，再执行 resume；有效暂存的上游请求应为 0。
+2. 对同一运行执行 resume，验证 fetched_valid 暂存可直接提交、committed 股票跳过，有效暂存的上游请求为 0；另用新目录独立验证重复提交的幂等结果，不复用其他运行暂存。
 3. 分别模拟 fetching、fetched_valid、committing、committed 后中断，按恢复矩阵核对；制造哈希不符时必须停止且零重抓。
 4. 制造分页失败、成功空响应、重复键、最后满页完整性不明和 end 落后库内数据，均不得提交半段或回退历史。
 5. 制造预算停止和 max-runtime 停止，确认当前事务完整、release 正常、resume 可继续。
@@ -240,7 +241,7 @@ backup/                 # 生产写前的备份及恢复工件
 | 项目 | 必须明确的内容 |
 | --- | --- |
 | 目标库 | PG_DSN 指向的数据库名与预期一致；生产开关仅在本次人工批准后设置 |
-| 命令与窗口 | backfill --all + 20050101，或 refresh 明确 codes + 20050101；end 固定且不落后现有事实 |
+| 命令与窗口 | backfill --all + 20050101，或 refresh 明确单一 code + 20050101；end 固定且不落后现有事实 |
 | 当前水位 | stock_daily_qfq 当前最大日期；refresh 还须逐票最大日期和 pending 数 |
 | 断点 | pending/fetched_valid/committing/committed/failed 的数量与代码，是否存在 checkpoint_conflict |
 | 上游请求 | 剩余逻辑查询数、login/logout 下界、按 #208 样本估算的页数区间、当日剩余预算；估算不得冒充实测保证 |
@@ -255,7 +256,7 @@ backup/                 # 生产写前的备份及恢复工件
 ### 8.3 生产执行与结束
 
 1. 保存命令、manifest、preflight 和备份位置；确认报告目录未被其他运行占用。
-2. 启动固定命令，监视 stderr 进度和日预算；达到警告线、运行时上限或致命错误时停止新股票，不强行继续。
+2. 启动固定命令，监视 stderr 进度和日预算；达到 45,000 警告线或运行时上限时安全停止新股票并记录原因，达到 50,000 时由预算门禁强制停止，均不得强行继续。
 3. 结束后保存 stdout 最终 JSON，检查 committed/selected、失败清单、预算和 cleanup。
 4. partial_error 时先按恢复矩阵分类；不得直接重跑全市场，不得删除报告目录重新开始。
 5. backfill 成功后另做覆盖/业务哈希核验并交 #217/#218；refresh 成功后交 #214 对账与人工复核。两者都不是生产切读。
