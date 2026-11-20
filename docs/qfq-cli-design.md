@@ -132,7 +132,7 @@ pending → fetching → fetched_valid → committing → committed
    - 成功空响应不视为可提交的完整历史，进入失败/待归因清单；
    - 终止页行数、页码推进和错误码能够证明翻页正常结束。若最后满页无法区分“正常结束”和客户端静默截断，则标 `completeness_unverified`，不得提交。
 4. **提交前冲突检查**：若库内该股票最新日期晚于 end，或已存在不属于本运行的较新业务版本，停止该股票并报告 `window_behind_data` / `commit_conflict`，不得覆盖。
-5. **单事务替换**：进入 committing 前持久化写前业务哈希和暂存目标哈希。在与事件管线共用的每股数据库咨询锁下，删除该股票 `[start,end]` 的旧 qfq 行并批量插入暂存行；窗口外行不动。refresh 在同一事务中清除该股票所有 qfq pending，但不删除前向因子审计事实。事务内回读行数、首末日期和业务哈希，与暂存结果一致后写 collection_log，再提交；不一致则整个事务回滚。
+5. **单事务替换**：进入 committing 前持久化写前业务哈希和暂存目标哈希。在与事件管线共用的每股数据库咨询锁下，删除该股票 `[start,end]` 的旧 qfq 行并批量插入暂存行；窗口外行不动。refresh 在同一事务中清除该股票所有 qfq pending，但不删除前向因子审计事实。事务内回读行数、首末日期和业务哈希，与暂存结果一致后以本运行的 `run_id + stock_code` 写 collection_log，再提交；不一致则整个事务回滚。
 6. **提交后确认**：只读复核已提交业务哈希、行数和首末日期，全部一致才写 committed 标记。若数据库已提交但本地确认失败，保留 committing 状态供 resume 只读核验，不得自动重抓或重复提交。
 7. **汇总**：单票失败不破坏其他已提交股票；最终只要有失败、跳过、limited、预算停止或运行时停止，整体就不是 ok。
 
@@ -157,9 +157,9 @@ resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新
 | fetching，尚无有效暂存 | 旧版本不变 | 重新请求该股票 | 会增加，并明确计数 |
 | fetched_valid，尚未提交 | 旧版本不变 | 校验暂存哈希后直接提交 | 0 |
 | 提交事务失败 | 旧版本完整保留 | 使用原暂存重试提交 | 0 |
-| committing 硬崩溃，库匹配写前哈希 | 事务未提交，旧版本完整保留 | 使用原暂存重试提交 | 0 |
-| committing 硬崩溃，库匹配暂存目标哈希 | 事务已提交，仅本地标记缺失 | 只读复核行数、首末日期后补 committed 标记 | 0 |
-| committing 硬崩溃，库同时不匹配写前/目标哈希 | 状态不明 | 停止该股票，返回 `checkpoint_conflict`，人工核对 | 0，禁止自动重抓 |
+| committing 硬崩溃，本 run_id/code 台账存在且库匹配目标哈希 | 事务已提交，仅本地标记缺失 | 只读复核行数、首末日期后补 committed 标记 | 0 |
+| committing 硬崩溃，本 run_id/code 台账不存在且库匹配写前哈希（含写前=目标） | 事务未提交，旧版本完整保留；内容幂等时台账也未提交 | 使用原暂存重试提交，同事务只写一次本 run_id/code 台账 | 0 |
+| 其他 committing 形态：有台账但不匹配目标、无台账但仅匹配目标、或两者均不匹配 | 状态不明；哈希相同也不能单独证明提交 | 停止该股票，返回 `checkpoint_conflict`，人工核对 | 0，禁止自动重抓 |
 | 已 committed | 已完成 | 跳过 | 0 |
 | 暂存损坏、哈希不符或 manifest 不兼容 | 不依赖该暂存 | 停止并保留现场 | 0，禁止静默重抓 |
 | 日预算耗尽 | 已提交股票保留 | 次日按同一 manifest 续跑 | 本轮停止新请求 |
@@ -228,7 +228,7 @@ backup/                 # 生产写前的备份及恢复工件
 
 1. 用 600519、000001 跑小窗口 backfill，检查字段、10 位价格、amount 万元、volume 股和实际 anchor。
 2. 对同一运行执行 resume，验证 fetched_valid 暂存可直接提交、committed 股票跳过，有效暂存的上游请求为 0；另用新目录独立验证重复提交的幂等结果，不复用其他运行暂存。
-3. 分别模拟 fetching、fetched_valid、committing、committed 后中断，按恢复矩阵核对；制造哈希不符时必须停止且零重抓。
+3. 分别模拟 fetching、fetched_valid、committing、committed 后中断，按恢复矩阵核对；committing 必须覆盖写前=目标且有/无本 run_id/code 台账的分支。制造哈希或台账不一致时必须停止且零重抓。
 4. 制造分页失败、成功空响应、重复键、最后满页完整性不明和 end 落后库内数据，均不得提交半段或回退历史。
 5. 制造预算停止和 max-runtime 停止，确认当前事务完整、release 正常、resume 可继续。
 6. 给测试股票制造 pending 后执行 refresh，确认 2005 年整窗替换、upstream_qfq、统一 anchor 和 pending 清除；raw/前向因子审计不变。
