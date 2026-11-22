@@ -28,7 +28,8 @@ SERVER_INSTRUCTIONS = (
     "agent 必须先询问用户是否尝试申请，得到确认后才调用 baostock_lock(action='acquire')；"
     "不得自动申请。成功后仅当前实例可用，完成后由当前实例 baostock_lock(action='release')。"
     "其他实例持锁时查看真实持有者并等待其 release；确认持有进程终止后才可 force。"
-    "query_daily 可触发自愈，不豁免租约；其他非 baostock 工具不受影响。"
+    "query_daily 可触发自愈，不豁免租约；query_daily_qfq/query_daily_raw 仅纯读库内固定口径，"
+    "不触发上游、不需要租约；其他非 baostock 工具不受影响。"
 )
 
 mcp = MCPServer("qstock-mcp", instructions=SERVER_INSTRUCTIONS)
@@ -131,6 +132,28 @@ def query_daily(
         {"stock_code": stock_code, "days": days, "start": start, "end": end, "adj": adj},
         operation,
     )
+
+
+@mcp.tool()
+def query_daily_qfq(
+    stock_code: str,
+    days: int | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> dict:
+    """纯读 stock_daily_qfq 固定前复权日线；无 adj、无上游自愈，返回行级来源/锚日期和股票级 pending。"""
+    return tools_daily.query_daily_qfq(stock_code, days=days, start=start, end=end)
+
+
+@mcp.tool()
+def query_daily_raw(
+    stock_code: str,
+    days: int | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> dict:
+    """纯读 stock_daily_raw 固定不复权日线；无 adj、无上游自愈，raw 历史范围不变。"""
+    return tools_daily.query_daily_raw(stock_code, days=days, start=start, end=end)
 
 
 @mcp.tool()

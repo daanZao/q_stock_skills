@@ -12,7 +12,13 @@ import logging
 from datetime import datetime, timezone
 from typing import NamedTuple, Sequence
 
-from .adapters import DailyAdapter, default_adjustment_adapters
+from .adapters import (
+    DailyAdapter,
+    FetchError,
+    QfqDailyAdapter,
+    default_adjustment_adapters,
+    default_qfq_adapters,
+)
 from .adjustment import adjustment_window_start
 from .adjustment_pipeline import ensure_adjustment_coverage
 from .baostock_errors import BaostockError
@@ -23,7 +29,15 @@ from .gaps import head_tail_gaps
 from .ledger import record_collection, summarize_attempted
 from .output import error as _error
 from .price_reader import NewPriceReader, PriceQueryError, get_price_reader
-from .repository import select_daily, select_dates, upsert_daily
+from .repository import (
+    replace_daily_qfq,
+    select_daily,
+    select_daily_qfq,
+    select_daily_raw_fixed,
+    select_dates,
+    select_qfq_pending_dates,
+    upsert_daily,
+)
 from .tools_baostock import baostock_error
 
 log = logging.getLogger(__name__)
@@ -424,3 +438,136 @@ def query_daily(
     if ctx.deferred_rows:
         out["note"] += "；" + _INTRADAY_NOTE + "；响应中当日行为盘中未收盘数据"
     return out
+
+
+def initialize_daily_qfq(
+    stock_code: str,
+    start: str,
+    end: str,
+    adapters: Sequence[QfqDailyAdapter] | None = None,
+) -> dict:
+    params = {"stock_code": stock_code, "start": start, "end": end}
+    try:
+        start_d, end_d = resolve_range(None, start, end)
+    except ValueError as exc:
+        return _error("initialize_daily_qfq", params, str(exc))
+    adapter = (adapters if adapters is not None else default_qfq_adapters())[0]
+    if adapter.name != "baostock":
+        return _error(
+            "initialize_daily_qfq", params, "qfq 初始化仅支持 baostock",
+            error_kind="unsupported",
+        )
+    try:
+        staged = list(adapter.fetch_qfq_daily(stock_code, start_d, end_d))
+    except BaostockError as exc:
+        return baostock_error("initialize_daily_qfq", params, exc)
+    except FetchError as exc:
+        return _error(
+            "initialize_daily_qfq", params, str(exc), error_kind="fetch_failed"
+        )
+    if not staged:
+        return _error(
+            "initialize_daily_qfq", params, "上游未返回完整 qfq 历史",
+            error_kind="no_data_for_date",
+        )
+    seen = set()
+    normalized = []
+    for row in staged:
+        day = str(row.get("trade_date") or "")
+        if (
+            row.get("stock_code") != stock_code
+            or not start_d <= day <= end_d
+            or row.get("adjustflag") != 2
+            or day in seen
+        ):
+            return _error(
+                "initialize_daily_qfq", params, "上游 qfq 响应未通过完整性校验",
+                error_kind="invalid_response",
+            )
+        seen.add(day)
+        normalized.append(row)
+    normalized.sort(key=lambda row: row["trade_date"])
+    conn, err = connect()
+    if err:
+        return _error("initialize_daily_qfq", params, err)
+    try:
+        count = replace_daily_qfq(
+            conn, stock_code, start_d, end_d, normalized, adapter.name
+        )
+    finally:
+        conn.close()
+    return {
+        "status": "ok",
+        "tool": "initialize_daily_qfq",
+        "params": params,
+        "range": {"start": start_d, "end": end_d},
+        "data_range": {
+            "start": normalized[0]["trade_date"],
+            "end": normalized[-1]["trade_date"],
+        },
+        "rows_upserted": count,
+    }
+
+
+def _query_fixed_daily(
+    stock_code: str,
+    days: int | None,
+    start: str | None,
+    end: str | None,
+    basis: str,
+) -> dict:
+    tool = f"query_daily_{basis}"
+    params = {"stock_code": stock_code, "days": days, "start": start, "end": end}
+    try:
+        start_d, end_d = resolve_range(days, start, end)
+    except ValueError as exc:
+        return _error(tool, params, str(exc))
+    conn, err = connect()
+    if err:
+        return _error(tool, params, err)
+    try:
+        if basis == "qfq":
+            rows = select_daily_qfq(conn, stock_code, start_d, end_d)
+            pending_dates = select_qfq_pending_dates(conn, stock_code)
+        else:
+            rows = select_daily_raw_fixed(conn, stock_code, start_d, end_d)
+            pending_dates = []
+    finally:
+        conn.close()
+    rows = rows[-days:] if days is not None else rows
+    rows = [_mark_suspension(dict(row)) for row in rows]
+    out: dict = {
+        "status": "ok",
+        "tool": tool,
+        "params": params,
+        "price_basis": basis,
+        "range": {"start": start_d, "end": end_d},
+        "data_range": _data_range(rows),
+        "count": len(rows),
+        "healed": [],
+        "rows": rows,
+    }
+    if basis == "qfq":
+        out["adjustment_pending"] = bool(pending_dates)
+        out["pending_event_dates"] = pending_dates
+        if pending_dates:
+            out["note"] = "事件日前历史尚未完成重锚；当日及之后新行仍然有效"
+    return out
+
+
+def query_daily_qfq(
+    stock_code: str,
+    days: int | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> dict:
+    return _query_fixed_daily(stock_code, days, start, end, "qfq")
+
+
+def query_daily_raw(
+    stock_code: str,
+    days: int | None = None,
+    start: str | None = None,
+    end: str | None = None,
+) -> dict:
+    return _query_fixed_daily(stock_code, days, start, end, "raw")

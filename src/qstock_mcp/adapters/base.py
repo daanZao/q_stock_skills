@@ -279,6 +279,12 @@ class DailyAdapter(Protocol):
     ) -> list[dict]: ...
 
 
+class QfqDailyAdapter(Protocol):
+    name: str
+
+    def fetch_qfq_daily(self, stock_code: str, start: str, end: str) -> list[dict]: ...
+
+
 class SnapshotAdapter(Protocol):
     name: str
 

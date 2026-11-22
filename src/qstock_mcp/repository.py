@@ -8,6 +8,7 @@ stock_list（主键 stock_code）与 index_daily（业务键 index_code + trade_
 
 import logging
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any
 
 from psycopg2.extras import Json, execute_values
@@ -104,6 +105,143 @@ def select_dates(conn, stock_code: str, adj: str, start: str, end: str) -> set[s
     from .price_reader import select_dates as read_dates
 
     return read_dates(conn, stock_code, adj, start, end)
+
+
+def _decimal(value) -> Decimal | None:
+    if value is None or str(value).strip() == "":
+        return None
+    return Decimal(str(value))
+
+
+def replace_daily_qfq(
+    conn, stock_code: str, start: str, end: str, rows: list[dict], source: str
+) -> int:
+    anchor = max(row["trade_date"] for row in rows)
+    values = [
+        [
+            stock_code,
+            row["trade_date"],
+            _decimal(row.get("open")),
+            _decimal(row.get("high")),
+            _decimal(row.get("low")),
+            _decimal(row.get("close")),
+            _decimal(row.get("preclose")),
+            row.get("volume"),
+            row.get("amount"),
+            2,
+            row.get("turnover_rate"),
+            row.get("tradestatus"),
+            row.get("change_percent"),
+            row.get("isST"),
+            source,
+            "upstream_qfq",
+            anchor,
+            None,
+        ]
+        for row in rows
+    ]
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM stock_daily_qfq"
+                " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s",
+                (stock_code, start, end),
+            )
+            execute_values(
+                cur,
+                "INSERT INTO stock_daily_qfq ("
+                "stock_code, trade_date, open, high, low, close, preclose,"
+                " volume, amount, adjustflag, turnover_rate, tradestatus,"
+                " change_percent, is_st, source, value_origin, qfq_anchor_date,"
+                " adjustment_status) VALUES %s",
+                values,
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return len(values)
+
+
+def select_daily_qfq(
+    conn, stock_code: str, start: str, end: str
+) -> list[dict]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT trade_date, open, high, low, close, preclose, volume, amount,"
+            " adjustflag, turnover_rate, tradestatus, change_percent, is_st,"
+            " source, value_origin, qfq_anchor_date, adjustment_status"
+            " FROM stock_daily_qfq"
+            " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+            " ORDER BY trade_date",
+            (stock_code, start, end),
+        )
+        raw_rows = cur.fetchall()
+    rows = []
+    for values in raw_rows:
+        row = dict(zip(
+            (
+                "trade_date", "open", "high", "low", "close", "preclose",
+                "volume", "amount", "adjustflag", "turnover_rate", "tradestatus",
+                "change_percent", "isST", "source", "value_origin",
+                "qfq_anchor_date", "adjustment_status",
+            ),
+            values,
+        ))
+        for field in ("open", "high", "low", "close", "preclose"):
+            row[field] = float(row[field]) if row[field] is not None else None
+        row.update(
+            amplitude=None,
+            change_amount=None,
+            price_basis="qfq",
+        )
+        rows.append(row)
+    return rows
+
+
+def select_qfq_pending_dates(conn, stock_code: str) -> list[str]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT DISTINCT trade_date FROM stock_daily_qfq"
+            " WHERE stock_code=%s AND adjustment_status IS NOT NULL"
+            " ORDER BY trade_date",
+            (stock_code,),
+        )
+        return [row[0] for row in cur.fetchall()]
+
+
+def select_daily_raw_fixed(
+    conn, stock_code: str, start: str, end: str
+) -> list[dict]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT trade_date, open, high, low, close, preclose, volume, amount,"
+            " change_percent, turnover_rate, tradestatus, source"
+            " FROM stock_daily_raw"
+            " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+            " ORDER BY trade_date",
+            (stock_code, start, end),
+        )
+        raw_rows = cur.fetchall()
+    rows = []
+    for values in raw_rows:
+        row = dict(zip(
+            (
+                "trade_date", "open", "high", "low", "close", "preclose",
+                "volume", "amount", "change_percent", "turnover_rate",
+                "tradestatus", "source",
+            ),
+            values,
+        ))
+        row.update(
+            amplitude=None,
+            change_amount=None,
+            adjustflag=3,
+            isST=None,
+            price_basis="raw",
+        )
+        rows.append(row)
+    return rows
 
 
 _UPSERT_SNAPSHOT_SQL = """

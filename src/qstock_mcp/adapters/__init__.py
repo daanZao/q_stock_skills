@@ -22,6 +22,7 @@ from .base import (
     FundamentalsAdapter,
     IndexDailyAdapter,
     ListAdapter,
+    QfqDailyAdapter,
     SnapshotAdapter,
     SwBoardsAdapter,
     fetch_failure_kind,
@@ -41,6 +42,7 @@ __all__ = [
     "FundamentalsAdapter",
     "IndexDailyAdapter",
     "ListAdapter",
+    "QfqDailyAdapter",
     "SnapshotAdapter",
     "SwBoardsAdapter",
     "fetch_failure_kind",
@@ -49,6 +51,7 @@ __all__ = [
     "default_adapters",
     "default_daily_adapters",
     "default_adjustment_adapters",
+    "default_qfq_adapters",
     "default_snapshot_adapters",
     "default_fundamentals_adapters",
     "default_index_daily_adapters",
@@ -111,6 +114,12 @@ def default_adjustment_adapters() -> list[DailyAdapter]:
     from .tencent_adapter import TencentAdapter
 
     return [BaostockAdapter(), TencentAdapter(), SinaAdapter()]
+
+
+def default_qfq_adapters() -> list[QfqDailyAdapter]:
+    from .baostock_adapter import BaostockAdapter
+
+    return [BaostockAdapter()]
 
 
 def default_index_spot_adapters() -> list[BoardAdapter]:

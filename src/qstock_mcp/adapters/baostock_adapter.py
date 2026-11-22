@@ -10,6 +10,7 @@ init 轻量初始化（issue #8）：支持股票清单（query_stock_basic 过�
 与指数日线（指数不复权，adjustflag=3）。
 """
 
+from decimal import Decimal
 from typing import NoReturn
 
 from ..baostock_api import BaostockApi
@@ -19,6 +20,10 @@ from ._num import _int, _num, _wan
 from .base import FetchError, is_bse_code, json_safe
 
 _FIELDS = "date,open,high,low,close,preclose,volume,amount,pctChg,tradestatus,turn"
+_QFQ_FIELDS = (
+    "date,code,open,high,low,close,preclose,volume,amount,adjustflag,"
+    "turn,tradestatus,pctChg,isST"
+)
 _ADJUSTFLAG = {"qfq": "2", "hfq": "1", "none": "3"}
 
 
@@ -78,6 +83,36 @@ def map_baostock_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
                 "tradestatus": _int(r.get("tradestatus")),  # 权威停牌状态（issue #80）
             }
         )
+    return bars
+
+
+def _decimal(value) -> Decimal | None:
+    if value is None or str(value).strip() == "":
+        return None
+    return Decimal(str(value))
+
+
+def map_qfq_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
+    bars = []
+    for row in rows:
+        r = dict(zip(fields, row))
+        amount = _decimal(r.get("amount"))
+        bars.append({
+            "stock_code": str(r["code"]).split(".", 1)[-1],
+            "trade_date": str(r["date"]).replace("-", ""),
+            "open": _decimal(r.get("open")),
+            "high": _decimal(r.get("high")),
+            "low": _decimal(r.get("low")),
+            "close": _decimal(r.get("close")),
+            "preclose": _decimal(r.get("preclose")),
+            "volume": _int(r.get("volume")),
+            "amount": amount / Decimal(10000) if amount is not None else None,
+            "adjustflag": _int(r.get("adjustflag")),
+            "turnover_rate": _num(r.get("turn")),
+            "tradestatus": _int(r.get("tradestatus")),
+            "change_percent": _num(r.get("pctChg")),
+            "isST": _int(r.get("isST")),
+        })
     return bars
 
 
@@ -170,6 +205,22 @@ class BaostockAdapter:
             adjustflag=_ADJUSTFLAG.get(adj, "2"),
         )
         return map_baostock_rows(result.fields, result.rows)
+
+    def fetch_qfq_daily(self, stock_code: str, start: str, end: str) -> list[dict]:
+        if is_bse_code(stock_code):
+            raise FetchError(
+                f"baostock 不支持北交所代码 {stock_code}（4/8/9 开头）",
+                kind="unsupported",
+            )
+        result = self._call_api(
+            "fetch_daily",
+            to_baostock_code(stock_code),
+            start,
+            end,
+            fields=_QFQ_FIELDS,
+            adjustflag="2",
+        )
+        return map_qfq_rows(result.fields, result.rows)
 
     def fetch_market_snapshot(self) -> dict:
         """baostock 无全市场快照接口，明确拒绝（不伪造）。"""
