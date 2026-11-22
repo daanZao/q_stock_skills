@@ -1,6 +1,7 @@
 # ADR 0021：raw/qfq 双日线与前复权事件重锚
 
 2026-11-20，spec #206；取代 ADR 0018 的 B0/F/hfq/state 复权模型。
+2026-11-22 修订：明确“全市场 qfq”默认指沪深 A 股，北交所不进默认 Universe；北交所数据仅作为可选独立入口，#168 待核实。
 
 ## Context
 
@@ -19,6 +20,14 @@ ADR 0018 以 raw、窗口基线 B0、累计因子、物化 hfq 和每股状态�
 - 新模型不提供 hfq，不建立或消费 B0、归一累计因子 F、hfq 中间表和旧 `factor_state`。
 - qfq 是以当前最新除权事实为锚的可变读模型，不是 point-in-time 历史快照。
 - 两张价格表保留官方日线核心字段；成交额仍为万元、成交量仍为股，本地重锚不改变非价格字段的单位或来源。
+
+### 1.1 Universe 与北交所边界
+
+- “全市场 qfq”在本模型中指当前 `stock_list` 中的沪深 A 股；北交所代码（4/8/9 开头，按项目既有 `is_bse_code` 口径）不进入默认初始化 Universe，也不计入全市场完成判定。
+- baostock 不提供北交所 qfq。北交所的复权路径、数据来源、覆盖和容差仍由 [#168](https://github.com/daanZao/q_stock_skills/issues/168) 待核实，不得复用沪深 baostock qfq 的完成结论。
+- CLI 可提供显式、独立的北交所参数（如 `--include-bse`），但它是额外可选项：默认关闭，不改变默认 Universe，不进入默认全市场路径；未显式开启时不得静默纳入北交所，也不得把北交所缺失计为全市场失败。
+- 北交所入口若实现，必须单独标注来源、覆盖和 partial 状态，不与沪深 qfq 的完整结论混写；其数据能力与验收归 #168 或后续独立票。
+- `stock_list` 可能因清单源包含北交所；初始化前按代码前缀过滤，manifest 记录被排除的代码/数量，summary 区分 universe、selected、excluded，不把排除项计为 failed。
 
 ### 2. 初始化与日常追加分离
 
@@ -71,10 +80,13 @@ pending 表示事件日前历史尚未完成重锚，不表示 T 日及之后的
 - **初始化上游 qfq + 本地事件重锚**：采用。取消 B0/hfq，常规事件只产生一次单票因子查询和本地历史更新；代价是接受可变历史、尾差和显式 pending。
 - **失败即禁止读取或回滚当日行**：未采用。新行持续可用，历史混合锚必须显式披露并等待补偿，不静默伪装成完整。
 - **自动超期/超差全量刷新**：未采用。连续上游异常和抽样差异需要人工判断，避免自动放大上游请求。
+- **全市场默认包含北交所**：拒绝。baostock 无北交所 qfq；把不可得代码计入全市场会让完成判定长期失败，也会把沪深覆盖结论与北交所混在一起。
+- **静默跳过北交所**：拒绝。排除必须显式写入 manifest/summary，避免“全市场”口径随 `stock_list` 的来源漂移。
 
 ## Consequences
 
 - 同一历史交易日的 qfq 会随新事件改变，严格历史时点回测需要另建版本化快照，不属于本模型。
+- “全市场”在 qfq 语境下是沪深 A 股；北交所需要独立入口、独立来源和独立证据，不能复用沪深完成结论或把缺失计为失败。
 - 本地乘算可能与上游重抓结果存在尾差；行级来源、抽样对账和人工全量刷新是必要配套，不能省略。
 - pending 期间同一只股票可能同时包含尚未重锚的历史和正确的新行，所有消费方必须保留警告，不得仅凭有行判 complete。
 - 旧 `QSTOCK_PRICE_SOURCE`、B0 回填、hfq/state 验收和修复回滚不再是新模型的设计依据；其物理退役必须晚于新模型切读验收。
@@ -87,4 +99,5 @@ pending 表示事件日前历史尚未完成重锚，不表示 T 日及之后的
 - 被取代模型：ADR 0018；旧任务根 #158 及其下辖 task。
 - 一手样本：[#208 qfq 初始化与事件重锚研究](../research/2026-11-20-qfq-event-reanchor-sample-208.md)。
 - 事件因子决策：[Spec #222](https://github.com/daanZao/q_stock_skills/issues/222) 已确认 fore-only，back 不参与计算或 pending 门禁。
+- 北交所边界：[Spec #168](https://github.com/daanZao/q_stock_skills/issues/168) 待核实；本 ADR 只确定默认排除与可选入口边界。
 - baostock 官方文档：[历史 A 股 K 线](https://www.baostock.com/mainContent?file=stockKData.md)、[复权因子信息](https://www.baostock.com/mainContent?file=factorInfo.md)、[本地日 K 与因子计算复权行情](https://www.baostock.com/mainContent?file=localdatafactorInfo.md)。

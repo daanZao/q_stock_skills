@@ -1,6 +1,8 @@
 # qfq 初始化、续跑与人工刷新 CLI 设计（#209）
 
 > **状态：设计定稿，尚未实现。** 本文中的 `qfq-backfill`、`qfq-refresh` 分别由 #211、#214 落地；在对应任务完成前，命令不可执行，不能据此声明工具或生产数据已存在。父 spec：#206；决策：ADR 0021、#222；实测依据：#208 及其研究报告。
+>
+> **2026-11-22 决策更新：** 全市场 Universe = `stock_list` 中的沪深 A 股，北交所默认排除（ADR 0021 §1.1）；北交所 opt-in 归 #168，不在 #211 实现。`qfq-backfill` 的全市场演练与 #214 解耦；committing 台账改用 `qfq_backfill_commit`；`--end` 当日只在收盘后允许。以下正文已按此更新。
 
 ## 1. 适用场景与边界
 
@@ -8,7 +10,7 @@
 
 用于：
 
-- 按现有股票清单 Universe 初始化 2005 年以来的 `stock_daily_qfq`；
+- 按沪深 A 股 Universe（`stock_list` 排除北交所 4/8/9，ADR 0021 §1.1）初始化 2005 年以来的 `stock_daily_qfq`；
 - 在隔离测试库做小样本或全市场演练；
 - 从同一运行工件的有效断点续跑；
 - 输出覆盖、失败、请求预算和业务哈希证据。
@@ -17,6 +19,7 @@
 
 - 扩大 raw 历史范围，写 hfq/B0/F/state，或恢复 legacy；
 - 扩大既定 Universe、自动纳入退市股票；
+- 北交所数据；默认 Universe 排除 4/8/9，BSE opt-in 归 #168，本票不实现；
 - 每日事件重锚、抽样对账或 pending 补偿；
 - 生产切读、旧表删除或硬验收；
 - 在断点缺失、响应不完整或数据库状态不明时自动重新采集。
@@ -42,6 +45,7 @@
 - 空字符串按上游空值保存，不以 0 填充 volume、amount、turn、pctChg 或其他字段。
 - 业务键为 `(stock_code, trade_date)`。成功写入行均为 `source='baostock'`、`value_origin='upstream_qfq'`、`adjustment_status=NULL`；`qfq_anchor_date` 取该股票本次响应的实际最大交易日，而不是命令运行日或统一请求的 end。
 - raw、legacy、hfq 和旧 state 不被这两条命令修改。
+- 默认 Universe 为 `stock_list` 中的沪深 A 股；北交所 4/8/9 默认排除并在 manifest/summary 记 excluded，不计 failed（ADR 0021 §1.1）。
 
 ## 2. 命令与参数
 
@@ -60,20 +64,26 @@ PG_DSN=postgresql://localhost/qstock_test \
   qstock-scheduler qfq-backfill \
   --codes 600519,000001 --start 20050101 --end 20261120 \
   --report-dir files/qfq-backfill-smoke
+
+# 隔离测试库全市场演练（专用库，不与 pytest 共用；不需要生产开关）
+PG_DSN=postgresql://localhost/qstock_test_qfq \
+  qstock-scheduler qfq-backfill --all \
+  --start 20050101 --end 20261120 \
+  --report-dir files/qfq-backfill-drill
 ```
 
 | 参数 | 语义 |
 | --- | --- |
-| `--all` | 使用当前股票清单的既有 A 股 Universe；与 `--codes` 互斥。生产初始化必须显式使用该参数 |
-| `--codes A,B` | 显式股票子集，仅允许 `qstock_test*`；代码排序去重后固定进 manifest |
+| `--all` | 使用当前 `stock_list` 的沪深 A 股 Universe，排除北交所 4/8/9（ADR 0021 §1.1）；与 `--codes` 互斥。生产初始化必须显式使用该参数。允许指向 `qstock_test*` 做全市场演练，不需要生产开关；生产开关按目标库判定 |
+| `--codes A,B` | 显式股票子集，仅允许 `qstock_test*`；代码排序去重后固定进 manifest；4/8/9 默认拒绝并记 `unsupported`（北交所归 #168） |
 | `--start D` | 默认 20050101；生产初始化必须为 20050101，较晚起点只允许隔离测试 |
-| `--end D` | 必填；一次运行的固定数据截止日，不随执行时间前移。盘中或尚未形成完整日线时拒绝 |
+| `--end D` | 必填；一次运行的固定数据截止日，不随执行时间前移。当日仅在收盘后（15:00 后）允许；收盘前拒绝。上游当日未就绪时按空/缺数据处理，不额外探测 |
 | `--report-dir PATH` | 运行工件目录；新建运行时目录必须不存在或为空。缺省 `files/qfq-backfill_<start>_<end>` |
 | `--throttle SECONDS` | 默认且最小 1.5，只能调高；login/query/page/logout 的实际发送起点都受此约束 |
 | `--max-runtime-seconds N` | 生产必填；到期后不再开始新股票，完成当前请求/事务并安全退出，可用 resume 继续 |
 | `--limit N` | 可选测试限制，仅允许 `qstock_test*`；结果恒为 limited/partial，不得用于生产完成声明 |
 
-新建运行必须显式选择 `--all` 或 `--codes`，没有隐式全市场默认。`--force` 故意不提供：确需重新采集时使用新工件目录并重新完成预检，不能绕过断点冲突。
+新建运行必须显式选择 `--all` 或 `--codes`，没有隐式全市场默认。`--force` 故意不提供：确需重新采集时使用新工件目录并重新完成预检，不能绕过断点冲突。`--include-bse` 是保留的显式 opt-in：本票不实现 BSE 数据路径（baostock 不支持，#168 待核实）；默认不得静默纳入北交所。
 
 ### 2.2 初始化续跑
 
@@ -82,7 +92,7 @@ PG_DSN=... qstock-scheduler qfq-backfill \
   --resume --report-dir files/qfq-backfill_20050101_20261120
 ```
 
-`--resume` 从 manifest 读取命令类型、Universe、窗口、字段、节流和生产参数，不得同时传入 `--all/--codes/--start/--end/--limit` 改写运行。目标数据库必须与 manifest 一致；任何不一致均零上游、零写入退出。
+`--resume` 从 manifest 读取命令类型、Universe、窗口、字段、节流和生产参数，不得同时传入 `--all/--codes/--start/--end/--limit` 改写运行。目标数据库的 `db_identity` 必须与 manifest 精确一致；任何不一致均零上游、零写入退出。
 
 ### 2.3 人工刷新
 
@@ -132,7 +142,7 @@ pending → fetching → fetched_valid → committing → committed
    - 成功空响应不视为可提交的完整历史，进入失败/待归因清单；
    - 终止页行数、页码推进和错误码能够证明翻页正常结束。若最后满页无法区分“正常结束”和客户端静默截断，则标 `completeness_unverified`，不得提交。
 4. **提交前冲突检查**：若库内该股票最新日期晚于 end，或已存在不属于本运行的较新业务版本，停止该股票并报告 `window_behind_data` / `commit_conflict`，不得覆盖。
-5. **单事务替换**：进入 committing 前持久化写前业务哈希和暂存目标哈希。在与事件管线共用的每股数据库咨询锁下，删除该股票 `[start,end]` 的旧 qfq 行并批量插入暂存行；窗口外行不动。refresh 在同一事务中清除该股票所有 qfq pending，但不删除前向因子审计事实。事务内回读行数、首末日期和业务哈希，与暂存结果一致后以本运行的 `run_id + stock_code` 写 collection_log，再提交；不一致则整个事务回滚。
+5. **单事务替换**：进入 committing 前持久化写前业务哈希和暂存目标哈希。在与事件管线共用的每股数据库咨询锁（`qfq_stock_lock`，见 §5）下，删除该股票 `[start,end]` 的旧 qfq 行并批量插入暂存行；窗口外行不动。refresh 在同一事务中清除该股票所有 qfq pending，但不删除前向因子审计事实。事务内回读行数、首末日期和业务哈希，与暂存结果一致后以本运行的 `run_id + stock_code` 写 `qfq_backfill_commit`（与业务行同事务），再提交；不一致则整个事务回滚。`collection_log` 另记一条 append-only 审计行，不承担断点判据。
 6. **提交后确认**：只读复核已提交业务哈希、行数和首末日期，全部一致才写 committed 标记。若数据库已提交但本地确认失败，保留 committing 状态供 resume 只读核验，不得自动重抓或重复提交。
 7. **汇总**：单票失败不破坏其他已提交股票；最终只要有失败、跳过、limited、预算停止或运行时停止，整体就不是 ok。
 
@@ -143,7 +153,7 @@ pending → fetching → fetched_valid → committing → committed
 新建运行首先写 `manifest.json`，至少包含：
 
 - schema_version、issue、command、run_id、创建时间；
-- 目标数据库标识（不保存完整 DSN、密码或 token）；
+- 目标数据库标识 `db_identity`：`sha256(current_database() | coalesce(inet_server_addr()::text,'local') | inet_server_port())`，不保存完整 DSN、密码或 token；resume 必须精确匹配；
 - start/end、排序后的 codes、Universe 数量与 SHA256；
 - fields、adjustflag、throttle、max-runtime、生产开关是否启用；
 - 实现版本、响应规范化版本和业务哈希算法版本。
@@ -151,6 +161,8 @@ pending → fetching → fetched_valid → committing → committed
 resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新上市或新增代码属于新运行。
 
 ### 4.2 恢复矩阵
+
+下文的“台账”指 `qfq_backfill_commit`，不是 append-only 的 `collection_log`。
 
 | 中断位置 | 数据库应有状态 | resume 行为 | 上游请求 |
 | --- | --- | --- | --- |
@@ -172,12 +184,13 @@ resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新
 - 同一暂存响应重复提交，窗口内业务行和业务哈希相同，不产生重复键。
 - 同一运行 resume 不重复抓取有效暂存，不重复清除或叠加 pending 状态。
 - 不同运行即使窗口相同，也不复用彼此暂存；数据库冲突检查负责防止旧窗口覆盖新事实。
-- collection_log 是追加审计，重复补写 committed 工件不得伪造第二次上游成功。
+- collection_log 是追加审计，`qfq_backfill_commit` 是断点判据；重复补写 committed 工件不得伪造第二次上游成功。
 
 ## 5. 请求、锁与进度纪律
 
 - CLI 首次实际抓取时自动 acquire 当前实例租约，整个运行复用单会话，正常或异常结束均 finally close/release；不使用独立三段式锁流程。
 - 锁冲突返回 `baostock_locked`，不重试、不换源、不 force。只有人工确认持有进程终止后才可按既有租约手册清理 stale。
+- 每股数据库咨询锁：`qfq_stock_lock(conn, code)`，key = 固定 namespace + `hashtext('qfq_stock:'||code)`；与 #212 事件管线共用，#211 先实现，#212 复用。
 - 全程串行；login/query/page/logout 的实际发送起点间隔至少 1.5 秒。协议计数包括 login/logout/query/page，45,000 警告、50,000 停止。
 - #208 的正式样本只代表 20 只股票：单票 qfq 平均 2.2 页、13.527 秒，最大 25.183 秒。它只能用于预检估算，不能写成全市场工期或长期 TPS。
 - 生产不得与 morning/close/daily、另一回填/refresh 或其他 baostock 数据进程并发。数据库层面使用全局命令锁防止两个回填交错，并使用每股锁与事件管线互斥。
@@ -190,6 +203,7 @@ resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新
 manifest.json
 preflight.json
 progress.jsonl
+requests.jsonl
 stocks/<code>/response.json.gz
 stocks/<code>/validation.json
 stocks/<code>/commit.json
@@ -202,18 +216,19 @@ backup/                 # 生产写前的备份及恢复工件
 | 工件 | 必需内容 |
 | --- | --- |
 | preflight.json | 目标库、窗口、各相关表现有最大日期、Universe、预计各状态断点数、请求估算、写入表、运行时上限、备份/恢复位置及检查结果 |
+| requests.jsonl | 每条逻辑查询的股票、窗口、pages、protocol_actions、budget_before/after、duration、outcome；不保存 token 或 DSN |
 | response.json.gz | 上游 fields/原始字符串行、分页与校验元数据；不保存 token、密码或完整 DSN |
 | validation.json | 规范化行数、首末日期、空值统计、响应 SHA256、业务 SHA256、完整性证明或失败原因 |
 | commit.json | committing/committed 状态、写前/暂存目标/实际业务哈希、事务前后行数、实际 anchor、pending 清除数、提交时间和台账 id |
 | failures.csv | 股票、阶段、error_kind、错误、可否 resume、是否已提交、下一动作 |
 | stock_hashes.csv | 每票规范化业务行数、首末日期和 SHA256，不含运行时间戳 |
-| summary.json | 全部计数、状态、stage、请求/页数/预算、耗时、skip/failed/committed、工件路径和剩余风险 |
+| summary.json | 全部计数、状态、stage、请求/页数/预算、耗时、universe/selected/excluded/skip/failed/committed、工件路径和剩余风险 |
 
-所有工件原子写入。summary 必须区分 `selected/fetched/committed/skipped/failed/limited`，并分别记录 `logical_queries`、`pages`、`protocol_actions`、`budget_before/after`。不能用已选股票数代替已提交数。
+所有工件原子写入。summary 必须区分 `universe/selected/excluded/fetched/committed/skipped/failed/limited`，并分别记录 `logical_queries`、`pages`、`protocol_actions`、`budget_before/after`。不能用已选股票数代替已提交数。
 
 ## 7. 输出与退出码
 
-- `status='ok', stage='ingested'`：backfill 选定股票全部提交；只表示数据处理完成。
+- `status='ok', stage='ingested'`：backfill 选定股票全部提交（universe 中排除的北交所项不计入 selected，单独记 excluded）；只表示数据处理完成。
 - `status='ok', stage='restored'`：refresh 的目标股票已恢复为上游版本并清除 pending。
 - `status='partial_error'`：部分提交、存在失败/limited/运行时或预算停止；summary 必须给剩余代码。
 - `status='error'`：预检失败、manifest/断点冲突、致命上游或清理失败，未形成可接受完整运行。
@@ -232,7 +247,7 @@ backup/                 # 生产写前的备份及恢复工件
 4. 制造分页失败、成功空响应、重复键、最后满页完整性不明和 end 落后库内数据，均不得提交半段或回退历史。
 5. 制造预算停止和 max-runtime 停止，确认当前事务完整、release 正常、resume 可继续。
 6. 给测试股票制造 pending 后执行 refresh，确认 2005 年整窗替换、upstream_qfq、统一 anchor 和 pending 清除；raw/前向因子审计不变。
-7. 重复 refresh 和恢复工件测试均通过后才进入 #211 的全市场测试库演练。
+7. 全市场测试库演练与 #214 解耦：本票先完成小样本、崩溃矩阵和恢复工件测试；全市场演练按独立窗口执行（`qstock_test_qfq`，不与 pytest 共用），不等待 #214。若 #214 改动共用机件，按 manifest 对受影响股票做有界重跑，不重跑全市场。
 
 ### 8.2 生产执行前预检
 
@@ -243,9 +258,9 @@ backup/                 # 生产写前的备份及恢复工件
 | 目标库 | PG_DSN 指向的数据库名与预期一致；生产开关仅在本次人工批准后设置 |
 | 命令与窗口 | backfill --all + 20050101，或 refresh 明确单一 code + 20050101；end 固定且不落后现有事实 |
 | 当前水位 | stock_daily_qfq 当前最大日期；refresh 还须逐票最大日期和 pending 数 |
-| 断点 | pending/fetched_valid/committing/committed/failed 的数量与代码，是否存在 checkpoint_conflict |
+| 断点 | pending/fetched_valid/committing/committed/failed 的数量与代码，`qfq_backfill_commit` 的 run_id/code，是否存在 checkpoint_conflict |
 | 上游请求 | 剩余逻辑查询数、login/logout 下界、按 #208 样本估算的页数区间、当日剩余预算；估算不得冒充实测保证 |
-| 写入表 | 仅 stock_daily_qfq 及必要 collection_log；raw/hfq/legacy/state 不写 |
+| 写入表 | 仅 stock_daily_qfq、qfq_backfill_commit 及必要 collection_log；raw/hfq/legacy/state 不写 |
 | 耗时上限 | max-runtime-seconds、预计单轮股票数、超时后的停止和续跑方式 |
 | 备份恢复 | stock_daily_qfq 写前备份、refresh 逐票备份、恢复工件路径和恢复核验方法 |
 | 并发与租约 | morning/close/daily/其他 baostock 作业已停止或错开；当前无活动租约冲突 |
@@ -263,7 +278,7 @@ backup/                 # 生产写前的备份及恢复工件
 
 ## 9. 备份与回滚
 
-- 生产 backfill 在第一次写入前备份 `stock_daily_qfq`；refresh 另保存每只股票写前完整业务行和哈希。collection_log 保留为审计，不因业务回滚而删除历史日志。
+- 生产 backfill 在第一次写入前用 `pg_dump --table=stock_daily_qfq`（结构与数据）备份，并准备恢复核验（行数、首末日期、每票业务哈希）；refresh 另保存每只股票写前完整业务行和哈希。测试演练在 `qstock_test_qfq` 用小样本验证备份/恢复，不跑整表、不碰生产。collection_log 保留为审计，不因业务回滚而删除历史日志。
 - 回滚只恢复本命令写入的 qfq 业务版本，不触碰 raw、legacy、hfq/state，也不通过重抓上游“回滚”。
 - 单票事务提交前失败由数据库自动回滚；已提交股票需要回滚时，停止相关 qfq 写入方，核对 manifest/run_id/业务哈希后使用该运行生成的恢复工件。
 - 恢复后逐票比较行数、首末日期、业务哈希、来源、anchor 和 pending 快照；不一致则保持停止并报告，不能继续 backfill/refresh。
@@ -273,7 +288,7 @@ backup/                 # 生产写前的备份及恢复工件
 ## 10. 非目标与后续归属
 
 - #210：qfq/raw 表和单票 walking skeleton，是本设计的 schema 前置。
-- #211：实现 backfill、resume、工件、备份恢复和全市场测试库演练。
+- #211：实现 backfill、resume、工件、备份恢复和全市场测试库演练；全市场演练与 #214 解耦，北交所 opt-in 归 #168。
 - #212/#213：fore-only 每日事件与 pending；不得复用 backfill 作为每日重锚替代。
 - #214：实现 refresh、抽样对账、容差报告和人工恢复闭环。
 - #217/#218/#219：硬验收、生产回填、生产切读分别验收。
