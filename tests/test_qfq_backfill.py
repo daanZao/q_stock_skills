@@ -533,3 +533,52 @@ def test_cli_resume_rejects_run_arguments():
         "--end", "20261119",
     ])
     assert rc == 2
+
+
+def test_global_run_lock_blocks_second_run(pg_test, tmp_path):
+    from qstock_mcp.qfq_backfill import try_lock_qfq_run, unlock_qfq_run
+
+    blocker = psycopg2.connect(pg_test)
+    assert try_lock_qfq_run(blocker) is True
+    try:
+        adapter = NoCallAdapter()
+        out = _run(tmp_path / "run", adapter, codes=("600519",))
+        assert out["status"] == "error"
+        assert out["error_kind"] == "qfq_locked"
+        assert adapter.calls == []
+    finally:
+        unlock_qfq_run(blocker)
+        blocker.close()
+
+
+def test_commit_conflict_with_other_run_after_external_change(pg_test, tmp_path):
+    payload = _payload("600519", ["2024-01-02"])
+    assert _run(tmp_path / "run1", FakeQfqAdapter({"600519": payload}),
+                codes=("600519",))["status"] == "ok"
+    _exec(
+        pg_test,
+        "UPDATE stock_daily_qfq SET close = close + 1"
+        " WHERE stock_code='600519' AND trade_date='20240102'",
+    )
+    second = _run(tmp_path / "run2", FakeQfqAdapter({"600519": payload}),
+                  codes=("600519",))
+    assert second["status"] == "error"
+    assert "commit_conflict" in (tmp_path / "run2" / "failures.csv").read_text()
+
+
+def test_transient_baostock_error_is_isolated_per_stock(pg_test, tmp_path):
+    from qstock_mcp.baostock_errors import BaostockTimeout
+
+    adapter = FakeQfqAdapter({
+        "600519": BaostockTimeout("单票超时", timeout_s=60),
+        "000001": _payload("000001", ["2024-01-02"]),
+    })
+    out = _run(tmp_path / "run", adapter, codes=("600519", "000001"))
+    assert out["status"] == "partial_error", out
+    assert _fetch(
+        pg_test, "SELECT count(*) FROM stock_daily_qfq WHERE stock_code='000001'"
+    )[0][0] == 1
+    failures = (tmp_path / "run" / "failures.csv").read_text()
+    assert "baostock_timeout" in failures
+    requests = (tmp_path / "run" / "requests.jsonl").read_text()
+    assert "baostock_timeout" in requests

@@ -286,6 +286,12 @@ class QfqDailyAdapter(Protocol):
 
     def fetch_qfq_daily(self, stock_code: str, start: str, end: str) -> list[dict]: ...
 
+    def fetch_qfq_daily_result(
+        self, stock_code: str, start: str, end: str
+    ) -> dict:
+        """原始 fields/rows、映射行与页数；#211 暂存、分页终止证明和工件使用。"""
+        ...
+
 
 class SnapshotAdapter(Protocol):
     name: str

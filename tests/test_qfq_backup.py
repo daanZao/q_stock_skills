@@ -91,3 +91,43 @@ def test_run_writes_backup_when_requested(pg_test, tmp_path):
     assert meta["status"] == "ok"
     assert meta["run_id"] == out["run_id"]
     assert list(backup_dir.glob("qfq_backup_*.json.gz"))
+
+
+def test_cli_restore_dry_run_then_restore(pg_test, tmp_path, capsys):
+    from qstock_mcp import scheduler
+
+    adapter = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
+    run_dir = tmp_path / "run"
+    backup_dir = tmp_path / "backup"
+    out = run_qfq_backfill(
+        codes=["600519"], start=START, end=END, report_dir=str(run_dir),
+        adapters=[adapter], throttle=0, now=NOW,
+    )
+    assert out["status"] == "ok"
+    conn = psycopg2.connect(pg_test)
+    try:
+        backup_qfq(conn, backup_dir, stock_codes=["600519"])
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM stock_daily_qfq WHERE stock_code='600519'")
+        conn.commit()
+    finally:
+        conn.close()
+
+    rc = scheduler.main([
+        "qfq-restore", "--backup", str(backup_dir), "--dry-run",
+    ])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert payload["dry_run"] is True
+    assert payload["verification"]["ok"] is False
+
+    rc = scheduler.main(["qfq-restore", "--backup", str(backup_dir)])
+    assert rc == 0
+    capsys.readouterr()
+    conn = psycopg2.connect(pg_test)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM stock_daily_qfq")
+            assert cur.fetchone()[0] == 1
+    finally:
+        conn.close()

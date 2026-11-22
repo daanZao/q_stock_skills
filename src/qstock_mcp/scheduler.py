@@ -345,6 +345,9 @@ def cmd_qfq_backfill(
         _emit({"status": "error", "job": tool,
                "error": "--throttle 不得小于 1.5"})
         return 2
+    BaostockApi.get(
+        min_interval_s=throttle if throttle is not None else 1.5
+    )
     result = run_qfq_backfill(
         all_market=all_market,
         codes=code_list or None,
@@ -364,6 +367,53 @@ def cmd_qfq_backfill(
     if result.get("error_kind") == "invalid_args":
         return 2
     return 1
+
+
+def cmd_qfq_restore(*, backup: str, dry_run: bool = False) -> int:
+    """从 qfq-backfill 逻辑备份恢复 stock_daily_qfq（issue #211）。"""
+    from pathlib import Path
+
+    from .db import connect
+    from .qfq_backfill import (
+        _is_production_enabled,
+        _is_test_database,
+        database_name,
+    )
+    from .qfq_backup import restore_qfq
+
+    tool = "qfq-restore"
+    path = Path(backup)
+    if path.is_dir():
+        candidates = sorted(path.glob("qfq_backup_*.json.gz"))
+        if len(candidates) != 1:
+            _emit({
+                "status": "error", "job": tool,
+                "error": "备份目录必须恰好包含一个 qfq_backup_*.json.gz；请显式指定文件",
+            })
+            return 2
+        path = candidates[0]
+    conn, err = connect()
+    if err:
+        _emit({"status": "error", "job": tool, "error": err})
+        return 1
+    try:
+        db = database_name(conn)
+        if not _is_test_database(db) and not _is_production_enabled():
+            _emit({
+                "status": "error", "job": tool,
+                "error": f"目标库 {db} 不是 qstock_test*，且未设置 "
+                         "QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true；零写入退出",
+            })
+            return 1
+        result = restore_qfq(conn, path, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        _emit({"status": "error", "job": tool,
+               "error": f"{type(exc).__name__}: {exc}"})
+        return 1
+    finally:
+        conn.close()
+    _emit({"job": tool, **result})
+    return 0 if result.get("status") == "ok" else 1
 
 
 def cmd_adj_acceptance(
@@ -1169,6 +1219,12 @@ def _main(argv: list[str] | None = None,
                        help="从同一 manifest 续跑")
     p_qfq.add_argument("--backup-dir", default=None,
                        help="写前逻辑备份目录；生产必填")
+    p_qfq_restore = sub.add_parser(
+        "qfq-restore", help="从 qfq-backfill 逻辑备份恢复 stock_daily_qfq（issue #211）")
+    p_qfq_restore.add_argument("--backup", required=True,
+                               help="备份目录或 qfq_backup_*.json.gz 文件")
+    p_qfq_restore.add_argument("--dry-run", action="store_true",
+                               help="只校验，不写库")
     p_adj_acceptance = sub.add_parser(
         "adj-acceptance", help="复权迁移八项硬验收（issue #165）：本地全检 + 可选上游 smoke")
     p_adj_acceptance.add_argument("--migration-dir", required=True,
@@ -1392,6 +1448,8 @@ def _main(argv: list[str] | None = None,
                 limit=args.limit, resume=args.resume,
                 backup_dir=args.backup_dir,
             )
+        if args.command == "qfq-restore":
+            return cmd_qfq_restore(backup=args.backup, dry_run=args.dry_run)
         if args.command == "adj-acceptance":
             return cmd_adj_acceptance(
                 migration_dir=args.migration_dir, smoke_days=args.smoke_days,

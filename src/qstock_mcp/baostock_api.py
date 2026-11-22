@@ -102,12 +102,17 @@ class BaostockApi:
         timeout_s: float = DEFAULT_TIMEOUT_S,
         retry_backoff_s: float = DEFAULT_RETRY_BACKOFF_S,
         sleep: Callable[[float], None] = time.sleep,
+        min_interval_s: float = 0.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._client_factory = client_factory or _load_baostock
         self.budget = budget or BaostockBudget()
         self._timeout_s = timeout_s
         self._retry_backoff_s = retry_backoff_s
         self._sleep = sleep
+        self._min_interval_s = max(0.0, min_interval_s)
+        self._clock = clock
+        self._last_action_at: float | None = None
         self._lock = threading.Lock()
         self._session = None
         self._warned_date: str | None = None
@@ -306,6 +311,8 @@ class BaostockApi:
                     # error_code/超时重试，页级校验留给 #171 适配层。
                     try:
                         while True:
+                            if _will_fetch_page(result):
+                                self._pace_locked()
                             if stop_for_budget:
                                 raise BaostockBudgetExhausted(
                                     self.budget.snapshot(),
@@ -425,7 +432,20 @@ class BaostockApi:
             )
         self._warn_if_needed(snapshot)
 
+    def _pace_locked(self) -> None:
+        """协议动作发送起点最小间隔；0 表示不额外限速（默认）。"""
+        if self._min_interval_s <= 0:
+            return
+        now = self._clock()
+        if self._last_action_at is not None:
+            wait = self._min_interval_s - (now - self._last_action_at)
+            if wait > 0:
+                self._sleep(wait)
+                now = self._clock()
+        self._last_action_at = now
+
     def _record_or_raise_locked(self, action: str) -> None:
+        self._pace_locked()
         self._check_budget_locked()
         self._warn_if_needed(self.budget.record(action))
 
@@ -527,6 +547,17 @@ def _classify_error(
     return BaostockUpstreamError(
         f"{label}: {message}", error_code=code, retryable=False
     )
+
+
+def _will_fetch_page(result: Any) -> bool:
+    """当前页已消费完且为满页时，下一次 next() 会真实发起翻页请求。"""
+    try:
+        data = getattr(result, "data", None) or []
+        per = int(getattr(result, "per_page_count", 2000) or 2000)
+        cur = int(getattr(result, "cur_row_num", 0) or 0)
+    except (TypeError, ValueError):
+        return False
+    return bool(data) and len(data) >= per and cur >= len(data)
 
 
 def _page_number(result: Any) -> int:

@@ -32,7 +32,13 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
 from .adapters.base import FetchError, QfqDailyAdapter, fetch_failure_kind, is_bse_code
-from .baostock_errors import BaostockBudgetExhausted, BaostockError
+from .baostock_errors import (
+    BaostockBlacklisted,
+    BaostockBudgetExhausted,
+    BaostockError,
+    BaostockLocked,
+    BaostockLoginLimit,
+)
 from .db import connect, ensure_schema
 from .dates import is_trading_day, normalize_date, today_str
 from .ledger import record_collection
@@ -50,6 +56,9 @@ log = logging.getLogger(__name__)
 TOOL = "qfq-backfill"
 PAGE_SIZE = 2000
 DEFAULT_START = "20050101"
+# 2026-11-20 实测（#208，20 只股票 / 112 个协议动作）：会话内 110 条相邻
+# 发送间隔 ≥1.5 秒（最小 1.501087 秒），单票 qfq 平均 2.2 页 / 13.527 秒。
+# 长期 TPS、并发上限和全市场工期未验证；固定串行、≥1.5 秒，不外推容量。
 DEFAULT_THROTTLE_S = 1.5
 PRODUCTION_ENV = "QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION"
 FIELDS = (
@@ -299,6 +308,18 @@ def validate_qfq_payload(
         for row in mapped
     ]
     target_hash = business_hash(target_rows) if target_rows else business_hash([])
+    null_sources = {
+        "volume": "volume",
+        "amount": "amount",
+        "turnover_rate": "turnover_rate",
+        "change_percent": "change_percent",
+        "tradestatus": "tradestatus",
+        "is_st": "isST",
+    }
+    null_counts = {
+        name: sum(1 for row in mapped if row.get(source) in (None, ""))
+        for name, source in null_sources.items()
+    }
     return {
         "ok": error_kind is None,
         "error_kind": error_kind,
@@ -312,21 +333,19 @@ def validate_qfq_payload(
         "pages": pages,
         "response_sha256": response_sha256(fields, raw_rows, pages),
         "target_hash": target_hash,
+        "null_counts": null_counts,
         "parsed_rows": parsed,
     }
 
 
 def _adapter_result(adapter, stock_code: str, start: str, end: str) -> dict:
-    if hasattr(adapter, "fetch_qfq_daily_result"):
-        result = adapter.fetch_qfq_daily_result(stock_code, start, end)
-        return {
-            "fields": list(result.get("fields") or []),
-            "raw_rows": list(result.get("raw_rows") or []),
-            "rows": list(result.get("rows") or []),
-            "pages": int(result.get("pages") or 0),
-        }
-    rows = list(adapter.fetch_qfq_daily(stock_code, start, end))
-    return {"fields": [], "raw_rows": [], "rows": rows, "pages": 0}
+    result = adapter.fetch_qfq_daily_result(stock_code, start, end)
+    return {
+        "fields": list(result.get("fields") or []),
+        "raw_rows": list(result.get("raw_rows") or []),
+        "rows": list(result.get("rows") or []),
+        "pages": int(result.get("pages") or 0),
+    }
 
 
 # --------------------------------------------------------------- manifest
@@ -555,10 +574,16 @@ def _preflight(
     if not test_db:
         check("backup_dir", bool(backup_dir), backup_dir)
 
+    state_counts: dict[str, int] = {}
+    for code in manifest.get("codes") or []:
+        state = _read_state(report, code)
+        key = str(state.get("state") or "missing") if state else "missing"
+        state_counts[key] = state_counts.get(key, 0) + 1
     ok = all(item["ok"] for item in checks)
     payload = {
         "run_id": manifest["run_id"],
         "run_mode": run_mode,
+        "checkpoints": state_counts,
         "target_db": db,
         "test_db": test_db,
         "start": manifest["start"],
@@ -593,6 +618,28 @@ def lock_qfq_stock(cur, stock_code: str) -> None:
     """事务级每股咨询锁；与 #212 事件管线共用同一 key。"""
     cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (_qfq_lock_key(stock_code),))
 
+_GLOBAL_RUN_LOCK_KEY = 0x211_0001
+
+
+class QfqWindowBehindData(RuntimeError):
+    kind = "window_behind_data"
+
+
+class QfqCommitConflict(RuntimeError):
+    kind = "commit_conflict"
+
+
+def try_lock_qfq_run(conn) -> bool:
+    """会话级全局命令锁：同一目标库只允许一个 qfq-backfill。"""
+    with conn.cursor() as cur:
+        cur.execute("SELECT pg_try_advisory_lock(%s)", (_GLOBAL_RUN_LOCK_KEY,))
+        return bool(cur.fetchone()[0])
+
+
+def unlock_qfq_run(conn) -> None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_unlock(%s)", (_GLOBAL_RUN_LOCK_KEY,))
+
 
 def _commit_stock(
     conn,
@@ -618,11 +665,35 @@ def _commit_stock(
         last_date=staged["last_date"],
     )
     try:
-        with conn:  # 单事务：锁 + 替换 + 台账 + 回读校验
+        with conn:  # 单事务：锁 + 冲突检查 + 替换 + 台账 + 回读校验
             with conn.cursor() as cur:
                 lock_qfq_stock(cur, stock_code)
+                cur.execute(
+                    "SELECT max(trade_date) FROM stock_daily_qfq"
+                    " WHERE stock_code=%s",
+                    (stock_code,),
+                )
+                latest = cur.fetchone()[0]
+                if latest is not None and str(latest) > end:
+                    raise QfqWindowBehindData(
+                        f"库内 {stock_code} 最新日期 {latest} 晚于 end={end}；"
+                        "禁止用旧窗口覆盖较新事实"
+                    )
             pre_rows = select_qfq_business_rows(conn, stock_code, start, end)
             pre_hash = business_hash(pre_rows)
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT target_hash FROM qfq_backfill_commit"
+                    " WHERE stock_code=%s AND run_id<>%s"
+                    " ORDER BY committed_at DESC LIMIT 1",
+                    (stock_code, manifest["run_id"]),
+                )
+                other = cur.fetchone()
+            if other is not None and other[0] != pre_hash:
+                raise QfqCommitConflict(
+                    f"库内 {stock_code} 存在其他运行的较新业务版本"
+                    f"（{other[0]} != 当前 {pre_hash}）；禁止覆盖"
+                )
             state["pre_hash"] = pre_hash
             _write_json(directory / "state.json", state)
             with conn.cursor() as cur:
@@ -748,7 +819,15 @@ def _recover_committing(
             first_date=post_rows[0]["trade_date"] if post_rows else None,
             last_date=post_rows[-1]["trade_date"] if post_rows else None,
         )
-        return {"recovered": "committed", "rows": len(post_rows)}
+        return {
+            "recovered": "committed",
+            "rows": len(post_rows),
+            "first_date": post_rows[0]["trade_date"] if post_rows else None,
+            "last_date": post_rows[-1]["trade_date"] if post_rows else None,
+            "target_hash": target_hash,
+            "pre_hash": state.get("pre_hash"),
+            "anchor": state.get("anchor"),
+        }
     if ledger is None and post_hash == state.get("pre_hash"):
         staged = _load_staged(report, stock_code)
         if staged["target_hash"] != target_hash:
@@ -812,6 +891,34 @@ def _failure(
         "committed": committed,
         "next_action": next_action,
     }
+
+
+def _log_request(
+    report: Path,
+    *,
+    stock_code: str,
+    start: str,
+    end: str,
+    pages: int,
+    actions: int,
+    before: int | None,
+    after: int | None,
+    duration: float,
+    outcome: str,
+    error: str | None = None,
+) -> None:
+    _append_jsonl(report / "requests.jsonl", {
+        "stock_code": stock_code,
+        "start": start,
+        "end": end,
+        "pages": pages,
+        "protocol_actions": max(0, int(actions)),
+        "budget_before": before,
+        "budget_after": after,
+        "duration_s": round(duration, 3),
+        "outcome": outcome,
+        "error": error,
+    })
 
 
 def _write_csv(path: Path, fields: Sequence[str], rows: Sequence[dict]) -> None:
@@ -894,6 +1001,7 @@ def run_qfq_backfill(
         if (
             all_market or code_list is not None or limit is not None
             or end is not None or start != DEFAULT_START or throttle is not None
+            or backup_dir is not None
         ):
             return _error(
                 "--resume 只能配 --report-dir；运行参数从 manifest 读取",
@@ -912,10 +1020,7 @@ def run_qfq_backfill(
     if err:
         return _error(err, kind="db_unavailable")
     try:
-        try:
-            ensure_schema(conn)
-        except Exception as exc:  # noqa: BLE001
-            return _error(f"建表失败: {exc}", kind="schema_failed")
+        # 先判定目标库与生产开关，再执行任何 DDL；未授权时严格零写入退出。
         db_id = db_identity(conn)
         production_enabled = _is_production_enabled()
         db = database_name(conn)
@@ -925,6 +1030,23 @@ def run_qfq_backfill(
                 f"目标库 {db} 不是 qstock_test*，且未设置 {PRODUCTION_ENV}=true；"
                 "零上游、零写入退出",
                 kind="production_disabled",
+            )
+        if not test_db and throttle is not None and throttle < DEFAULT_THROTTLE_S:
+            return _error(
+                f"--throttle 不得小于 {DEFAULT_THROTTLE_S}", kind="invalid_args"
+            )
+        if not test_db and max_runtime_seconds is None and not resume:
+            return _error(
+                "生产初始化必须提供 --max-runtime-seconds", kind="invalid_args"
+            )
+        try:
+            ensure_schema(conn)
+        except Exception as exc:  # noqa: BLE001
+            return _error(f"建表失败: {exc}", kind="schema_failed")
+        if not try_lock_qfq_run(conn):
+            return _error(
+                "另一个 qfq-backfill 正在运行（全局命令锁）",
+                kind="qfq_locked",
             )
 
         if resume:
@@ -946,6 +1068,10 @@ def run_qfq_backfill(
                 )
             if not test_db and not manifest.get("backup_dir"):
                 return _error("生产 resume 缺少备份位置", kind="backup_required")
+            if not test_db and manifest.get("max_runtime_seconds") is None:
+                return _error(
+                    "生产 resume 缺少 max_runtime_seconds", kind="invalid_args"
+                )
         else:
             try:
                 end_d = resolve_end(end, now=now)
@@ -1068,7 +1194,11 @@ def run_qfq_backfill(
         requests = int(previous_summary.get("requests") or 0)
         pages_total = int(previous_summary.get("pages") or 0)
         actions_total = int(previous_summary.get("protocol_actions") or 0)
-        previous_elapsed = float(previous_summary.get("elapsed_s") or 0)
+        previous_elapsed = float(
+            previous_summary.get("total_elapsed_s")
+            or previous_summary.get("elapsed_s")
+            or 0
+        )
         previous_requests = requests
         budget_before = _budget_total(budget_provider)
         stopped: str | None = None
@@ -1158,15 +1288,47 @@ def run_qfq_backfill(
                         stock_code, "fetching", "baostock_budget_exhausted",
                         str(exc), resumable=True, next_action="次日 resume",
                     )
+                    _log_request(
+                        report, stock_code=stock_code, start=start_d, end=end_d,
+                        pages=0, actions=0, before=before,
+                        after=_budget_total(budget_provider),
+                        duration=time.monotonic() - fetch_started,
+                        outcome="baostock_budget_exhausted", error=str(exc),
+                    )
+                    requests += 1
+                    break
+                except (BaostockLocked, BaostockBlacklisted, BaostockLoginLimit) as exc:
+                    stopped = "fatal"
+                    kind = getattr(exc, "kind", "baostock_fatal")
+                    failures[stock_code] = _failure(
+                        stock_code, "fetching", kind, str(exc),
+                        resumable=False, next_action="人工核对租约/账号状态",
+                    )
+                    _log_request(
+                        report, stock_code=stock_code, start=start_d, end=end_d,
+                        pages=0, actions=0, before=before,
+                        after=_budget_total(budget_provider),
+                        duration=time.monotonic() - fetch_started,
+                        outcome=kind, error=str(exc),
+                    )
+                    requests += 1
                     break
                 except BaostockError as exc:
-                    stopped = "fatal"
+                    # 超时/上游瞬时错误按单票失败隔离；致命错误已在上面的分支停止。
+                    kind = getattr(exc, "kind", "baostock_error")
                     failures[stock_code] = _failure(
-                        stock_code, "fetching",
-                        getattr(exc, "kind", "baostock_fatal"), str(exc),
-                        resumable=False, next_action="人工核对",
+                        stock_code, "fetching", kind, str(exc),
+                        resumable=True, next_action="resume 重抓该票",
                     )
-                    break
+                    _log_request(
+                        report, stock_code=stock_code, start=start_d, end=end_d,
+                        pages=0, actions=0, before=before,
+                        after=_budget_total(budget_provider),
+                        duration=time.monotonic() - fetch_started,
+                        outcome=kind, error=str(exc),
+                    )
+                    requests += 1
+                    continue
                 except FetchError as exc:
                     kind = fetch_failure_kind(exc)
                     error_kind = (
@@ -1178,13 +1340,13 @@ def run_qfq_backfill(
                         stock_code, "fetching", error_kind, str(exc),
                         resumable=True, next_action="resume 重抓该票",
                     )
-                    _append_jsonl(report / "requests.jsonl", {
-                        "stock_code": stock_code, "start": start_d, "end": end_d,
-                        "pages": 0, "protocol_actions": 0,
-                        "budget_before": before, "budget_after": _budget_total(budget_provider),
-                        "duration_s": round(time.monotonic() - fetch_started, 3),
-                        "outcome": error_kind, "error": str(exc),
-                    })
+                    _log_request(
+                        report, stock_code=stock_code, start=start_d, end=end_d,
+                        pages=0, actions=0, before=before,
+                        after=_budget_total(budget_provider),
+                        duration=time.monotonic() - fetch_started,
+                        outcome=error_kind, error=str(exc),
+                    )
                     requests += 1
                     continue
                 duration = time.monotonic() - fetch_started
@@ -1223,15 +1385,15 @@ def run_qfq_backfill(
                     "pages": validation["pages"],
                     "response_sha256": validation["response_sha256"],
                     "target_hash": validation["target_hash"],
+                    "null_counts": validation["null_counts"],
                 })
-                _append_jsonl(report / "requests.jsonl", {
-                    "stock_code": stock_code, "start": start_d, "end": end_d,
-                    "pages": payload["pages"], "protocol_actions": max(0, int(actions)),
-                    "budget_before": before, "budget_after": after,
-                    "duration_s": round(duration, 3),
-                    "outcome": "ok" if validation["ok"] else validation["error_kind"],
-                    "error": None if validation["ok"] else "; ".join(validation["errors"]),
-                })
+                _log_request(
+                    report, stock_code=stock_code, start=start_d, end=end_d,
+                    pages=payload["pages"], actions=actions, before=before,
+                    after=after, duration=duration,
+                    outcome="ok" if validation["ok"] else validation["error_kind"],
+                    error=None if validation["ok"] else "; ".join(validation["errors"]),
+                )
                 if not validation["ok"]:
                     _write_state(
                         report, stock_code, state="invalid",
@@ -1267,6 +1429,16 @@ def run_qfq_backfill(
                     "last_date": result["last_date"],
                     "hash": result["target_hash"],
                 })
+            except (QfqWindowBehindData, QfqCommitConflict) as exc:
+                _write_state(
+                    report, stock_code, state="conflict",
+                    run_id=manifest["run_id"], error_kind=exc.kind,
+                    error=str(exc)[:500],
+                )
+                failures[stock_code] = _failure(
+                    stock_code, "committing", exc.kind, str(exc),
+                    resumable=False, next_action="人工核对后新建运行",
+                )
             except Exception as exc:  # noqa: BLE001 - 单票失败隔离
                 failures[stock_code] = _failure(
                     stock_code, stage, "unexpected", str(exc),
@@ -1274,10 +1446,17 @@ def run_qfq_backfill(
                 )
             finally:
                 record = {
+                    "index": index,
+                    "total": total,
+                    "remaining": max(0, total - index),
                     "stock_code": stock_code,
                     "state": (_read_state(report, stock_code) or {}).get("state"),
                     "committed": stock_code not in failures,
                     "error_kind": (failures.get(stock_code) or {}).get("error_kind"),
+                    "pages": pages_total,
+                    "protocol_actions": actions_total,
+                    "budget_total": _budget_total(budget_provider),
+                    "next_checkpoint": codes_all[index] if index < total else None,
                 }
                 _append_jsonl(report / "progress.jsonl", record)
                 if progress is not None:
@@ -1369,6 +1548,10 @@ def run_qfq_backfill(
             result["error_kind"] = "partial_error" if status == "partial_error" else "failed"
         return result
     finally:
+        try:
+            unlock_qfq_run(conn)
+        except Exception:  # noqa: BLE001 - 会话关闭也会释放锁
+            pass
         conn.close()
 
 

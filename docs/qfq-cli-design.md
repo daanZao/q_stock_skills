@@ -286,6 +286,21 @@ backup/                 # 生产写前的备份及恢复工件
 - 若数据库已提交而工件失败，先按实际数据库状态补记，再决定恢复；禁止以“本地没有 committed 文件”为理由重复删除或重抓。
 - 具体备份/恢复脚本由 #211/#214 随实现交付并演练；本设计票不徒手执行任何数据库操作。
 
+### 9.1 恢复命令
+
+```bash
+# 只校验备份与库内行数/哈希，不写库
+qstock-scheduler qfq-restore --backup files/qfq-backfill_20050101_20261119/backup --dry-run
+
+# 恢复该备份覆盖的股票（生产需 QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true）
+qstock-scheduler qfq-restore --backup files/qfq-backfill_20050101_20261119/backup
+```
+
+`--backup` 可以是备份目录（目录内必须恰好一个 `qfq_backup_*.json.gz`）或该
+`.json.gz` 文件。恢复按备份的股票整体替换 `stock_daily_qfq`，并核验行数、
+首末日期和每票业务哈希；核验失败整体回滚。`--dry-run` 只做同一套校验。
+恢复只动 qfq 表，不触碰 raw/legacy/hfq/state，也不重抓上游。
+
 ## 10. 非目标与后续归属
 
 - #210：qfq/raw 表和单票 walking skeleton，是本设计的 schema 前置。
