@@ -2,7 +2,7 @@
 
 > **状态：设计定稿，尚未实现。** 本文中的 `qfq-backfill`、`qfq-refresh` 分别由 #211、#214 落地；在对应任务完成前，命令不可执行，不能据此声明工具或生产数据已存在。父 spec：#206；决策：ADR 0021、#222；实测依据：#208 及其研究报告。
 >
-> **2026-11-22 决策更新：** 全市场 Universe = `stock_list` 中的沪深 A 股，北交所默认排除（ADR 0021 §1.1）；北交所 opt-in 归 #168，不在 #211 实现。`qfq-backfill` 的全市场演练与 #214 解耦；committing 台账改用 `qfq_backfill_commit`；`--end` 当日只在收盘后允许。以下正文已按此更新。
+> **2026-11-22 决策更新：** 全市场 Universe = `stock_list` 中的沪深 A 股，北交所默认排除（ADR 0021 §1.1）；北交所 opt-in 归 #168，不在 #211 实现。`qfq-backfill` 的全市场演练与 #214 解耦；committing 台账改用 `qfq_backfill_commit`；`--end` 当日只在收盘后允许；默认起点从 2005 调整为 2012（2005 保留为全历史扩展）。以下正文已按此更新。
 
 ## 1. 适用场景与边界
 
@@ -10,7 +10,7 @@
 
 用于：
 
-- 按沪深 A 股 Universe（`stock_list` 排除北交所 4/8/9，ADR 0021 §1.1）初始化 2005 年以来的 `stock_daily_qfq`；
+- 按沪深 A 股 Universe（`stock_list` 排除北交所 4/8/9，ADR 0021 §1.1）初始化默认 2012 年以来的 `stock_daily_qfq`；2005 起点为经批准的全历史扩展；
 - 在隔离测试库做小样本或全市场演练；
 - 从同一运行工件的有效断点续跑；
 - 输出覆盖、失败、请求预算和业务哈希证据。
@@ -26,7 +26,7 @@
 
 ### 1.2 `qfq-refresh`
 
-用于人工判断后，对一只明确指定的股票重新抓取 2005 年至截止日的完整上游 qfq，恢复统一上游版本并清除该股票全部 pending。典型原因包括长期 pending、抽样超差、事件关系无法证明或操作者决定回到上游原值。多票恢复必须拆成多次独立人工决定和独立工件，不能批量放大。
+用于人工判断后，对一只明确指定的股票重新抓取默认 2012 年（或经批准的 2005 全历史）至截止日的完整上游 qfq，恢复统一上游版本并清除该股票全部 pending。典型原因包括长期 pending、抽样超差、事件关系无法证明或操作者决定回到上游原值。多票恢复必须拆成多次独立人工决定和独立工件，不能批量放大。
 
 不用于：
 
@@ -55,20 +55,20 @@
 # 生产全市场形态；仅表示接口设计，执行仍须通过第 8 节全部门禁
 PG_DSN=... QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
   qstock-scheduler qfq-backfill --all \
-  --start 20050101 --end 20261120 \
+  --start 20120101 --end 20261120 \
   --max-runtime-seconds 7200 \
-  --report-dir files/qfq-backfill_20050101_20261120
+  --report-dir files/qfq-backfill_20120101_20261120
 
 # 隔离测试库小样本
 PG_DSN=postgresql://localhost/qstock_test \
   qstock-scheduler qfq-backfill \
-  --codes 600519,000001 --start 20050101 --end 20261120 \
+  --codes 600519,000001 --start 20120101 --end 20261120 \
   --report-dir files/qfq-backfill-smoke
 
 # 隔离测试库全市场演练（专用库，不与 pytest 共用；不需要生产开关）
 PG_DSN=postgresql://localhost/qstock_test_qfq \
   qstock-scheduler qfq-backfill --all \
-  --start 20050101 --end 20261120 \
+  --start 20120101 --end 20261120 \
   --report-dir files/qfq-backfill-drill
 ```
 
@@ -76,7 +76,7 @@ PG_DSN=postgresql://localhost/qstock_test_qfq \
 | --- | --- |
 | `--all` | 使用当前 `stock_list` 的沪深 A 股 Universe，排除北交所 4/8/9（ADR 0021 §1.1）；与 `--codes` 互斥。生产初始化必须显式使用该参数。允许指向 `qstock_test*` 做全市场演练，不需要生产开关；生产开关按目标库判定 |
 | `--codes A,B` | 显式股票子集，仅允许 `qstock_test*`；代码排序去重后固定进 manifest；4/8/9 默认拒绝并记 `unsupported`（北交所归 #168） |
-| `--start D` | 默认 20050101；生产初始化必须为 20050101，较晚起点只允许隔离测试 |
+| `--start D` | 默认 20120101；生产另允许 20050101（全历史扩展）；其他起点只允许隔离测试 |
 | `--end D` | 必填；一次运行的固定数据截止日，不随执行时间前移。当日仅在收盘后（15:00 后）允许；收盘前拒绝。上游当日未就绪时按空/缺数据处理，不额外探测 |
 | `--report-dir PATH` | 运行工件目录；新建运行时目录必须不存在或为空。缺省 `files/qfq-backfill_<start>_<end>` |
 | `--throttle SECONDS` | 默认且最小 1.5，只能调高；login/query/page/logout 的实际发送起点都受此约束 |
@@ -90,7 +90,7 @@ PG_DSN=postgresql://localhost/qstock_test_qfq \
 
 ```bash
 PG_DSN=... qstock-scheduler qfq-backfill \
-  --resume --report-dir files/qfq-backfill_20050101_20261120
+  --resume --report-dir files/qfq-backfill_20120101_20261120
 ```
 
 `--resume` 从 manifest 读取命令类型、Universe、窗口、字段、节流、备份位置和生产参数，只能配 `--report-dir`；不得同时传入 `--all/--codes/--start/--end/--limit/--throttle/--backup-dir` 改写运行。目标数据库的 `db_identity` 必须与 manifest 精确一致；任何不一致均零上游、零写入退出。
@@ -122,7 +122,7 @@ PG_DSN=... qstock-scheduler qfq-refresh \
 | `--code A` | 新建 refresh 必填且只接受一个股票代码；无 `--all/--codes`，不允许批量或隐式扩到全市场 |
 | `--end D` | 必填，且不得早于目标股票库内当前最大交易日，防止旧截止日覆盖较新事实 |
 | `--reason TEXT` | 生产必填并写 manifest/summary；记录人工触发原因 |
-| `--start` | 不提供；refresh 永远从 20050101 起获取完整单票历史 |
+| `--start` | 不提供；refresh 默认从 20120101 起（经批准的全历史扩展为 20050101）获取完整单票历史 |
 | 其余参数 | report-dir/throttle/max-runtime/resume 与 backfill 同义 |
 
 ## 3. 单票处理协议
@@ -142,7 +142,7 @@ pending → fetching → fetched_valid → committing → committed
    - 价格、数量和金额可按规定 Decimal 规则解析，空值保持空值；
    - 成功空响应不视为可提交的完整历史，进入失败/待归因清单；
    - 终止页行数、页码推进和错误码能够证明翻页正常结束。若最后满页无法区分“正常结束”和客户端静默截断，则标 `completeness_unverified`，不得提交。
-4. **提交前冲突检查**：若库内该股票最新日期晚于 end，或已存在不属于本运行的较新业务版本，停止该股票并报告 `window_behind_data` / `commit_conflict`，不得覆盖。
+4. **提交前冲突检查**：若库内该股票最新日期晚于 end，或**同一窗口**已存在不属于本运行的较新业务版本，停止该股票并报告 `window_behind_data` / `commit_conflict`，不得覆盖；不同窗口按各自窗口替换，窗口外行保留。
 5. **单事务替换**：进入 committing 前持久化写前业务哈希和暂存目标哈希。在与事件管线共用的每股数据库咨询锁（`qfq_stock_lock`，见 §5）下，删除该股票 `[start,end]` 的旧 qfq 行并批量插入暂存行；窗口外行不动。refresh 在同一事务中清除该股票所有 qfq pending，但不删除前向因子审计事实。事务内回读行数、首末日期和业务哈希，与暂存结果一致后以本运行的 `run_id + stock_code` 写 `qfq_backfill_commit`（与业务行同事务），再提交；不一致则整个事务回滚。`collection_log` 另记一条 append-only 审计行，不承担断点判据。
 6. **提交后确认**：只读复核已提交业务哈希、行数和首末日期，全部一致才写 committed 标记。若数据库已提交但本地确认失败，保留 committing 状态供 resume 只读核验，不得自动重抓或重复提交。
 7. **汇总**：单票失败不破坏其他已提交股票；最终只要有失败、跳过、limited、预算停止或运行时停止，整体就不是 ok。
@@ -247,7 +247,7 @@ backup/                 # 生产写前的备份及恢复工件
 3. 分别模拟 fetching、fetched_valid、committing、committed 后中断，按恢复矩阵核对；committing 必须覆盖写前=目标且有/无本 run_id/code 台账的分支。制造哈希或台账不一致时必须停止且零重抓。
 4. 制造分页失败、成功空响应、重复键、最后满页完整性不明和 end 落后库内数据，均不得提交半段或回退历史。
 5. 制造预算停止和 max-runtime 停止，确认当前事务完整、release 正常、resume 可继续。
-6. 给测试股票制造 pending 后执行 refresh，确认 2005 年整窗替换、upstream_qfq、统一 anchor 和 pending 清除；raw/前向因子审计不变。
+6. 给测试股票制造 pending 后执行 refresh，确认 2012 年（或经批准的 2005 全历史）整窗替换、upstream_qfq、统一 anchor 和 pending 清除；raw/前向因子审计不变。
 7. 全市场测试库演练与 #214 解耦：本票先完成小样本、崩溃矩阵和恢复工件测试；全市场演练按独立窗口执行（`qstock_test_qfq`，不与 pytest 共用），不等待 #214。若 #214 改动共用机件，按 manifest 对受影响股票做有界重跑，不重跑全市场。
 
 ### 8.2 生产执行前预检
@@ -257,7 +257,7 @@ backup/                 # 生产写前的备份及恢复工件
 | 项目 | 必须明确的内容 |
 | --- | --- |
 | 目标库 | PG_DSN 指向的数据库名与预期一致；生产开关仅在本次人工批准后设置 |
-| 命令与窗口 | backfill --all + 20050101，或 refresh 明确单一 code + 20050101；end 固定且不落后现有事实 |
+| 命令与窗口 | backfill --all + 20120101（或经批准的 20050101），或 refresh 明确单一 code + 同起点；end 固定且不落后现有事实 |
 | 当前水位 | stock_daily_qfq 当前最大日期；refresh 还须逐票最大日期和 pending 数 |
 | 断点 | pending/fetched_valid/committing/committed/failed 的数量与代码，`qfq_backfill_commit` 的 run_id/code，是否存在 checkpoint_conflict |
 | 上游请求 | 剩余逻辑查询数、login/logout 下界、按 #208 样本估算的页数区间、当日剩余预算；估算不得冒充实测保证 |
@@ -290,10 +290,10 @@ backup/                 # 生产写前的备份及恢复工件
 
 ```bash
 # 只校验备份与库内行数/哈希，不写库
-qstock-scheduler qfq-restore --backup files/qfq-backfill_20050101_20261119/backup --dry-run
+qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backup --dry-run
 
 # 恢复该备份覆盖的股票（生产需 QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true）
-qstock-scheduler qfq-restore --backup files/qfq-backfill_20050101_20261119/backup
+qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backup
 ```
 
 `--backup` 可以是备份目录（目录内必须恰好一个 `qfq_backup_*.json.gz`）或该

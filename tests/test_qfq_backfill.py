@@ -582,3 +582,47 @@ def test_transient_baostock_error_is_isolated_per_stock(pg_test, tmp_path):
     assert "baostock_timeout" in failures
     requests = (tmp_path / "run" / "requests.jsonl").read_text()
     assert "baostock_timeout" in requests
+
+
+def test_default_start_is_2012(pg_test, tmp_path):
+    adapter = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
+    run_dir = tmp_path / "run"
+    out = run_qfq_backfill(
+        codes=["600519"], end=END, report_dir=str(run_dir),
+        adapters=[adapter], throttle=0, now=NOW,
+    )
+    assert out["status"] == "ok", out
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    assert manifest["start"] == "20120101"
+
+
+def test_different_window_run_is_allowed_and_preserves_outside_rows(pg_test, tmp_path):
+    first = _run(
+        tmp_path / "run2005",
+        FakeQfqAdapter({"600519": _payload("600519", ["2006-01-04", "2024-01-02"])}),
+        codes=("600519",),
+    )
+    assert first["status"] == "ok", first
+
+    second = run_qfq_backfill(
+        codes=["600519"], start="20120101", end=END,
+        report_dir=str(tmp_path / "run2012"),
+        adapters=[FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"], close="11.0")})],
+        throttle=0, now=NOW,
+    )
+    assert second["status"] == "ok", second
+
+    rows = _fetch(
+        pg_test,
+        "SELECT trade_date, close FROM stock_daily_qfq"
+        " WHERE stock_code='600519' ORDER BY trade_date",
+    )
+    assert [row[0] for row in rows] == ["20060104", "20240102"]
+    assert float(rows[1][1]) == pytest.approx(11.0)
+    windows = _fetch(
+        pg_test,
+        "SELECT window_start, window_end FROM qfq_backfill_commit"
+        " WHERE stock_code='600519' ORDER BY committed_at",
+    )
+    assert ("20050101", "20261119") in windows
+    assert ("20120101", "20261119") in windows

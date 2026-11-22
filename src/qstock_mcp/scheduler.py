@@ -308,7 +308,7 @@ def cmd_qfq_backfill(
     *,
     all_market: bool = False,
     codes: str | None = None,
-    start: str = "20050101",
+    start: str = "20120101",
     end: str | None = None,
     report_dir: str | None = None,
     throttle: float | None = None,
@@ -323,7 +323,7 @@ def cmd_qfq_backfill(
     if resume:
         if (
             all_market or code_list or limit is not None
-            or end is not None or start != "20050101"
+            or end is not None or start != "20120101"
             or throttle is not None or backup_dir is not None
         ):
             _emit({"status": "error", "job": tool,
@@ -1203,8 +1203,8 @@ def _main(argv: list[str] | None = None,
                        help="沪深 A 股 Universe（排除北交所 4/8/9）；与 --codes 互斥")
     p_qfq.add_argument("--codes", default=None,
                        help="显式代码子集，仅 qstock_test*；与 --all 互斥")
-    p_qfq.add_argument("--start", default="20050101",
-                       help="起始日，缺省且生产固定 20050101")
+    p_qfq.add_argument("--start", default="20120101",
+                       help="起始日，缺省 20120101；生产另允许 20050101 全历史扩展")
     p_qfq.add_argument("--end", default=None,
                        help="固定截止日；当日仅收盘后（15:00 起）允许")
     p_qfq.add_argument("--report-dir", default=None,

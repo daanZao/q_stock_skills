@@ -55,7 +55,11 @@ log = logging.getLogger(__name__)
 
 TOOL = "qfq-backfill"
 PAGE_SIZE = 2000
-DEFAULT_START = "20050101"
+# 2026-11-22 决策：首轮全市场默认从 2012 起取，减少历史量；
+# 2005 起点保留为经批准的全历史扩展，不因默认值改变 qfq 语义。
+DEFAULT_START = "20120101"
+FULL_HISTORY_START = "20050101"
+PRODUCTION_STARTS = (DEFAULT_START, FULL_HISTORY_START)
 # 2026-11-20 实测（#208，20 只股票 / 112 个协议动作）：会话内 110 条相邻
 # 发送间隔 ≥1.5 秒（最小 1.501087 秒），单票 qfq 平均 2.2 页 / 13.527 秒。
 # 长期 TPS、并发上限和全市场工期未验证；固定串行、≥1.5 秒，不外推容量。
@@ -562,7 +566,11 @@ def _preflight(
             manifest.get("universe_mode") == "all" and not manifest.get("limited"),
             {"universe_mode": manifest.get("universe_mode"), "limited": manifest.get("limited")},
         )
-        check("production_start", manifest.get("start") == DEFAULT_START, manifest.get("start"))
+        check(
+            "production_start",
+            manifest.get("start") in PRODUCTION_STARTS,
+            manifest.get("start"),
+        )
 
     with conn.cursor() as cur:
         cur.execute("SELECT max(trade_date) FROM stock_daily_qfq")
@@ -683,16 +691,22 @@ def _commit_stock(
             pre_hash = business_hash(pre_rows)
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT target_hash FROM qfq_backfill_commit"
+                    "SELECT target_hash, window_start, window_end"
+                    " FROM qfq_backfill_commit"
                     " WHERE stock_code=%s AND run_id<>%s"
                     " ORDER BY committed_at DESC LIMIT 1",
                     (stock_code, manifest["run_id"]),
                 )
                 other = cur.fetchone()
-            if other is not None and other[0] != pre_hash:
+            if (
+                other is not None
+                and other[1] == start
+                and other[2] == end
+                and other[0] != pre_hash
+            ):
                 raise QfqCommitConflict(
-                    f"库内 {stock_code} 存在其他运行的较新业务版本"
-                    f"（{other[0]} != 当前 {pre_hash}）；禁止覆盖"
+                    f"同一窗口 {start}~{end} 内 {stock_code} 存在其他运行的"
+                    f"较新业务版本（{other[0]} != 当前 {pre_hash}）；禁止覆盖"
                 )
             state["pre_hash"] = pre_hash
             _write_json(directory / "state.json", state)
@@ -710,6 +724,8 @@ def _commit_stock(
                     first_date=staged["first_date"],
                     last_date=staged["last_date"],
                     anchor_date=anchor,
+                    window_start=start,
+                    window_end=end,
                 )
             post_rows = select_qfq_business_rows(conn, stock_code, start, end)
             post_hash = business_hash(post_rows)
@@ -1062,9 +1078,11 @@ def run_qfq_backfill(
                 return _error("--limit 只允许 qstock_test*", kind="test_db_required")
             if not test_db and manifest.get("universe_mode") != "all":
                 return _error("--codes 只允许 qstock_test*", kind="test_db_required")
-            if not test_db and start_d != DEFAULT_START:
+            if not test_db and start_d not in PRODUCTION_STARTS:
                 return _error(
-                    f"生产初始化 --start 必须为 {DEFAULT_START}", kind="invalid_args"
+                    f"生产初始化 --start 只允许 {DEFAULT_START}（默认）"
+                    f" 或 {FULL_HISTORY_START}（全历史扩展）",
+                    kind="invalid_args",
                 )
             if not test_db and not manifest.get("backup_dir"):
                 return _error("生产 resume 缺少备份位置", kind="backup_required")
@@ -1084,9 +1102,11 @@ def run_qfq_backfill(
                 return _error("--codes 只允许 qstock_test*", kind="test_db_required")
             if not test_db and limit is not None:
                 return _error("--limit 只允许 qstock_test*", kind="test_db_required")
-            if not test_db and start_d != DEFAULT_START:
+            if not test_db and start_d not in PRODUCTION_STARTS:
                 return _error(
-                    f"生产初始化 --start 必须为 {DEFAULT_START}", kind="invalid_args"
+                    f"生产初始化 --start 只允许 {DEFAULT_START}（默认）"
+                    f" 或 {FULL_HISTORY_START}（全历史扩展）",
+                    kind="invalid_args",
                 )
             if not test_db and not backup_dir:
                 return _error("生产初始化必须提供 --backup-dir", kind="backup_required")

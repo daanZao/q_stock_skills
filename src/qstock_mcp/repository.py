@@ -208,16 +208,19 @@ def insert_qfq_commit(
     first_date: str,
     last_date: str,
     anchor_date: str,
+    window_start: str,
+    window_end: str,
 ) -> int:
     """同事务写 committing 台账；同 run/code 重复时保留首行。"""
     cur.execute(
         "INSERT INTO qfq_backfill_commit"
         " (run_id, stock_code, target_hash, pre_hash, rows, first_date,"
-        "  last_date, anchor_date) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+        "  last_date, anchor_date, window_start, window_end)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (run_id, stock_code) DO NOTHING",
         (
             run_id, stock_code, target_hash, pre_hash, rows,
-            first_date, last_date, anchor_date,
+            first_date, last_date, anchor_date, window_start, window_end,
         ),
     )
     return cur.rowcount
@@ -227,7 +230,8 @@ def select_qfq_commit(conn, run_id: str, stock_code: str) -> dict | None:
     with conn.cursor() as cur:
         cur.execute(
             "SELECT run_id, stock_code, target_hash, pre_hash, rows,"
-            " first_date, last_date, anchor_date, committed_at"
+            " first_date, last_date, anchor_date, window_start, window_end,"
+            " committed_at"
             " FROM qfq_backfill_commit"
             " WHERE run_id=%s AND stock_code=%s",
             (run_id, stock_code),
@@ -238,7 +242,8 @@ def select_qfq_commit(conn, run_id: str, stock_code: str) -> dict | None:
     return dict(zip(
         (
             "run_id", "stock_code", "target_hash", "pre_hash", "rows",
-            "first_date", "last_date", "anchor_date", "committed_at",
+            "first_date", "last_date", "anchor_date", "window_start",
+            "window_end", "committed_at",
         ),
         row,
     ))

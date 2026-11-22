@@ -206,7 +206,7 @@ _Avoid_: 把事件表 B 与 hfq 表 F 混为同一 factor_cum、新模型归一�
 _Avoid_: qfq 读时 hfq 派生、point-in-time qfq、固定历史前复权价
 
 **全市场 qfq（qfq 全市场初始化）**:
-`qstock-scheduler qfq-backfill` 的默认 Universe：`stock_list` 中的沪深 A 股，北交所 4/8/9 显式排除并在 manifest/summary 记 excluded，不计 failed；北交所数据路径与 opt-in 归 #168（ADR 0021 §1.1）。
+`qstock-scheduler qfq-backfill` 的默认 Universe：`stock_list` 中的沪深 A 股，北交所 4/8/9 显式排除并在 manifest/summary 记 excluded，不计 failed；首轮默认起点 2012，2005 为经批准的全历史扩展；北交所数据路径与 opt-in 归 #168（ADR 0021 §1.1）。
 _Avoid_: 把北交所缺失计为全市场失败、静默纳入北交所、用清单源差异改变“全市场”口径
 
 **qfq 初始化运行（qfq-backfill run）**:

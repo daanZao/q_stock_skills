@@ -153,7 +153,7 @@
 
 #### `stock_daily_qfq`
 
-- **含义/键**：#206 的固定前复权日线读模型，键 `(stock_code, trade_date)`；不是 point-in-time 价格快照。#210 交付单票 walking skeleton，#211 交付全市场 `qfq-backfill`，尚无生产回填或消费切读。
+- **含义/键**：#206 的固定前复权日线读模型，键 `(stock_code, trade_date)`；不是 point-in-time 价格快照。#210 交付单票 walking skeleton，#211 交付全市场 `qfq-backfill`（首轮默认 2012 起点，2005 为全历史扩展），尚无生产回填或消费切读。
 - **何时写/来源**：单票 `initialize_daily_qfq` 与 `qstock-scheduler qfq-backfill` 均通过 baostock `query_history_k_data_plus(adjustflag=2)` 取得完整单票响应后，按窗口单事务删除并重建；失败或响应校验失败保留旧版本。后续日常 raw_identity、fore-only 事件重锚与人工刷新分别归 #212/#214。
 - **读方**：`query_daily_qfq` 纯读本表，无 adj、无上游自愈；OHLC/preclose 在响应中以字符串保留 10 位，避免 JSON float 丢精度。`qfq-backfill` 的提交前/后业务哈希也读本表。旧 query_daily/PriceReader 尚未迁移。
 - **字段来源**：OHLC/preclose 为上游 qfq，numeric 保留 10 位；volume/amount/turn/tradestatus/pctChg/isST 为 U，amount 元转万元、volume 为股；source/value_origin/qfq_anchor_date/adjustment_status 为 M。初始化 value_origin=upstream_qfq，anchor 为该票实际最大交易日，正常状态为 NULL。
@@ -161,10 +161,10 @@
 
 #### `qfq_backfill_commit`
 
-- **含义/键**：`qfq-backfill` 的提交台账，主键 `(run_id, stock_code)`；记录本次运行写入的 target_hash、写前 pre_hash、行数、首末交易日和锚日期。它不是审计流水，`collection_log` 才是 append-only 审计。
+- **含义/键**：`qfq-backfill` 的提交台账，主键 `(run_id, stock_code)`；记录本次运行写入的 window_start/window_end、target_hash、写前 pre_hash、行数、首末交易日和锚日期。它不是审计流水，`collection_log` 才是 append-only 审计。
 - **何时写/来源**：与 `stock_daily_qfq` 的窗口替换在**同一事务**内写入；`committing` 崩溃恢复用它区分“事务已提交但本地标记缺失”和“事务未提交”。
 - **读方**：`qfq-backfill --resume` 的恢复矩阵；不供普通查询、close 或 skills 读取。
-- **字段来源**：全部为本地运行元数据（run_id/哈希/行数/日期），不含上游行情值；哈希算法版本随 manifest 固定。
+- **字段来源**：全部为本地运行元数据（run_id/窗口/哈希/行数/日期），不含上游行情值；哈希算法版本随 manifest 固定。旧行的 window 为空，新运行按同窗口比对。
 - **获取边界**：只能备份恢复，不能从上游重取；历史运行台账保留，新的同窗口运行使用新 run_id，不覆盖旧行。
 
 #### `stock_daily_raw`

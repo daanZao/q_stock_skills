@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS qfq_backfill_commit (
     stock_code   text NOT NULL,
     target_hash  text NOT NULL,
     pre_hash     text,
+    window_start text,
+    window_end   text,
     rows         integer NOT NULL,
     first_date   text NOT NULL,
     last_date    text NOT NULL,
@@ -19,3 +21,7 @@ CREATE TABLE IF NOT EXISTS qfq_backfill_commit (
 
 CREATE INDEX IF NOT EXISTS idx_qfq_backfill_commit_stock
     ON qfq_backfill_commit (stock_code);
+
+-- 已存在的台账补列（新表由上面的 CREATE 带上；旧行 window 为 NULL）。
+ALTER TABLE qfq_backfill_commit ADD COLUMN IF NOT EXISTS window_start text;
+ALTER TABLE qfq_backfill_commit ADD COLUMN IF NOT EXISTS window_end text;
