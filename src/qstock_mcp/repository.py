@@ -8,11 +8,11 @@ stock_list（主键 stock_code）与 index_daily（业务键 index_code + trade_
 
 import logging
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 from typing import Any
 
 from psycopg2.extras import Json, execute_values
 
+from .adapters._num import _decimal
 from .adapters.base import (
     BAR_FIELDS,
     BOARD_FIELDS,
@@ -107,12 +107,6 @@ def select_dates(conn, stock_code: str, adj: str, start: str, end: str) -> set[s
     return read_dates(conn, stock_code, adj, start, end)
 
 
-def _decimal(value) -> Decimal | None:
-    if value is None or str(value).strip() == "":
-        return None
-    return Decimal(str(value))
-
-
 def replace_daily_qfq(
     conn, stock_code: str, start: str, end: str, rows: list[dict], source: str
 ) -> int:
@@ -189,7 +183,7 @@ def select_daily_qfq(
             values,
         ))
         for field in ("open", "high", "low", "close", "preclose"):
-            row[field] = float(row[field]) if row[field] is not None else None
+            row[field] = format(row[field], "f") if row[field] is not None else None
         row.update(
             amplitude=None,
             change_amount=None,
@@ -216,7 +210,7 @@ def select_daily_raw_fixed(
     with conn.cursor() as cur:
         cur.execute(
             "SELECT trade_date, open, high, low, close, preclose, volume, amount,"
-            " change_percent, turnover_rate, tradestatus, source"
+            " amplitude, change_percent, change_amount, turnover_rate, tradestatus, source"
             " FROM stock_daily_raw"
             " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
             " ORDER BY trade_date",
@@ -228,14 +222,12 @@ def select_daily_raw_fixed(
         row = dict(zip(
             (
                 "trade_date", "open", "high", "low", "close", "preclose",
-                "volume", "amount", "change_percent", "turnover_rate",
-                "tradestatus", "source",
+                "volume", "amount", "amplitude", "change_percent", "change_amount",
+                "turnover_rate", "tradestatus", "source",
             ),
             values,
         ))
         row.update(
-            amplitude=None,
-            change_amount=None,
             adjustflag=3,
             isST=None,
             price_basis="raw",

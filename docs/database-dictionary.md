@@ -154,7 +154,7 @@
 
 - **含义/键**：#206 的固定前复权日线读模型，键 `(stock_code, trade_date)`；不是 point-in-time 价格快照。#210 仅交付单票 walking skeleton，尚无生产回填或消费切读。
 - **何时写/来源**：`initialize_daily_qfq` 通过 baostock `query_history_k_data_plus(adjustflag=2)` 取得完整单票响应后，按窗口单事务删除并重建；失败或响应校验失败保留旧版本。后续日常 raw_identity、fore-only 事件重锚与人工刷新分别归 #212/#214。
-- **读方**：`query_daily_qfq` 纯读本表，无 adj、无上游自愈；旧 query_daily/PriceReader 尚未迁移。
+- **读方**：`query_daily_qfq` 纯读本表，无 adj、无上游自愈；OHLC/preclose 在响应中以字符串保留 10 位，避免 JSON float 丢精度。旧 query_daily/PriceReader 尚未迁移。
 - **字段来源**：OHLC/preclose 为上游 qfq，numeric 保留 10 位；volume/amount/turn/tradestatus/pctChg/isST 为 U，amount 元转万元、volume 为股；source/value_origin/qfq_anchor_date/adjustment_status 为 M。初始化 value_origin=upstream_qfq，anchor 为该票实际最大交易日，正常状态为 NULL。
 - **获取边界**：初始化/人工刷新需完整单票响应，可重取但会重锚历史；重复执行不得产生重复键或窗口外删除。当前只有 fake 适配器 + qstock_test 证据，不证明全市场覆盖或生产可用。
 
@@ -163,7 +163,7 @@
 - **含义/键**：新模型个股不复权日线输入事实，键 `(stock_code, trade_date)`；D-1 可仅作基线计算输入。
 - **何时写/来源**：daily、morning、adj-backfill、init 和 new 查询自愈写入。全市场只用 baostock；腾讯/新浪只补单票 raw，后续 baostock 可覆盖升级。
 - **读方**：NewPriceReader、审计、切换与回滚；#210 新增 query_daily_raw 固定 raw 纯读，无 adj、无自愈。
-- **字段来源**：baostock OHLC、preclose、量额、pctChg、tradestatus、turn 为 U；替代源部分涨跌字段为 L；source 为 M。
+- **字段来源**：baostock OHLC、preclose、量额、pctChg、tradestatus、turn 为 U；替代源部分涨跌字段为 L；source 为 M。固定 raw 查询保留库内 amplitude/change_amount；isST 尚未进入 raw 表采集，响应字段可空，不伪造。
 - **获取边界**：按日期重取并支持修订，替代源字段集不同。preclose 是除权参考价，不恒等于上一 raw close；请求失败不能当空日。
 
 #### `stock_adjust_factor`

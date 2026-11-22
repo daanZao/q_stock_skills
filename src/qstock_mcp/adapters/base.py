@@ -280,6 +280,8 @@ class DailyAdapter(Protocol):
 
 
 class QfqDailyAdapter(Protocol):
+    """完整单票 qfq 响应；价格用 Decimal 字符串精度，amount 已转为万元。"""
+
     name: str
 
     def fetch_qfq_daily(self, stock_code: str, start: str, end: str) -> list[dict]: ...

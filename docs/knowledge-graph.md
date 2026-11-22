@@ -19,10 +19,10 @@ flowchart LR
 
     subgraph mcp["MCP 数据服务（src/qstock_mcp，stdio）"]
         direction TB
-        SRV["server.py<br/>19 工具薄包装"]
+        SRV["server.py<br/>21 工具薄包装"]
         subgraph faces["五个能力面（tools_* 核心层 = 测试接缝）"]
             INIT["tools_init<br/>init_database 轻量初始化/全量回溯"]
-            DAILY["tools_daily<br/>fetch_daily / query_daily 自愈"]
+            DAILY["tools_daily<br/>fetch/query_daily + qfq/raw 固定查询"]
             SNAP["tools_snapshot<br/>fetch/query_market_snapshot"]
             BOARD["tools_board<br/>fetch_board_snapshot / query_board_data"]
             SWB["tools_sw_board<br/>query_sw_board_daily 板块自算行情"]
@@ -58,9 +58,10 @@ flowchart LR
         SW["SwSResearchAdapter<br/>（申万官网薄封装，boards 行业段<br/>主承载 issue #118）"]
     end
 
-    subgraph pg["PostgreSQL 独立新库（sql/001-020，24 张表）"]
+    subgraph pg["PostgreSQL 独立新库（sql/001-021，25 张表）"]
         T1["stock_daily（或归档 stock_daily_legacy）/ index_daily / stock_list"]
         T1B["复权影子：stock_daily_raw / stock_adjust_factor /<br/>stock_daily_hfq / stock_factor_state（#160）<br/>stock_adjustment_switch_state（#166）"]
+        T1C["stock_daily_qfq（#210 前复权读模型）"]
         T2["market_snapshot"]
         T3["盘面表：market_indices / market_boards /<br/>zt_pool / strong_stocks / lhb_*×5"]
         T3B["sw_board_valuation（申万分析报表<br/>估值维度 issue #118）"]
@@ -160,10 +161,10 @@ zt_pool/strong_stocks 承载切换（issue #120，ADR 0012，仅生产路径—�
 - **`_num.py` / `_lhb_yyb.py`**：数值/金额换算辅助与龙虎榜营业部两子表（同花顺口径）映射，纯函数、不 import 第三方库，测试无需触网。金额统一规约为万元：元值经 `_wan`、中文金额串（"X亿"/"X万"/"X元"/无单位按万元）经 `_money_cn`（ADR 0006）；量纲手→股经 `_gu`（ADR 0008）。原 `_eastmoney.py`/`_board_em.py` 的东财列映射随 issue #121 整体退役，通用工具与非东财映射迁此两模块。
 - **妙想不经适配层**：`mx_client.py` 是独立 HTTP 客户端（懒加载、`MX_APIKEY` 缺失报明确 `MXError`、query/search 两方法各对一个 endpoint，`mx_client.py:20-56`）；`mx_quota.py` 是本地 JSON 配额 ledger（skill×日期计数、默认 20 次/日、环境变量 `MX_DAILY_LIMIT*`/`MX_QUOTA_FILE` 覆盖、时钟与路径可注入，`mx_quota.py:15-54`）。两者只服务 `tools_mx`，不进 fallback 链（ADR 0005）。
 
-### PostgreSQL 表（`sql/001-020`，独立新库，ADR 0002）
+### PostgreSQL 表（`sql/001-021`，独立新库，ADR 0002）
 
 - 日线类：`stock_daily`（带 `adj` 与 `source` 列；`tradestatus` 权威停牌列——baostock 路径写入，东财系为 null，issue #80；cutover 后改名 `stock_daily_legacy` 只读留档）、`index_daily`（指数与个股分表——`000001` 代码冲突，指数无复权）、`stock_list`（主键 `stock_code`，全量回溯标的来源）（`sql/001`、`sql/010`、`sql/009`、`sql/014`、ADR 0004）。
-- 复权影子（issue #160，sql/019）：`stock_daily_raw` 业务键 `(stock_code,trade_date)`、`stock_adjust_factor` 键 `(stock_code,ex_date)` 存累计 B、`stock_daily_hfq` 键 `(stock_code,trade_date)` 存 F、`stock_factor_state` 以 stock_code 为键存 B0/F_latest/pending。qfq 不落表；pending 时基线与 F_latest 可同为 NULL 或保留上一组有效值，但不得判 complete。`stock_adjustment_switch_state`（issue #166，sql/020）以单行持久化 legacy/new 模式、事实水位和切换时间，支撑修复回滚与 roll-forward。
+- 复权影子（issue #160，sql/019）：`stock_daily_raw` 业务键 `(stock_code,trade_date)`、`stock_adjust_factor` 键 `(stock_code,ex_date)` 存累计 B、`stock_daily_hfq` 键 `(stock_code,trade_date)` 存 F、`stock_factor_state` 以 stock_code 为键存 B0/F_latest/pending。旧影子模型的 qfq 不落表；pending 时基线与 F_latest 可同为 NULL 或保留上一组有效值，但不得判 complete。`stock_adjustment_switch_state`（issue #166，sql/020）以单行持久化 legacy/new 模式、事实水位和切换时间，支撑修复回滚与 roll-forward。#210 新增独立 `stock_daily_qfq`（sql/021）：固定前复权读模型，保存 10 位价格、来源、行级锚日期和 pending；初始化写 upstream_qfq，query_daily_qfq 纯读，不改变上述旧影子表当前行为。
 - 快照类：`market_snapshot`（`sql/002`）。
 - 盘面类：`market_indices`/`market_boards`（含 `source` 列：NULL=实时采集、'swsresearch'=申万官网回补（issue #118）、'push2his'=东财回补退役前存量标注只读（issue #84/#121））/`zt_pool`（sql/017 幂等加 `sealed_amount` 封单额万元 + `reason_type` 涨停原因题材两列，issue #120，THS 源承载）/`strong_stocks` + lhb 五表（`lhb_basic`/`lhb_stock_detail`/`lhb_stock_statistic`/`lhb_yyb_capital`/`lhb_yyb_most`；`lhb_basic` 业务键 `(trade_date, stock_code, lhb_reason)`——同股当日多榜单按原因各一行；`lhb_stock_detail` 无业务唯一键，随 basic 父记录整体替换；含可空 `seat_code`/`buy_amount`/`sell_amount`/`net_buy_amount`，`seat_type=buy/sell` 且 `amount` 保留方向金额兼容语义，仅沪深写入、北交所不计缺失（issue #137，sql/007 幂等加列）；`lhb_stock_statistic` 库内 lhb_basic 近 60 日历日窗口自算（issue #114 定稿，席位计数恒 NULL 不伪造），业务键 `(trade_date, stock_code)`；yyb 两表上游无卖出/净额等列、恒 null 不伪造，`lhb_yyb_most.buy_amount` 口径为"合计动用资金"非纯买入）（`sql/003-007`、`repository.py:370-386`）。
 - 金额口径：全库金额列统一万元（成交额/市值/龙虎榜金额等），换算在适配器映射层（`_wan`/`_money_cn`）；基本面透传除外（ADR 0006）。量纲口径：全库 volume 列统一股（东财系手 ×100 经 `_gu`，baostock 透传；ADR 0008）；存量迁移为一次性运维动作（`migrate_volume.py`：`--audit` 机检互证 / `--apply` 分批迁移，天然幂等）。

@@ -6,6 +6,7 @@
 非东财源（tencent/sina/baostock/ths/sw/lhb 系）的映射继续复用此处。
 """
 
+from decimal import Decimal
 from typing import Any
 
 
@@ -16,6 +17,12 @@ def _num(v: Any) -> float | None:
         return float(v)
     except (TypeError, ValueError):
         return None
+
+
+def _decimal(value: Any) -> Decimal | None:
+    if value is None or str(value).strip() == "":
+        return None
+    return Decimal(str(value))
 
 
 def _int(v: Any) -> int | None:

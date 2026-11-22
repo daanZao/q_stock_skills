@@ -16,7 +16,7 @@ from typing import NoReturn
 from ..baostock_api import BaostockApi
 from ..baostock_errors import BaostockTimeout, BaostockUpstreamError
 from ..baostock_lease import BaostockLease, current_lease_context
-from ._num import _int, _num, _wan
+from ._num import _decimal, _int, _num, _wan
 from .base import FetchError, is_bse_code, json_safe
 
 _FIELDS = "date,open,high,low,close,preclose,volume,amount,pctChg,tradestatus,turn"
@@ -84,12 +84,6 @@ def map_baostock_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
             }
         )
     return bars
-
-
-def _decimal(value) -> Decimal | None:
-    if value is None or str(value).strip() == "":
-        return None
-    return Decimal(str(value))
 
 
 def map_qfq_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:

@@ -1,5 +1,6 @@
 import asyncio
 import inspect
+import json
 from decimal import Decimal
 
 import psycopg2
@@ -110,8 +111,8 @@ def test_initialize_qfq_is_complete_idempotent_and_queryable(pg_test):
     assert result["count"] == 2
     assert result["adjustment_pending"] is False
     row = result["rows"][0]
-    assert row["close"] == pytest.approx(10.1234567891)
-    assert row["preclose"] == pytest.approx(9.8765432109)
+    assert row["close"] == "10.1234567891"
+    assert row["preclose"] == "9.8765432109"
     assert row["amount"] == pytest.approx(1234.5678)
     assert row["volume"] == 123456
     assert row["adjustflag"] == 2
@@ -123,6 +124,15 @@ def test_initialize_qfq_is_complete_idempotent_and_queryable(pg_test):
     assert row["amplitude"] is None
     assert row["change_amount"] is None
     assert row["suspended"] is False
+    json.dumps(result)
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT status, rows FROM collection_log"
+            " WHERE section='stock_daily_qfq' ORDER BY id DESC LIMIT 1"
+        )
+        assert cur.fetchone() == ("ok", 2)
+    conn.close()
 
 
 def test_qfq_failed_or_invalid_response_preserves_existing_version(pg_test):
@@ -143,8 +153,16 @@ def test_qfq_failed_or_invalid_response_preserves_existing_version(pg_test):
     invalid = initialize_daily_qfq(
         "600519", start="20050101", end="20240131", adapters=[FakeQfqAdapter(invalid_rows)]
     )
+    invalid_decimal_rows = _rows("not-a-number")
+    invalid_decimal = initialize_daily_qfq(
+        "600519",
+        start="20050101",
+        end="20240131",
+        adapters=[FakeQfqAdapter(invalid_decimal_rows)],
+    )
 
-    assert failed["status"] == invalid["status"] == "error"
+    assert failed["status"] == invalid["status"] == invalid_decimal["status"] == "error"
+    assert invalid_decimal["error_kind"] == "invalid_response"
     assert _qfq_db_rows(pg_test) == before
 
 
@@ -178,9 +196,10 @@ def test_query_daily_raw_reads_existing_raw_without_adj(pg_test):
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO stock_daily_raw (stock_code, trade_date, open, high, low, close,"
-            " preclose, volume, amount, change_percent, turnover_rate, tradestatus, source)"
+            " preclose, volume, amount, amplitude, change_percent, change_amount,"
+            " turnover_rate, tradestatus, source)"
             " VALUES ('600519', '20240103', 10, 11, 9, 10.5, 10, 1000, 20.5,"
-            " 5, 1.2, 1, 'baostock')"
+            " 2.5, 5, 0.5, 1.2, 1, 'baostock')"
         )
     conn.commit()
     conn.close()
@@ -198,7 +217,55 @@ def test_query_daily_raw_reads_existing_raw_without_adj(pg_test):
     assert row["amount"] == 20.5
     assert row["volume"] == 1000
     assert row["isST"] is None
+    assert row["amplitude"] == 2.5
+    assert row["change_amount"] == 0.5
     assert "adjustment_pending" not in result
+
+
+def test_initialize_qfq_empty_connection_and_write_failures_are_structured(
+    pg_test, monkeypatch
+):
+    _init(pg_test)
+    empty = initialize_daily_qfq(
+        "600519", start="20050101", end="20240131", adapters=[FakeQfqAdapter([])]
+    )
+    assert empty["status"] == "ok"
+    assert empty["empty_kind"] == "no_data_for_date"
+    assert empty["rows_upserted"] == 0
+
+    connection = initialize_daily_qfq(
+        "600519",
+        start="20050101",
+        end="20240131",
+        adapters=[FakeQfqAdapter(error=FetchError("reset", kind="connection"))],
+    )
+    assert connection["status"] == "error"
+    assert connection["error_kind"] == "upstream_unreachable"
+
+    def fail_write(*args):
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr("qstock_mcp.tools_daily.replace_daily_qfq", fail_write)
+    failed = initialize_daily_qfq(
+        "600519", start="20050101", end="20240131", adapters=[FakeQfqAdapter(_rows())]
+    )
+    assert failed["status"] == "error"
+    assert failed["error_kind"] == "write_failed"
+
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM stock_daily_qfq")
+        assert cur.fetchone()[0] == 0
+        cur.execute(
+            "SELECT status, error_kind FROM collection_log"
+            " WHERE section='stock_daily_qfq' ORDER BY id"
+        )
+        assert cur.fetchall() == [
+            ("empty", "no_data_for_date"),
+            ("error", "upstream_unreachable"),
+            ("error", "write_failed"),
+        ]
+    conn.close()
 
 
 def test_qfq_baostock_mapping_preserves_decimal_prices_and_converts_amount():

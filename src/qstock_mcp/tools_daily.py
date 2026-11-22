@@ -18,6 +18,7 @@ from .adapters import (
     QfqDailyAdapter,
     default_adjustment_adapters,
     default_qfq_adapters,
+    fetch_failure_kind,
 )
 from .adjustment import adjustment_window_start
 from .adjustment_pipeline import ensure_adjustment_coverage
@@ -457,43 +458,89 @@ def initialize_daily_qfq(
             "initialize_daily_qfq", params, "qfq 初始化仅支持 baostock",
             error_kind="unsupported",
         )
-    try:
-        staged = list(adapter.fetch_qfq_daily(stock_code, start_d, end_d))
-    except BaostockError as exc:
-        return baostock_error("initialize_daily_qfq", params, exc)
-    except FetchError as exc:
-        return _error(
-            "initialize_daily_qfq", params, str(exc), error_kind="fetch_failed"
-        )
-    if not staged:
-        return _error(
-            "initialize_daily_qfq", params, "上游未返回完整 qfq 历史",
-            error_kind="no_data_for_date",
-        )
-    seen = set()
-    normalized = []
-    for row in staged:
-        day = str(row.get("trade_date") or "")
-        if (
-            row.get("stock_code") != stock_code
-            or not start_d <= day <= end_d
-            or row.get("adjustflag") != 2
-            or day in seen
-        ):
-            return _error(
-                "initialize_daily_qfq", params, "上游 qfq 响应未通过完整性校验",
-                error_kind="invalid_response",
-            )
-        seen.add(day)
-        normalized.append(row)
-    normalized.sort(key=lambda row: row["trade_date"])
     conn, err = connect()
     if err:
         return _error("initialize_daily_qfq", params, err)
-    try:
-        count = replace_daily_qfq(
-            conn, stock_code, start_d, end_d, normalized, adapter.name
+    started = datetime.now(timezone.utc)
+
+    def ledger(status: str, rows: int, error_kind: str | None, detail: str) -> None:
+        record_collection(
+            conn,
+            trade_date=end_d,
+            section="stock_daily_qfq",
+            status=status,
+            source=adapter.name,
+            rows=rows,
+            error_kind=error_kind,
+            detail=f"initialize {start_d}~{end_d}; {detail}",
+            started_at=started,
         )
+
+    try:
+        try:
+            staged = list(adapter.fetch_qfq_daily(stock_code, start_d, end_d))
+        except BaostockError as exc:
+            ledger("error", 0, exc.kind, str(exc))
+            return baostock_error("initialize_daily_qfq", params, exc)
+        except FetchError as exc:
+            kind = (
+                "upstream_unreachable"
+                if fetch_failure_kind(exc) == "connection"
+                else "fetch_failed"
+            )
+            ledger("error", 0, kind, str(exc))
+            return _error("initialize_daily_qfq", params, str(exc), error_kind=kind)
+        except Exception as exc:
+            ledger("error", 0, "invalid_response", str(exc))
+            return _error(
+                "initialize_daily_qfq", params, str(exc), error_kind="invalid_response"
+            )
+        if not staged:
+            ledger("empty", 0, "no_data_for_date", "上游正常响应但无 qfq 行")
+            return {
+                "status": "ok",
+                "tool": "initialize_daily_qfq",
+                "params": params,
+                "range": {"start": start_d, "end": end_d},
+                "data_range": None,
+                "rows_upserted": 0,
+                "empty_kind": "no_data_for_date",
+                "note": "上游正常响应但该窗口无 qfq 数据；未建立或覆盖初始化版本",
+            }
+        seen = set()
+        normalized = []
+        for row in staged:
+            day = str(row.get("trade_date") or "")
+            if (
+                row.get("stock_code") != stock_code
+                or not start_d <= day <= end_d
+                or row.get("adjustflag") != 2
+                or day in seen
+            ):
+                ledger("error", 0, "invalid_response", f"股票/日期/adjustflag/重复键校验失败: {day}")
+                return _error(
+                    "initialize_daily_qfq", params, "上游 qfq 响应未通过完整性校验",
+                    error_kind="invalid_response",
+                )
+            seen.add(day)
+            normalized.append(row)
+        normalized.sort(key=lambda row: row["trade_date"])
+        try:
+            count = replace_daily_qfq(
+                conn, stock_code, start_d, end_d, normalized, adapter.name
+            )
+        except Exception as exc:
+            kind = (
+                "invalid_response"
+                if isinstance(exc, (ValueError, ArithmeticError))
+                else "write_failed"
+            )
+            ledger("error", 0, kind, f"{type(exc).__name__}: {exc}")
+            return _error(
+                "initialize_daily_qfq", params, f"qfq 初始化写库失败: {exc}",
+                error_kind=kind,
+            )
+        ledger("ok", count, None, "完整单票响应已提交")
     finally:
         conn.close()
     return {
@@ -532,6 +579,8 @@ def _query_fixed_daily(
         else:
             rows = select_daily_raw_fixed(conn, stock_code, start_d, end_d)
             pending_dates = []
+    except Exception as exc:
+        return _error(tool, params, f"日线查询失败: {exc}", error_kind="query_failed")
     finally:
         conn.close()
     rows = rows[-days:] if days is not None else rows
