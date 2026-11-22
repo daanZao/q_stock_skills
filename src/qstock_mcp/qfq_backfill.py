@@ -1,24 +1,76 @@
-"""qfq 全市场初始化入口的核心决策（issue #211）。
+"""qfq 全市场初始化入口的核心实现（issue #211）。
 
-设计见 `docs/qfq-cli-design.md`；本模块只放可测试的核心层，CLI 注册与
-参数映射在 `scheduler.py`，SQL 细节在 `repository.py`。
+设计见 `docs/qfq-cli-design.md`；本模块承载可测试的核心层：Universe/窗口
+校验、manifest 与断点、单票暂存-校验-提交、提交台账、工件和汇总。
+CLI 注册与参数映射在 `scheduler.py`，SQL 细节在 `repository.py`。
 
-Universe 口径（ADR 0021 §1.1）：默认只取沪深 A 股，北交所 4/8/9 显式排除并
-记录，不计入失败；北交所的数据路径与 opt-in 归 #168，本模块不实现。
+关键不变量：
+- 全市场默认只取 `stock_list` 中的沪深 A 股，北交所 4/8/9 显式排除；
+  BSE 数据路径与 opt-in 归 #168，本模块不实现。
+- 单票完整响应先暂存、校验、再在单事务内替换；分页/响应不完整不提交半段。
+- `qfq_backfill_commit` 与业务行同事务写入，是 committing 的断点判据；
+  `collection_log` 只是追加审计。
 """
 
 from __future__ import annotations
 
+import csv
+import gzip
+import hashlib
+import json
+import logging
+import math
+import os
+import sys
+import time
+import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta, timezone
-from typing import Iterable
+from datetime import datetime, time as dt_time, timedelta, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Callable, Iterable, Sequence
 
-from .adapters.base import is_bse_code
+from .adapters.base import FetchError, QfqDailyAdapter, fetch_failure_kind, is_bse_code
+from .baostock_errors import BaostockBudgetExhausted, BaostockError
+from .db import connect, ensure_schema
 from .dates import is_trading_day, normalize_date, today_str
+from .ledger import record_collection
+from .output import aggregate_batch_status
+from .repository import (
+    insert_qfq_commit,
+    replace_daily_qfq_rows,
+    select_qfq_business_rows,
+    select_qfq_commit,
+    select_stock_codes,
+)
+
+log = logging.getLogger(__name__)
+
+TOOL = "qfq-backfill"
+PAGE_SIZE = 2000
+DEFAULT_START = "20050101"
+DEFAULT_THROTTLE_S = 1.5
+PRODUCTION_ENV = "QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION"
+FIELDS = (
+    "date", "code", "open", "high", "low", "close", "preclose", "volume",
+    "amount", "adjustflag", "turn", "tradestatus", "pctChg", "isST",
+)
+FIELDS_TEXT = ",".join(FIELDS)
+HASH_FIELDS = (
+    "trade_date", "open", "high", "low", "close", "preclose", "volume",
+    "amount", "adjustflag", "turnover_rate", "tradestatus", "change_percent",
+    "is_st", "source", "value_origin", "qfq_anchor_date", "adjustment_status",
+)
+PRICE_FIELDS = ("open", "high", "low", "close", "preclose")
+PRICE_QUANTUM = Decimal("0.0000000001")
 
 _TZ8 = timezone(timedelta(hours=8))
-_CLOSE = time(15, 0)
+_CLOSE = dt_time(15, 0)
+_UTC = timezone.utc
 
+
+# --------------------------------------------------------------------- 基础
 
 @dataclass(frozen=True)
 class Universe:
@@ -36,8 +88,10 @@ def select_universe(codes: Iterable[str]) -> Universe:
     return Universe(codes=selected, excluded=excluded)
 
 
-def resolve_end(end: str, *, now: datetime | None = None) -> str:
+def resolve_end(end: str | None, *, now: datetime | None = None) -> str:
     """校验 --end：不得晚于今天；交易日当日仅在收盘后（15:00 起）允许。"""
+    if end is None:
+        raise ValueError("--end 必填")
     end_d = normalize_date(end)
     current = (now or datetime.now(_TZ8)).astimezone(_TZ8)
     today = today_str(current)
@@ -49,3 +103,1276 @@ def resolve_end(end: str, *, now: datetime | None = None) -> str:
             "上游未就绪按空/缺数据处理"
         )
     return end_d
+
+
+def _utc_now(now: datetime | None = None) -> datetime:
+    if now is None:
+        return datetime.now(_UTC)
+    return now.astimezone(_UTC)
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def codes_sha256(codes: Sequence[str]) -> str:
+    return _sha256_text("\n".join(codes))
+
+
+def new_run_id(now: datetime | None = None) -> str:
+    stamp = _utc_now(now).strftime("%Y%m%dT%H%M%SZ")
+    return f"qfq-{stamp}-{uuid.uuid4().hex[:8]}"
+
+
+def db_identity(conn) -> str:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT current_database(),"
+            " coalesce(inet_server_addr()::text, 'local'),"
+            " coalesce(inet_server_port(), 0)"
+        )
+        database, host, port = cur.fetchone()
+    return _sha256_text(f"{database}|{host}|{int(port)}")
+
+
+def database_name(conn) -> str:
+    with conn.cursor() as cur:
+        cur.execute("SELECT current_database()")
+        return cur.fetchone()[0]
+
+
+def _is_test_database(name: str) -> bool:
+    return name.startswith("qstock_test")
+
+
+def _is_production_enabled() -> bool:
+    return os.environ.get(PRODUCTION_ENV) == "true"
+
+
+# ------------------------------------------------------------------ 业务哈希
+
+def _canon_decimal(value: Any) -> str | None:
+    if value is None or str(value).strip() == "":
+        return None
+    d = value if isinstance(value, Decimal) else Decimal(str(value))
+    return format(d.quantize(PRICE_QUANTUM), "f")
+
+
+def _canon_float(value: Any) -> str | None:
+    if value is None or str(value).strip() == "":
+        return None
+    return repr(float(value))
+
+
+def _canon_int(value: Any) -> int | None:
+    if value is None or str(value).strip() == "":
+        return None
+    return int(value)
+
+
+def _canon_row(row: dict) -> dict:
+    is_st = row.get("is_st", row.get("isST"))
+    return {
+        "trade_date": str(row["trade_date"]),
+        "open": _canon_decimal(row.get("open")),
+        "high": _canon_decimal(row.get("high")),
+        "low": _canon_decimal(row.get("low")),
+        "close": _canon_decimal(row.get("close")),
+        "preclose": _canon_decimal(row.get("preclose")),
+        "volume": _canon_int(row.get("volume")),
+        "amount": _canon_float(row.get("amount")),
+        "adjustflag": _canon_int(row.get("adjustflag")),
+        "turnover_rate": _canon_float(row.get("turnover_rate")),
+        "tradestatus": _canon_int(row.get("tradestatus")),
+        "change_percent": _canon_float(row.get("change_percent")),
+        "is_st": _canon_int(is_st),
+        "source": row.get("source"),
+        "value_origin": row.get("value_origin"),
+        "qfq_anchor_date": row.get("qfq_anchor_date"),
+        "adjustment_status": row.get("adjustment_status"),
+    }
+
+
+def business_hash(rows: Sequence[dict]) -> str:
+    """窗口内业务行的规范哈希；staged 与数据库读回使用同一规范。"""
+    payload = [
+        [_canon_row(row)[field] for field in HASH_FIELDS]
+        for row in sorted(rows, key=lambda row: str(row["trade_date"]))
+    ]
+    return _sha256_text(
+        json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    )
+
+
+# ------------------------------------------------------------------ 响应校验
+
+def response_sha256(fields: Sequence[str], raw_rows: Sequence[Sequence[str]], pages: int) -> str:
+    return _sha256_text(json.dumps(
+        {"fields": list(fields), "rows": [list(row) for row in raw_rows], "pages": pages},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ))
+
+
+def _completeness(count: int, pages: int) -> str:
+    if count <= 0:
+        return "empty"
+    if pages <= 0:
+        return "unverified"
+    expected = math.ceil(count / PAGE_SIZE)
+    if count % PAGE_SIZE:
+        return "complete" if pages == expected else "unverified"
+    # 最后一页恰好满页：只有观察到“终止空页”才能证明正常结束。
+    return "complete" if pages == expected + 1 else "unverified"
+
+
+def validate_qfq_payload(
+    *,
+    stock_code: str,
+    start: str,
+    end: str,
+    source: str,
+    fields: Sequence[str],
+    raw_rows: Sequence[Sequence[str]],
+    mapped_rows: Sequence[dict],
+    pages: int,
+) -> dict:
+    """校验单票完整响应，返回规范化行、哈希与完整性结论。"""
+    errors: list[str] = []
+    expected_fields = list(FIELDS)
+    if list(fields) != expected_fields:
+        errors.append(f"fields 不一致: {list(fields)!r}")
+    if len(mapped_rows) != len(raw_rows):
+        errors.append(
+            f"映射行数({len(mapped_rows)})与原始行数({len(raw_rows)})不一致"
+        )
+    parsed: list[dict] = []
+    seen: set[str] = set()
+    for index, raw in enumerate(raw_rows):
+        if len(raw) != len(fields):
+            errors.append(f"第 {index} 行列数 {len(raw)} != fields {len(fields)}")
+            continue
+        item = dict(zip(fields, raw))
+        raw_code = str(item.get("code") or "")
+        if raw_code.split(".", 1)[-1] != stock_code:
+            errors.append(f"第 {index} 行 code={raw_code!r} 与请求 {stock_code} 不一致")
+        if str(item.get("adjustflag") or "") != "2":
+            errors.append(f"第 {index} 行 adjustflag={item.get('adjustflag')!r} != 2")
+        day = str(item.get("date") or "").replace("-", "")
+        if not (start <= day <= end):
+            errors.append(f"第 {index} 行日期 {day!r} 不在窗口 {start}~{end}")
+        if day in seen:
+            errors.append(f"第 {index} 行日期 {day!r} 重复")
+        seen.add(day)
+        parsed.append(item)
+
+    mapped: list[dict] = []
+    for index, row in enumerate(mapped_rows):
+        code = str(row.get("stock_code") or "")
+        day = str(row.get("trade_date") or "")
+        if code != stock_code:
+            errors.append(f"映射第 {index} 行 code={code!r} 与请求 {stock_code} 不一致")
+        if not (start <= day <= end):
+            errors.append(f"映射第 {index} 行日期 {day!r} 不在窗口 {start}~{end}")
+        mapped.append(dict(row))
+
+    mapped.sort(key=lambda row: str(row["trade_date"]))
+    completeness = _completeness(len(mapped), pages)
+    if not mapped:
+        error_kind = "no_data_for_date"
+    elif completeness != "complete":
+        error_kind = "completeness_unverified"
+    elif errors:
+        error_kind = "invalid_response"
+    else:
+        error_kind = None
+
+    anchor = str(mapped[-1]["trade_date"]) if mapped else None
+    target_rows = [
+        {
+            **row,
+            "source": source,
+            "value_origin": "upstream_qfq",
+            "qfq_anchor_date": anchor,
+            "adjustment_status": None,
+        }
+        for row in mapped
+    ]
+    target_hash = business_hash(target_rows) if target_rows else business_hash([])
+    return {
+        "ok": error_kind is None,
+        "error_kind": error_kind,
+        "errors": errors,
+        "rows": target_rows,
+        "count": len(mapped),
+        "first_date": str(mapped[0]["trade_date"]) if mapped else None,
+        "last_date": anchor,
+        "anchor": anchor,
+        "completeness": completeness,
+        "pages": pages,
+        "response_sha256": response_sha256(fields, raw_rows, pages),
+        "target_hash": target_hash,
+        "parsed_rows": parsed,
+    }
+
+
+def _adapter_result(adapter, stock_code: str, start: str, end: str) -> dict:
+    if hasattr(adapter, "fetch_qfq_daily_result"):
+        result = adapter.fetch_qfq_daily_result(stock_code, start, end)
+        return {
+            "fields": list(result.get("fields") or []),
+            "raw_rows": list(result.get("raw_rows") or []),
+            "rows": list(result.get("rows") or []),
+            "pages": int(result.get("pages") or 0),
+        }
+    rows = list(adapter.fetch_qfq_daily(stock_code, start, end))
+    return {"fields": [], "raw_rows": [], "rows": rows, "pages": 0}
+
+
+# --------------------------------------------------------------- manifest
+
+def build_manifest(
+    *,
+    run_id: str,
+    created_at: datetime,
+    db_id: str,
+    start: str,
+    end: str,
+    universe: Universe,
+    universe_mode: str,
+    limit: int | None,
+    throttle: float,
+    max_runtime_seconds: int | None,
+    production_enabled: bool,
+    backup_dir: str | None = None,
+) -> dict:
+    codes = list(universe.codes)
+    return {
+        "schema_version": 1,
+        "issue": "211",
+        "command": TOOL,
+        "run_id": run_id,
+        "created_at": created_at.isoformat(timespec="seconds"),
+        "db_identity": db_id,
+        "start": start,
+        "end": end,
+        "codes": codes,
+        "universe_mode": universe_mode,
+        "excluded": list(universe.excluded),
+        "universe_count": len(codes) + len(universe.excluded),
+        "selected_count": len(codes),
+        "limited": limit is not None,
+        "limit": limit,
+        "fields": list(FIELDS),
+        "fields_text": FIELDS_TEXT,
+        "adjustflag": 2,
+        "throttle": throttle,
+        "max_runtime_seconds": max_runtime_seconds,
+        "production_enabled": production_enabled,
+        "backup_dir": backup_dir,
+        "implementation_version": 1,
+        "normalization_version": 1,
+        "hash_algorithm": "sha256-canonical-v1",
+        "codes_sha256": codes_sha256(codes),
+    }
+
+
+def validate_manifest_for_resume(manifest: dict, *, db_id: str) -> None:
+    if manifest.get("schema_version") != 1:
+        raise ValueError("manifest schema_version 不兼容")
+    if manifest.get("command") != TOOL:
+        raise ValueError(f"manifest command={manifest.get('command')!r} 不是 {TOOL}")
+    if manifest.get("db_identity") != db_id:
+        raise ValueError("目标数据库 db_identity 与 manifest 不一致")
+    if manifest.get("fields") != list(FIELDS):
+        raise ValueError("manifest fields 与当前实现不一致")
+    if manifest.get("hash_algorithm") != "sha256-canonical-v1":
+        raise ValueError("manifest hash_algorithm 不兼容")
+    if manifest.get("codes_sha256") != codes_sha256(manifest.get("codes") or []):
+        raise ValueError("manifest codes 哈希不自洽")
+    if bool(manifest.get("production_enabled")) != _is_production_enabled():
+        raise ValueError("生产开关状态与 manifest 不一致；零上游、零写入退出")
+
+
+# ---------------------------------------------------------------- 工件写入
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _json_default(value):
+    if isinstance(value, Decimal):
+        return format(value, "f")
+    raise TypeError(f"不支持的 JSON 值: {type(value).__name__}")
+
+
+def _write_json(path: Path, payload: dict) -> None:
+    _atomic_write(
+        path,
+        (
+            json.dumps(
+                payload, ensure_ascii=False, indent=2, default=_json_default
+            ) + "\n"
+        ).encode("utf-8"),
+    )
+
+
+def _read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_json_gz(path: Path, payload: dict) -> None:
+    raw = (
+        json.dumps(
+            payload, ensure_ascii=False, indent=2, default=_json_default
+        ) + "\n"
+    ).encode("utf-8")
+    _atomic_write(path, gzip.compress(raw, mtime=0))
+
+
+def _read_json_gz(path: Path) -> dict:
+    return json.loads(gzip.decompress(path.read_bytes()).decode("utf-8"))
+
+
+def _append_jsonl(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
+def _report_dir(report_dir: str | None, start: str, end: str) -> Path:
+    if report_dir:
+        return Path(report_dir)
+    return Path("files") / f"qfq-backfill_{start}_{end}"
+
+
+def _prepare_new_report_dir(path: Path) -> None:
+    if path.exists():
+        if not path.is_dir():
+            raise ValueError(f"报告目录不是目录: {path}")
+        if any(path.iterdir()):
+            raise ValueError(f"报告目录必须不存在或为空: {path}")
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "stocks").mkdir(exist_ok=True)
+
+
+def _stock_dir(report: Path, stock_code: str) -> Path:
+    return report / "stocks" / stock_code
+
+
+def _read_state(report: Path, stock_code: str) -> dict | None:
+    path = _stock_dir(report, stock_code) / "state.json"
+    if not path.exists():
+        return None
+    try:
+        return _read_json(path)
+    except (OSError, ValueError):
+        return None
+
+
+def _write_state(report: Path, stock_code: str, **payload) -> dict:
+    state = {"updated_at": datetime.now(_UTC).isoformat(timespec="seconds"), **payload}
+    _write_json(_stock_dir(report, stock_code) / "state.json", state)
+    return state
+
+
+def _load_staged(report: Path, stock_code: str) -> dict:
+    directory = _stock_dir(report, stock_code)
+    response = _read_json_gz(directory / "response.json.gz")
+    validation = _read_json(directory / "validation.json")
+    if response.get("stock_code") != stock_code:
+        raise ValueError("暂存股票代码不一致")
+    if response.get("response_sha256") != validation.get("response_sha256"):
+        raise ValueError("暂存响应哈希不一致")
+    computed = response_sha256(
+        response.get("fields") or [], response.get("raw_rows") or [],
+        int(response.get("pages") or 0),
+    )
+    if computed != response.get("response_sha256"):
+        raise ValueError("暂存响应内容哈希不一致")
+    result = validate_qfq_payload(
+        stock_code=stock_code,
+        start=validation["start"],
+        end=validation["end"],
+        source=validation["source"],
+        fields=response.get("fields") or [],
+        raw_rows=response.get("raw_rows") or [],
+        mapped_rows=response.get("mapped_rows") or [],
+        pages=int(response.get("pages") or 0),
+    )
+    if not result["ok"]:
+        raise ValueError(f"暂存响应复验失败: {result['error_kind']}")
+    if result["target_hash"] != validation.get("target_hash"):
+        raise ValueError("暂存目标哈希与 validation 不一致")
+    return {"response": response, "validation": validation, **result}
+
+
+# ---------------------------------------------------------------- preflight
+
+def _preflight(
+    conn,
+    *,
+    manifest: dict,
+    report: Path,
+    production_enabled: bool,
+    run_mode: str,
+) -> dict:
+    db = database_name(conn)
+    test_db = _is_test_database(db)
+    checks: list[dict] = []
+
+    def check(name: str, ok: bool, detail: Any = None) -> None:
+        checks.append({"check": name, "ok": bool(ok), "detail": detail})
+
+    check("target_db", True, db)
+    check("test_db", test_db, db)
+    if not test_db:
+        check(
+            "production_write_enabled",
+            production_enabled,
+            f"{PRODUCTION_ENV}=true" if production_enabled else "未启用生产写",
+        )
+        check(
+            "production_universe",
+            manifest.get("universe_mode") == "all" and not manifest.get("limited"),
+            {"universe_mode": manifest.get("universe_mode"), "limited": manifest.get("limited")},
+        )
+        check("production_start", manifest.get("start") == DEFAULT_START, manifest.get("start"))
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT max(trade_date) FROM stock_daily_qfq")
+        qfq_max = cur.fetchone()[0]
+    conn.commit()
+    check("qfq_max_date", qfq_max is None or qfq_max <= manifest["end"], qfq_max)
+
+    backup_dir = manifest.get("backup_dir")
+    if not test_db:
+        check("backup_dir", bool(backup_dir), backup_dir)
+
+    ok = all(item["ok"] for item in checks)
+    payload = {
+        "run_id": manifest["run_id"],
+        "run_mode": run_mode,
+        "target_db": db,
+        "test_db": test_db,
+        "start": manifest["start"],
+        "end": manifest["end"],
+        "selected_count": manifest["selected_count"],
+        "universe_count": manifest["universe_count"],
+        "excluded_count": len(manifest.get("excluded") or []),
+        "limited": bool(manifest.get("limited")),
+        "qfq_max_date": qfq_max,
+        "request_estimate": {
+            "logical_queries": manifest["selected_count"],
+            "pages_estimate": round(manifest["selected_count"] * 2.2, 1),
+            "note": "按 #208 的 20 只样本线性估算，不代表全市场工期或 TPS",
+        },
+        "write_tables": ["stock_daily_qfq", "qfq_backfill_commit", "collection_log"],
+        "max_runtime_seconds": manifest.get("max_runtime_seconds"),
+        "backup_dir": backup_dir,
+        "checks": checks,
+        "ok": ok,
+    }
+    _write_json(report / "preflight.json", payload)
+    return payload
+
+
+# ------------------------------------------------------------------ 提交
+
+def _qfq_lock_key(stock_code: str) -> str:
+    return f"qfq_stock:{stock_code}"
+
+
+def lock_qfq_stock(cur, stock_code: str) -> None:
+    """事务级每股咨询锁；与 #212 事件管线共用同一 key。"""
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (_qfq_lock_key(stock_code),))
+
+
+def _commit_stock(
+    conn,
+    *,
+    report: Path,
+    manifest: dict,
+    stock_code: str,
+    start: str,
+    end: str,
+    staged: dict,
+    source: str,
+) -> dict:
+    target_rows = staged["rows"]
+    target_hash = staged["target_hash"]
+    anchor = staged["anchor"]
+    directory = _stock_dir(report, stock_code)
+    pre_rows = select_qfq_business_rows(conn, stock_code, start, end)
+    pre_hash = business_hash(pre_rows)
+    state = _write_state(
+        report, stock_code, state="committing", run_id=manifest["run_id"],
+        target_hash=target_hash, pre_hash=pre_hash, anchor=anchor,
+        rows=len(target_rows), first_date=staged["first_date"],
+        last_date=staged["last_date"],
+    )
+    try:
+        with conn:  # 单事务：锁 + 替换 + 台账 + 回读校验
+            with conn.cursor() as cur:
+                lock_qfq_stock(cur, stock_code)
+            pre_rows = select_qfq_business_rows(conn, stock_code, start, end)
+            pre_hash = business_hash(pre_rows)
+            state["pre_hash"] = pre_hash
+            _write_json(directory / "state.json", state)
+            with conn.cursor() as cur:
+                replace_daily_qfq_rows(
+                    cur, stock_code, start, end, target_rows, source, anchor=anchor
+                )
+                insert_qfq_commit(
+                    cur,
+                    run_id=manifest["run_id"],
+                    stock_code=stock_code,
+                    target_hash=target_hash,
+                    pre_hash=pre_hash,
+                    rows=len(target_rows),
+                    first_date=staged["first_date"],
+                    last_date=staged["last_date"],
+                    anchor_date=anchor,
+                )
+            post_rows = select_qfq_business_rows(conn, stock_code, start, end)
+            post_hash = business_hash(post_rows)
+            if post_hash != target_hash:
+                raise ValueError(
+                    f"提交后业务哈希不一致: {post_hash} != {target_hash}"
+                )
+            if len(post_rows) != len(target_rows):
+                raise ValueError(
+                    f"提交后行数不一致: {len(post_rows)} != {len(target_rows)}"
+                )
+            if post_rows and (
+                str(post_rows[0]["trade_date"]) != staged["first_date"]
+                or str(post_rows[-1]["trade_date"]) != staged["last_date"]
+            ):
+                raise ValueError("提交后首末日期不一致")
+            ledger = select_qfq_commit(
+                conn, manifest["run_id"], stock_code
+            )
+            if ledger is None:
+                raise ValueError("提交台账缺失")
+            if ledger["target_hash"] != target_hash:
+                raise ValueError("提交台账 target_hash 不一致")
+    except Exception as exc:
+        _write_json(directory / "commit.json", {
+            "state": "commit_failed",
+            "run_id": manifest["run_id"],
+            "error": f"{type(exc).__name__}: {exc}",
+            "pre_hash": pre_hash,
+            "target_hash": target_hash,
+            "at": datetime.now(_UTC).isoformat(timespec="seconds"),
+        })
+        raise
+    _write_json(directory / "commit.json", {
+        "state": "committed",
+        "run_id": manifest["run_id"],
+        "pre_hash": pre_hash,
+        "target_hash": target_hash,
+        "rows": len(target_rows),
+        "first_date": staged["first_date"],
+        "last_date": staged["last_date"],
+        "anchor_date": anchor,
+        "committed_at": datetime.now(_UTC).isoformat(timespec="seconds"),
+    })
+    _write_state(
+        report, stock_code, state="committed", run_id=manifest["run_id"],
+        target_hash=target_hash, pre_hash=pre_hash, anchor=anchor,
+        rows=len(target_rows), first_date=staged["first_date"],
+        last_date=staged["last_date"],
+    )
+    record_collection(
+        conn,
+        trade_date=end,
+        section="stock_daily_qfq",
+        status="ok",
+        source=source,
+        rows=len(target_rows),
+        detail=(
+            f"qfq-backfill run={manifest['run_id']} code={stock_code}"
+            f" {start}~{end} anchor={anchor}"
+        ),
+        started_at=None,
+    )
+    return {
+        "committed": True,
+        "rows": len(target_rows),
+        "first_date": staged["first_date"],
+        "last_date": staged["last_date"],
+        "pre_hash": pre_hash,
+        "target_hash": target_hash,
+        "anchor": anchor,
+    }
+
+
+def _recover_committing(
+    conn,
+    *,
+    report: Path,
+    manifest: dict,
+    stock_code: str,
+    start: str,
+    end: str,
+    state: dict,
+    source: str,
+) -> dict:
+    post_rows = select_qfq_business_rows(conn, stock_code, start, end)
+    post_hash = business_hash(post_rows)
+    ledger = select_qfq_commit(conn, manifest["run_id"], stock_code)
+    target_hash = state.get("target_hash")
+    if ledger is not None and ledger["target_hash"] == target_hash == post_hash:
+        _write_json(_stock_dir(report, stock_code) / "commit.json", {
+            "state": "committed",
+            "recovered": True,
+            "run_id": manifest["run_id"],
+            "target_hash": target_hash,
+            "pre_hash": state.get("pre_hash"),
+            "rows": len(post_rows),
+            "first_date": post_rows[0]["trade_date"] if post_rows else None,
+            "last_date": post_rows[-1]["trade_date"] if post_rows else None,
+            "anchor_date": state.get("anchor"),
+            "committed_at": datetime.now(_UTC).isoformat(timespec="seconds"),
+        })
+        _write_state(
+            report, stock_code, state="committed", run_id=manifest["run_id"],
+            target_hash=target_hash, pre_hash=state.get("pre_hash"),
+            anchor=state.get("anchor"), rows=len(post_rows),
+            first_date=post_rows[0]["trade_date"] if post_rows else None,
+            last_date=post_rows[-1]["trade_date"] if post_rows else None,
+        )
+        return {"recovered": "committed", "rows": len(post_rows)}
+    if ledger is None and post_hash == state.get("pre_hash"):
+        staged = _load_staged(report, stock_code)
+        if staged["target_hash"] != target_hash:
+            raise ValueError("暂存目标哈希与 committing 状态不一致")
+        return _commit_stock(
+            conn, report=report, manifest=manifest, stock_code=stock_code,
+            start=start, end=end, staged=staged, source=source,
+        )
+    raise ValueError(
+        "checkpoint_conflict：无法用台账/哈希证明已提交或未提交，禁止自动重抓"
+    )
+
+
+# ---------------------------------------------------------------- 运行主体
+
+class _Pacer:
+    def __init__(self, interval_s: float) -> None:
+        self.interval_s = max(0.0, interval_s)
+        self._last = 0.0
+
+    def wait(self) -> None:
+        if self.interval_s <= 0:
+            return
+        now = time.monotonic()
+        if self._last:
+            wait = self.interval_s - (now - self._last)
+            if wait > 0:
+                time.sleep(wait)
+        self._last = time.monotonic()
+
+
+def _budget_total(provider: Callable[[], dict | None] | None) -> int | None:
+    if provider is None:
+        return None
+    try:
+        snapshot = provider()
+    except Exception:  # noqa: BLE001 - 预算读取不拖垮主流程
+        return None
+    if not isinstance(snapshot, dict):
+        return None
+    total = snapshot.get("total")
+    return int(total) if total is not None else None
+
+
+def _failure(
+    stock_code: str,
+    stage: str,
+    error_kind: str,
+    error: str,
+    *,
+    resumable: bool,
+    committed: bool = False,
+    next_action: str = "",
+) -> dict:
+    return {
+        "stock_code": stock_code,
+        "stage": stage,
+        "error_kind": error_kind,
+        "error": error,
+        "resumable": resumable,
+        "committed": committed,
+        "next_action": next_action,
+    }
+
+
+def _write_csv(path: Path, fields: Sequence[str], rows: Sequence[dict]) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as fh:
+        writer = csv.DictWriter(fh, fieldnames=list(fields))
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({field: row.get(field) for field in fields})
+    os.replace(tmp, path)
+
+
+def _progress_log(
+    started: float, index: int, total: int, stock_code: str,
+    committed: int, failed: int, requests: int,
+) -> None:
+    elapsed = time.monotonic() - started
+    if index % 50 == 0 or elapsed >= 60:
+        sys.stderr.write(
+            f"[qfq-backfill] {index}/{total} current={stock_code}"
+            f" committed={committed} failed={failed} requests={requests}"
+            f" elapsed={elapsed:.0f}s\n"
+        )
+        sys.stderr.flush()
+
+
+def _error(msg: str, *, kind: str | None = None, **extra) -> dict:
+    payload = {
+        "status": "error",
+        "job": TOOL,
+        "error": msg,
+        "error_kind": kind,
+    }
+    payload.update(extra)
+    return payload
+
+
+def _load_resume_plan(report: Path, *, db_id: str) -> dict:
+    manifest_path = report / "manifest.json"
+    if not manifest_path.exists():
+        raise ValueError(f"resume 缺少 manifest: {manifest_path}")
+    manifest = _read_json(manifest_path)
+    validate_manifest_for_resume(manifest, db_id=db_id)
+    return manifest
+
+
+def _normalize_codes(codes: str | Sequence[str] | None) -> list[str] | None:
+    if codes is None:
+        return None
+    parts = codes.split(",") if isinstance(codes, str) else list(codes)
+    return [str(part).strip() for part in parts if str(part).strip()]
+
+
+def run_qfq_backfill(
+    *,
+    all_market: bool = False,
+    codes: str | Sequence[str] | None = None,
+    start: str = DEFAULT_START,
+    end: str | None = None,
+    report_dir: str | None = None,
+    throttle: float | None = None,
+    max_runtime_seconds: int | None = None,
+    limit: int | None = None,
+    resume: bool = False,
+    backup_dir: str | None = None,
+    adapters: Sequence[QfqDailyAdapter] | None = None,
+    now: datetime | None = None,
+    budget_provider: Callable[[], dict | None] | None = None,
+    progress: Callable[[dict], None] | None = None,
+) -> dict:
+    """执行 qfq 全市场初始化/续跑；返回结构化结果，不抛业务异常。"""
+    params = {
+        "all": all_market, "codes": codes if isinstance(codes, str) else None,
+        "start": start, "end": end, "report_dir": report_dir,
+        "throttle": throttle, "max_runtime_seconds": max_runtime_seconds,
+        "limit": limit, "resume": resume,
+    }
+    code_list = _normalize_codes(codes)
+    if resume:
+        if (
+            all_market or code_list is not None or limit is not None
+            or end is not None or start != DEFAULT_START or throttle is not None
+        ):
+            return _error(
+                "--resume 只能配 --report-dir；运行参数从 manifest 读取",
+                kind="invalid_args",
+            )
+        if not report_dir:
+            return _error("--resume 必须提供 --report-dir", kind="invalid_args")
+    else:
+        if all_market == (code_list is not None):
+            return _error(
+                "必须且只能选择 --all 或 --codes", kind="invalid_args"
+            )
+        if limit is not None and limit <= 0:
+            return _error("--limit 必须为正整数", kind="invalid_args")
+    conn, err = connect()
+    if err:
+        return _error(err, kind="db_unavailable")
+    try:
+        try:
+            ensure_schema(conn)
+        except Exception as exc:  # noqa: BLE001
+            return _error(f"建表失败: {exc}", kind="schema_failed")
+        db_id = db_identity(conn)
+        production_enabled = _is_production_enabled()
+        db = database_name(conn)
+        test_db = _is_test_database(db)
+        if not test_db and not production_enabled:
+            return _error(
+                f"目标库 {db} 不是 qstock_test*，且未设置 {PRODUCTION_ENV}=true；"
+                "零上游、零写入退出",
+                kind="production_disabled",
+            )
+
+        if resume:
+            assert report_dir is not None
+            report = Path(report_dir)
+            try:
+                manifest = _load_resume_plan(report, db_id=db_id)
+            except (OSError, ValueError) as exc:
+                return _error(str(exc), kind="manifest_mismatch")
+            start_d = manifest["start"]
+            end_d = manifest["end"]
+            if not test_db and manifest.get("limited"):
+                return _error("--limit 只允许 qstock_test*", kind="test_db_required")
+            if not test_db and manifest.get("universe_mode") != "all":
+                return _error("--codes 只允许 qstock_test*", kind="test_db_required")
+            if not test_db and start_d != DEFAULT_START:
+                return _error(
+                    f"生产初始化 --start 必须为 {DEFAULT_START}", kind="invalid_args"
+                )
+            if not test_db and not manifest.get("backup_dir"):
+                return _error("生产 resume 缺少备份位置", kind="backup_required")
+        else:
+            try:
+                end_d = resolve_end(end, now=now)
+                start_d = normalize_date(start)
+            except ValueError as exc:
+                return _error(str(exc), kind="invalid_args")
+            if start_d > end_d:
+                return _error(f"start({start_d}) 晚于 end({end_d})", kind="invalid_args")
+            if not test_db and code_list is not None:
+                return _error("--codes 只允许 qstock_test*", kind="test_db_required")
+            if not test_db and limit is not None:
+                return _error("--limit 只允许 qstock_test*", kind="test_db_required")
+            if not test_db and start_d != DEFAULT_START:
+                return _error(
+                    f"生产初始化 --start 必须为 {DEFAULT_START}", kind="invalid_args"
+                )
+            if not test_db and not backup_dir:
+                return _error("生产初始化必须提供 --backup-dir", kind="backup_required")
+            if all_market:
+                all_codes = select_stock_codes(conn)
+                conn.commit()
+                universe = select_universe(all_codes)
+            else:
+                universe = select_universe(code_list or [])
+                if universe.excluded:
+                    return _error(
+                        "北交所代码不在本票实现范围: "
+                        + ",".join(universe.excluded)
+                        + "；BSE opt-in 归 #168",
+                        kind="unsupported",
+                    )
+            if not universe.codes:
+                return _error("Universe 为空", kind="empty_universe")
+            if limit is not None:
+                universe = Universe(
+                    codes=universe.codes[:limit], excluded=universe.excluded
+                )
+            throttle_s = DEFAULT_THROTTLE_S if throttle is None else throttle
+            run_id = new_run_id(now)
+            created_at = _utc_now(now)
+            manifest = build_manifest(
+                run_id=run_id,
+                created_at=created_at,
+                db_id=db_id,
+                start=start_d,
+                end=end_d,
+                universe=universe,
+                universe_mode="all" if all_market else "codes",
+                limit=limit,
+                throttle=throttle_s,
+                max_runtime_seconds=max_runtime_seconds,
+                production_enabled=production_enabled,
+                backup_dir=backup_dir,
+            )
+            report = _report_dir(report_dir, start_d, end_d)
+            try:
+                _prepare_new_report_dir(report)
+            except (OSError, ValueError) as exc:
+                return _error(str(exc), kind="report_dir")
+            _write_json(report / "manifest.json", manifest)
+
+        preflight = _preflight(
+            conn,
+            manifest=manifest,
+            report=report,
+            production_enabled=production_enabled,
+            run_mode="resume" if resume else "new",
+        )
+        if not preflight["ok"]:
+            failed = [c for c in preflight["checks"] if not c["ok"]]
+            return _error(
+                "预检失败: " + "; ".join(f"{c['check']}={c['detail']}" for c in failed),
+                kind="preflight_failed",
+                preflight=preflight,
+                report_dir=str(report),
+            )
+
+        codes_all = list(manifest["codes"])
+        if backup_dir and not resume:
+            try:
+                from .qfq_backup import backup_qfq
+
+                backup_path = Path(backup_dir) / f"qfq_backup_{manifest['run_id']}.json.gz"
+                backup = backup_qfq(
+                    conn, backup_path, stock_codes=codes_all,
+                    run_id=manifest["run_id"],
+                )
+                _write_json(Path(backup_dir) / "backup.json", {
+                    **backup, "run_id": manifest["run_id"],
+                })
+            except Exception as exc:  # noqa: BLE001 - 备份失败必须先于第一次写入停止
+                return _error(
+                    f"备份失败: {type(exc).__name__}: {exc}",
+                    kind="backup_failed", report_dir=str(report),
+                )
+        if resume and manifest.get("backup_dir") and not test_db:
+            if not (Path(manifest["backup_dir"]) / "backup.json").exists():
+                return _error(
+                    "resume 缺少备份工件", kind="backup_missing",
+                    report_dir=str(report),
+                )
+
+        adapter = adapters[0] if adapters else _default_adapter()
+        source = getattr(adapter, "name", "baostock")
+        throttle_s = float(manifest.get("throttle") or DEFAULT_THROTTLE_S)
+        pacer = _Pacer(throttle_s)
+        started = time.monotonic()
+        total = len(codes_all)
+        previous_summary: dict = {}
+        if resume:
+            try:
+                previous_summary = _read_json(report / "summary.json")
+            except (OSError, ValueError):
+                previous_summary = {}
+        committed = 0
+        skipped = 0
+        failed_rows: list[dict] = []
+        failures: dict[str, dict] = {}
+        committed_hashes: list[dict] = []
+        requests = int(previous_summary.get("requests") or 0)
+        pages_total = int(previous_summary.get("pages") or 0)
+        actions_total = int(previous_summary.get("protocol_actions") or 0)
+        previous_elapsed = float(previous_summary.get("elapsed_s") or 0)
+        previous_requests = requests
+        budget_before = _budget_total(budget_provider)
+        stopped: str | None = None
+        index = 0
+
+        for index, stock_code in enumerate(codes_all, 1):
+            if max_runtime_seconds is not None and (
+                time.monotonic() - started >= max_runtime_seconds
+            ):
+                stopped = "runtime"
+                break
+            state = _read_state(report, stock_code) or {}
+            state_name = state.get("state")
+            stage = state_name or "fetching"
+            try:
+                if state_name == "committed":
+                    stage = "committed"
+                    post_rows = select_qfq_business_rows(conn, stock_code, start_d, end_d)
+                    if business_hash(post_rows) != state.get("target_hash"):
+                        raise ValueError("committed 状态与库内业务哈希不一致")
+                    conn.commit()
+                    skipped += 1
+                    committed += 1
+                    committed_hashes.append({
+                        "stock_code": stock_code,
+                        "rows": len(post_rows),
+                        "first_date": post_rows[0]["trade_date"] if post_rows else None,
+                        "last_date": post_rows[-1]["trade_date"] if post_rows else None,
+                        "hash": state.get("target_hash"),
+                    })
+                    continue
+                if state_name in ("invalid", "conflict"):
+                    stage = state_name
+                    failures[stock_code] = _failure(
+                        stock_code, state_name, state.get("error_kind") or state_name,
+                        state.get("error") or "此前运行已停止，resume 不自动重抓",
+                        resumable=False, next_action="人工核对后新建运行",
+                    )
+                    continue
+                if state_name == "committing":
+                    stage = "committing"
+                    result = _recover_committing(
+                        conn, report=report, manifest=manifest,
+                        stock_code=stock_code, start=start_d, end=end_d,
+                        state=state, source=source,
+                    )
+                    committed += 1
+                    committed_hashes.append({
+                        "stock_code": stock_code,
+                        "rows": result.get("rows"),
+                        "first_date": result.get("first_date"),
+                        "last_date": result.get("last_date"),
+                        "hash": result.get("target_hash"),
+                    })
+                    continue
+                if state_name == "fetched_valid":
+                    stage = "committing"
+                    staged = _load_staged(report, stock_code)
+                    result = _commit_stock(
+                        conn, report=report, manifest=manifest,
+                        stock_code=stock_code, start=start_d, end=end_d,
+                        staged=staged, source=source,
+                    )
+                    committed += 1
+                    committed_hashes.append({
+                        "stock_code": stock_code,
+                        "rows": result["rows"],
+                        "first_date": result["first_date"],
+                        "last_date": result["last_date"],
+                        "hash": result["target_hash"],
+                    })
+                    continue
+
+                # 新抓取（state 缺失或 fetching）
+                _write_state(
+                    report, stock_code, state="fetching", run_id=manifest["run_id"],
+                    start=start_d, end=end_d,
+                )
+                pacer.wait()
+                before = _budget_total(budget_provider)
+                fetch_started = time.monotonic()
+                try:
+                    payload = _adapter_result(adapter, stock_code, start_d, end_d)
+                except BaostockBudgetExhausted as exc:
+                    stopped = "budget"
+                    failures[stock_code] = _failure(
+                        stock_code, "fetching", "baostock_budget_exhausted",
+                        str(exc), resumable=True, next_action="次日 resume",
+                    )
+                    break
+                except BaostockError as exc:
+                    stopped = "fatal"
+                    failures[stock_code] = _failure(
+                        stock_code, "fetching",
+                        getattr(exc, "kind", "baostock_fatal"), str(exc),
+                        resumable=False, next_action="人工核对",
+                    )
+                    break
+                except FetchError as exc:
+                    kind = fetch_failure_kind(exc)
+                    error_kind = (
+                        "upstream_unreachable" if kind == "connection"
+                        else "unsupported" if kind == "unsupported"
+                        else "fetch_failed"
+                    )
+                    failures[stock_code] = _failure(
+                        stock_code, "fetching", error_kind, str(exc),
+                        resumable=True, next_action="resume 重抓该票",
+                    )
+                    _append_jsonl(report / "requests.jsonl", {
+                        "stock_code": stock_code, "start": start_d, "end": end_d,
+                        "pages": 0, "protocol_actions": 0,
+                        "budget_before": before, "budget_after": _budget_total(budget_provider),
+                        "duration_s": round(time.monotonic() - fetch_started, 3),
+                        "outcome": error_kind, "error": str(exc),
+                    })
+                    requests += 1
+                    continue
+                duration = time.monotonic() - fetch_started
+                after = _budget_total(budget_provider)
+                actions = (after - before) if (after is not None and before is not None) else 1 + payload["pages"]
+                pages_total += payload["pages"]
+                actions_total += max(0, int(actions))
+                requests += 1
+                validation = validate_qfq_payload(
+                    stock_code=stock_code, start=start_d, end=end_d,
+                    source=source, fields=payload["fields"],
+                    raw_rows=payload["raw_rows"], mapped_rows=payload["rows"],
+                    pages=payload["pages"],
+                )
+                _write_json_gz(_stock_dir(report, stock_code) / "response.json.gz", {
+                    "stock_code": stock_code,
+                    "start": start_d,
+                    "end": end_d,
+                    "fields": payload["fields"],
+                    "raw_rows": payload["raw_rows"],
+                    "mapped_rows": payload["rows"],
+                    "pages": payload["pages"],
+                    "response_sha256": validation["response_sha256"],
+                    "fetched_at": datetime.now(_UTC).isoformat(timespec="seconds"),
+                })
+                _write_json(_stock_dir(report, stock_code) / "validation.json", {
+                    "stock_code": stock_code, "start": start_d, "end": end_d,
+                    "source": source, "ok": validation["ok"],
+                    "error_kind": validation["error_kind"],
+                    "errors": validation["errors"],
+                    "count": validation["count"],
+                    "first_date": validation["first_date"],
+                    "last_date": validation["last_date"],
+                    "anchor": validation["anchor"],
+                    "completeness": validation["completeness"],
+                    "pages": validation["pages"],
+                    "response_sha256": validation["response_sha256"],
+                    "target_hash": validation["target_hash"],
+                })
+                _append_jsonl(report / "requests.jsonl", {
+                    "stock_code": stock_code, "start": start_d, "end": end_d,
+                    "pages": payload["pages"], "protocol_actions": max(0, int(actions)),
+                    "budget_before": before, "budget_after": after,
+                    "duration_s": round(duration, 3),
+                    "outcome": "ok" if validation["ok"] else validation["error_kind"],
+                    "error": None if validation["ok"] else "; ".join(validation["errors"]),
+                })
+                if not validation["ok"]:
+                    _write_state(
+                        report, stock_code, state="invalid",
+                        run_id=manifest["run_id"],
+                        error_kind=validation["error_kind"],
+                        error="; ".join(validation["errors"])[:500],
+                    )
+                    failures[stock_code] = _failure(
+                        stock_code, "validation",
+                        validation["error_kind"] or "invalid_response",
+                        "; ".join(validation["errors"])[:500] or "响应不完整",
+                        resumable=False, next_action="新建运行重抓该票",
+                    )
+                    continue
+                _write_state(
+                    report, stock_code, state="fetched_valid",
+                    run_id=manifest["run_id"], target_hash=validation["target_hash"],
+                    anchor=validation["anchor"], rows=validation["count"],
+                    first_date=validation["first_date"],
+                    last_date=validation["last_date"],
+                )
+                stage = "committing"
+                result = _commit_stock(
+                    conn, report=report, manifest=manifest,
+                    stock_code=stock_code, start=start_d, end=end_d,
+                    staged=validation, source=source,
+                )
+                committed += 1
+                committed_hashes.append({
+                    "stock_code": stock_code,
+                    "rows": result["rows"],
+                    "first_date": result["first_date"],
+                    "last_date": result["last_date"],
+                    "hash": result["target_hash"],
+                })
+            except Exception as exc:  # noqa: BLE001 - 单票失败隔离
+                failures[stock_code] = _failure(
+                    stock_code, stage, "unexpected", str(exc),
+                    resumable=True, next_action="resume 或人工核对",
+                )
+            finally:
+                record = {
+                    "stock_code": stock_code,
+                    "state": (_read_state(report, stock_code) or {}).get("state"),
+                    "committed": stock_code not in failures,
+                    "error_kind": (failures.get(stock_code) or {}).get("error_kind"),
+                }
+                _append_jsonl(report / "progress.jsonl", record)
+                if progress is not None:
+                    progress(record)
+                _progress_log(
+                    started, index, total, stock_code, committed,
+                    len(failures), requests,
+                )
+
+        # 未跑到/被停止的股票标记为剩余
+        processed = {item["stock_code"] for item in committed_hashes} | set(failures)
+        remaining = [code for code in codes_all if code not in processed]
+        for code in remaining:
+            failures[code] = _failure(
+                code, "pending", "not_processed",
+                "本轮未处理" if stopped else "未处理",
+                resumable=True, next_action="resume",
+            )
+        failed_rows = list(failures.values())
+        _write_csv(
+            report / "failures.csv",
+            ("stock_code", "stage", "error_kind", "error", "resumable", "committed", "next_action"),
+            failed_rows,
+        )
+        _write_csv(
+            report / "stock_hashes.csv",
+            ("stock_code", "rows", "first_date", "last_date", "hash"),
+            committed_hashes,
+        )
+        budget_after = _budget_total(budget_provider)
+        elapsed = time.monotonic() - started
+        if (
+            committed == total
+            and not failed_rows
+            and not stopped
+            and not manifest.get("limited")
+        ):
+            status = "ok"
+            stage = "ingested"
+        elif committed == 0 and failed_rows:
+            status = "error"
+            stage = "failed"
+        else:
+            status = "partial_error"
+            stage = "limited" if manifest.get("limited") else "partial"
+        summary = {
+            "status": status,
+            "stage": stage,
+            "run_id": manifest["run_id"],
+            "report_dir": str(report),
+            "universe_count": manifest["universe_count"],
+            "selected_count": total,
+            "excluded_count": len(manifest.get("excluded") or []),
+            "limited": bool(manifest.get("limited")),
+            "fetched": committed + sum(
+                1 for item in failures.values()
+                if item["error_kind"] not in ("not_processed",)
+            ),
+            "committed": committed,
+            "skipped_committed": skipped,
+            "failed": len(failed_rows),
+            "remaining": len(remaining),
+            "requests": requests,
+            "this_run_requests": requests - previous_requests,
+            "pages": pages_total,
+            "protocol_actions": actions_total,
+            "budget_before": budget_before,
+            "budget_after": budget_after,
+            "elapsed_s": round(elapsed, 1),
+            "total_elapsed_s": round(previous_elapsed + elapsed, 1),
+            "resumed": bool(resume),
+            "stopped": stopped,
+            "excluded": list(manifest.get("excluded") or []),
+        }
+        _write_json(report / "summary.json", summary)
+        result = {
+            "status": status,
+            "stage": stage,
+            "job": TOOL,
+            "run_id": manifest["run_id"],
+            "report_dir": str(report),
+            "summary": summary,
+            "params": params,
+        }
+        if status != "ok":
+            result["error"] = (
+                f"{len(failed_rows)} 只未完成；见 {report / 'failures.csv'}"
+            )
+            result["error_kind"] = "partial_error" if status == "partial_error" else "failed"
+        return result
+    finally:
+        conn.close()
+
+
+def _default_adapter() -> QfqDailyAdapter:
+    from .adapters import default_qfq_adapters
+
+    return default_qfq_adapters()[0]

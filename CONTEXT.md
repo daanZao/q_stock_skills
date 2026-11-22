@@ -205,6 +205,18 @@ _Avoid_: 把事件表 B 与 hfq 表 F 混为同一 factor_cum、新模型归一�
 以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。
 _Avoid_: qfq 读时 hfq 派生、point-in-time qfq、固定历史前复权价
 
+**全市场 qfq（qfq 全市场初始化）**:
+`qstock-scheduler qfq-backfill` 的默认 Universe：`stock_list` 中的沪深 A 股，北交所 4/8/9 显式排除并在 manifest/summary 记 excluded，不计 failed；北交所数据路径与 opt-in 归 #168（ADR 0021 §1.1）。
+_Avoid_: 把北交所缺失计为全市场失败、静默纳入北交所、用清单源差异改变“全市场”口径
+
+**qfq 初始化运行（qfq-backfill run）**:
+以 manifest 冻结 command/run_id/目标库 db_identity/Universe/窗口/字段/节流/备份位置的运行单元；新运行必须新报告目录，续跑只能同一 manifest，不能用新参数改写。
+_Avoid_: 复用别的运行暂存、无 manifest 重跑、以 --force 绕过断点
+
+**提交台账（qfq_backfill_commit）**:
+`qfq-backfill` 按 `(run_id, stock_code)` 记录的提交判据（target/pre 哈希、行数、首末日期、锚日期），与 `stock_daily_qfq` 窗口替换同事务写入；`collection_log` 只是 append-only 审计，不是断点判据。
+_Avoid_: 用 collection_log 代替断点台账、只凭行内容判断已提交、重复写台账伪造第二次提交
+
 **前复权重锚**:
 T 日事件以单次因子 `f_T=fore_prev/fore_cur` 只更新 `date<T` 的历史价格；T 日及之后的新行和非价格字段不变，每个事件至多应用一次。
 _Avoid_: 重放全部历史事件、每次事件重抓全历史、修改 T 日及之后价格

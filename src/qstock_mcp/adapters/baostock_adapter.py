@@ -200,7 +200,10 @@ class BaostockAdapter:
         )
         return map_baostock_rows(result.fields, result.rows)
 
-    def fetch_qfq_daily(self, stock_code: str, start: str, end: str) -> list[dict]:
+    def fetch_qfq_daily_result(
+        self, stock_code: str, start: str, end: str
+    ) -> dict:
+        """完整单票 qfq 响应：原始 fields/rows、映射行与页数（#211 暂存/完整性证明）。"""
         if is_bse_code(stock_code):
             raise FetchError(
                 f"baostock 不支持北交所代码 {stock_code}（4/8/9 开头）",
@@ -214,7 +217,15 @@ class BaostockAdapter:
             fields=_QFQ_FIELDS,
             adjustflag="2",
         )
-        return map_qfq_rows(result.fields, result.rows)
+        return {
+            "fields": list(result.fields),
+            "raw_rows": result.rows,
+            "rows": map_qfq_rows(result.fields, result.rows),
+            "pages": result.pages,
+        }
+
+    def fetch_qfq_daily(self, stock_code: str, start: str, end: str) -> list[dict]:
+        return self.fetch_qfq_daily_result(stock_code, start, end)["rows"]
 
     def fetch_market_snapshot(self) -> dict:
         """baostock 无全市场快照接口，明确拒绝（不伪造）。"""

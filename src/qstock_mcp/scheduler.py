@@ -143,6 +143,7 @@ from .fetch_chain import (
 )
 from .ledger import record_collection, summarize_attempted
 from .output import aggregate_batch_status
+from .qfq_backfill import run_qfq_backfill
 from .parity_acceptance import run_parity_acceptance
 from .repository import select_stock_codes, upsert_stock_list
 from .snapshot_parity import compare_snapshot_sources
@@ -301,6 +302,68 @@ def cmd_adj_backfill(
     out = {"job": tool, "trading_days": trading_days, **result}
     _emit(out)
     return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_qfq_backfill(
+    *,
+    all_market: bool = False,
+    codes: str | None = None,
+    start: str = "20050101",
+    end: str | None = None,
+    report_dir: str | None = None,
+    throttle: float | None = None,
+    max_runtime_seconds: int | None = None,
+    limit: int | None = None,
+    resume: bool = False,
+    backup_dir: str | None = None,
+) -> int:
+    """qfq 全市场初始化/续跑（issue #211，ADR 0021）。"""
+    tool = "qfq-backfill"
+    code_list = [part.strip() for part in (codes or "").split(",") if part.strip()]
+    if resume:
+        if (
+            all_market or code_list or limit is not None
+            or end is not None or start != "20050101"
+            or throttle is not None or backup_dir is not None
+        ):
+            _emit({"status": "error", "job": tool,
+                   "error": "--resume 只能配 --report-dir；运行参数从 manifest 读取"})
+            return 2
+        if not report_dir:
+            _emit({"status": "error", "job": tool,
+                   "error": "--resume 必须提供 --report-dir"})
+            return 2
+    else:
+        if bool(all_market) == bool(code_list):
+            _emit({"status": "error", "job": tool,
+                   "error": "必须且只能选择 --all 或 --codes"})
+            return 2
+        if limit is not None and limit <= 0:
+            _emit({"status": "error", "job": tool, "error": "--limit 必须为正整数"})
+            return 2
+    if throttle is not None and throttle < 1.5:
+        _emit({"status": "error", "job": tool,
+               "error": "--throttle 不得小于 1.5"})
+        return 2
+    result = run_qfq_backfill(
+        all_market=all_market,
+        codes=code_list or None,
+        start=start,
+        end=end,
+        report_dir=report_dir,
+        throttle=throttle,
+        max_runtime_seconds=max_runtime_seconds,
+        limit=limit,
+        resume=resume,
+        backup_dir=backup_dir,
+        budget_provider=lambda: BaostockApi.get().budget.snapshot(),
+    )
+    _emit(result)
+    if result.get("status") == "ok":
+        return 0
+    if result.get("error_kind") == "invalid_args":
+        return 2
+    return 1
 
 
 def cmd_adj_acceptance(
@@ -1083,6 +1146,29 @@ def _main(argv: list[str] | None = None,
                        help="审计产物目录，缺省 files/adj-backfill_<start>_<end>")
     p_adj.add_argument("--throttle", type=float, default=None,
                        help="相邻上游请求间隔秒，缺省 1.5（2026-11-04/05 串行实测）")
+    p_qfq = sub.add_parser(
+        "qfq-backfill",
+        help="qfq 全市场初始化/断点续跑（issue #211，ADR 0021）")
+    p_qfq.add_argument("--all", action="store_true", dest="all_market",
+                       help="沪深 A 股 Universe（排除北交所 4/8/9）；与 --codes 互斥")
+    p_qfq.add_argument("--codes", default=None,
+                       help="显式代码子集，仅 qstock_test*；与 --all 互斥")
+    p_qfq.add_argument("--start", default="20050101",
+                       help="起始日，缺省且生产固定 20050101")
+    p_qfq.add_argument("--end", default=None,
+                       help="固定截止日；当日仅收盘后（15:00 起）允许")
+    p_qfq.add_argument("--report-dir", default=None,
+                       help="运行工件目录；resume 必填")
+    p_qfq.add_argument("--throttle", type=float, default=None,
+                       help="相邻逻辑查询间隔秒，最小 1.5")
+    p_qfq.add_argument("--max-runtime-seconds", type=int, default=None,
+                       help="到期后不再开始新股票，当前事务完成后退出")
+    p_qfq.add_argument("--limit", type=int, default=None,
+                       help="仅 qstock_test*；结果恒为 limited/partial")
+    p_qfq.add_argument("--resume", action="store_true",
+                       help="从同一 manifest 续跑")
+    p_qfq.add_argument("--backup-dir", default=None,
+                       help="写前逻辑备份目录；生产必填")
     p_adj_acceptance = sub.add_parser(
         "adj-acceptance", help="复权迁移八项硬验收（issue #165）：本地全检 + 可选上游 smoke")
     p_adj_acceptance.add_argument("--migration-dir", required=True,
@@ -1296,6 +1382,15 @@ def _main(argv: list[str] | None = None,
                 trading_days=args.trading_days, limit=args.limit,
                 force=args.force, report_dir=args.report_dir,
                 throttle=args.throttle,
+            )
+        if args.command == "qfq-backfill":
+            return cmd_qfq_backfill(
+                all_market=args.all_market, codes=args.codes,
+                start=args.start, end=args.end, report_dir=args.report_dir,
+                throttle=args.throttle,
+                max_runtime_seconds=args.max_runtime_seconds,
+                limit=args.limit, resume=args.resume,
+                backup_dir=args.backup_dir,
             )
         if args.command == "adj-acceptance":
             return cmd_adj_acceptance(

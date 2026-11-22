@@ -111,6 +111,31 @@ def replace_daily_qfq(
     conn, stock_code: str, start: str, end: str, rows: list[dict], source: str
 ) -> int:
     anchor = max(row["trade_date"] for row in rows)
+    try:
+        with conn.cursor() as cur:
+            count = replace_daily_qfq_rows(
+                cur, stock_code, start, end, rows, source, anchor=anchor
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return count
+
+
+def replace_daily_qfq_rows(
+    cur,
+    stock_code: str,
+    start: str,
+    end: str,
+    rows: list[dict],
+    source: str,
+    *,
+    anchor: str,
+    value_origin: str = "upstream_qfq",
+    adjustment_status: str | None = None,
+) -> int:
+    """在调用方事务内替换单票 [start,end] 的 qfq 行；不提交。"""
     values = [
         [
             stock_code,
@@ -128,33 +153,96 @@ def replace_daily_qfq(
             row.get("change_percent"),
             row.get("isST"),
             source,
-            "upstream_qfq",
+            value_origin,
             anchor,
-            None,
+            adjustment_status,
         ]
         for row in rows
     ]
-    try:
-        with conn.cursor() as cur:
-            cur.execute(
-                "DELETE FROM stock_daily_qfq"
-                " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s",
-                (stock_code, start, end),
-            )
-            execute_values(
-                cur,
-                "INSERT INTO stock_daily_qfq ("
-                "stock_code, trade_date, open, high, low, close, preclose,"
-                " volume, amount, adjustflag, turnover_rate, tradestatus,"
-                " change_percent, is_st, source, value_origin, qfq_anchor_date,"
-                " adjustment_status) VALUES %s",
-                values,
-            )
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+    cur.execute(
+        "DELETE FROM stock_daily_qfq"
+        " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s",
+        (stock_code, start, end),
+    )
+    execute_values(
+        cur,
+        "INSERT INTO stock_daily_qfq ("
+        "stock_code, trade_date, open, high, low, close, preclose,"
+        " volume, amount, adjustflag, turnover_rate, tradestatus,"
+        " change_percent, is_st, source, value_origin, qfq_anchor_date,"
+        " adjustment_status) VALUES %s",
+        values,
+    )
     return len(values)
+
+
+_QFQ_BUSINESS_COLUMNS = (
+    "trade_date", "open", "high", "low", "close", "preclose", "volume",
+    "amount", "adjustflag", "turnover_rate", "tradestatus", "change_percent",
+    "is_st", "source", "value_origin", "qfq_anchor_date", "adjustment_status",
+)
+
+
+def select_qfq_business_rows(
+    conn, stock_code: str, start: str, end: str
+) -> list[dict]:
+    """读单票窗口内用于业务哈希的原始列（价格保持 Decimal）。"""
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT {', '.join(_QFQ_BUSINESS_COLUMNS)} FROM stock_daily_qfq"
+            " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+            " ORDER BY trade_date",
+            (stock_code, start, end),
+        )
+        return [dict(zip(_QFQ_BUSINESS_COLUMNS, row)) for row in cur.fetchall()]
+
+
+def insert_qfq_commit(
+    cur,
+    *,
+    run_id: str,
+    stock_code: str,
+    target_hash: str,
+    pre_hash: str,
+    rows: int,
+    first_date: str,
+    last_date: str,
+    anchor_date: str,
+) -> int:
+    """同事务写 committing 台账；同 run/code 重复时保留首行。"""
+    cur.execute(
+        "INSERT INTO qfq_backfill_commit"
+        " (run_id, stock_code, target_hash, pre_hash, rows, first_date,"
+        "  last_date, anchor_date) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (run_id, stock_code) DO NOTHING",
+        (
+            run_id, stock_code, target_hash, pre_hash, rows,
+            first_date, last_date, anchor_date,
+        ),
+    )
+    return cur.rowcount
+
+
+def select_qfq_commit(conn, run_id: str, stock_code: str) -> dict | None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT run_id, stock_code, target_hash, pre_hash, rows,"
+            " first_date, last_date, anchor_date, committed_at"
+            " FROM qfq_backfill_commit"
+            " WHERE run_id=%s AND stock_code=%s",
+            (run_id, stock_code),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return None
+    return dict(zip(
+        (
+            "run_id", "stock_code", "target_hash", "pre_hash", "rows",
+            "first_date", "last_date", "anchor_date", "committed_at",
+        ),
+        row,
+    ))
+
 
 
 def select_daily_qfq(

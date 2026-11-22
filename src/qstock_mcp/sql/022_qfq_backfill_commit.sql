@@ -1,0 +1,21 @@
+-- qfq 初始化运行的提交台账（issue #211，spec #206，ADR 0021）。
+-- 承载：qfq-backfill 的 committing 断点判据。每股票一行，与 stock_daily_qfq
+-- 的窗口替换同事务写入；write-before=target 的内容幂等场景靠本表区分
+-- “已提交但本地标记缺失”和“未提交”。
+-- 读方：qfq-backfill resume/恢复矩阵。collection_log 仍是 append-only 审计，
+-- 不承担断点判据。
+CREATE TABLE IF NOT EXISTS qfq_backfill_commit (
+    run_id       text NOT NULL,
+    stock_code   text NOT NULL,
+    target_hash  text NOT NULL,
+    pre_hash     text,
+    rows         integer NOT NULL,
+    first_date   text NOT NULL,
+    last_date    text NOT NULL,
+    anchor_date  text NOT NULL,
+    committed_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (run_id, stock_code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_qfq_backfill_commit_stock
+    ON qfq_backfill_commit (stock_code);

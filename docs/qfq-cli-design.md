@@ -82,6 +82,7 @@ PG_DSN=postgresql://localhost/qstock_test_qfq \
 | `--throttle SECONDS` | 默认且最小 1.5，只能调高；login/query/page/logout 的实际发送起点都受此约束 |
 | `--max-runtime-seconds N` | 生产必填；到期后不再开始新股票，完成当前请求/事务并安全退出，可用 resume 继续 |
 | `--limit N` | 可选测试限制，仅允许 `qstock_test*`；结果恒为 limited/partial，不得用于生产完成声明 |
+| `--backup-dir PATH` | 写前逻辑备份目录（gzip JSON 行快照 + 每票哈希）；生产初始化/resume 必填，测试可选 |
 
 新建运行必须显式选择 `--all` 或 `--codes`，没有隐式全市场默认。`--force` 故意不提供：确需重新采集时使用新工件目录并重新完成预检，不能绕过断点冲突。`--include-bse` 是保留的显式 opt-in：本票不实现 BSE 数据路径（baostock 不支持，#168 待核实）；默认不得静默纳入北交所。
 
@@ -92,7 +93,7 @@ PG_DSN=... qstock-scheduler qfq-backfill \
   --resume --report-dir files/qfq-backfill_20050101_20261120
 ```
 
-`--resume` 从 manifest 读取命令类型、Universe、窗口、字段、节流和生产参数，不得同时传入 `--all/--codes/--start/--end/--limit` 改写运行。目标数据库的 `db_identity` 必须与 manifest 精确一致；任何不一致均零上游、零写入退出。
+`--resume` 从 manifest 读取命令类型、Universe、窗口、字段、节流、备份位置和生产参数，只能配 `--report-dir`；不得同时传入 `--all/--codes/--start/--end/--limit/--throttle/--backup-dir` 改写运行。目标数据库的 `db_identity` 必须与 manifest 精确一致；任何不一致均零上游、零写入退出。
 
 ### 2.3 人工刷新
 
@@ -278,7 +279,7 @@ backup/                 # 生产写前的备份及恢复工件
 
 ## 9. 备份与回滚
 
-- 生产 backfill 在第一次写入前用 `pg_dump --table=stock_daily_qfq`（结构与数据）备份，并准备恢复核验（行数、首末日期、每票业务哈希）；refresh 另保存每只股票写前完整业务行和哈希。测试演练在 `qstock_test_qfq` 用小样本验证备份/恢复，不跑整表、不碰生产。collection_log 保留为审计，不因业务回滚而删除历史日志。
+- 生产 backfill 在第一次写入前用逻辑备份（gzip JSON：列名 + 行值 + 每票业务哈希 + 计数）保存 `stock_daily_qfq`；环境有 `pg_dump` 时可另存物理备份，但恢复核验仍以行数/首末日期/每票业务哈希为准。refresh 另保存每只股票写前完整业务行和哈希。测试演练在 `qstock_test_qfq` 用小样本验证备份/恢复，不跑整表、不碰生产。collection_log 保留为审计，不因业务回滚而删除历史日志。
 - 回滚只恢复本命令写入的 qfq 业务版本，不触碰 raw、legacy、hfq/state，也不通过重抓上游“回滚”。
 - 单票事务提交前失败由数据库自动回滚；已提交股票需要回滚时，停止相关 qfq 写入方，核对 manifest/run_id/业务哈希后使用该运行生成的恢复工件。
 - 恢复后逐票比较行数、首末日期、业务哈希、来源、anchor 和 pending 快照；不一致则保持停止并报告，不能继续 backfill/refresh。
