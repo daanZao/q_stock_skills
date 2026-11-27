@@ -10,14 +10,17 @@
 
 import logging
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import NamedTuple, Sequence
 
 from .adapters import (
     DailyAdapter,
     FetchError,
     QfqDailyAdapter,
+    QfqEventAdapter,
     default_adjustment_adapters,
     default_qfq_adapters,
+    default_qfq_event_adapters,
     fetch_failure_kind,
 )
 from .adjustment import adjustment_window_start
@@ -30,7 +33,9 @@ from .gaps import head_tail_gaps
 from .ledger import record_collection, summarize_attempted
 from .output import error as _error
 from .price_reader import NewPriceReader, PriceQueryError, get_price_reader
+from .qfq_backfill import lock_qfq_stock
 from .repository import (
+    reanchor_daily_qfq,
     replace_daily_qfq,
     select_daily,
     select_daily_qfq,
@@ -38,6 +43,7 @@ from .repository import (
     select_dates,
     select_qfq_pending_dates,
     upsert_daily,
+    upsert_qfq_raw_identity,
 )
 from .tools_baostock import baostock_error
 
@@ -553,6 +559,132 @@ def initialize_daily_qfq(
             "end": normalized[-1]["trade_date"],
         },
         "rows_upserted": count,
+    }
+
+
+def _qfq_event_factor(
+    history: list[dict], stock_code: str, trade_date: str
+) -> tuple[Decimal, Decimal]:
+    by_date = {}
+    for row in history:
+        if row.get("stock_code") != stock_code:
+            continue
+        day = str(row.get("ex_date") or "")
+        if not day or day > trade_date:
+            raise ValueError(f"单票因子日期超出请求窗口: {day}")
+        fore = Decimal(str(row.get("foreAdjustFactor")))
+        if fore <= 0:
+            raise ValueError(f"foreAdjustFactor 必须为正数: {fore}")
+        by_date[day] = fore
+    if trade_date not in by_date:
+        raise ValueError(f"单票因子历史缺少事件日 {trade_date}")
+    fore_cur = by_date[trade_date]
+    previous_dates = [day for day in by_date if day < trade_date]
+    fore_prev = by_date[max(previous_dates)] if previous_dates else Decimal(1)
+    return fore_cur, fore_prev / fore_cur
+
+
+def append_daily_qfq(
+    stock_code: str,
+    trade_date: str,
+    adapters: Sequence[QfqEventAdapter] | None = None,
+) -> dict:
+    params = {"stock_code": stock_code, "trade_date": trade_date}
+    try:
+        day = resolve_range(None, trade_date, trade_date)[0]
+    except ValueError as exc:
+        return _error("append_daily_qfq", params, str(exc))
+    adapter = (adapters if adapters is not None else default_qfq_event_adapters())[0]
+    if adapter.name != "baostock":
+        return _error(
+            "append_daily_qfq", params, "qfq 每日追加仅支持 baostock",
+            error_kind="unsupported",
+        )
+    conn, err = connect()
+    if err:
+        return _error("append_daily_qfq", params, err)
+    started = datetime.now(timezone.utc)
+    try:
+        try:
+            events = list(adapter.fetch_qfq_daily_events(day))
+        except BaostockError as exc:
+            return baostock_error("append_daily_qfq", params, exc)
+        except FetchError as exc:
+            kind = (
+                "upstream_unreachable"
+                if fetch_failure_kind(exc) == "connection"
+                else "fetch_failed"
+            )
+            return _error("append_daily_qfq", params, str(exc), error_kind=kind)
+        event = next(
+            (
+                row for row in events
+                if row.get("stock_code") == stock_code and row.get("ex_date") == day
+            ),
+            None,
+        )
+        event_values = None
+        if event is not None:
+            try:
+                history = list(
+                    adapter.fetch_qfq_factor_history(stock_code, "19900101", day)
+                )
+                event_values = _qfq_event_factor(history, stock_code, day)
+            except BaostockError as exc:
+                return baostock_error("append_daily_qfq", params, exc)
+            except FetchError as exc:
+                kind = (
+                    "upstream_unreachable"
+                    if fetch_failure_kind(exc) == "connection"
+                    else "fetch_failed"
+                )
+                return _error("append_daily_qfq", params, str(exc), error_kind=kind)
+            except (ValueError, ArithmeticError) as exc:
+                return _error(
+                    "append_daily_qfq", params, f"单票 fore 因子无效: {exc}",
+                    error_kind="invalid_response",
+                )
+        try:
+            with conn:
+                with conn.cursor() as cur:
+                    lock_qfq_stock(cur, stock_code)
+                    count = upsert_qfq_raw_identity(cur, stock_code, day)
+                    event_applied = False
+                    reanchored_rows = 0
+                    if event_values is not None:
+                        event_applied, reanchored_rows = reanchor_daily_qfq(
+                            cur, stock_code, day, *event_values, adapter.name
+                        )
+        except Exception as exc:
+            kind = "invalid_response" if isinstance(exc, ValueError) else "write_failed"
+            return _error(
+                "append_daily_qfq", params, f"qfq 每日追加失败: {exc}", error_kind=kind
+            )
+        record_collection(
+            conn,
+            trade_date=day,
+            section="stock_daily_qfq",
+            status="ok" if count else "empty",
+            source=adapter.name,
+            rows=count,
+            error_kind=None if count else "no_data_for_date",
+            detail=f"append raw_identity {day}",
+            started_at=started,
+        )
+    finally:
+        conn.close()
+    return {
+        "status": "ok",
+        "tool": "append_daily_qfq",
+        "params": params,
+        "rows_upserted": count,
+        "event_applied": event_applied,
+        "reanchored_rows": reanchored_rows,
+        **(
+            {"event_factor": format(event_values[1].normalize(), "f")}
+            if event_values is not None else {}
+        ),
+        **({} if count else {"empty_kind": "no_data_for_date"}),
     }
 
 

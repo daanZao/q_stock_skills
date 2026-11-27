@@ -8,6 +8,7 @@ stock_list（主键 stock_code）与 index_daily（业务键 index_code + trade_
 
 import logging
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any
 
 from psycopg2.extras import Json, execute_values
@@ -174,6 +175,77 @@ def replace_daily_qfq_rows(
         values,
     )
     return len(values)
+
+
+def upsert_qfq_raw_identity(cur, stock_code: str, trade_date: str) -> int:
+    """在调用方事务内把当日 raw 恒等追加到 qfq；不提交。"""
+    cur.execute(
+        "SELECT max(trade_date) FROM stock_daily_qfq WHERE stock_code=%s",
+        (stock_code,),
+    )
+    latest = cur.fetchone()[0]
+    if latest is None:
+        raise ValueError(f"{stock_code} 尚未完成 qfq 初始化")
+    if trade_date < latest:
+        raise ValueError(f"qfq 追加日期 {trade_date} 早于已初始化尾日 {latest}")
+    cur.execute(
+        "INSERT INTO stock_daily_qfq ("
+        "stock_code, trade_date, open, high, low, close, preclose, volume, amount,"
+        " adjustflag, turnover_rate, tradestatus, change_percent, is_st, source,"
+        " value_origin, qfq_anchor_date, adjustment_status)"
+        " SELECT stock_code, trade_date, open, high, low, close, preclose, volume,"
+        " amount, 2, turnover_rate, tradestatus, change_percent, NULL, source,"
+        " 'raw_identity', NULL, NULL FROM stock_daily_raw"
+        " WHERE stock_code=%s AND trade_date=%s"
+        " ON CONFLICT (stock_code, trade_date) DO UPDATE SET"
+        " open=EXCLUDED.open, high=EXCLUDED.high, low=EXCLUDED.low,"
+        " close=EXCLUDED.close, preclose=EXCLUDED.preclose, volume=EXCLUDED.volume,"
+        " amount=EXCLUDED.amount, adjustflag=2, turnover_rate=EXCLUDED.turnover_rate,"
+        " tradestatus=EXCLUDED.tradestatus, change_percent=EXCLUDED.change_percent,"
+        " is_st=NULL, source=EXCLUDED.source, value_origin='raw_identity',"
+        " qfq_anchor_date=NULL, adjustment_status=NULL, updated_at=CURRENT_TIMESTAMP",
+        (stock_code, trade_date),
+    )
+    return cur.rowcount
+
+
+def reanchor_daily_qfq(
+    cur,
+    stock_code: str,
+    ex_date: str,
+    fore_latest: Decimal,
+    event_factor: Decimal,
+    source: str,
+) -> tuple[bool, int]:
+    """在调用方事务内应用一次 fore 事件，返回是否新应用及重锚行数。"""
+    cur.execute(
+        "SELECT 1 FROM stock_qfq_event WHERE stock_code=%s AND ex_date=%s",
+        (stock_code, ex_date),
+    )
+    if cur.fetchone() is not None:
+        return False, 0
+    reanchored = 0
+    if event_factor != 1:
+        cur.execute(
+            "UPDATE stock_daily_qfq SET"
+            " open=round(open * %s, 10), high=round(high * %s, 10),"
+            " low=round(low * %s, 10), close=round(close * %s, 10),"
+            " preclose=round(preclose * %s, 10), value_origin='local_reanchor',"
+            " qfq_anchor_date=%s, updated_at=CURRENT_TIMESTAMP"
+            " WHERE stock_code=%s AND trade_date < %s",
+            (
+                event_factor, event_factor, event_factor, event_factor, event_factor,
+                ex_date, stock_code, ex_date,
+            ),
+        )
+        reanchored = cur.rowcount
+    cur.execute(
+        "INSERT INTO stock_qfq_event"
+        " (stock_code, ex_date, fore_latest, event_factor, source)"
+        " VALUES (%s, %s, %s, %s, %s)",
+        (stock_code, ex_date, fore_latest, event_factor, source),
+    )
+    return True, reanchored
 
 
 _QFQ_BUSINESS_COLUMNS = (

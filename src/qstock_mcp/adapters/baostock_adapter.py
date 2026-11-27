@@ -166,6 +166,35 @@ def map_adjust_factor_rows(fields: list[str], rows: list[list[str]]) -> list[dic
     return events
 
 
+def map_qfq_daily_event_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
+    """qfq 全日事件只保留代码与除权日，不解析任何因子值。"""
+    events = []
+    for row in rows:
+        r = dict(zip(fields, row))
+        code = r.get("code") or ""
+        if code.startswith(_STOCK_PREFIXES):
+            events.append({
+                "stock_code": code.split(".", 1)[1],
+                "ex_date": str(r["dividOperateDate"]).replace("-", ""),
+            })
+    return events
+
+
+def map_qfq_factor_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
+    """单票 qfq 因子历史只映射 fore；back/adjustFacto(r) 不读取。"""
+    events = []
+    for row in rows:
+        r = dict(zip(fields, row))
+        code = r.get("code") or ""
+        if code.startswith(_STOCK_PREFIXES):
+            events.append({
+                "stock_code": code.split(".", 1)[1],
+                "ex_date": str(r["dividOperateDate"]).replace("-", ""),
+                "foreAdjustFactor": _decimal(r.get("foreAdjustFactor")),
+            })
+    return events
+
+
 class BaostockAdapter:
     name = "baostock"
 
@@ -247,6 +276,23 @@ class BaostockAdapter:
         """
         result = self._call_api("fetch_daily_adjust_factor", trade_date)
         return map_adjust_factor_rows(result.fields, result.rows)
+
+    def fetch_qfq_daily_events(self, trade_date: str) -> list[dict]:
+        result = self._call_api("fetch_daily_adjust_factor", trade_date)
+        return map_qfq_daily_event_rows(result.fields, result.rows)
+
+    def fetch_qfq_factor_history(
+        self, stock_code: str, start: str, end: str
+    ) -> list[dict]:
+        if is_bse_code(stock_code):
+            raise FetchError(
+                f"baostock 不支持北交所代码 {stock_code}（4/8/9 开头）",
+                kind="unsupported",
+            )
+        result = self._call_api(
+            "fetch_qfq_factor_history", to_baostock_code(stock_code), start, end
+        )
+        return map_qfq_factor_rows(result.fields, result.rows)
 
     # ---------------------------------------------------------------- init 轻量初始化（issue #8）
 

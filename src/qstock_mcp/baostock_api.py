@@ -197,6 +197,19 @@ class BaostockApi:
             label=f"baostock 复权因子 {trade_date}",
         )
 
+    def fetch_qfq_factor_history(
+        self, code: str, start: str, end: str
+    ) -> QueryResult:
+        """单票前复权因子历史；调用方只消费 foreAdjustFactor。"""
+        return self.query(
+            lambda client: client.query_adjust_factor(
+                code=code,
+                start_date=dash_date(start),
+                end_date=dash_date(end),
+            ),
+            label=f"baostock 单票前复权因子 {code}",
+        )
+
     def fetch_stock_list(self) -> QueryResult:
         """股票清单（query_stock_basic）。"""
         return self.query(

@@ -81,7 +81,8 @@
 | `market_indices` | 原始事实（混合） | `trade_date` | 仅取当前 | 未专项验证 |
 | `market_snapshot` | 原始事实（混合） | `trade_date` | 仅取当前 | 未专项验证 |
 | `stock_daily_raw` | 原始事实（混合） | `trade_date` | 按日期重取，允许修订 | 未专项验证 |
-| `stock_daily_qfq` | 上游事实 + 事件驱动派生读模型 | `trade_date` | 初始化/人工刷新按单票完整窗口重取；日常事件重锚 | 仅 #211 测试库演练；无生产回填 |
+| `stock_daily_qfq` | 上游事实 + 事件驱动派生读模型 | `trade_date` | 初始化/人工刷新按单票完整窗口重取；日常 raw_identity 与事件重锚 | #210/#212 fake + 测试库；#211 全市场演练未完成；无生产回填 |
+| `stock_qfq_event` | 原始事实（混合，含本地重锚判据） | `ex_date` | 每次事件按单票历史重取 fore；本地只保存前向事件 | #212 fake + 测试库；无生产事件证据 |
 | `qfq_backfill_commit` | 系统记录（提交台账） | 无业务日期轴；按 run_id + stock_code | 只能备份恢复；重跑不改历史台账 | 未专项验证 |
 | `stock_adjust_factor` | 原始事实 | `ex_date` | 按日期重取，允许补录/撤销 | 未专项验证 |
 | `stock_daily_hfq` | 派生结果 | `trade_date` | 本地重算 | 未做生产重放 |
@@ -153,11 +154,19 @@
 
 #### `stock_daily_qfq`
 
-- **含义/键**：#206 的固定前复权日线读模型，键 `(stock_code, trade_date)`；不是 point-in-time 价格快照。#210 交付单票 walking skeleton，#211 交付全市场 `qfq-backfill`（首轮默认 2012 起点，2005 为全历史扩展），尚无生产回填或消费切读。
-- **何时写/来源**：单票 `initialize_daily_qfq` 与 `qstock-scheduler qfq-backfill` 均通过 baostock `query_history_k_data_plus(adjustflag=2)` 取得完整单票响应后，按窗口单事务删除并重建；失败或响应校验失败保留旧版本。后续日常 raw_identity、fore-only 事件重锚与人工刷新分别归 #212/#214。
+- **含义/键**：#206 的固定前复权日线读模型，键 `(stock_code, trade_date)`；不是 point-in-time 价格快照。#210 交付单票 walking skeleton，#211 交付全市场 `qfq-backfill`（首轮默认 2012 起点，2005 为全历史扩展），#212 交付日常 raw_identity 与单事件重锚；尚无生产回填或消费切读。
+- **何时写/来源**：单票 `initialize_daily_qfq` 与 `qstock-scheduler qfq-backfill` 均通过 baostock `query_history_k_data_plus(adjustflag=2)` 取得完整单票响应后，按窗口单事务删除并重建；失败或响应校验失败保留旧版本。#212 `append_daily_qfq` 读取现有权威 raw 当日行并恒等追加 qfq；当日事件命中后按需取单票因子历史，只用相邻 `foreAdjustFactor` 计算事件因子，在同一每股锁事务内重锚事件日前历史并写 `stock_qfq_event`。人工刷新归 #214，多 pending 补偿归 #213。
 - **读方**：`query_daily_qfq` 纯读本表，无 adj、无上游自愈；OHLC/preclose 在响应中以字符串保留 10 位，避免 JSON float 丢精度。`qfq-backfill` 的提交前/后业务哈希也读本表。旧 query_daily/PriceReader 尚未迁移。
-- **字段来源**：OHLC/preclose 为上游 qfq，numeric 保留 10 位；volume/amount/turn/tradestatus/pctChg/isST 为 U，amount 元转万元、volume 为股；source/value_origin/qfq_anchor_date/adjustment_status 为 M。初始化 value_origin=upstream_qfq，anchor 为该票实际最大交易日，正常状态为 NULL。
-- **获取边界**：初始化/人工刷新需完整单票响应，可重取但会重锚历史；重复执行不得产生重复键或窗口外删除。当前只有 fake 适配器 + qstock_test 证据，不证明全市场覆盖或生产可用。全市场默认只覆盖沪深 A 股（排除北交所 4/8/9，ADR 0021 §1.1）。
+- **字段来源**：初始化 OHLC/preclose 为上游 qfq，numeric 保留 10 位；日常新行从 raw 恒等复制，事件仅本地乘算事件日前 OHLC/preclose。volume/amount/turn/tradestatus/pctChg/isST 不从 back 或事件因子派生；amount 元转万元、volume 为股。source/value_origin/qfq_anchor_date/adjustment_status 为 M。初始化 value_origin=upstream_qfq、anchor 为该票实际最大交易日；日常新增为 raw_identity、anchor 为 NULL；重锚历史为 local_reanchor、anchor 为事件日；正常状态为 NULL。
+- **获取边界**：初始化/人工刷新需完整单票响应，可重取但会重锚历史；重复执行不得产生重复键或窗口外删除。#210/#212 证据来自 fake 适配器 + qstock_test，不证明全市场覆盖或生产可用；#211 全市场演练仍未完成。全市场默认只覆盖沪深 A 股（排除北交所 4/8/9，ADR 0021 §1.1）。
+
+#### `stock_qfq_event`
+
+- **含义/键**：#212 的前向 qfq 事件与重锚判据，键 `(stock_code, ex_date)`；行存在表示该事件已与历史重锚在同一事务中处理，防止重复乘算。初始化不补历史因子。
+- **何时写/来源**：`append_daily_qfq` 确认全日事件集包含该股票后，按需查询单票因子历史；只保存本次事件的 `fore_latest` 与 `event_factor=fore_prev/fore_cur`，不保存或消费 backAdjustFactor/adjustFacto(r)。
+- **读方**：`append_daily_qfq` 的幂等判据；普通 qfq 查询不读此表。
+- **字段来源**：股票代码、除权日、fore_latest 为 U；event_factor、source、created_at 为 L/M。fore=1 的事件保留证据但不改写历史价格。
+- **获取边界**：历史 fore 可随新锚点重算，因此每次事件重新查询单票历史，不把本表绝对值当永久缓存；精确已应用事件集合仍需本地保留。当前只有 fake 适配器 + qstock_test 证据，无生产事件或长期可用性结论。
 
 #### `qfq_backfill_commit`
 

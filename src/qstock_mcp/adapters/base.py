@@ -293,6 +293,18 @@ class QfqDailyAdapter(Protocol):
         ...
 
 
+class QfqEventAdapter(Protocol):
+    """qfq 日常事件检测与单票 fore 历史；不读取 back/adjustFacto(r)。"""
+
+    name: str
+
+    def fetch_qfq_daily_events(self, trade_date: str) -> list[dict]: ...
+
+    def fetch_qfq_factor_history(
+        self, stock_code: str, start: str, end: str
+    ) -> list[dict]: ...
+
+
 class SnapshotAdapter(Protocol):
     name: str
 
