@@ -3,6 +3,7 @@
 import json
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import psycopg2
 import pytest
@@ -276,6 +277,57 @@ def test_resume_committed_does_not_touch_upstream(pg_test, tmp_path):
     assert out["summary"]["this_run_requests"] == 0
 
 
+def test_resume_uses_manifest_runtime_limit(pg_test, tmp_path):
+    adapter = FakeQfqAdapter({
+        "600519": _payload("600519", ["2024-01-02"]),
+        "000001": _payload("000001", ["2024-01-02"]),
+    })
+    run_dir = tmp_path / "run"
+    first = _run(run_dir, adapter, max_runtime_seconds=0)
+    assert first["summary"]["stopped"] == "runtime"
+    assert adapter.calls == []
+
+    resumed_adapter = FakeQfqAdapter(adapter.responses)
+    second = run_qfq_backfill(
+        report_dir=str(run_dir), resume=True, adapters=[resumed_adapter], now=NOW
+    )
+    assert second["summary"]["stopped"] == "runtime"
+    assert resumed_adapter.calls == []
+
+
+def test_runtime_stop_can_resume_remaining_stock(pg_test, tmp_path, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(
+        "qstock_mcp.qfq_backfill.time.monotonic", lambda: clock[0]
+    )
+
+    class ClockAdapter(FakeQfqAdapter):
+        def fetch_qfq_daily_result(self, stock_code, start, end):
+            result = super().fetch_qfq_daily_result(stock_code, start, end)
+            clock[0] = 2.0
+            return result
+
+    adapter = ClockAdapter({
+        "600519": _payload("600519", ["2024-01-02"]),
+        "000001": _payload("000001", ["2024-01-02"]),
+    })
+    run_dir = tmp_path / "run"
+    first = _run(run_dir, adapter, max_runtime_seconds=1)
+    assert first["summary"]["committed"] == 1
+    assert first["summary"]["stopped"] == "runtime"
+    assert len(adapter.calls) == 1
+
+    clock[0] = 0.0
+    resumed_adapter = FakeQfqAdapter(adapter.responses)
+    second = run_qfq_backfill(
+        report_dir=str(run_dir), resume=True, adapters=[resumed_adapter], now=NOW
+    )
+    assert second["status"] == "ok", second
+    assert second["summary"]["skipped_committed"] == 1
+    assert len(resumed_adapter.calls) == 1
+    assert _fetch(pg_test, "SELECT count(*) FROM stock_daily_qfq")[0][0] == 2
+
+
 def test_resume_fetched_valid_commits_without_upstream(pg_test, tmp_path, monkeypatch):
     import qstock_mcp.qfq_backfill as qb
 
@@ -493,6 +545,58 @@ def test_cli_runs_with_injected_adapter(pg_test, tmp_path, monkeypatch, capsys):
     assert payload["summary"]["committed"] == 1
 
 
+def test_cli_final_summary_includes_cleanup_logout(
+    pg_test, tmp_path, monkeypatch, capsys
+):
+    from qstock_mcp import scheduler
+    from qstock_mcp.baostock_lease import (
+        BaostockBudget,
+        BaostockLease,
+        current_lease_context,
+    )
+
+    monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path / "lease"))
+    budget = BaostockBudget(tmp_path / "budget.json")
+
+    class Api:
+        def __init__(self):
+            self.budget = budget
+
+        def close(self):
+            self.budget.record("logout")
+
+    api = Api()
+    monkeypatch.setattr(
+        scheduler,
+        "BaostockApi",
+        SimpleNamespace(get=lambda **kwargs: api, reset_instance=api.close),
+    )
+
+    class Adapter(FakeQfqAdapter):
+        def fetch_qfq_daily_result(self, stock_code, start, end):
+            BaostockLease(identity=current_lease_context().identity).require(auto=True)
+            self.budget.record("query", 2)
+            return super().fetch_qfq_daily_result(stock_code, start, end)
+
+        def __init__(self):
+            super().__init__({"600519": _payload("600519", ["2024-01-02"])})
+            self.budget = budget
+
+    monkeypatch.setattr("qstock_mcp.qfq_backfill._default_adapter", Adapter)
+    run_dir = tmp_path / "cli-run"
+    rc = scheduler.main([
+        "qfq-backfill", "--codes", "600519",
+        "--start", "20050101", "--end", "20261119",
+        "--report-dir", str(run_dir),
+    ])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    summary = json.loads((run_dir / "summary.json").read_text())
+    assert payload["summary"]["protocol_actions"] == 3
+    assert payload["summary"]["budget_after"] == 3
+    assert summary == payload["summary"]
+
+
 def test_resolve_end_rejects_today_before_close():
     from qstock_mcp.qfq_backfill import resolve_end
 
@@ -584,6 +688,34 @@ def test_transient_baostock_error_is_isolated_per_stock(pg_test, tmp_path):
     assert "baostock_timeout" in requests
 
 
+def test_failed_fetch_records_actual_protocol_actions(pg_test, tmp_path):
+    from qstock_mcp.baostock_errors import BaostockTimeout
+
+    budget = {"total": 10}
+
+    class BudgetedFailureAdapter(FakeQfqAdapter):
+        def fetch_qfq_daily_result(self, stock_code, start, end):
+            self.calls.append((stock_code, start, end))
+            budget["total"] += 3
+            raise BaostockTimeout("单票超时", timeout_s=60)
+
+    run_dir = tmp_path / "run"
+    out = _run(
+        run_dir,
+        BudgetedFailureAdapter(),
+        codes=("600519",),
+        budget_provider=lambda: budget,
+    )
+    assert out["status"] == "error"
+    request = json.loads((run_dir / "requests.jsonl").read_text())
+    assert request["budget_before"] == 10
+    assert request["budget_after"] == 13
+    assert request["protocol_actions"] == 3
+    assert out["summary"]["protocol_actions"] == 3
+    assert out["summary"]["budget_before"] == 10
+    assert out["summary"]["budget_after"] == 13
+
+
 def test_default_start_is_2012(pg_test, tmp_path):
     adapter = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
     run_dir = tmp_path / "run"
@@ -626,3 +758,41 @@ def test_different_window_run_is_allowed_and_preserves_outside_rows(pg_test, tmp
     )
     assert ("20050101", "20261119") in windows
     assert ("20120101", "20261119") in windows
+
+
+def test_same_window_conflict_is_not_hidden_by_newer_different_window(pg_test, tmp_path):
+    first = _run(
+        tmp_path / "run-a1",
+        FakeQfqAdapter({
+            "600519": _payload("600519", ["2006-01-04", "2024-01-02"])
+        }),
+        codes=("600519",),
+    )
+    assert first["status"] == "ok", first
+    second = run_qfq_backfill(
+        codes=["600519"], start="20120101", end=END,
+        report_dir=str(tmp_path / "run-b"),
+        adapters=[FakeQfqAdapter({
+            "600519": _payload("600519", ["2024-01-02"], close="11.0")
+        })],
+        throttle=0, now=NOW,
+    )
+    assert second["status"] == "ok", second
+
+    third = _run(
+        tmp_path / "run-a2",
+        FakeQfqAdapter({
+            "600519": _payload(
+                "600519", ["2006-01-04", "2024-01-02"], close="12.0"
+            )
+        }),
+        codes=("600519",),
+    )
+    assert third["status"] == "error"
+    assert "commit_conflict" in (tmp_path / "run-a2" / "failures.csv").read_text()
+    rows = _fetch(
+        pg_test,
+        "SELECT trade_date, close FROM stock_daily_qfq"
+        " WHERE stock_code='600519' ORDER BY trade_date",
+    )
+    assert float(rows[1][1]) == pytest.approx(11.0)

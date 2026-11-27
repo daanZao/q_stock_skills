@@ -694,8 +694,9 @@ def _commit_stock(
                     "SELECT target_hash, window_start, window_end"
                     " FROM qfq_backfill_commit"
                     " WHERE stock_code=%s AND run_id<>%s"
+                    " AND window_start=%s AND window_end=%s"
                     " ORDER BY committed_at DESC LIMIT 1",
-                    (stock_code, manifest["run_id"]),
+                    (stock_code, manifest["run_id"], start, end),
                 )
                 other = cur.fetchone()
             if (
@@ -916,25 +917,29 @@ def _log_request(
     start: str,
     end: str,
     pages: int,
-    actions: int,
+    actions: int | None,
     before: int | None,
     after: int | None,
     duration: float,
     outcome: str,
     error: str | None = None,
-) -> None:
+) -> int:
+    if actions is None:
+        actions = (after - before) if (after is not None and before is not None) else 0
+    actions = max(0, int(actions))
     _append_jsonl(report / "requests.jsonl", {
         "stock_code": stock_code,
         "start": start,
         "end": end,
         "pages": pages,
-        "protocol_actions": max(0, int(actions)),
+        "protocol_actions": actions,
         "budget_before": before,
         "budget_after": after,
         "duration_s": round(duration, 3),
         "outcome": outcome,
         "error": error,
     })
+    return actions
 
 
 def _write_csv(path: Path, fields: Sequence[str], rows: Sequence[dict]) -> None:
@@ -1090,6 +1095,7 @@ def run_qfq_backfill(
                 return _error(
                     "生产 resume 缺少 max_runtime_seconds", kind="invalid_args"
                 )
+            max_runtime_seconds = manifest.get("max_runtime_seconds")
         else:
             try:
                 end_d = resolve_end(end, now=now)
@@ -1308,10 +1314,10 @@ def run_qfq_backfill(
                         stock_code, "fetching", "baostock_budget_exhausted",
                         str(exc), resumable=True, next_action="次日 resume",
                     )
-                    _log_request(
+                    after = _budget_total(budget_provider)
+                    actions_total += _log_request(
                         report, stock_code=stock_code, start=start_d, end=end_d,
-                        pages=0, actions=0, before=before,
-                        after=_budget_total(budget_provider),
+                        pages=0, actions=None, before=before, after=after,
                         duration=time.monotonic() - fetch_started,
                         outcome="baostock_budget_exhausted", error=str(exc),
                     )
@@ -1324,10 +1330,10 @@ def run_qfq_backfill(
                         stock_code, "fetching", kind, str(exc),
                         resumable=False, next_action="人工核对租约/账号状态",
                     )
-                    _log_request(
+                    after = _budget_total(budget_provider)
+                    actions_total += _log_request(
                         report, stock_code=stock_code, start=start_d, end=end_d,
-                        pages=0, actions=0, before=before,
-                        after=_budget_total(budget_provider),
+                        pages=0, actions=None, before=before, after=after,
                         duration=time.monotonic() - fetch_started,
                         outcome=kind, error=str(exc),
                     )
@@ -1340,10 +1346,10 @@ def run_qfq_backfill(
                         stock_code, "fetching", kind, str(exc),
                         resumable=True, next_action="resume 重抓该票",
                     )
-                    _log_request(
+                    after = _budget_total(budget_provider)
+                    actions_total += _log_request(
                         report, stock_code=stock_code, start=start_d, end=end_d,
-                        pages=0, actions=0, before=before,
-                        after=_budget_total(budget_provider),
+                        pages=0, actions=None, before=before, after=after,
                         duration=time.monotonic() - fetch_started,
                         outcome=kind, error=str(exc),
                     )
@@ -1360,10 +1366,10 @@ def run_qfq_backfill(
                         stock_code, "fetching", error_kind, str(exc),
                         resumable=True, next_action="resume 重抓该票",
                     )
-                    _log_request(
+                    after = _budget_total(budget_provider)
+                    actions_total += _log_request(
                         report, stock_code=stock_code, start=start_d, end=end_d,
-                        pages=0, actions=0, before=before,
-                        after=_budget_total(budget_provider),
+                        pages=0, actions=None, before=before, after=after,
                         duration=time.monotonic() - fetch_started,
                         outcome=error_kind, error=str(exc),
                     )
@@ -1573,6 +1579,22 @@ def run_qfq_backfill(
         except Exception:  # noqa: BLE001 - 会话关闭也会释放锁
             pass
         conn.close()
+
+
+def finalize_qfq_backfill_cleanup(
+    result: dict, *, budget_after: int | None
+) -> None:
+    summary = result.get("summary")
+    report_dir = result.get("report_dir")
+    if not isinstance(summary, dict) or not report_dir or budget_after is None:
+        return
+    previous_after = summary.get("budget_after")
+    if previous_after is not None:
+        summary["protocol_actions"] = int(summary.get("protocol_actions") or 0) + max(
+            0, budget_after - int(previous_after)
+        )
+    summary["budget_after"] = budget_after
+    _write_json(Path(report_dir) / "summary.json", summary)
 
 
 def _default_adapter() -> QfqDailyAdapter:

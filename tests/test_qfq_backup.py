@@ -1,5 +1,6 @@
 """qfq 逻辑备份/恢复（#211）。"""
 
+import gzip
 import json
 
 import psycopg2
@@ -73,6 +74,34 @@ def test_backup_dry_run_does_not_write(pg_test, tmp_path):
         with conn.cursor() as cur:
             cur.execute("SELECT count(*) FROM stock_daily_qfq")
             assert cur.fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_restore_verification_failure_rolls_back_existing_rows(pg_test, tmp_path):
+    adapter = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
+    assert _run(tmp_path / "run", adapter, codes=("600519",))["status"] == "ok"
+    conn = _conn(pg_test)
+    try:
+        backup_qfq(conn, tmp_path / "backup", stock_codes=["600519"])
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE stock_daily_qfq SET close=99 WHERE stock_code='600519'"
+            )
+        conn.commit()
+
+        backup_path = (tmp_path / "backup").with_suffix(".json.gz")
+        payload = json.loads(gzip.decompress(backup_path.read_bytes()))
+        payload["hashes"]["600519"] = "0" * 64
+        backup_path.write_bytes(gzip.compress(json.dumps(payload).encode(), mtime=0))
+
+        with pytest.raises(ValueError, match="恢复核验失败"):
+            restore_qfq(conn, backup_path)
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT close FROM stock_daily_qfq WHERE stock_code='600519'"
+            )
+            assert cur.fetchone()[0] == 99
     finally:
         conn.close()
 

@@ -143,7 +143,7 @@ from .fetch_chain import (
 )
 from .ledger import record_collection, summarize_attempted
 from .output import aggregate_batch_status
-from .qfq_backfill import run_qfq_backfill
+from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
 from .parity_acceptance import run_parity_acceptance
 from .repository import select_stock_codes, upsert_stock_list
 from .snapshot_parity import compare_snapshot_sources
@@ -1114,6 +1114,7 @@ def main(argv: list[str] | None = None,
         "cli", "qstock-scheduler " + " ".join(raw_argv)
     )
     emitted: list[dict] = []
+    qfq_budget = None
     capture_token = _EMIT_CAPTURE.set(emitted)
     try:
         with use_lease_context(context):
@@ -1129,9 +1130,18 @@ def main(argv: list[str] | None = None,
                     list_adapters=list_adapters,
                 )
             finally:
+                if raw_argv[:1] == ["qfq-backfill"] and any(
+                    isinstance(payload.get("summary"), dict) for payload in emitted
+                ):
+                    qfq_budget = BaostockApi.get().budget
                 cleanup = _cleanup_cli_lease(context)
     finally:
         _EMIT_CAPTURE.reset(capture_token)
+    if qfq_budget is not None:
+        budget_after = qfq_budget.snapshot().get("total")
+        for payload in emitted:
+            if payload.get("job") == "qfq-backfill":
+                finalize_qfq_backfill_cleanup(payload, budget_after=budget_after)
     if cleanup:
         if not emitted:
             emitted.append({"job": raw_argv[0] if raw_argv else "unknown"})

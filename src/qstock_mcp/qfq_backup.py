@@ -173,12 +173,12 @@ def restore_qfq(
                         f"INSERT INTO stock_daily_qfq ({', '.join(_COLUMNS)}) VALUES %s",
                         payload["rows"],
                     )
-        verification = _verify(conn, payload)
-        if not verification["ok"]:
-            raise ValueError(
-                "恢复核验失败: "
-                + json.dumps(verification["failures"][:3], ensure_ascii=False)
-            )
+            verification = _verify(conn, payload)
+            if not verification["ok"]:
+                raise ValueError(
+                    "恢复核验失败: "
+                    + json.dumps(verification["failures"][:3], ensure_ascii=False)
+                )
     except Exception:
         conn.rollback()
         raise
