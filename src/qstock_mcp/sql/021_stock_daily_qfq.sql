@@ -1,5 +1,5 @@
 -- raw/qfq 双日线模型的前复权读表（issue #210，spec #206，ADR 0021）。
--- 承载：写 initialize_daily_qfq、append_daily_qfq（#212）及后续人工刷新管线；读 query_daily_qfq 与后续固定价格接缝。
+-- 承载：写 initialize_daily_qfq、append_daily_qfq（#212/#213）及后续人工刷新管线；读 query_daily_qfq、close pending 汇总（#213）与后续固定价格接缝。
 -- 初始化/人工刷新写 upstream_qfq；日常与事件管线写 raw_identity/local_reanchor。
 CREATE TABLE IF NOT EXISTS stock_daily_qfq (
     stock_code         text NOT NULL,

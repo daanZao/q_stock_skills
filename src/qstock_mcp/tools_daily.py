@@ -33,7 +33,11 @@ from .gaps import head_tail_gaps
 from .ledger import record_collection, summarize_attempted
 from .output import error as _error
 from .price_reader import NewPriceReader, PriceQueryError, get_price_reader
-from .qfq_backfill import lock_qfq_stock
+from .qfq_backfill import (
+    lock_qfq_stock,
+    lock_qfq_stock_session,
+    unlock_qfq_stock_session,
+)
 from .repository import (
     reanchor_daily_qfq,
     replace_daily_qfq,
@@ -41,7 +45,8 @@ from .repository import (
     select_daily_qfq,
     select_daily_raw_fixed,
     select_dates,
-    select_qfq_pending_dates,
+    select_qfq_pending_rows,
+    set_qfq_adjustment_status,
     upsert_daily,
     upsert_qfq_raw_identity,
 )
@@ -584,6 +589,74 @@ def _qfq_event_factor(
     return fore_cur, fore_prev / fore_cur
 
 
+def _update_qfq_pending(
+    conn, stock_code: str, updates: Sequence[tuple[str, str | None]]
+) -> None:
+    with conn:
+        with conn.cursor() as cur:
+            lock_qfq_stock(cur, stock_code)
+            for event_day, status in updates:
+                set_qfq_adjustment_status(cur, stock_code, event_day, status)
+
+
+def _apply_qfq_event(
+    conn, stock_code: str, event_day: str, event_values: tuple[Decimal, Decimal],
+    source: str,
+) -> tuple[bool, int]:
+    with conn:
+        with conn.cursor() as cur:
+            lock_qfq_stock(cur, stock_code)
+            return reanchor_daily_qfq(
+                cur, stock_code, event_day, *event_values, source
+            )
+
+
+def _fail_qfq_append(
+    conn, *, params: dict, day: str, source: str, count: int, started: datetime,
+    exc: Exception, updates: Sequence[tuple[str, str | None]], detail: str,
+) -> dict:
+    try:
+        _update_qfq_pending(conn, params["stock_code"], updates)
+    except Exception as write_exc:
+        return _error(
+            "append_daily_qfq", params, f"qfq pending 状态写入失败: {write_exc}",
+            error_kind="write_failed",
+        )
+    if isinstance(exc, BaostockError):
+        out = baostock_error("append_daily_qfq", params, exc)
+        kind = out.get("error_kind")
+    elif isinstance(exc, FetchError):
+        kind = (
+            "upstream_unreachable"
+            if fetch_failure_kind(exc) == "connection"
+            else "fetch_failed"
+        )
+        out = _error("append_daily_qfq", params, str(exc), error_kind=kind)
+    elif isinstance(exc, (ValueError, ArithmeticError)):
+        kind = "invalid_response"
+        out = _error(
+            "append_daily_qfq", params, f"单票 fore 因子无效: {exc}", error_kind=kind
+        )
+    else:
+        kind = "write_failed"
+        out = _error(
+            "append_daily_qfq", params, f"qfq 重锚写库失败: {exc}", error_kind=kind
+        )
+    out["rows_upserted"] = count
+    record_collection(
+        conn,
+        trade_date=day,
+        section="stock_daily_qfq",
+        status="error",
+        source=source,
+        rows=count,
+        error_kind=kind,
+        detail=f"{detail}: {exc}",
+        started_at=started,
+    )
+    return out
+
+
 def append_daily_qfq(
     stock_code: str,
     trade_date: str,
@@ -605,61 +678,98 @@ def append_daily_qfq(
         return _error("append_daily_qfq", params, err)
     started = datetime.now(timezone.utc)
     try:
-        try:
-            events = list(adapter.fetch_qfq_daily_events(day))
-        except BaostockError as exc:
-            return baostock_error("append_daily_qfq", params, exc)
-        except FetchError as exc:
-            kind = (
-                "upstream_unreachable"
-                if fetch_failure_kind(exc) == "connection"
-                else "fetch_failed"
-            )
-            return _error("append_daily_qfq", params, str(exc), error_kind=kind)
-        event = next(
-            (
-                row for row in events
-                if row.get("stock_code") == stock_code and row.get("ex_date") == day
-            ),
-            None,
+        lock_qfq_stock_session(conn, stock_code)
+    except Exception as exc:
+        conn.close()
+        return _error(
+            "append_daily_qfq", params, f"qfq 每股会话锁获取失败: {exc}",
+            error_kind="write_failed",
         )
-        event_values = None
-        if event is not None:
-            try:
-                history = list(
-                    adapter.fetch_qfq_factor_history(stock_code, "19900101", day)
-                )
-                event_values = _qfq_event_factor(history, stock_code, day)
-            except BaostockError as exc:
-                return baostock_error("append_daily_qfq", params, exc)
-            except FetchError as exc:
-                kind = (
-                    "upstream_unreachable"
-                    if fetch_failure_kind(exc) == "connection"
-                    else "fetch_failed"
-                )
-                return _error("append_daily_qfq", params, str(exc), error_kind=kind)
-            except (ValueError, ArithmeticError) as exc:
-                return _error(
-                    "append_daily_qfq", params, f"单票 fore 因子无效: {exc}",
-                    error_kind="invalid_response",
-                )
+    try:
         try:
             with conn:
                 with conn.cursor() as cur:
                     lock_qfq_stock(cur, stock_code)
+                    pending_rows = select_qfq_pending_rows(conn, stock_code)
                     count = upsert_qfq_raw_identity(cur, stock_code, day)
-                    event_applied = False
-                    reanchored_rows = 0
-                    if event_values is not None:
-                        event_applied, reanchored_rows = reanchor_daily_qfq(
-                            cur, stock_code, day, *event_values, adapter.name
-                        )
         except Exception as exc:
-            kind = "invalid_response" if isinstance(exc, ValueError) else "write_failed"
             return _error(
-                "append_daily_qfq", params, f"qfq 每日追加失败: {exc}", error_kind=kind
+                "append_daily_qfq", params, f"qfq 每日追加失败: {exc}",
+                error_kind=(
+                    "invalid_response"
+                    if isinstance(exc, (ValueError, ArithmeticError))
+                    else "write_failed"
+                ),
             )
+
+        pending_by_date = {row["event_date"]: row["reason"] for row in pending_rows}
+        current_pending = pending_by_date.get(day)
+        current_event = current_pending == "reanchor_pending"
+        if current_pending != "reanchor_pending":
+            try:
+                events = list(adapter.fetch_qfq_daily_events(day))
+            except (BaostockError, FetchError) as exc:
+                return _fail_qfq_append(
+                    conn, params=params, day=day, source=adapter.name, count=count,
+                    started=started, exc=exc,
+                    updates=[(day, "factor_unverified")],
+                    detail="全日除权事件集获取失败，保留 factor_unverified",
+                )
+            current_event = any(
+                row.get("stock_code") == stock_code and row.get("ex_date") == day
+                for row in events
+            )
+
+        work = [
+            (pending_day, reason)
+            for pending_day, reason in sorted(pending_by_date.items())
+            if pending_day <= day
+        ]
+        if day not in pending_by_date:
+            work.append((day, None))
+        event_applied = False
+        reanchored_rows = 0
+        event_values = None
+        current_finished = False
+        current_status_after_failure = "reanchor_pending" if current_event else None
+        for event_day, reason in work:
+            failed_status = reason or current_status_after_failure or "factor_unverified"
+            try:
+                has_event = current_event if event_day == day else True
+                if reason == "factor_unverified" and event_day != day:
+                    pending_events = list(adapter.fetch_qfq_daily_events(event_day))
+                    has_event = any(
+                        row.get("stock_code") == stock_code
+                        and row.get("ex_date") == event_day
+                        for row in pending_events
+                    )
+                if not has_event:
+                    _update_qfq_pending(conn, stock_code, [(event_day, None)])
+                    if event_day == day:
+                        current_finished = True
+                    continue
+                failed_status = "reanchor_pending"
+                history = list(
+                    adapter.fetch_qfq_factor_history(stock_code, "19900101", event_day)
+                )
+                values = _qfq_event_factor(history, stock_code, event_day)
+                applied, changed = _apply_qfq_event(
+                    conn, stock_code, event_day, values, adapter.name
+                )
+                if event_day == day:
+                    event_applied = applied
+                    reanchored_rows = changed
+                    event_values = values
+                    current_finished = True
+            except Exception as exc:
+                updates = [(event_day, failed_status)]
+                if event_day != day and not current_finished:
+                    updates.append((day, current_status_after_failure))
+                return _fail_qfq_append(
+                    conn, params=params, day=day, source=adapter.name, count=count,
+                    started=started, exc=exc, updates=updates,
+                    detail=f"pending 补偿于 {event_day} 失败，后续事件停止",
+                )
         record_collection(
             conn,
             trade_date=day,
@@ -672,7 +782,13 @@ def append_daily_qfq(
             started_at=started,
         )
     finally:
-        conn.close()
+        try:
+            conn.rollback()
+            unlock_qfq_stock_session(conn, stock_code)
+        except Exception as exc:
+            log.warning("qfq 每股会话锁显式释放失败，连接关闭将兜底: %s", exc)
+        finally:
+            conn.close()
     return {
         "status": "ok",
         "tool": "append_daily_qfq",
@@ -707,9 +823,11 @@ def _query_fixed_daily(
     try:
         if basis == "qfq":
             rows = select_daily_qfq(conn, stock_code, start_d, end_d)
-            pending_dates = select_qfq_pending_dates(conn, stock_code)
+            pending_rows = select_qfq_pending_rows(conn, stock_code)
+            pending_dates = [row["event_date"] for row in pending_rows]
         else:
             rows = select_daily_raw_fixed(conn, stock_code, start_d, end_d)
+            pending_rows = []
             pending_dates = []
     except Exception as exc:
         return _error(tool, params, f"日线查询失败: {exc}", error_kind="query_failed")
@@ -732,7 +850,13 @@ def _query_fixed_daily(
         out["adjustment_pending"] = bool(pending_dates)
         out["pending_event_dates"] = pending_dates
         if pending_dates:
-            out["note"] = "事件日前历史尚未完成重锚；当日及之后新行仍然有效"
+            reasons = {row["reason"] for row in pending_rows}
+            notes = []
+            if "factor_unverified" in reasons:
+                notes.append("部分日期除权事件集尚未核验")
+            if "reanchor_pending" in reasons:
+                notes.append("事件日前历史尚未完成重锚")
+            out["note"] = "；".join([*notes, "当日及之后新行仍然有效"])
     return out
 
 

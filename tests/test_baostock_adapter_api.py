@@ -12,9 +12,11 @@ from qstock_mcp.baostock_lease import BaostockLease
 class FakeApi:
     def __init__(self):
         self.factor_dates = []
+        self.min_intervals = []
 
-    def fetch_daily_adjust_factor(self, trade_date):
+    def fetch_daily_adjust_factor(self, trade_date, min_interval_s=None):
         self.factor_dates.append(trade_date)
+        self.min_intervals.append(min_interval_s)
         return QueryResult(
             fields=[
                 "code",
@@ -49,9 +51,20 @@ def test_fetch_daily_adjust_factor_delegates_to_api(monkeypatch, tmp_path):
     events = module.BaostockAdapter().fetch_daily_adjust_factor("20261016")
 
     assert api.factor_dates == ["20261016"]
+    assert api.min_intervals == [None]
     assert events == [
         {"stock_code": "688300", "ex_date": "20261016", "factor_cum": 3.855379}
     ]
+
+
+def test_qfq_daily_events_use_request_local_min_interval(monkeypatch, tmp_path):
+    api = FakeApi()
+    _install_api(monkeypatch, tmp_path, api)
+
+    events = module.BaostockAdapter().fetch_qfq_daily_events("20261016")
+
+    assert api.min_intervals == [1.5]
+    assert events == [{"stock_code": "688300", "ex_date": "20261016"}]
 
 
 def test_fetch_daily_delegates_to_api_and_preserves_mapping(monkeypatch, tmp_path):

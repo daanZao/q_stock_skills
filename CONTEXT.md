@@ -230,8 +230,8 @@ qfq 价格字段的来源分类：`upstream_qfq` 为上游直接 qfq，`raw_iden
 _Avoid_: 整行本地计算、raw 恒等行即上游 qfq
 
 **复权待处理（pending）**:
-`factor_unverified` 表示当日事件集未核验，`reanchor_pending` 表示已确认事件但事件日前历史尚未重锚；允许多个 pending，T 日及之后的新行仍然有效。
-_Avoid_: 当日数据错误、成功空日即失败、最多一个 pending
+`factor_unverified` 表示当日除权事件集未核验，`reanchor_pending` 表示已确认事件但事件日前历史尚未重锚；只描述股票已初始化且当日权威 raw 已落库后的复权状态，不承载 raw 获取失败。同一股票的多个 pending 按事件日期升序补偿，首败暂停该股票后续重锚；T 日及之后的新行仍然有效。
+_Avoid_: 当日数据错误、raw 获取失败即 qfq pending、成功空日即失败、最多一个 pending、越过旧 pending 重锚新事件
 
 **复权覆盖（coverage）**:
 新价格模型按 raw/qfq 各自日期覆盖和未决 pending 判定可用性；有行不等于完整，`factor_unverified`、`reanchor_pending` 或已知缺口不得判 complete，不再以 B0/hfq/state 为前提。

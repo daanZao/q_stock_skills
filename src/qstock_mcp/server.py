@@ -141,7 +141,12 @@ def query_daily_qfq(
     start: str | None = None,
     end: str | None = None,
 ) -> dict:
-    """纯读 stock_daily_qfq 固定前复权日线；无 adj/自愈。价格字符串保留 10 位，返回行级来源/锚日期和股票级 pending。"""
+    """纯读 stock_daily_qfq 固定前复权日线；无 adj/自愈。
+
+    价格字符串保留 10 位，返回行级来源/锚日期和股票级全部 pending，即使 pending
+    不在返回窗口内也不会丢失。factor_unverified 表示事件集尚未核验；
+    reanchor_pending 表示事件日前历史尚未完成重锚；两种情况的当日及之后新行仍然有效。
+    """
     return tools_daily.query_daily_qfq(stock_code, days=days, start=start, end=end)
 
 

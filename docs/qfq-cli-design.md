@@ -191,7 +191,7 @@ resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新
 
 - CLI 首次实际抓取时自动 acquire 当前实例租约，整个运行复用单会话，正常或异常结束均 finally close/release；不使用独立三段式锁流程。
 - 锁冲突返回 `baostock_locked`，不重试、不换源、不 force。只有人工确认持有进程终止后才可按既有租约手册清理 stale。
-- 每股数据库咨询锁：`qfq_stock_lock(conn, code)`，key = 固定 namespace + `hashtext('qfq_stock:'||code)`；与 #212 事件管线共用，#211 先实现，#212 复用。
+- 每股数据库咨询锁：`qfq_stock_lock(conn, code)`，key = 固定 namespace + `hashtext('qfq_stock:'||code)`；与 #212/#213 事件管线共用，#211 先实现。#213 追加与补偿使用该 key 的会话级锁覆盖整轮，逐事件写库仍使用事务级锁，防止并发越过旧 pending。
 - 全程串行；login/query/page/logout 的实际发送起点间隔至少 1.5 秒。协议计数包括 login/logout/query/page，45,000 警告、50,000 停止。
 - #208 的正式样本只代表 20 只股票：单票 qfq 平均 2.2 页、13.527 秒，最大 25.183 秒。它只能用于预检估算，不能写成全市场工期或长期 TPS。
 - 生产不得与 morning/close/daily、另一回填/refresh 或其他 baostock 数据进程并发。数据库层面使用全局命令锁防止两个回填交错，并使用每股锁与事件管线互斥。

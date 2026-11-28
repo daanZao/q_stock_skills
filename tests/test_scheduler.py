@@ -11,7 +11,7 @@ from datetime import date
 import psycopg2
 import pytest
 
-from qstock_mcp import scheduler
+from qstock_mcp import scheduler, tools_daily
 from qstock_mcp.db import ensure_schema
 from fakes import (
     FakeAdjustmentAdapter, FakeAdapter, FakeBoardAdapter, FakeSnapshotAdapter,
@@ -77,6 +77,74 @@ class TestCloseHappyPath:
             "indices", "boards", "zt_pool", "strong_stocks", "lhb"}
         assert out["failed_sections"] == []
         assert all(s["status"] == "ok" for s in out["sections"].values())
+        assert out["adjustment_pending"] == {"count": 0, "items": []}
+
+    def test_pending_summary_is_sorted_and_does_not_change_exit_code(self, pg_ready, capsys):
+        conn = psycopg2.connect(pg_ready)
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO stock_daily_qfq"
+                " (stock_code, trade_date, source, value_origin, adjustment_status)"
+                " VALUES"
+                " ('000001', '20240105', 'baostock', 'raw_identity', 'reanchor_pending'),"
+                " ('600519', '20240104', 'baostock', 'raw_identity', 'factor_unverified'),"
+                " ('600519', '20240103', 'baostock', 'raw_identity', 'reanchor_pending'),"
+                " ('600000', '20240103', 'baostock', 'raw_identity', NULL)"
+            )
+        conn.commit()
+        conn.close()
+
+        rc, out = _run(capsys, ["close"], adapters=[FakeBoardAdapter("fake")])
+
+        assert rc == 0
+        assert out["status"] == "ok"
+        assert out["adjustment_pending"] == {
+            "count": 3,
+            "items": [
+                {
+                    "stock_code": "000001", "event_date": "20240105",
+                    "reason": "reanchor_pending",
+                },
+                {
+                    "stock_code": "600519", "event_date": "20240103",
+                    "reason": "reanchor_pending",
+                },
+                {
+                    "stock_code": "600519", "event_date": "20240104",
+                    "reason": "factor_unverified",
+                },
+            ],
+        }
+
+    def test_pending_disclosure_does_not_call_qfq_upstream(
+        self, pg_ready, capsys, monkeypatch
+    ):
+        def _unexpected_upstream():
+            raise AssertionError("close pending 披露不得请求 qfq 上游")
+
+        monkeypatch.setattr(
+            tools_daily, "default_qfq_event_adapters", _unexpected_upstream
+        )
+
+        rc, out = _run(capsys, ["close"], adapters=[FakeBoardAdapter("fake")])
+
+        assert rc == 0
+        assert out["adjustment_pending"] == {"count": 0, "items": []}
+
+    def test_pending_read_failure_preserves_close_result(self, pg_ready, capsys, monkeypatch):
+        monkeypatch.setattr(
+            scheduler, "connect", lambda: (None, "pending database unavailable")
+        )
+
+        rc, out = _run(capsys, ["close"], adapters=[FakeBoardAdapter("fake")])
+
+        assert rc == 0
+        assert out["status"] == "ok"
+        assert set(out["sections"]) == set(scheduler.CLOSE_SECTIONS)
+        assert out["adjustment_pending"]["count"] is None
+        assert out["adjustment_pending"]["items"] == []
+        assert out["adjustment_pending"]["status"] == "error"
+        assert "pending database unavailable" in out["adjustment_pending"]["error"]
 
     def test_ledger_records_all_sections(self, pg_ready, capsys):
         _run(capsys, ["close"], adapters=[FakeBoardAdapter("fake")])
@@ -132,6 +200,28 @@ class TestClosePartialFailure:
         assert out["failed_sections"] == ["lhb"]
         assert out["sections"]["lhb"]["status"] == "error"
         assert out["sections"]["boards"]["status"] == "ok"
+
+    def test_real_section_failure_still_controls_exit_with_pending(self, pg_ready, capsys):
+        conn = psycopg2.connect(pg_ready)
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO stock_daily_qfq"
+                " (stock_code, trade_date, source, value_origin, adjustment_status)"
+                " VALUES ('600519', '20240104', 'baostock', 'raw_identity',"
+                " 'factor_unverified')"
+            )
+        conn.commit()
+        conn.close()
+
+        rc, out = _run(
+            capsys, ["close"],
+            adapters=[FakeBoardAdapter("fake", fail_sections=("lhb",))],
+        )
+
+        assert rc == 1
+        assert out["status"] == "error"
+        assert out["failed_sections"] == ["lhb"]
+        assert out["adjustment_pending"]["count"] == 1
 
     def test_failure_recorded_in_ledger(self, pg_ready, capsys):
         adapters = [FakeBoardAdapter("fake", fail_sections=("lhb",))]

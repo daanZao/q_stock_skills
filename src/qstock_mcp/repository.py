@@ -203,8 +203,26 @@ def upsert_qfq_raw_identity(cur, stock_code: str, trade_date: str) -> int:
         " amount=EXCLUDED.amount, adjustflag=2, turnover_rate=EXCLUDED.turnover_rate,"
         " tradestatus=EXCLUDED.tradestatus, change_percent=EXCLUDED.change_percent,"
         " is_st=NULL, source=EXCLUDED.source, value_origin='raw_identity',"
-        " qfq_anchor_date=NULL, adjustment_status=NULL, updated_at=CURRENT_TIMESTAMP",
+        " qfq_anchor_date=NULL,"
+        " adjustment_status=stock_daily_qfq.adjustment_status,"
+        " updated_at=CURRENT_TIMESTAMP",
         (stock_code, trade_date),
+    )
+    return cur.rowcount
+
+
+def set_qfq_adjustment_status(
+    cur, stock_code: str, trade_date: str, status: str | None
+) -> int:
+    """在调用方事务内更新事件日复权状态；不提交。"""
+    cur.execute(
+        "UPDATE stock_daily_qfq SET"
+        " adjustment_status=CASE"
+        " WHEN adjustment_status='reanchor_pending' AND %s='factor_unverified'"
+        " THEN adjustment_status ELSE %s END,"
+        " updated_at=CURRENT_TIMESTAMP"
+        " WHERE stock_code=%s AND trade_date=%s",
+        (status, status, stock_code, trade_date),
     )
     return cur.rowcount
 
@@ -223,6 +241,7 @@ def reanchor_daily_qfq(
         (stock_code, ex_date),
     )
     if cur.fetchone() is not None:
+        set_qfq_adjustment_status(cur, stock_code, ex_date, None)
         return False, 0
     reanchored = 0
     if event_factor != 1:
@@ -245,6 +264,7 @@ def reanchor_daily_qfq(
         " VALUES (%s, %s, %s, %s, %s)",
         (stock_code, ex_date, fore_latest, event_factor, source),
     )
+    set_qfq_adjustment_status(cur, stock_code, ex_date, None)
     return True, reanchored
 
 
@@ -358,15 +378,31 @@ def select_daily_qfq(
     return rows
 
 
-def select_qfq_pending_dates(conn, stock_code: str) -> list[str]:
+def select_qfq_pending_rows(conn, stock_code: str) -> list[dict]:
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT DISTINCT trade_date FROM stock_daily_qfq"
+            "SELECT trade_date, adjustment_status FROM stock_daily_qfq"
             " WHERE stock_code=%s AND adjustment_status IS NOT NULL"
             " ORDER BY trade_date",
             (stock_code,),
         )
-        return [row[0] for row in cur.fetchall()]
+        return [
+            {"event_date": row[0], "reason": row[1]}
+            for row in cur.fetchall()
+        ]
+
+
+def select_all_qfq_pending(conn) -> list[dict]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT stock_code, trade_date, adjustment_status FROM stock_daily_qfq"
+            " WHERE adjustment_status IS NOT NULL"
+            " ORDER BY stock_code, trade_date"
+        )
+        return [
+            {"stock_code": row[0], "event_date": row[1], "reason": row[2]}
+            for row in cur.fetchall()
+        ]
 
 
 def select_daily_raw_fixed(

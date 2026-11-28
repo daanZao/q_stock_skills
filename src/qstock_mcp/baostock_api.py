@@ -152,10 +152,17 @@ class BaostockApi:
         operation: Callable[[Any], Any],
         *,
         label: str = "baostock 查询",
+        min_interval_s: float | None = None,
     ) -> QueryResult:
         """执行一次逻辑查询：会话复用 + 超时 + 重登/瞬时重试 + 预算计数。"""
         with self._lock:
-            return self._execute_locked(operation, label)
+            original_interval = self._min_interval_s
+            if min_interval_s is not None:
+                self._min_interval_s = max(original_interval, min_interval_s)
+            try:
+                return self._execute_locked(operation, label)
+            finally:
+                self._min_interval_s = original_interval
 
     def fetch_daily(
         self,
@@ -188,17 +195,20 @@ class BaostockApi:
             label=f"baostock 全市场日线 {trade_date}",
         )
 
-    def fetch_daily_adjust_factor(self, trade_date: str) -> QueryResult:
+    def fetch_daily_adjust_factor(
+        self, trade_date: str, *, min_interval_s: float | None = None
+    ) -> QueryResult:
         """某交易日全市场复权因子事件。"""
         return self.query(
             lambda client: client.query_daily_adjust_factor(
                 date=dash_date(trade_date)
             ),
             label=f"baostock 复权因子 {trade_date}",
+            min_interval_s=min_interval_s,
         )
 
     def fetch_qfq_factor_history(
-        self, code: str, start: str, end: str
+        self, code: str, start: str, end: str, *, min_interval_s: float | None = None
     ) -> QueryResult:
         """单票前复权因子历史；调用方只消费 foreAdjustFactor。"""
         return self.query(
@@ -208,6 +218,7 @@ class BaostockApi:
                 end_date=dash_date(end),
             ),
             label=f"baostock 单票前复权因子 {code}",
+            min_interval_s=min_interval_s,
         )
 
     def fetch_stock_list(self) -> QueryResult:

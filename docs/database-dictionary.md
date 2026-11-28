@@ -154,10 +154,10 @@
 
 #### `stock_daily_qfq`
 
-- **含义/键**：#206 的固定前复权日线读模型，键 `(stock_code, trade_date)`；不是 point-in-time 价格快照。#210 交付单票 walking skeleton，#211 交付全市场 `qfq-backfill`（首轮默认 2012 起点，2005 为全历史扩展），#212 交付日常 raw_identity 与单事件重锚；尚无生产回填或消费切读。
-- **何时写/来源**：单票 `initialize_daily_qfq` 与 `qstock-scheduler qfq-backfill` 均通过 baostock `query_history_k_data_plus(adjustflag=2)` 取得完整单票响应后，按窗口单事务删除并重建；失败或响应校验失败保留旧版本。#212 `append_daily_qfq` 读取现有权威 raw 当日行并恒等追加 qfq；当日事件命中后按需取单票因子历史，只用相邻 `foreAdjustFactor` 计算事件因子，在同一每股锁事务内重锚事件日前历史并写 `stock_qfq_event`。人工刷新归 #214，多 pending 补偿归 #213。
-- **读方**：`query_daily_qfq` 纯读本表，无 adj、无上游自愈；OHLC/preclose 在响应中以字符串保留 10 位，避免 JSON float 丢精度。`qfq-backfill` 的提交前/后业务哈希也读本表。旧 query_daily/PriceReader 尚未迁移。
-- **字段来源**：初始化 OHLC/preclose 为上游 qfq，numeric 保留 10 位；日常新行从 raw 恒等复制，事件仅本地乘算事件日前 OHLC/preclose。volume/amount/turn/tradestatus/pctChg/isST 不从 back 或事件因子派生；amount 元转万元、volume 为股。source/value_origin/qfq_anchor_date/adjustment_status 为 M。初始化 value_origin=upstream_qfq、anchor 为该票实际最大交易日；日常新增为 raw_identity、anchor 为 NULL；重锚历史为 local_reanchor、anchor 为事件日；正常状态为 NULL。
+- **含义/键**：#206 的固定前复权日线读模型，键 `(stock_code, trade_date)`；不是 point-in-time 价格快照。#210 交付单票 walking skeleton，#211 交付全市场 `qfq-backfill`（首轮默认 2012 起点，2005 为全历史扩展），#212 交付日常 raw_identity 与单事件重锚，#213 交付多 pending 顺序补偿与披露；尚无生产回填或消费切读。
+- **何时写/来源**：单票 `initialize_daily_qfq` 与 `qstock-scheduler qfq-backfill` 均通过 baostock `query_history_k_data_plus(adjustflag=2)` 取得完整单票响应后，按窗口单事务删除并重建；失败或响应校验失败保留旧版本。`append_daily_qfq` 以当日权威 raw 已落库为前提恒等追加 qfq；全日除权事件集失败保留新行并写 `factor_unverified`，已确认事件的因子或重锚失败写 `reanchor_pending`。历史 pending 按事件日期升序补偿，首败停止该股票后续重锚；重锚、事件登记和状态清除同事务。raw 获取失败或无 raw 行不属于本状态机，人工刷新归 #214。
+- **读方**：`query_daily_qfq` 纯读本表，无 adj、无上游自愈；OHLC/preclose 在响应中以字符串保留 10 位，避免 JSON float 丢精度，并按股票披露全部未决 pending 和分原因文案。close 只读汇总全市场 pending 的数量、代码、事件日期和状态原因，零上游请求且不因此改变退出码。`qfq-backfill` 的提交前/后业务哈希也读本表。旧 query_daily/PriceReader 尚未迁移。
+- **字段来源**：初始化 OHLC/preclose 为上游 qfq，numeric 保留 10 位；日常新行从 raw 恒等复制，事件仅本地乘算事件日前 OHLC/preclose。volume/amount/turn/tradestatus/pctChg/isST 不从 back 或事件因子派生；amount 元转万元、volume 为股。source/value_origin/qfq_anchor_date/adjustment_status 为 M。初始化 value_origin=upstream_qfq、anchor 为该票实际最大交易日；日常新增为 raw_identity、anchor 为 NULL；重锚历史为 local_reanchor、anchor 为事件日；正常状态为 NULL，异常状态只取 factor_unverified/reanchor_pending。
 - **获取边界**：初始化/人工刷新需完整单票响应，可重取但会重锚历史；重复执行不得产生重复键或窗口外删除。#210/#212 证据来自 fake 适配器 + qstock_test，不证明全市场覆盖或生产可用；#211 全市场演练仍未完成。全市场默认只覆盖沪深 A 股（排除北交所 4/8/9，ADR 0021 §1.1）。
 
 #### `stock_qfq_event`

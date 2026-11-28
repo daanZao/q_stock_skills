@@ -200,6 +200,16 @@ def test_baostock_data_tools_declare_instance_lease_and_user_confirmation():
     assert "baostock_locked" in instructions
 
 
+def test_qfq_query_describes_pending_history_and_valid_new_rows():
+    tools = asyncio.run(server.mcp.list_tools())
+    tool = next(tool for tool in tools if tool.name == "query_daily_qfq")
+
+    description = tool.description or ""
+    assert "事件集尚未核验" in description
+    assert "事件日前历史尚未完成重锚" in description
+    assert "当日及之后新行仍然有效" in description
+
+
 def test_tool_list_and_instructions_declare_stale_recovery(tmp_path, monkeypatch):
     monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path))
     tools = asyncio.run(server.mcp.list_tools())

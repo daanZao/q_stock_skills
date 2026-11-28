@@ -626,6 +626,17 @@ def lock_qfq_stock(cur, stock_code: str) -> None:
     """事务级每股咨询锁；与 #212 事件管线共用同一 key。"""
     cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (_qfq_lock_key(stock_code),))
 
+
+def lock_qfq_stock_session(conn, stock_code: str) -> None:
+    """会话级每股锁：覆盖 #213 整轮追加、上游补偿和逐事件事务。"""
+    with conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_lock(hashtext(%s))", (_qfq_lock_key(stock_code),))
+
+
+def unlock_qfq_stock_session(conn, stock_code: str) -> None:
+    with conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_unlock(hashtext(%s))", (_qfq_lock_key(stock_code),))
+
 _GLOBAL_RUN_LOCK_KEY = 0x211_0001
 
 

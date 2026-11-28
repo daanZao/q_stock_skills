@@ -145,7 +145,7 @@ from .ledger import record_collection, summarize_attempted
 from .output import aggregate_batch_status
 from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
 from .parity_acceptance import run_parity_acceptance
-from .repository import select_stock_codes, upsert_stock_list
+from .repository import select_all_qfq_pending, select_stock_codes, upsert_stock_list
 from .snapshot_parity import compare_snapshot_sources
 from .stock_list_parity import compare_stock_list_sources
 from .sw_board_parity import compare_sw_board_sources
@@ -219,6 +219,23 @@ def cmd_close(date_arg: str | None,
         name for name, section in result["sections"].items()
         if name == "lhb" and section.get("detail_status") in ("partial", "missing")
     ]
+    pending: dict = {"count": 0, "items": []}
+    conn, db_err = connect()
+    if db_err:
+        pending = {
+            "count": None, "items": [], "status": "error", "error": db_err,
+        }
+    else:
+        try:
+            pending_items = select_all_qfq_pending(conn)
+            pending = {"count": len(pending_items), "items": pending_items}
+        except Exception as exc:
+            pending = {
+                "count": None, "items": [], "status": "error",
+                "error": f"qfq pending 查询失败: {exc}",
+            }
+        finally:
+            conn.close()
     out = {
         "status": "ok" if not failed else "error",
         "job": "close",
@@ -226,6 +243,7 @@ def cmd_close(date_arg: str | None,
         "sections": result["sections"],
         "failed_sections": failed,
         "partial_sections": partial,
+        "adjustment_pending": pending,
     }
     if failed and result.get("error"):
         out["error"] = result["error"]
