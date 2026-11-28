@@ -38,6 +38,7 @@ from .qfq_backfill import (
     lock_qfq_stock_session,
     unlock_qfq_stock_session,
 )
+from .qfq_reconcile import reconcile_qfq_event
 from .repository import (
     reanchor_daily_qfq,
     replace_daily_qfq,
@@ -730,6 +731,7 @@ def append_daily_qfq(
         event_applied = False
         reanchored_rows = 0
         event_values = None
+        reconciliation = None
         current_finished = False
         current_status_after_failure = "reanchor_pending" if current_event else None
         for event_day, reason in work:
@@ -756,6 +758,17 @@ def append_daily_qfq(
                 applied, changed = _apply_qfq_event(
                     conn, stock_code, event_day, values, adapter.name
                 )
+                if applied:
+                    try:
+                        reconciliation = reconcile_qfq_event(
+                            stock_code, event_day, adapters=[adapter],
+                            factor_history=history,
+                        )
+                    except Exception as exc:  # 对账故障不得回滚已提交事件或当日新行
+                        reconciliation = {
+                            "status": "unverified",
+                            "error": f"{type(exc).__name__}: {exc}",
+                        }
                 if event_day == day:
                     event_applied = applied
                     reanchored_rows = changed
@@ -801,6 +814,7 @@ def append_daily_qfq(
             if event_values is not None else {}
         ),
         **({} if count else {"empty_kind": "no_data_for_date"}),
+        **({"reconciliation": reconciliation} if reconciliation is not None else {}),
     }
 
 

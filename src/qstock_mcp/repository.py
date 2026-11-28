@@ -227,6 +227,17 @@ def set_qfq_adjustment_status(
     return cur.rowcount
 
 
+def clear_qfq_pending(cur, stock_code: str) -> int:
+    """在调用方事务内清除单票全部 qfq pending；不提交。"""
+    cur.execute(
+        "UPDATE stock_daily_qfq SET adjustment_status=NULL,"
+        " updated_at=CURRENT_TIMESTAMP"
+        " WHERE stock_code=%s AND adjustment_status IS NOT NULL",
+        (stock_code,),
+    )
+    return cur.rowcount
+
+
 def reanchor_daily_qfq(
     cur,
     stock_code: str,

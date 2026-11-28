@@ -1,8 +1,10 @@
 # qfq 初始化、续跑与人工刷新 CLI 设计（#209）
 
-> **状态：设计定稿；`qfq-backfill` 已实现、差异修复与验收中，`qfq-refresh` 尚未实现。** 两者分别由 #211、#214 落地；#211 的全市场演练尚未完成，#214 完成前 refresh 命令不可执行。代码或测试库样本均不代表生产数据已回填或已切读。父 spec：#206；决策：ADR 0021、#222；实测依据：#208 及其研究报告。
+> **状态：设计定稿；`qfq-backfill` 与 `qfq-refresh` 均已实现、验收中。** 两者分别由 #211、#214 落地；#211 的全市场演练尚未完成，#214 验收完成前 refresh 不得生产执行。代码或测试库样本均不代表生产数据已回填或已切读。父 spec：#206；决策：ADR 0021、#222；实测依据：#208 及其研究报告。
 >
 > **2026-11-22 决策更新：** 全市场 Universe = `stock_list` 中的沪深 A 股，北交所默认排除（ADR 0021 §1.1）；北交所 opt-in 归 #168，不在 #211 实现。`qfq-backfill` 的全市场演练与 #214 解耦；committing 台账改用 `qfq_backfill_commit`；`--end` 当日只在收盘后允许；默认起点从 2005 调整为 2012（2005 保留为全历史扩展）。以下正文已按此更新。
+>
+> **2026-11-28 #214 开工决策：** 固定历史抽样日为 20150105；用户批准本地重锚对账的 `1E-9` 绝对/相对双容差。生产 refresh 固定 2012 起点，仅测试库允许不超过 183 天的真实短窗；完整 2012 行为用 fake/暂存响应验证。#214 另交付人工生产重置 SQL 与恢复手册，但实现 agent 不执行生产清表；raw 不补历史，清表至回填、切读验收期间停服。
 
 ## 1. 适用场景与边界
 
@@ -106,10 +108,10 @@ PG_DSN=... QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
   --max-runtime-seconds 600 \
   --report-dir files/qfq-refresh-20261120T120000Z
 
-# 隔离测试库
+# 隔离测试库；测试 start 只允许短窗真实验证
 PG_DSN=postgresql://localhost/qstock_test \
   qstock-scheduler qfq-refresh \
-  --code 600519 --end 20261120 --reason test \
+  --code 600519 --start 20260601 --end 20261120 --reason test \
   --report-dir files/qfq-refresh-smoke
 
 # 同一刷新运行续跑
@@ -122,7 +124,7 @@ PG_DSN=... qstock-scheduler qfq-refresh \
 | `--code A` | 新建 refresh 必填且只接受一个股票代码；无 `--all/--codes`，不允许批量或隐式扩到全市场 |
 | `--end D` | 必填，且不得早于目标股票库内当前最大交易日，防止旧截止日覆盖较新事实 |
 | `--reason TEXT` | 生产必填并写 manifest/summary；记录人工触发原因 |
-| `--start` | 不提供；refresh 默认从 20120101 起（经批准的全历史扩展为 20050101）获取完整单票历史 |
+| `--start` | 生产不提供，refresh 固定从 20120101 起（经批准的全历史扩展为 20050101）；仅 `qstock_test*` 可显式指定测试起点，真实上游窗口不得超过 183 个自然日，不得借此声称完成 2012 全历史 refresh |
 | 其余参数 | report-dir/throttle/max-runtime/resume 与 backfill 同义 |
 
 ## 3. 单票处理协议
@@ -198,6 +200,13 @@ resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新
 - 日志写 stderr，stdout 只输出最终 JSON。每 50 只或 60 秒（先到者）输出进度：完成/失败/剩余、当前股票、协议动作、预算和预计断点。
 - `10001011` 等致命错误按既有契约零重试；普通瞬时错误只使用 BaostockApi 已有重试，不在 CLI 再叠加隐藏重试循环。
 
+### 5.1 事件抽样对账（#214）
+
+- 对账嵌入事件处理，不新增独立对账 CLI，不修改 raw/legacy/hfq/state，也不自动调用 `qfq-refresh`。
+- 每个事件股票抽取最早存储日、事件前一交易日和固定历史日 `20150105`，与上游最新 qfq 比较 OHLC/preclose；样本重合去重。固定日早于上市日、非交易日等无适用样本时记 `not_applicable`，不漂移到邻近日；上游失败记 `unverified`，不得当作通过。
+- 直接 `raw×foreAdjustFactor` 使用 Decimal 精确等值；本地逐事件重锚结果与上游 qfq 使用 2026-11-28 用户批准的双容差：绝对误差不超过 `1E-9` 元且相对误差不超过 `1E-9`。超差记 `mismatch`；代码和测试引用 #208 报告与本次批准，不借用旧 #158/#165 验收阈值。
+- 每个事件运行写 `files/qfq-reconcile_<event_date>/<code>.json`，至少包含 stock_code、event_date、samples（sample_date/sample_kind/local/upstream/abs_error/relative_error）、status、error、样本报告与容差版本。工件原子写入；`unverified` 和 `mismatch` 不得汇总成 passed，`not_applicable` 不得计入已通过样本数。
+
 ## 6. 工件
 
 ```text
@@ -247,8 +256,9 @@ backup/                 # 生产写前的备份及恢复工件
 3. 分别模拟 fetching、fetched_valid、committing、committed 后中断，按恢复矩阵核对；committing 必须覆盖写前=目标且有/无本 run_id/code 台账的分支。制造哈希或台账不一致时必须停止且零重抓。
 4. 制造分页失败、成功空响应、重复键、最后满页完整性不明和 end 落后库内数据，均不得提交半段或回退历史。
 5. 制造预算停止和 max-runtime 停止，确认当前事务完整、release 正常、resume 可继续。
-6. 给测试股票制造 pending 后执行 refresh，确认 2012 年（或经批准的 2005 全历史）整窗替换、upstream_qfq、统一 anchor 和 pending 清除；raw/前向因子审计不变。
-7. 全市场测试库演练与 #214 解耦：本票先完成小样本、崩溃矩阵和恢复工件测试；全市场演练按独立窗口执行（`qstock_test_qfq`，不与 pytest 共用），不等待 #214。若 #214 改动共用机件，按 manifest 对受影响股票做有界重跑，不重跑全市场。
+6. 给测试股票制造 pending 后执行 refresh，用 fake/既有暂存响应确认完整 2012（或经批准的 2005 全历史）整窗替换、upstream_qfq、统一 anchor 和 pending 清除；raw/前向因子审计不变。真实上游 CLI 仅在 `qstock_test*` 跑单票、不超过 183 个自然日的短窗，不能据此宣称真实 2012 全历史 refresh 已完成。
+7. 对账覆盖三类抽样、20150105 缺样/重合、精确等值、`1E-9` 双容差、unverified/mismatch 工件和零自动 refresh；生产重置 SQL 只在 `qstock_test*` 演练清空、恢复及行数/日期/哈希/pending 一致性，不执行生产清表。
+8. 全市场测试库演练与 #214 解耦：本票先完成小样本、崩溃矩阵和恢复工件测试；全市场演练按独立窗口执行（`qstock_test_qfq`，不与 pytest 共用），不等待 #214。若 #214 改动共用机件，按 manifest 对受影响股票做有界重跑，不重跑全市场。
 
 ### 8.2 生产执行前预检
 
@@ -301,11 +311,22 @@ qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backu
 首末日期和每票业务哈希；核验失败整体回滚。`--dry-run` 只做同一套校验。
 恢复只动 qfq 表，不触碰 raw/legacy/hfq/state，也不重抓上游。
 
+### 9.2 人工生产重置 SQL（#214，仅交付工件）
+
+完整手册：`docs/qfq-production-reset.md`。
+
+- #214 交付固定 SQL、适用场景、预检、备份恢复和清后核验手册；实现 agent 不执行生产清表。SQL 只在 `qstock_test*` 做清空与恢复演练，生产执行由操作者在 #218 前独立确认。
+- 执行前停止相关服务和写入方，记录两表行数/首末日期、qfq pending、提交台账数量、switch mode 和备份路径。raw 使用 `pg_dump` 形成可恢复工件；qfq 复用 `backup_qfq()` 的逻辑备份与 `qfq-restore` 核验；提交台账先单独导出。
+- SQL 在单事务中显式 `TRUNCATE stock_daily_raw, stock_daily_qfq, qfq_backfill_commit`，不使用 `CASCADE`。保留 `stock_qfq_event`、`collection_log`、legacy/hfq/state；旧 manifest/resume 不得复用，新回填必须建立新 run/report。
+- 清表后 `stock_daily_qfq` 无数据即不提供服务，停服持续到 #218 回填和 #219 切读验收完成，不回退 legacy/hfq。这是操作规约，不实现全局空表检测。
+- 重置后不补历史 raw，也不从 qfq 反推；恢复 daily/morning 采集后仅从重置日起向前积累。qfq 由 #218 以 `qfq-backfill` 重建默认 2012 窗口。清表造成的零 pending 在重建前不代表健康。
+- 清后核验目标表为零、schema 保留、未授权表计数不变；恢复演练要求 raw/qfq/提交台账的行数、日期、哈希及 qfq pending 快照与备份一致。生产重置不是 backfill/refresh 的默认前置步骤，常规逐票事务替换保持不变。
+
 ## 10. 非目标与后续归属
 
 - #210：qfq/raw 表和单票 walking skeleton，是本设计的 schema 前置。
 - #211：实现 backfill、resume、工件、备份恢复和全市场测试库演练；全市场演练与 #214 解耦，北交所 opt-in 归 #168。
 - #212/#213：fore-only 每日事件与 pending；不得复用 backfill 作为每日重锚替代。
-- #214：实现 refresh、抽样对账、容差报告和人工恢复闭环。
-- #217/#218/#219：硬验收、生产回填、生产切读分别验收。
+- #214：实现 refresh、抽样对账、容差报告和人工恢复闭环；交付生产重置 SQL/备份恢复手册但不执行生产清表，不补历史 raw，不实现空表停服代码。
+- #217/#218/#219：硬验收、生产回填、生产切读分别验收；#218 的操作者执行生产重置并重建 2012 qfq，#219 验收 raw 仅从重置日起向前覆盖且停服期间不回退 legacy。
 - #205：close/morning 调度职责独立澄清。本设计不迁移、新增或删除任何调度入口。

@@ -213,8 +213,12 @@ _Avoid_: 把北交所缺失计为全市场失败、静默纳入北交所、用�
 以 manifest 冻结 command/run_id/目标库 db_identity/Universe/窗口/字段/节流/备份位置的运行单元；新运行必须新报告目录，续跑只能同一 manifest，不能用新参数改写。
 _Avoid_: 复用别的运行暂存、无 manifest 重跑、以 --force 绕过断点
 
+**前复权生产重置**:
+经人工确认、停服和备份后废弃既有 raw/qfq 覆盖并重新建立读模型的受控运维过程；raw 不补历史、仅从恢复采集起向前积累，qfq 按批准窗口重建。它不同于常规初始化、整窗刷新和单票人工恢复（ADR 0021）。
+_Avoid_: 默认清表、自动清库、空表即健康、清表期间回退 legacy
+
 **提交台账（qfq_backfill_commit）**:
-`qfq-backfill` 按 `(run_id, stock_code)` 记录的提交判据（target/pre 哈希、行数、首末日期、锚日期），与 `stock_daily_qfq` 窗口替换同事务写入；`collection_log` 只是 append-only 审计，不是断点判据。
+`qfq-backfill` 按 `(run_id, stock_code)` 记录的提交判据（target/pre 哈希、行数、首末日期、锚日期），与 `stock_daily_qfq` 窗口替换同事务写入；`collection_log` 只是 append-only 审计，不是断点判据。人工生产重置导出并清空活台账后，旧运行不得续跑。
 _Avoid_: 用 collection_log 代替断点台账、只凭行内容判断已提交、重复写台账伪造第二次提交
 
 **前复权重锚**:

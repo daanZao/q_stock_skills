@@ -80,10 +80,10 @@
 | `index_daily` | 原始事实（混合） | `trade_date` | 按日期重取，T+0/补抓可修订 | 未专项验证 |
 | `market_indices` | 原始事实（混合） | `trade_date` | 仅取当前 | 未专项验证 |
 | `market_snapshot` | 原始事实（混合） | `trade_date` | 仅取当前 | 未专项验证 |
-| `stock_daily_raw` | 原始事实（混合） | `trade_date` | 按日期重取，允许修订 | 未专项验证 |
-| `stock_daily_qfq` | 上游事实 + 事件驱动派生读模型 | `trade_date` | 初始化/人工刷新按单票完整窗口重取；日常 raw_identity 与事件重锚 | #210/#212 fake + 测试库；#211 全市场演练未完成；无生产回填 |
-| `stock_qfq_event` | 原始事实（混合，含本地重锚判据） | `ex_date` | 每次事件按单票历史重取 fore；本地只保存前向事件 | #212 fake + 测试库；无生产事件证据 |
-| `qfq_backfill_commit` | 系统记录（提交台账） | 无业务日期轴；按 run_id + stock_code | 只能备份恢复；重跑不改历史台账 | 未专项验证 |
+| `stock_daily_raw` | 原始事实（混合） | `trade_date` | 常规按日期重取、允许修订；人工生产重置后不补历史，仅从重置日起向前积累 | 未专项验证 |
+| `stock_daily_qfq` | 上游事实 + 事件驱动派生读模型 | `trade_date` | 初始化/人工刷新按单票完整窗口重取；日常 raw_identity 与事件重锚；人工生产重置后由 #218 重建 2012 窗口 | #210/#212/#214 fake + 测试库；#214 单票 171 天真实短窗；#211 全市场演练未完成；无生产回填 |
+| `stock_qfq_event` | 原始事实（混合，含本地重锚判据） | `ex_date` | 每次事件按单票历史重取 fore；本地只保存前向事件；生产重置保留审计 | #212 fake + 测试库；无生产事件证据 |
+| `qfq_backfill_commit` | 系统记录（提交台账） | 无业务日期轴；按 run_id + stock_code | 只能备份恢复；重跑不改历史台账；人工生产重置导出后清空且禁止旧 resume | 未专项验证 |
 | `stock_adjust_factor` | 原始事实 | `ex_date` | 按日期重取，允许补录/撤销 | 未专项验证 |
 | `stock_daily_hfq` | 派生结果 | `trade_date` | 本地重算 | 未做生产重放 |
 | `stock_factor_state` | 系统记录（含派生锚点） | `latest_trade_date` | 本地重算 + 控制恢复 | 未做生产重放 |
@@ -155,10 +155,10 @@
 #### `stock_daily_qfq`
 
 - **含义/键**：#206 的固定前复权日线读模型，键 `(stock_code, trade_date)`；不是 point-in-time 价格快照。#210 交付单票 walking skeleton，#211 交付全市场 `qfq-backfill`（首轮默认 2012 起点，2005 为全历史扩展），#212 交付日常 raw_identity 与单事件重锚，#213 交付多 pending 顺序补偿与披露；尚无生产回填或消费切读。
-- **何时写/来源**：单票 `initialize_daily_qfq` 与 `qstock-scheduler qfq-backfill` 均通过 baostock `query_history_k_data_plus(adjustflag=2)` 取得完整单票响应后，按窗口单事务删除并重建；失败或响应校验失败保留旧版本。`append_daily_qfq` 以当日权威 raw 已落库为前提恒等追加 qfq；全日除权事件集失败保留新行并写 `factor_unverified`，已确认事件的因子或重锚失败写 `reanchor_pending`。历史 pending 按事件日期升序补偿，首败停止该股票后续重锚；重锚、事件登记和状态清除同事务。raw 获取失败或无 raw 行不属于本状态机，人工刷新归 #214。
+- **何时写/来源**：单票 `initialize_daily_qfq` 与 `qstock-scheduler qfq-backfill` 均通过 baostock `query_history_k_data_plus(adjustflag=2)` 取得完整单票响应后，按窗口单事务删除并重建；失败或响应校验失败保留旧版本。`append_daily_qfq` 以当日权威 raw 已落库为前提恒等追加 qfq；全日除权事件集失败保留新行并写 `factor_unverified`，已确认事件的因子或重锚失败写 `reanchor_pending`。历史 pending 按事件日期升序补偿，首败停止该股票后续重锚；重锚、事件登记和状态清除同事务。raw 获取失败或无 raw 行不属于本状态机。#214 交付事件抽样对账和单票 `qfq-refresh`，生产固定 2012 起点、测试库真实短窗不超过 183 天；另交付人工生产重置 SQL，但实现 agent 不执行生产清表。
 - **读方**：`query_daily_qfq` 纯读本表，无 adj、无上游自愈；OHLC/preclose 在响应中以字符串保留 10 位，避免 JSON float 丢精度，并按股票披露全部未决 pending 和分原因文案。close 只读汇总全市场 pending 的数量、代码、事件日期和状态原因，零上游请求且不因此改变退出码。`qfq-backfill` 的提交前/后业务哈希也读本表。旧 query_daily/PriceReader 尚未迁移。
 - **字段来源**：初始化 OHLC/preclose 为上游 qfq，numeric 保留 10 位；日常新行从 raw 恒等复制，事件仅本地乘算事件日前 OHLC/preclose。volume/amount/turn/tradestatus/pctChg/isST 不从 back 或事件因子派生；amount 元转万元、volume 为股。source/value_origin/qfq_anchor_date/adjustment_status 为 M。初始化 value_origin=upstream_qfq、anchor 为该票实际最大交易日；日常新增为 raw_identity、anchor 为 NULL；重锚历史为 local_reanchor、anchor 为事件日；正常状态为 NULL，异常状态只取 factor_unverified/reanchor_pending。
-- **获取边界**：初始化/人工刷新需完整单票响应，可重取但会重锚历史；重复执行不得产生重复键或窗口外删除。#210/#212 证据来自 fake 适配器 + qstock_test，不证明全市场覆盖或生产可用；#211 全市场演练仍未完成。全市场默认只覆盖沪深 A 股（排除北交所 4/8/9，ADR 0021 §1.1）。
+- **获取边界**：初始化/人工刷新需完整单票响应，可重取但会重锚历史；重复执行不得产生重复键或窗口外删除。#210/#212 证据来自 fake 适配器 + qstock_test，不证明全市场覆盖或生产可用；#211 全市场演练仍未完成。全市场默认只覆盖沪深 A 股（排除北交所 4/8/9，ADR 0021 §1.1）。人工生产重置清空本表后必须停服，零行和零 pending 不代表健康；#218 重建 2012 qfq、#219 验收后才恢复服务。
 
 #### `stock_qfq_event`
 
@@ -174,7 +174,7 @@
 - **何时写/来源**：与 `stock_daily_qfq` 的窗口替换在**同一事务**内写入；`committing` 崩溃恢复用它区分“事务已提交但本地标记缺失”和“事务未提交”。
 - **读方**：`qfq-backfill --resume` 的恢复矩阵；不供普通查询、close 或 skills 读取。
 - **字段来源**：全部为本地运行元数据（run_id/窗口/哈希/行数/日期），不含上游行情值；哈希算法版本随 manifest 固定。旧行的 window 为空，新运行按同窗口比对。
-- **获取边界**：只能备份恢复，不能从上游重取；历史运行台账保留，新的同窗口运行使用新 run_id，不覆盖旧行。
+- **获取边界**：只能备份恢复，不能从上游重取；常规历史运行台账保留，新的同窗口运行使用新 run_id，不覆盖旧行。人工生产重置是唯一例外：#214 SQL 在单独导出后备份清空该活台账，避免同窗口重建被旧 target hash 判为 commit_conflict；清空后禁止旧 manifest/resume。
 
 #### `stock_daily_raw`
 
@@ -182,7 +182,7 @@
 - **何时写/来源**：daily、morning、adj-backfill、init 和 new 查询自愈写入。全市场只用 baostock；腾讯/新浪只补单票 raw，后续 baostock 可覆盖升级。
 - **读方**：NewPriceReader、审计、切换与回滚；#210 新增 query_daily_raw 固定 raw 纯读，无 adj、无自愈。
 - **字段来源**：baostock OHLC、preclose、量额、pctChg、tradestatus、turn 为 U；替代源部分涨跌字段为 L；source 为 M。固定 raw 查询保留库内 amplitude/change_amount；isST 尚未进入 raw 表采集，响应字段可空，不伪造。
-- **获取边界**：按日期重取并支持修订，替代源字段集不同。preclose 是除权参考价，不恒等于上一 raw close；请求失败不能当空日。
+- **获取边界**：常规按日期重取并支持修订，替代源字段集不同。preclose 是除权参考价，不恒等于上一 raw close；请求失败不能当空日。2026-11-28 批准的人工生产重置例外由 #214 只交付 SQL/备份恢复手册、由操作者执行；清空后不补历史 raw、不从 qfq 反推，恢复 daily/morning 后仅从重置日起向前积累，`query_daily_raw` 不承诺重置前覆盖。清表至 #218/#219 完成期间停服，不以 legacy/hfq/state 提供现役服务。
 
 #### `stock_adjust_factor`
 

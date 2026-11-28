@@ -1,12 +1,24 @@
+import json
 import threading
 from decimal import Decimal
+from pathlib import Path
 from types import SimpleNamespace
 
 import psycopg2
+import pytest
 
 from qstock_mcp.adapters import FetchError
+from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
+from qstock_mcp.qfq_backfill import FIELDS
 from qstock_mcp.db import ensure_schema
 from qstock_mcp.tools_daily import initialize_daily_qfq, query_daily_qfq, query_daily_raw
+
+
+@pytest.fixture(autouse=True)
+def _reconcile_artifacts(monkeypatch, tmp_path):
+    monkeypatch.setenv(
+        "QSTOCK_QFQ_RECONCILE_ROOT", str(tmp_path / "reconciliation")
+    )
 
 
 class FakeQfqAdapter:
@@ -24,14 +36,16 @@ class FakeQfqEventAdapter:
 
     def __init__(
         self, *, daily_events=None, factor_history=None, daily_errors=None,
-        factor_errors=None,
+        factor_errors=None, qfq_payload=None,
     ):
         self.daily_events = daily_events or []
         self.factor_history = factor_history or []
         self.daily_errors = daily_errors or {}
         self.factor_errors = factor_errors or {}
+        self.qfq_payload = qfq_payload
         self.daily_calls = []
         self.factor_calls = []
+        self.qfq_calls = []
 
     def fetch_qfq_daily_events(self, trade_date):
         self.daily_calls.append(trade_date)
@@ -47,6 +61,12 @@ class FakeQfqEventAdapter:
             row for row in self.factor_history
             if str(row.get("ex_date") or "") <= end
         ]
+
+    def fetch_qfq_daily_result(self, stock_code, start, end):
+        self.qfq_calls.append((stock_code, start, end))
+        if self.qfq_payload is None:
+            raise FetchError("没有 fake 对账响应")
+        return self.qfq_payload
 
 
 def _qfq_rows():
@@ -575,6 +595,48 @@ def test_query_discloses_all_pending_reasons_outside_empty_window(pg_test):
     assert "事件集尚未核验" in qfq["note"]
     assert "事件日前历史尚未完成重锚" in qfq["note"]
     assert "当日及之后新行仍然有效" in qfq["note"]
+
+
+def _reconcile_payload():
+    rows = []
+    for day in ("2024-01-02", "2024-01-03"):
+        rows.append([
+            day, "sh.600519", "20.2469135782", "22.2469135782",
+            "18.2469135782", "20.2469135782", "19.7530864218",
+            "123456", "2345.6789", "2", "2.5", "1", "97.5", "0",
+        ])
+    rows.append([
+        "2024-01-04", "sh.600519", "20.25", "21.5", "19.75", "20.0",
+        "10.1234567891", "654321", "2345.6789", "2", "2.5", "1", "97.5", "0",
+    ])
+    return {
+        "fields": list(FIELDS), "raw_rows": rows,
+        "rows": map_qfq_rows(list(FIELDS), rows), "pages": 1,
+    }
+
+
+def test_applied_event_runs_reconciliation_without_changing_append_contract(pg_test):
+    from qstock_mcp.tools_daily import append_daily_qfq
+
+    _init(pg_test)
+    _insert_raw(pg_test)
+    adapter = FakeQfqEventAdapter(
+        daily_events=[{"stock_code": "600519", "ex_date": "20240104"}],
+        factor_history=[
+            {"stock_code": "600519", "ex_date": "20200101", "foreAdjustFactor": Decimal("0.5")},
+            {"stock_code": "600519", "ex_date": "20240104", "foreAdjustFactor": Decimal("0.25")},
+        ],
+        qfq_payload=_reconcile_payload(),
+    )
+
+    result = append_daily_qfq("600519", "20240104", adapters=[adapter])
+
+    assert result["status"] == "ok"
+    assert result["event_applied"] is True
+    assert result["reconciliation"]["status"] == "passed"
+    artifact = Path(result["reconciliation"]["artifact"])
+    assert json.loads(artifact.read_text())["status"] == "passed"
+    assert adapter.qfq_calls == [("600519", "20240102", "20240104")]
 
 
 def test_single_event_reanchors_only_prior_prices_and_saves_forward_factor(pg_test):

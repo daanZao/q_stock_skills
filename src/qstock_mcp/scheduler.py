@@ -144,6 +144,7 @@ from .fetch_chain import (
 from .ledger import record_collection, summarize_attempted
 from .output import aggregate_batch_status
 from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
+from .qfq_refresh import run_qfq_refresh
 from .parity_acceptance import run_parity_acceptance
 from .repository import select_all_qfq_pending, select_stock_codes, upsert_stock_list
 from .snapshot_parity import compare_snapshot_sources
@@ -376,6 +377,58 @@ def cmd_qfq_backfill(
         max_runtime_seconds=max_runtime_seconds,
         limit=limit,
         resume=resume,
+        backup_dir=backup_dir,
+        budget_provider=lambda: BaostockApi.get().budget.snapshot(),
+    )
+    _emit(result)
+    if result.get("status") == "ok":
+        return 0
+    if result.get("error_kind") == "invalid_args":
+        return 2
+    return 1
+
+
+def cmd_qfq_refresh(
+    *,
+    code: str | None = None,
+    end: str | None = None,
+    reason: str | None = None,
+    start: str = "20120101",
+    report_dir: str | None = None,
+    throttle: float | None = None,
+    max_runtime_seconds: int | None = None,
+    resume: bool = False,
+    backup_dir: str | None = None,
+) -> int:
+    """人工单票 qfq 恢复（issue #214，ADR 0021）。"""
+    tool = "qfq-refresh"
+    if resume:
+        if (
+            code or reason or end is not None or start != "20120101"
+            or throttle is not None or backup_dir is not None
+        ):
+            _emit({"status": "error", "job": tool,
+                   "error": "--resume 只能配 --report-dir；运行参数从 manifest 读取"})
+            return 2
+        if not report_dir:
+            _emit({"status": "error", "job": tool,
+                   "error": "--resume 必须提供 --report-dir"})
+            return 2
+    elif not code or not reason:
+        _emit({"status": "error", "job": tool,
+               "error": "新建 refresh 必须提供 --code 和 --reason"})
+        return 2
+    if throttle is not None and throttle < 1.5:
+        _emit({"status": "error", "job": tool,
+               "error": "--throttle 不得小于 1.5"})
+        return 2
+    BaostockApi.get(
+        min_interval_s=throttle if throttle is not None else 1.5
+    )
+    result = run_qfq_refresh(
+        code=code or "", end=end, reason=reason, start=start,
+        report_dir=report_dir, throttle=throttle,
+        max_runtime_seconds=max_runtime_seconds, resume=resume,
         backup_dir=backup_dir,
         budget_provider=lambda: BaostockApi.get().budget.snapshot(),
     )
@@ -1148,7 +1201,7 @@ def main(argv: list[str] | None = None,
                     list_adapters=list_adapters,
                 )
             finally:
-                if raw_argv[:1] == ["qfq-backfill"] and any(
+                if raw_argv[:1] in (["qfq-backfill"], ["qfq-refresh"]) and any(
                     isinstance(payload.get("summary"), dict) for payload in emitted
                 ):
                     qfq_budget = BaostockApi.get().budget
@@ -1158,7 +1211,7 @@ def main(argv: list[str] | None = None,
     if qfq_budget is not None:
         budget_after = qfq_budget.snapshot().get("total")
         for payload in emitted:
-            if payload.get("job") == "qfq-backfill":
+            if payload.get("job") in ("qfq-backfill", "qfq-refresh"):
                 finalize_qfq_backfill_cleanup(payload, budget_after=budget_after)
     if cleanup:
         if not emitted:
@@ -1247,6 +1300,19 @@ def _main(argv: list[str] | None = None,
                        help="从同一 manifest 续跑")
     p_qfq.add_argument("--backup-dir", default=None,
                        help="写前逻辑备份目录；生产必填")
+    p_qfq_refresh = sub.add_parser(
+        "qfq-refresh", help="人工单票 qfq 恢复（issue #214，ADR 0021）")
+    p_qfq_refresh.add_argument("--code", default=None, help="单票代码；resume 从 manifest 读取")
+    p_qfq_refresh.add_argument("--end", default=None, help="固定截止日")
+    p_qfq_refresh.add_argument("--reason", default=None, help="人工恢复原因，写 manifest/summary")
+    p_qfq_refresh.add_argument(
+        "--start", default="20120101",
+        help="生产固定 20120101；仅 qstock_test* 可指定不超过 183 天的真实短窗")
+    p_qfq_refresh.add_argument("--report-dir", default=None, help="运行工件目录；resume 必填")
+    p_qfq_refresh.add_argument("--throttle", type=float, default=None, help="请求间隔秒，最小 1.5")
+    p_qfq_refresh.add_argument("--max-runtime-seconds", type=int, default=None)
+    p_qfq_refresh.add_argument("--resume", action="store_true", help="从同一 manifest 续跑")
+    p_qfq_refresh.add_argument("--backup-dir", default=None, help="生产写前备份目录")
     p_qfq_restore = sub.add_parser(
         "qfq-restore", help="从 qfq-backfill 逻辑备份恢复 stock_daily_qfq（issue #211）")
     p_qfq_restore.add_argument("--backup", required=True,
@@ -1475,6 +1541,13 @@ def _main(argv: list[str] | None = None,
                 max_runtime_seconds=args.max_runtime_seconds,
                 limit=args.limit, resume=args.resume,
                 backup_dir=args.backup_dir,
+            )
+        if args.command == "qfq-refresh":
+            return cmd_qfq_refresh(
+                code=args.code, end=args.end, reason=args.reason, start=args.start,
+                report_dir=args.report_dir, throttle=args.throttle,
+                max_runtime_seconds=args.max_runtime_seconds,
+                resume=args.resume, backup_dir=args.backup_dir,
             )
         if args.command == "qfq-restore":
             return cmd_qfq_restore(backup=args.backup, dry_run=args.dry_run)

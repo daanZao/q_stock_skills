@@ -44,6 +44,7 @@ from .dates import is_trading_day, normalize_date, today_str
 from .ledger import record_collection
 from .output import aggregate_batch_status
 from .repository import (
+    clear_qfq_pending,
     insert_qfq_commit,
     replace_daily_qfq_rows,
     select_qfq_business_rows,
@@ -54,6 +55,7 @@ from .repository import (
 log = logging.getLogger(__name__)
 
 TOOL = "qfq-backfill"
+REFRESH_TOOL = "qfq-refresh"
 PAGE_SIZE = 2000
 # 2026-11-22 决策：首轮全市场默认从 2012 起取，减少历史量；
 # 2005 起点保留为经批准的全历史扩展，不因默认值改变 qfq 语义。
@@ -368,12 +370,14 @@ def build_manifest(
     max_runtime_seconds: int | None,
     production_enabled: bool,
     backup_dir: str | None = None,
+    command: str = TOOL,
+    reason: str | None = None,
 ) -> dict:
     codes = list(universe.codes)
     return {
         "schema_version": 1,
-        "issue": "211",
-        "command": TOOL,
+        "issue": "214" if command == REFRESH_TOOL else "211",
+        "command": command,
         "run_id": run_id,
         "created_at": created_at.isoformat(timespec="seconds"),
         "db_identity": db_id,
@@ -393,6 +397,7 @@ def build_manifest(
         "max_runtime_seconds": max_runtime_seconds,
         "production_enabled": production_enabled,
         "backup_dir": backup_dir,
+        "reason": reason,
         "implementation_version": 1,
         "normalization_version": 1,
         "hash_algorithm": "sha256-canonical-v1",
@@ -400,11 +405,13 @@ def build_manifest(
     }
 
 
-def validate_manifest_for_resume(manifest: dict, *, db_id: str) -> None:
+def validate_manifest_for_resume(
+    manifest: dict, *, db_id: str, command: str = TOOL
+) -> None:
     if manifest.get("schema_version") != 1:
         raise ValueError("manifest schema_version 不兼容")
-    if manifest.get("command") != TOOL:
-        raise ValueError(f"manifest command={manifest.get('command')!r} 不是 {TOOL}")
+    if manifest.get("command") != command:
+        raise ValueError(f"manifest command={manifest.get('command')!r} 不是 {command}")
     if manifest.get("db_identity") != db_id:
         raise ValueError("目标数据库 db_identity 与 manifest 不一致")
     if manifest.get("fields") != list(FIELDS):
@@ -469,10 +476,12 @@ def _append_jsonl(path: Path, payload: dict) -> None:
         fh.write(json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 
-def _report_dir(report_dir: str | None, start: str, end: str) -> Path:
+def _report_dir(
+    report_dir: str | None, start: str, end: str, command: str = TOOL
+) -> Path:
     if report_dir:
         return Path(report_dir)
-    return Path("files") / f"qfq-backfill_{start}_{end}"
+    return Path("files") / f"{command}_{start}_{end}"
 
 
 def _prepare_new_report_dir(path: Path) -> None:
@@ -548,13 +557,14 @@ def _preflight(
 ) -> dict:
     db = database_name(conn)
     test_db = _is_test_database(db)
+    refresh = manifest.get("command") == REFRESH_TOOL
     checks: list[dict] = []
 
     def check(name: str, ok: bool, detail: Any = None) -> None:
         checks.append({"check": name, "ok": bool(ok), "detail": detail})
 
     check("target_db", True, db)
-    check("test_db", test_db, db)
+    check("database_authorized", test_db or production_enabled, db)
     if not test_db:
         check(
             "production_write_enabled",
@@ -563,8 +573,18 @@ def _preflight(
         )
         check(
             "production_universe",
-            manifest.get("universe_mode") == "all" and not manifest.get("limited"),
-            {"universe_mode": manifest.get("universe_mode"), "limited": manifest.get("limited")},
+            (
+                manifest.get("universe_mode") == "refresh"
+                and manifest.get("selected_count") == 1
+                and bool(manifest.get("reason"))
+                if refresh else
+                manifest.get("universe_mode") == "all" and not manifest.get("limited")
+            ),
+            {
+                "universe_mode": manifest.get("universe_mode"),
+                "limited": manifest.get("limited"),
+                "reason": manifest.get("reason"),
+            },
         )
         check(
             "production_start",
@@ -573,7 +593,13 @@ def _preflight(
         )
 
     with conn.cursor() as cur:
-        cur.execute("SELECT max(trade_date) FROM stock_daily_qfq")
+        if refresh:
+            cur.execute(
+                "SELECT max(trade_date) FROM stock_daily_qfq WHERE stock_code=%s",
+                (manifest["codes"][0],),
+            )
+        else:
+            cur.execute("SELECT max(trade_date) FROM stock_daily_qfq")
         qfq_max = cur.fetchone()[0]
     conn.commit()
     check("qfq_max_date", qfq_max is None or qfq_max <= manifest["end"], qfq_max)
@@ -677,6 +703,8 @@ def _commit_stock(
     directory = _stock_dir(report, stock_code)
     pre_rows = select_qfq_business_rows(conn, stock_code, start, end)
     pre_hash = business_hash(pre_rows)
+    refresh = manifest.get("command") == REFRESH_TOOL
+    pending_cleared = 0
     state = _write_state(
         report, stock_code, state="committing", run_id=manifest["run_id"],
         target_hash=target_hash, pre_hash=pre_hash, anchor=anchor,
@@ -701,6 +729,13 @@ def _commit_stock(
             pre_rows = select_qfq_business_rows(conn, stock_code, start, end)
             pre_hash = business_hash(pre_rows)
             with conn.cursor() as cur:
+                if refresh:
+                    cur.execute(
+                        "SELECT count(*) FROM stock_daily_qfq"
+                        " WHERE stock_code=%s AND adjustment_status IS NOT NULL",
+                        (stock_code,),
+                    )
+                    pending_cleared = cur.fetchone()[0]
                 cur.execute(
                     "SELECT target_hash, window_start, window_end"
                     " FROM qfq_backfill_commit"
@@ -711,7 +746,8 @@ def _commit_stock(
                 )
                 other = cur.fetchone()
             if (
-                other is not None
+                not refresh
+                and other is not None
                 and other[1] == start
                 and other[2] == end
                 and other[0] != pre_hash
@@ -721,8 +757,15 @@ def _commit_stock(
                     f"较新业务版本（{other[0]} != 当前 {pre_hash}）；禁止覆盖"
                 )
             state["pre_hash"] = pre_hash
+            state["pending_cleared"] = pending_cleared
             _write_json(directory / "state.json", state)
             with conn.cursor() as cur:
+                if refresh:
+                    cleared = clear_qfq_pending(cur, stock_code)
+                    if cleared != pending_cleared:
+                        raise ValueError(
+                            f"pending 清除数不一致: {cleared} != {pending_cleared}"
+                        )
                 replace_daily_qfq_rows(
                     cur, stock_code, start, end, target_rows, source, anchor=anchor
                 )
@@ -780,13 +823,14 @@ def _commit_stock(
         "first_date": staged["first_date"],
         "last_date": staged["last_date"],
         "anchor_date": anchor,
+        "pending_cleared": pending_cleared,
         "committed_at": datetime.now(_UTC).isoformat(timespec="seconds"),
     })
     _write_state(
         report, stock_code, state="committed", run_id=manifest["run_id"],
         target_hash=target_hash, pre_hash=pre_hash, anchor=anchor,
         rows=len(target_rows), first_date=staged["first_date"],
-        last_date=staged["last_date"],
+        last_date=staged["last_date"], pending_cleared=pending_cleared,
     )
     record_collection(
         conn,
@@ -796,8 +840,8 @@ def _commit_stock(
         source=source,
         rows=len(target_rows),
         detail=(
-            f"qfq-backfill run={manifest['run_id']} code={stock_code}"
-            f" {start}~{end} anchor={anchor}"
+            f"{manifest['command']} run={manifest['run_id']} code={stock_code}"
+            f" {start}~{end} anchor={anchor} pending_cleared={pending_cleared}"
         ),
         started_at=None,
     )
@@ -809,6 +853,7 @@ def _commit_stock(
         "pre_hash": pre_hash,
         "target_hash": target_hash,
         "anchor": anchor,
+        "pending_cleared": pending_cleared,
     }
 
 
@@ -838,6 +883,7 @@ def _recover_committing(
             "first_date": post_rows[0]["trade_date"] if post_rows else None,
             "last_date": post_rows[-1]["trade_date"] if post_rows else None,
             "anchor_date": state.get("anchor"),
+            "pending_cleared": state.get("pending_cleared"),
             "committed_at": datetime.now(_UTC).isoformat(timespec="seconds"),
         })
         _write_state(
@@ -846,6 +892,7 @@ def _recover_committing(
             anchor=state.get("anchor"), rows=len(post_rows),
             first_date=post_rows[0]["trade_date"] if post_rows else None,
             last_date=post_rows[-1]["trade_date"] if post_rows else None,
+            pending_cleared=state.get("pending_cleared"),
         )
         return {
             "recovered": "committed",
@@ -855,6 +902,7 @@ def _recover_committing(
             "target_hash": target_hash,
             "pre_hash": state.get("pre_hash"),
             "anchor": state.get("anchor"),
+            "pending_cleared": state.get("pending_cleared"),
         }
     if ledger is None and post_hash == state.get("pre_hash"):
         staged = _load_staged(report, stock_code)
@@ -988,12 +1036,14 @@ def _error(msg: str, *, kind: str | None = None, **extra) -> dict:
     return payload
 
 
-def _load_resume_plan(report: Path, *, db_id: str) -> dict:
+def _load_resume_plan(
+    report: Path, *, db_id: str, command: str = TOOL
+) -> dict:
     manifest_path = report / "manifest.json"
     if not manifest_path.exists():
         raise ValueError(f"resume 缺少 manifest: {manifest_path}")
     manifest = _read_json(manifest_path)
-    validate_manifest_for_resume(manifest, db_id=db_id)
+    validate_manifest_for_resume(manifest, db_id=db_id, command=command)
     return manifest
 
 
@@ -1004,7 +1054,13 @@ def _normalize_codes(codes: str | Sequence[str] | None) -> list[str] | None:
     return [str(part).strip() for part in parts if str(part).strip()]
 
 
-def run_qfq_backfill(
+def _refresh_window_over_limit(start: str, end: str) -> bool:
+    return (
+        datetime.strptime(end, "%Y%m%d") - datetime.strptime(start, "%Y%m%d")
+    ).days > 183
+
+
+def _run_qfq_operation(
     *,
     all_market: bool = False,
     codes: str | Sequence[str] | None = None,
@@ -1020,13 +1076,16 @@ def run_qfq_backfill(
     now: datetime | None = None,
     budget_provider: Callable[[], dict | None] | None = None,
     progress: Callable[[dict], None] | None = None,
+    operation: str = TOOL,
+    reason: str | None = None,
 ) -> dict:
-    """执行 qfq 全市场初始化/续跑；返回结构化结果，不抛业务异常。"""
+    """执行 qfq 初始化或单票恢复；返回结构化结果，不抛业务异常。"""
+    refresh = operation == REFRESH_TOOL
     params = {
         "all": all_market, "codes": codes if isinstance(codes, str) else None,
         "start": start, "end": end, "report_dir": report_dir,
         "throttle": throttle, "max_runtime_seconds": max_runtime_seconds,
-        "limit": limit, "resume": resume,
+        "limit": limit, "resume": resume, "reason": reason,
     }
     code_list = _normalize_codes(codes)
     if resume:
@@ -1042,7 +1101,15 @@ def run_qfq_backfill(
         if not report_dir:
             return _error("--resume 必须提供 --report-dir", kind="invalid_args")
     else:
-        if all_market == (code_list is not None):
+        if refresh:
+            if all_market or code_list is None or len(code_list) != 1 or limit is not None:
+                return _error(
+                    "qfq-refresh 必须且只能指定一个 --code，不支持 --all/--limit",
+                    kind="invalid_args",
+                )
+            if not reason or not reason.strip():
+                return _error("qfq-refresh 必须提供 --reason", kind="invalid_args")
+        elif all_market == (code_list is not None):
             return _error(
                 "必须且只能选择 --all 或 --codes", kind="invalid_args"
             )
@@ -1085,15 +1152,36 @@ def run_qfq_backfill(
             assert report_dir is not None
             report = Path(report_dir)
             try:
-                manifest = _load_resume_plan(report, db_id=db_id)
+                manifest = _load_resume_plan(report, db_id=db_id, command=operation)
             except (OSError, ValueError) as exc:
                 return _error(str(exc), kind="manifest_mismatch")
             start_d = manifest["start"]
             end_d = manifest["end"]
+            if (
+                refresh and test_db and adapters is None
+                and _refresh_window_over_limit(start_d, end_d)
+            ):
+                needs_fetch = any(
+                    (_read_state(report, code) or {}).get("state") in (None, "fetching")
+                    for code in manifest.get("codes") or []
+                )
+                if needs_fetch:
+                    return _error(
+                        "真实上游 refresh resume 窗口不得超过 183 个自然日；"
+                        "完整 2012 行为请使用 fake/暂存响应",
+                        kind="invalid_args",
+                    )
             if not test_db and manifest.get("limited"):
                 return _error("--limit 只允许 qstock_test*", kind="test_db_required")
-            if not test_db and manifest.get("universe_mode") != "all":
-                return _error("--codes 只允许 qstock_test*", kind="test_db_required")
+            if not test_db and manifest.get("universe_mode") != (
+                "refresh" if refresh else "all"
+            ):
+                return _error(
+                    "生产 refresh 必须是单票" if refresh else "--codes 只允许 qstock_test*",
+                    kind="test_db_required" if not refresh else "invalid_args",
+                )
+            if not test_db and refresh and not manifest.get("reason"):
+                return _error("生产 refresh 缺少 reason", kind="invalid_args")
             if not test_db and start_d not in PRODUCTION_STARTS:
                 return _error(
                     f"生产初始化 --start 只允许 {DEFAULT_START}（默认）"
@@ -1115,7 +1203,14 @@ def run_qfq_backfill(
                 return _error(str(exc), kind="invalid_args")
             if start_d > end_d:
                 return _error(f"start({start_d}) 晚于 end({end_d})", kind="invalid_args")
-            if not test_db and code_list is not None:
+            if refresh and test_db and adapters is None:
+                if _refresh_window_over_limit(start_d, end_d):
+                    return _error(
+                        "真实上游 refresh 测试窗口不得超过 183 个自然日；"
+                        "完整 2012 行为请使用 fake/暂存响应",
+                        kind="invalid_args",
+                    )
+            if not test_db and code_list is not None and not refresh:
                 return _error("--codes 只允许 qstock_test*", kind="test_db_required")
             if not test_db and limit is not None:
                 return _error("--limit 只允许 qstock_test*", kind="test_db_required")
@@ -1156,14 +1251,18 @@ def run_qfq_backfill(
                 start=start_d,
                 end=end_d,
                 universe=universe,
-                universe_mode="all" if all_market else "codes",
+                universe_mode=(
+                    "refresh" if refresh else "all" if all_market else "codes"
+                ),
                 limit=limit,
                 throttle=throttle_s,
                 max_runtime_seconds=max_runtime_seconds,
                 production_enabled=production_enabled,
                 backup_dir=backup_dir,
+                command=operation,
+                reason=reason.strip() if reason else None,
             )
-            report = _report_dir(report_dir, start_d, end_d)
+            report = _report_dir(report_dir, start_d, end_d, command=operation)
             try:
                 _prepare_new_report_dir(report)
             except (OSError, ValueError) as exc:
@@ -1532,7 +1631,7 @@ def run_qfq_backfill(
             and not manifest.get("limited")
         ):
             status = "ok"
-            stage = "ingested"
+            stage = "restored" if refresh else "ingested"
         elif committed == 0 and failed_rows:
             status = "error"
             stage = "failed"
@@ -1565,14 +1664,22 @@ def run_qfq_backfill(
             "elapsed_s": round(elapsed, 1),
             "total_elapsed_s": round(previous_elapsed + elapsed, 1),
             "resumed": bool(resume),
+            "pending_cleared": (
+                sum(
+                    int((_read_state(report, code) or {}).get("pending_cleared") or 0)
+                    for code in codes_all
+                    if (_read_state(report, code) or {}).get("state") == "committed"
+                ) if refresh else 0
+            ),
             "stopped": stopped,
+            **({"reason": manifest.get("reason")} if refresh else {}),
             "excluded": list(manifest.get("excluded") or []),
         }
         _write_json(report / "summary.json", summary)
         result = {
             "status": status,
             "stage": stage,
-            "job": TOOL,
+            "job": operation,
             "run_id": manifest["run_id"],
             "report_dir": str(report),
             "summary": summary,
@@ -1590,6 +1697,32 @@ def run_qfq_backfill(
         except Exception:  # noqa: BLE001 - 会话关闭也会释放锁
             pass
         conn.close()
+
+
+def run_qfq_backfill(
+    *,
+    all_market: bool = False,
+    codes: str | Sequence[str] | None = None,
+    start: str = DEFAULT_START,
+    end: str | None = None,
+    report_dir: str | None = None,
+    throttle: float | None = None,
+    max_runtime_seconds: int | None = None,
+    limit: int | None = None,
+    resume: bool = False,
+    backup_dir: str | None = None,
+    adapters: Sequence[QfqDailyAdapter] | None = None,
+    now: datetime | None = None,
+    budget_provider: Callable[[], dict | None] | None = None,
+    progress: Callable[[dict], None] | None = None,
+) -> dict:
+    return _run_qfq_operation(
+        all_market=all_market, codes=codes, start=start, end=end,
+        report_dir=report_dir, throttle=throttle,
+        max_runtime_seconds=max_runtime_seconds, limit=limit, resume=resume,
+        backup_dir=backup_dir, adapters=adapters, now=now,
+        budget_provider=budget_provider, progress=progress,
+    )
 
 
 def finalize_qfq_backfill_cleanup(
