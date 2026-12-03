@@ -964,8 +964,8 @@ def test_cli_trading_days_computes_window(pg_test, capsys, monkeypatch):
     assert calls[0]["end"] == "20261016"
 
 
-def test_resume_skips_do_not_consume_request_throttle(pg_test, tmp_path, monkeypatch):
-    """断点命中不应为“跳过”票付节流等待（回归：旧实现每票都 sleep）。"""
+def test_resume_skips_do_not_use_outer_pacer(pg_test, tmp_path, monkeypatch):
+    """正常协议等待归 BaostockApi，adjustment 外层不再重复 sleep。"""
     sleeps = []
     monkeypatch.setattr(
         "qstock_mcp.adjustment_backfill.sleep", lambda seconds: sleeps.append(seconds)
@@ -975,7 +975,7 @@ def test_resume_skips_do_not_consume_request_throttle(pg_test, tmp_path, monkeyp
         report_dir=str(tmp_path / "first"),
     )
     assert first["status"] == "ok"
-    assert len(sleeps) > 0  # 首次真实请求之间按 1.5s 节流
+    assert sleeps == []
 
     sleeps.clear()
     second = _run(
@@ -1222,3 +1222,44 @@ def test_narrow_backfill_consumes_existing_baseline(pg_test, monkeypatch, tmp_pa
     assert len(rows) == 1
     assert float(rows[0][0]) == 1.0
     assert rows[0][1] is False
+
+def test_explicit_throttle_configures_fixed_policy(pg_test, monkeypatch):
+    from types import SimpleNamespace
+
+    captured = {}
+    monkeypatch.setattr(
+        "qstock_mcp.adapters.baostock_adapter.BaostockAdapter",
+        lambda: FakeBackfillAdapter(),
+    )
+    monkeypatch.setattr(
+        "qstock_mcp.baostock_api.BaostockApi",
+        SimpleNamespace(get=lambda **kwargs: captured.update(kwargs)),
+    )
+
+    result = _run(pg_test, None, throttle=1.5)
+
+    assert result["status"] == "ok", result
+    policy = captured["throttle_policy"]
+    assert policy.min_ms == 1500
+    assert policy.max_ms == 1500
+
+
+def test_three_connection_failures_stop_event_backfill(pg_test):
+    adapter = FakeBackfillAdapter(
+        factor_failures={day: 1 for day in WINDOW_DAYS[:3]},
+    )
+    for day in WINDOW_DAYS[:3]:
+        original = adapter.fetch_daily_adjust_factor
+        def fail_with_connection(trade_date, *args, **kwargs):
+            adapter.factor_calls.append(trade_date)
+            raise FetchError("login failed", kind="connection")
+        adapter.fetch_daily_adjust_factor = fail_with_connection
+
+    out = _run(pg_test, adapter)
+
+    assert out["status"] == "partial_error", out
+    assert out["summary"]["stopped"] == "upstream_unreachable"
+    assert out["summary"]["connection_failures"] == 3
+    assert adapter.factor_calls == [
+        day for day in WINDOW_DAYS[:3] for _ in range(3)
+    ]

@@ -37,7 +37,7 @@ PG_DSN=postgresql://localhost/qstock_test \
 | `--smoke-days` | 仅允许 3/4/5；缺省不触网，smoke 状态为 `not_run` |
 | `--smoke-end` | smoke 截止交易日；缺省最近已收盘交易日 |
 | `--report-dir` | 报告目录；缺省 `<migration-dir>/acceptance` |
-| `--throttle` | smoke 相邻请求间隔秒；缺省 1.5，串行 |
+| `--throttle` | 显式固定协议间隔秒；缺省由 `BaostockApi` 统一随机 50–888ms，串行 |
 
 ## 八项判据
 

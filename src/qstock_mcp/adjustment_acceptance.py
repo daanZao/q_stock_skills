@@ -10,7 +10,6 @@ from importlib import resources
 from time import monotonic
 
 from .adjustment_audit import _hash_text, _raw_sample, _stock_hashes, _validation
-from .adjustment_backfill import ADJ_BACKFILL_THROTTLE_S, _Pacer
 from .dates import (
     add_days, next_trading_day, prev_trading_day, trading_day_window, trading_days_between,
 )
@@ -1296,14 +1295,12 @@ def _check_upstream_smoke(adapter, days: int, end: str | None,
     began = monotonic()
     start, last = trading_day_window(days, end=end)
     days_in_window = trading_days_between(start, last)
-    pacer = _Pacer(ADJ_BACKFILL_THROTTLE_S if throttle is None else throttle)
     failures: list[dict] = []
     empty_factor_days = []
     empty_raw_days = []
     factor_requests = 0
     raw_requests = 0
     for trade_date in days_in_window:
-        pacer.before_request()
         factor_requests += 1
         try:
             events = adapter.fetch_daily_adjust_factor(trade_date)
@@ -1323,7 +1320,6 @@ def _check_upstream_smoke(adapter, days: int, end: str | None,
             raise
         except Exception as exc:  # noqa: BLE001 - smoke 收敛逐日上游失败
             failures.append({"trade_date": trade_date, "field": "factor", "error": str(exc)})
-        pacer.before_request()
         raw_requests += 1
         try:
             raw = adapter.fetch_astock_daily(trade_date)
@@ -1466,7 +1462,12 @@ def run_adjustment_acceptance(
     if smoke_days is not None:
         if adapter is None:
             from .adapters.baostock_adapter import BaostockAdapter
+            from .baostock_api import BaostockApi
+            from .baostock_throttle import ThrottlePolicy
+
             adapter = BaostockAdapter()
+            if throttle is not None and throttle > 0:
+                BaostockApi.get(throttle_policy=ThrottlePolicy.fixed(throttle))
         try:
             smoke = _check_upstream_smoke(adapter, smoke_days, smoke_end, throttle)
         except BaostockError as exc:

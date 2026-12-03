@@ -57,13 +57,13 @@ def test_fetch_daily_adjust_factor_delegates_to_api(monkeypatch, tmp_path):
     ]
 
 
-def test_qfq_daily_events_use_request_local_min_interval(monkeypatch, tmp_path):
+def test_qfq_daily_events_use_central_throttle_policy(monkeypatch, tmp_path):
     api = FakeApi()
     _install_api(monkeypatch, tmp_path, api)
 
     events = module.BaostockAdapter().fetch_qfq_daily_events("20261016")
 
-    assert api.min_intervals == [1.5]
+    assert api.min_intervals == [None]
     assert events == [{"stock_code": "688300", "ex_date": "20261016"}]
 
 

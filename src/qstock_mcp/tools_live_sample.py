@@ -85,6 +85,17 @@ def _longest_streak(days: set[str], calendar: list[str]) -> int:
     return longest
 
 
+def _uses_baostock(raw: dict) -> bool:
+    sources = {
+        segment.get("source") for segment in raw.get("healed", [])
+    }
+    sources.update(row.get("source") for row in raw.get("rows", []))
+    sources.update(
+        item.get("source") for item in raw.get("attempted_sources", [])
+    )
+    return "baostock" in sources
+
+
 def _query_stock(
     code: str,
     start: str,
@@ -97,8 +108,6 @@ def _query_stock(
     started = time.monotonic()
     raw = query_daily(code, start=start, end=end, adapters=adapters)
     duration = round(time.monotonic() - started, 3)
-    if throttle:
-        sleep(throttle)
     base = {
         "stock_code": code,
         "duration_s": duration,
@@ -118,6 +127,8 @@ def _query_stock(
                 result[key] = raw[key]
         if result.get("error_kind") in BAOSTOCK_BATCH_STOP_ERRORS:
             raise _BatchStop(result)
+        if throttle and not _uses_baostock(raw):
+            sleep(throttle)
         return result
 
     rows = raw.get("rows", [])
@@ -143,6 +154,8 @@ def _query_stock(
             limits.append("long_suspension")
     sources = {segment["source"] for segment in raw.get("healed", [])}
     sources.update(row["source"] for row in rows if row.get("source"))
+    if throttle and not _uses_baostock(raw):
+        sleep(throttle)
     return {
         **base,
         "status": "sample_limited" if limits else "ok",

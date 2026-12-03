@@ -5,6 +5,7 @@ import weakref
 from typing import Any
 
 from .adapters.base import FetchError, fetch_failure_kind
+from .baostock_breaker import ConnectionFailureBreaker
 from .adjustment import rebuild_stock
 from .dates import trading_days_between
 from .fetch_chain import AllSourcesFailed, fetch_with_fallback
@@ -12,54 +13,41 @@ from .gaps import head_tail_gaps
 from .ledger import record_collection
 
 
-_FACTOR_DAYS: weakref.WeakKeyDictionary[Any, dict[str, Any]] = (
-    weakref.WeakKeyDictionary()
-)
-_UPSTREAM_LAST: weakref.WeakKeyDictionary[Any, float] = weakref.WeakKeyDictionary()
-# 2026-11-04/05 baostock 串行实测支持相邻请求 ≥1.5s；并发/长期 TPS 未验证。
-_MIN_UPSTREAM_INTERVAL_S = 1.5
 sleep = time.sleep
 monotonic = time.monotonic
 
-
-def _pace(adapter) -> None:
-    if adapter.name != "baostock":
-        return
-    previous = _UPSTREAM_LAST.get(adapter)
-    if previous is not None:
-        sleep(max(0.0, _MIN_UPSTREAM_INTERVAL_S - (monotonic() - previous)))
-    _UPSTREAM_LAST[adapter] = monotonic()
-
-
-class _PacedDailyAdapter:
-    def __init__(self, delegate):
-        self.delegate = delegate
-        self.name = delegate.name
-
-    def fetch_daily(self, stock_code, start, end, adj="qfq"):
-        _pace(self.delegate)
-        return self.delegate.fetch_daily(stock_code, start, end, adj)
+_FACTOR_DAYS: weakref.WeakKeyDictionary[Any, dict[str, Any]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
 def _factor_day(adapter, trade_date: str, force: bool) -> list[dict]:
     state = _FACTOR_DAYS.setdefault(adapter, {"events": {}})
     if trade_date not in state["events"]:
-        _pace(adapter)
         state["events"][trade_date] = adapter.fetch_daily_adjust_factor(trade_date)
     return state["events"][trade_date]
 
 
-def _fetch_raw(adapters, stock_code: str, start: str, end: str) -> dict:
+def _fetch_raw(adapters, stock_code: str, start: str, end: str, breaker) -> dict:
     attempted: list[dict] = []
     last_empty: dict | None = None
     for adapter in adapters:
         try:
             result = fetch_with_fallback(
-                [_PacedDailyAdapter(adapter)], stock_code, start, end, "none"
+                [adapter], stock_code, start, end, "none"
             )
         except AllSourcesFailed as exc:
             attempted.extend(exc.attempted)
+            if any(
+                item.get("failure_kind") == "connection" for item in exc.attempted
+            ):
+                breaker.fail()
+            else:
+                breaker.response()
+            if breaker.tripped:
+                raise
             continue
+        breaker.response()
         if result["rows"]:
             result["attempted_sources"] = attempted
             return result
@@ -84,7 +72,9 @@ def ensure_adjustment_coverage(
     end: str,
     defer_dates=frozenset(),
     force: bool = False,
+    breaker: ConnectionFailureBreaker | None = None,
 ) -> dict:
+    breaker = breaker or ConnectionFailureBreaker()
     with conn.cursor() as cur:
         cur.execute(
             "SELECT trade_date FROM stock_daily_raw"
@@ -140,8 +130,18 @@ def ensure_adjustment_coverage(
     raw_rows: list[dict] = []
     for seg_start, seg_end in gaps:
         try:
-            result = _fetch_raw(adapters, stock_code, seg_start, seg_end)
+            result = _fetch_raw(adapters, stock_code, seg_start, seg_end, breaker)
         except AllSourcesFailed as exc:
+            if breaker.tripped:
+                return {
+                    "ok": False,
+                    "stopped": "upstream_unreachable",
+                    "factor_errors": [],
+                    "failed_segment": {"start": seg_start, "end": seg_end},
+                    "attempted_sources": exc.attempted,
+                    "segments": segments,
+                    "deferred_rows": deferred_rows,
+                }
             if raw_rows:
                 rebuild_stock(
                     conn,
@@ -189,11 +189,15 @@ def ensure_adjustment_coverage(
         try:
             if factor_adapter is None:
                 raise FetchError("baostock 因子源不可用", kind="unsupported")
+            factor_state = _FACTOR_DAYS.setdefault(factor_adapter, {"events": {}})
+            cached = not force and day in factor_state["events"]
             events = [
                 {**event, "source": "baostock-adjust-factor"}
                 for event in _factor_day(factor_adapter, day, force)
                 if event["stock_code"] == stock_code
             ]
+            if not cached:
+                breaker.response()
         except FetchError as exc:
             kind = fetch_failure_kind(exc)
             error_kind = "upstream_unreachable" if kind == "connection" else "fetch_failed"
@@ -207,6 +211,18 @@ def ensure_adjustment_coverage(
                 error_kind=error_kind,
                 detail=f"daily:{stock_code}: {exc}",
             )
+            if kind == "connection":
+                breaker.fail()
+            elif kind != "unsupported":
+                breaker.response()
+            if breaker.tripped:
+                return {
+                    "ok": False,
+                    "stopped": "upstream_unreachable",
+                    "factor_errors": factor_errors,
+                    "segments": segments,
+                    "deferred_rows": deferred_rows,
+                }
             continue
         factor_events.extend(events)
         authoritative_dates.append(day)

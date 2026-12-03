@@ -127,10 +127,11 @@ from typing import Sequence
 
 from .adapters import BoardAdapter, SnapshotAdapter
 from .baostock_api import BaostockApi
+from .baostock_breaker import ConnectionFailureBreaker
 from .baostock_errors import BaostockError
 from .baostock_lease import BaostockLease, LeaseContext, use_lease_context
 from .adjustment_acceptance import run_adjustment_acceptance
-from .adjustment_backfill import ADJ_BACKFILL_THROTTLE_S, run_adjustment_backfill
+from .adjustment_backfill import run_adjustment_backfill
 from .adjustment_switch import run_adjustment_switch
 from .cli_output import CliOutput
 from .daily_parity import compare_daily_sources
@@ -335,6 +336,7 @@ def cmd_qfq_backfill(
     limit: int | None = None,
     resume: bool = False,
     backup_dir: str | None = None,
+    migrate_throttle: bool = False,
 ) -> int:
     """qfq 全市场初始化/续跑（issue #211，ADR 0021）。"""
     tool = "qfq-backfill"
@@ -360,13 +362,6 @@ def cmd_qfq_backfill(
         if limit is not None and limit <= 0:
             _emit({"status": "error", "job": tool, "error": "--limit 必须为正整数"})
             return 2
-    if throttle is not None and throttle < 1.5:
-        _emit({"status": "error", "job": tool,
-               "error": "--throttle 不得小于 1.5"})
-        return 2
-    BaostockApi.get(
-        min_interval_s=throttle if throttle is not None else 1.5
-    )
     result = run_qfq_backfill(
         all_market=all_market,
         codes=code_list or None,
@@ -379,6 +374,7 @@ def cmd_qfq_backfill(
         resume=resume,
         backup_dir=backup_dir,
         budget_provider=lambda: BaostockApi.get().budget.snapshot(),
+        migrate_throttle=migrate_throttle,
     )
     _emit(result)
     if result.get("status") == "ok":
@@ -418,13 +414,6 @@ def cmd_qfq_refresh(
         _emit({"status": "error", "job": tool,
                "error": "新建 refresh 必须提供 --code 和 --reason"})
         return 2
-    if throttle is not None and throttle < 1.5:
-        _emit({"status": "error", "job": tool,
-               "error": "--throttle 不得小于 1.5"})
-        return 2
-    BaostockApi.get(
-        min_interval_s=throttle if throttle is not None else 1.5
-    )
     result = run_qfq_refresh(
         code=code or "", end=end, reason=reason, start=start,
         report_dir=report_dir, throttle=throttle,
@@ -735,17 +724,13 @@ def cmd_daily(
             adapter = daily_adapters[0]
         else:
             adapter = daily_adapters[0]
-        effective_throttle = (
-            ADJ_BACKFILL_THROTTLE_S
-            if throttle is None else max(ADJ_BACKFILL_THROTTLE_S, throttle)
-        )
         result = run_adjustment_backfill(
             start=start,
             end=end,
             adapter=adapter,
             limit=limit,
             force=True,
-            throttle=effective_throttle,
+            throttle=throttle,
         )
         summary = result.get("summary", {})
         raw_days = summary.get("raw_day_processing", {})
@@ -775,13 +760,21 @@ def cmd_daily(
         from .adapters import default_adjustment_adapters
 
         daily_adapters = default_adjustment_adapters()
-    pause = throttle if throttle is not None else 0.0
+    if throttle is not None and throttle > 0:
+        from .baostock_throttle import ThrottlePolicy
+
+        BaostockApi.get(throttle_policy=ThrottlePolicy.fixed(throttle))
     results: list[dict] = []
     fatal_error = None
+    stopped = None
+    breaker = ConnectionFailureBreaker()
     for i, code in enumerate(codes):
         raw = fetch_daily(
-            code, start=start, end=end, adj=adj, adapters=daily_adapters, force=force
+            code, start=start, end=end, adj=adj, adapters=daily_adapters,
+            force=force, breaker=breaker,
         )
+        if raw.get("stopped") == "upstream_unreachable":
+            stopped = "upstream_unreachable"
         entry: dict = {"stock_code": code, "status": raw.get("status")}
         if raw.get("status") == "ok":
             segments = raw.get("segments", [])
@@ -804,11 +797,13 @@ def cmd_daily(
             if raw.get("attempted_sources"):
                 entry["attempted_sources"] = raw["attempted_sources"]
         results.append(entry)
+        if stopped or breaker.tripped:
+            stopped = "upstream_unreachable"
+            fatal_error = raw
+            break
         if raw.get("error_kind") in BAOSTOCK_BATCH_STOP_ERRORS:
             fatal_error = raw
             break
-        if pause and i < len(codes) - 1:
-            time.sleep(pause)
     succeeded = sum(1 for r in results if r["status"] == "ok")
     failed = len(results) - succeeded
     status = aggregate_batch_status(len(results), failed)
@@ -824,7 +819,11 @@ def cmd_daily(
         "succeeded": succeeded,
         "failed": failed,
         "results": results,
+        "stopped": stopped,
+        "connection_failures": breaker.failures,
     }
+    if stopped == "upstream_unreachable":
+        out["status"] = "partial_error"
     if fatal_error is not None:
         for key in BAOSTOCK_ERROR_FIELDS:
             if key in fatal_error:
@@ -1276,7 +1275,7 @@ def _main(argv: list[str] | None = None,
     p_adj.add_argument("--report-dir", default=None,
                        help="审计产物目录，缺省 files/adj-backfill_<start>_<end>")
     p_adj.add_argument("--throttle", type=float, default=None,
-                       help="相邻上游请求间隔秒，缺省 1.5（2026-11-04/05 串行实测）")
+                       help="显式固定协议间隔秒；缺省使用 #225 随机 50–888ms")
     p_qfq = sub.add_parser(
         "qfq-backfill",
         help="qfq 全市场初始化/断点续跑（issue #211，ADR 0021）")
@@ -1291,13 +1290,15 @@ def _main(argv: list[str] | None = None,
     p_qfq.add_argument("--report-dir", default=None,
                        help="运行工件目录；resume 必填")
     p_qfq.add_argument("--throttle", type=float, default=None,
-                       help="相邻逻辑查询间隔秒，最小 1.5")
+                       help="显式固定协议间隔秒；缺省随机 50–888ms")
     p_qfq.add_argument("--max-runtime-seconds", type=int, default=None,
                        help="到期后不再开始新股票，当前事务完成后退出")
     p_qfq.add_argument("--limit", type=int, default=None,
                        help="仅 qstock_test*；结果恒为 limited/partial")
     p_qfq.add_argument("--resume", action="store_true",
                        help="从同一 manifest 续跑")
+    p_qfq.add_argument("--migrate-throttle", action="store_true",
+                       help="显式将旧固定节流策略迁移为 #225 默认随机策略")
     p_qfq.add_argument("--backup-dir", default=None,
                        help="写前逻辑备份目录；生产必填")
     p_qfq_refresh = sub.add_parser(
@@ -1309,7 +1310,7 @@ def _main(argv: list[str] | None = None,
         "--start", default="20120101",
         help="生产固定 20120101；仅 qstock_test* 可指定不超过 183 天的真实短窗")
     p_qfq_refresh.add_argument("--report-dir", default=None, help="运行工件目录；resume 必填")
-    p_qfq_refresh.add_argument("--throttle", type=float, default=None, help="请求间隔秒，最小 1.5")
+    p_qfq_refresh.add_argument("--throttle", type=float, default=None, help="显式固定协议间隔秒；缺省随机 50–888ms")
     p_qfq_refresh.add_argument("--max-runtime-seconds", type=int, default=None)
     p_qfq_refresh.add_argument("--resume", action="store_true", help="从同一 manifest 续跑")
     p_qfq_refresh.add_argument("--backup-dir", default=None, help="生产写前备份目录")
@@ -1330,7 +1331,7 @@ def _main(argv: list[str] | None = None,
     p_adj_acceptance.add_argument("--report-dir", default=None,
                                   help="验收报告目录；缺省 <migration-dir>/acceptance")
     p_adj_acceptance.add_argument("--throttle", type=float, default=None,
-                                  help="smoke 相邻上游请求间隔秒，缺省 1.5")
+                                  help="显式固定协议间隔秒；缺省随机 50–888ms")
     p_adj_switch = sub.add_parser(
         "adj-switch", help="复权全局切读、修复回滚与 roll-forward（issue #166）")
     p_adj_switch.add_argument(
@@ -1374,7 +1375,7 @@ def _main(argv: list[str] | None = None,
     p_daily.add_argument("--check", action="store_true",
                          help="对拍模式：逐源直取结束日 bar 比对，不落库")
     p_daily.add_argument("--throttle", type=float, default=None,
-                         help="请求间隔秒；全市场管线缺省 1.5，显式 codes 缺省 0")
+                         help="显式固定协议间隔秒；缺省随机 50–888ms")
     p_fund = sub.add_parser(
         "fundamentals",
         help="基本面透传：逐 code 走 get_fundamentals 链出状态报告（不落库）")
@@ -1541,6 +1542,7 @@ def _main(argv: list[str] | None = None,
                 max_runtime_seconds=args.max_runtime_seconds,
                 limit=args.limit, resume=args.resume,
                 backup_dir=args.backup_dir,
+                migrate_throttle=args.migrate_throttle,
             )
         if args.command == "qfq-refresh":
             return cmd_qfq_refresh(

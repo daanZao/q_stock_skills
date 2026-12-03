@@ -431,7 +431,9 @@ def test_new_query_factor_unknown_returns_raw_partial_but_not_qfq(pg_test, monke
             self.factor_calls.append(trade_date)
             from qstock_mcp.adapters import FetchError
 
-            raise FetchError("factor unavailable", kind="connection")
+            if trade_date == "20240102":
+                raise FetchError("factor unavailable", kind="connection")
+            return []
 
     conn = _conn(pg_test)
     conn.close()

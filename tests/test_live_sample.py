@@ -7,7 +7,7 @@ import sys
 
 import psycopg2
 
-from qstock_mcp import scheduler
+from qstock_mcp import scheduler, tools_live_sample
 from qstock_mcp.adapters import FetchError
 from qstock_mcp.dates import trading_day_window
 from qstock_mcp.repository import select_stock_codes
@@ -268,3 +268,41 @@ print(json.dumps(out))
     assert result.returncode == 0, result.stderr
     assert out["status"] == "error"
     assert "runner 锁" in out["error"]
+
+
+def test_query_stock_does_not_duplicate_baostock_throttle(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(
+        tools_live_sample, "query_daily",
+        lambda code, **kwargs: {
+            "status": "ok",
+            "rows": [{"trade_date": "20261020", "source": "baostock"}],
+            "healed": [],
+        },
+    )
+
+    result = tools_live_sample._query_stock(
+        "600519", "20261020", "20261020", 1, None, 1.0, sleeps.append
+    )
+
+    assert result["status"] == "ok"
+    assert sleeps == []
+
+
+def test_query_stock_keeps_non_baostock_throttle(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(
+        tools_live_sample, "query_daily",
+        lambda code, **kwargs: {
+            "status": "ok",
+            "rows": [{"trade_date": "20261020", "source": "tencent"}],
+            "healed": [],
+        },
+    )
+
+    result = tools_live_sample._query_stock(
+        "600519", "20261020", "20261020", 1, None, 1.0, sleeps.append
+    )
+
+    assert result["status"] == "ok"
+    assert sleeps == [1.0]

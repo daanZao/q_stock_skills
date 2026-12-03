@@ -4,6 +4,8 @@
 [2026-11-06 验收报告](research/2026-11-06-baostock-lease-acceptance.md)，其中被新契约取代的
 结论不得继续引用。决策原因见 [ADR 0019](adr/0019-baostock-explicit-lease-and-quota.md)。
 
+> **2026-12-03 #225 实施**：正常协议动作统一使用随机 50–888ms，固定策略以 min=max 表达，连续 3 个逻辑查询连接失败熔断已实现。真实短窗证据见 `research/2026-12-03-baostock-throttle-smoke-225.md`；长期安全性仍待验证。
+
 官方规则：<https://www.baostock.com/blacklist>；每日 API 请求不超过 5 万次，不能并发连接访问。
 单主机文件租约只协调使用同一锁目录的合作进程，不覆盖多主机、不同用户或仓库外客户端。
 
@@ -84,6 +86,7 @@ MCP server 本身和非 baostock 工具不受租约限制。`init_database`、`f
 
 ## 5. 会话、预算与错误
 
+- 正常 login/query/page/logout 统一由 `BaostockApi` 执行 `ThrottlePolicy`：默认随机 50–888ms，固定旧策略以 `min_ms=max_ms=1500` 表达，不叠加外层 Pacer。异常重试仍固定 1.5 秒。连续 3 个逻辑查询连接失败即安全停止，收到响应重置，人工 resume 重置。
 - 一个实例租约内、一个进程一个 `BaostockApi` 会话；进程内单例与 `threading.Lock` 串行查询。
 - 单请求 60s 超时；`10001001` 重登一次并重试同一请求；瞬时错误最多一次退避重试。
 - `10001011` 黑名单与 `10001005` 登录数上限均致命、零自动重试；不得换账号、代理或节点绕过。

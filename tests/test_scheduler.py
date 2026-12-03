@@ -656,7 +656,7 @@ def test_daily_all_uses_daily_market_raw_and_factor_pipeline(pg_ready, capsys, m
     )
 
     assert rc == 0
-    assert calls["throttle"] == 1.5
+    assert calls["throttle"] == 0
     assert out["failed"] == 0
     assert out["force"] is True
     assert out["summary"]["raw"]["rows"] == 2
@@ -693,3 +693,66 @@ def test_daily_all_preserves_baostock_lock_error(pg_ready, capsys):
     assert out["status"] == "error"
     assert out["error_kind"] == "baostock_locked"
     assert out["error"]
+
+
+def test_daily_stops_after_three_connection_failures(pg_ready, capsys, monkeypatch):
+    monkeypatch.setattr(
+        scheduler, "select_stock_codes",
+        lambda conn: ["000001", "000002", "000003", "000004"],
+    )
+    calls = []
+
+    def fail_daily(code, **kwargs):
+        calls.append(code)
+        breaker = kwargs["breaker"]
+        breaker.fail()
+        return {
+            "status": "error",
+            "error_kind": "upstream_unreachable",
+            "stopped": "upstream_unreachable" if breaker.tripped else None,
+        }
+
+    monkeypatch.setattr(scheduler, "fetch_daily", fail_daily)
+
+    rc, out = _daily_run(
+        capsys,
+        ["daily", "--codes", "000001,000002,000003,000004", "--date", "20261020"],
+        [],
+    )
+
+    assert rc == 1
+    assert out["status"] == "partial_error"
+    assert out["stopped"] == "upstream_unreachable"
+    assert out["connection_failures"] == 3
+    assert calls == ["000001", "000002", "000003"]
+
+
+def test_daily_counts_factor_connection_errors(pg_ready, capsys, monkeypatch):
+    calls = []
+
+    def fail_daily(code, **kwargs):
+        calls.append(code)
+        breaker = kwargs["breaker"]
+        breaker.fail()
+        return {
+            "status": "partial_error",
+            "stopped": "upstream_unreachable" if breaker.tripped else None,
+            "factor_errors": [{
+                "trade_date": "20261020",
+                "error_kind": "upstream_unreachable",
+            }],
+        }
+
+    monkeypatch.setattr(scheduler, "fetch_daily", fail_daily)
+
+    rc, out = _daily_run(
+        capsys,
+        ["daily", "--codes", "000001,000002,000003,000004", "--date", "20261020"],
+        [],
+    )
+
+    assert rc == 1
+    assert out["status"] == "partial_error"
+    assert out["stopped"] == "upstream_unreachable"
+    assert out["connection_failures"] == 3
+    assert calls == ["000001", "000002", "000003"]

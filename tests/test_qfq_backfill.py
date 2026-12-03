@@ -14,6 +14,7 @@ from qstock_mcp.qfq_backfill import (
     FIELDS,
     Universe,
     build_manifest,
+    db_identity,
     run_qfq_backfill,
     select_universe,
     validate_qfq_payload,
@@ -82,13 +83,13 @@ def _payload(
 
 
 def _run(report_dir: Path, adapter, *, codes=("600519", "000001"), **kwargs):
+    kwargs.setdefault("throttle", 0)
+    kwargs.setdefault("start", START)
+    kwargs.setdefault("end", END)
     return run_qfq_backfill(
-        codes=list(codes),
-        start=START,
-        end=END,
+        codes=None if codes is None else list(codes),
         report_dir=str(report_dir),
         adapters=[adapter],
-        throttle=0,
         now=NOW,
         **kwargs,
     )
@@ -796,3 +797,253 @@ def test_same_window_conflict_is_not_hidden_by_newer_different_window(pg_test, t
         " WHERE stock_code='600519' ORDER BY trade_date",
     )
     assert float(rows[1][1]) == pytest.approx(11.0)
+
+def test_manifest_freezes_fixed_throttle_as_interval_policy():
+    manifest = build_manifest(
+        run_id="qfq-policy", created_at=NOW, db_id="db-hash",
+        start=START, end=END,
+        universe=Universe(codes=("000001",), excluded=()),
+        universe_mode="codes", limit=None, throttle=1.5,
+        max_runtime_seconds=600, production_enabled=False,
+    )
+
+    assert manifest["schema_version"] == 2
+    assert manifest["throttle_policy"]["min_ms"] == 1500
+    assert manifest["throttle_policy"]["max_ms"] == 1500
+    assert manifest["throttle_history"][0]["reason"] == "run_created"
+
+
+def test_resume_explicitly_migrates_legacy_throttle(pg_test, tmp_path):
+    report = tmp_path / "legacy"
+    report.mkdir()
+    legacy = build_manifest(
+        run_id="qfq-legacy", created_at=NOW, db_id="db-hash",
+        start="20120101", end=END,
+        universe=Universe(codes=("000001", "600519"), excluded=()),
+        universe_mode="codes", limit=None, throttle=1.5,
+        max_runtime_seconds=600, production_enabled=False,
+    )
+    legacy["schema_version"] = 1
+    del legacy["throttle_policy"]
+    del legacy["throttle_history"]
+    conn = psycopg2.connect(pg_test)
+    legacy["db_identity"] = db_identity(conn)
+    conn.close()
+    (report / "manifest.json").write_text(json.dumps(legacy))
+    adapter = FakeQfqAdapter({
+        "000001": _payload("000001", ["2024-01-02"]),
+        "600519": _payload("600519", ["2024-01-02"]),
+    })
+
+    out = _run(
+        report, adapter, resume=True, migrate_throttle=True,
+        throttle=None, start="20120101", end=None, codes=None,
+    )
+
+    assert out["status"] == "ok", out
+    migrated = json.loads((report / "manifest.json").read_text())
+    assert migrated["schema_version"] == 2
+    assert migrated["throttle_policy"]["min_ms"] == 50
+    assert migrated["throttle_policy"]["max_ms"] == 888
+    assert [item["reason"] for item in migrated["throttle_history"]] == [
+        "legacy_fixed", "user_approved_225",
+    ]
+    assert adapter.calls == [
+        ("000001", "20120101", END), ("600519", "20120101", END),
+    ]
+
+
+def test_legacy_resume_does_not_silently_migrate(pg_test, tmp_path):
+    report = tmp_path / "legacy"
+    report.mkdir()
+    legacy = build_manifest(
+        run_id="qfq-legacy", created_at=NOW, db_id="db-hash",
+        start="20120101", end=END,
+        universe=Universe(codes=("000001",), excluded=()),
+        universe_mode="codes", limit=None, throttle=1.5,
+        max_runtime_seconds=600, production_enabled=False,
+    )
+    legacy["schema_version"] = 1
+    del legacy["throttle_policy"]
+    del legacy["throttle_history"]
+    conn = psycopg2.connect(pg_test)
+    legacy["db_identity"] = db_identity(conn)
+    conn.close()
+    (report / "manifest.json").write_text(json.dumps(legacy))
+    adapter = FakeQfqAdapter({"000001": _payload("000001", ["2024-01-02"])})
+
+    out = _run(
+        report, adapter, resume=True, throttle=None, start="20120101", end=None, codes=None
+    )
+
+    assert out["status"] == "ok", out
+    unchanged = json.loads((report / "manifest.json").read_text())
+    assert unchanged["schema_version"] == 1
+    assert "throttle_policy" not in unchanged
+
+
+def test_three_connection_failures_stop_batch(pg_test, tmp_path):
+    adapter = FakeQfqAdapter({
+        "600000": _payload("600000", ["2024-01-02"]),
+        "600001": FetchError("login failed", kind="connection"),
+        "600002": FetchError("login failed", kind="connection"),
+        "600003": FetchError("login failed", kind="connection"),
+        "600004": _payload("600004", ["2024-01-02"]),
+    })
+
+    out = _run(
+        tmp_path / "breaker", adapter,
+        codes=("600000", "600001", "600002", "600003", "600004"),
+    )
+
+    assert out["status"] == "partial_error", out
+    assert out["summary"]["committed"] == 1
+    assert out["summary"]["stopped"] == "upstream_unreachable"
+    assert out["summary"]["remaining"] == 1
+    assert [call[0] for call in adapter.calls] == [
+        "600000", "600001", "600002", "600003",
+    ]
+
+
+def test_upstream_response_resets_connection_failure_count(pg_test, tmp_path):
+    invalid_payload = _payload("600002", ["2024-01-02"])
+    invalid_payload["raw_rows"][0][9] = "3"
+    adapter = FakeQfqAdapter({
+        "600000": _payload("600000", ["2024-01-02"]),
+        "600001": FetchError("login failed", kind="connection"),
+        "600002": invalid_payload,
+        "600003": FetchError("login failed", kind="connection"),
+        "600004": FetchError("login failed", kind="connection"),
+        "600005": FetchError("login failed", kind="connection"),
+        "600006": _payload("600006", ["2024-01-02"]),
+    })
+
+    out = _run(
+        tmp_path / "breaker-reset", adapter,
+        codes=("600000", "600001", "600002", "600003", "600004", "600005", "600006"),
+    )
+
+    assert out["summary"]["stopped"] == "upstream_unreachable"
+    assert [call[0] for call in adapter.calls] == [
+        "600000", "600001", "600002", "600003", "600004", "600005",
+    ]
+    assert out["summary"]["committed"] == 1
+
+
+def test_connection_breaker_is_partial_error_without_commits(pg_test, tmp_path):
+    adapter = FakeQfqAdapter({
+        "600000": FetchError("login failed", kind="connection"),
+        "600001": FetchError("login failed", kind="connection"),
+        "600002": FetchError("login failed", kind="connection"),
+        "600003": _payload("600003", ["2024-01-02"]),
+    })
+
+    out = _run(
+        tmp_path / "breaker-zero", adapter,
+        codes=("600000", "600001", "600002", "600003"),
+    )
+
+    assert out["status"] == "partial_error", out
+    assert out["summary"]["committed"] == 0
+    assert out["summary"]["stopped"] == "upstream_unreachable"
+    assert out["summary"]["remaining"] == 1
+
+
+def test_nonconnection_error_resets_connection_failure_count(pg_test, tmp_path):
+    adapter = FakeQfqAdapter({
+        "600000": FetchError("login failed", kind="connection"),
+        "600001": FetchError("upstream business error", kind="other"),
+        "600002": FetchError("login failed", kind="connection"),
+        "600003": FetchError("login failed", kind="connection"),
+        "600004": _payload("600004", ["2024-01-02"]),
+    })
+
+    out = _run(
+        tmp_path / "breaker-nonconnection", adapter,
+        codes=("600000", "600001", "600002", "600003", "600004"),
+    )
+
+    assert out["summary"]["stopped"] is None
+    assert [call[0] for call in adapter.calls] == [
+        "600000", "600001", "600002", "600003", "600004",
+    ]
+
+
+def test_duplicate_throttle_migration_returns_structured_error(pg_test, tmp_path):
+    report = tmp_path / "migrated"
+    report.mkdir()
+    manifest = build_manifest(
+        run_id="qfq-migrated", created_at=NOW, db_id="db-hash",
+        start="20120101", end=END,
+        universe=Universe(codes=("000001",), excluded=()),
+        universe_mode="codes", limit=None, throttle=1.5,
+        max_runtime_seconds=600, production_enabled=False,
+    )
+    conn = psycopg2.connect(pg_test)
+    manifest["db_identity"] = db_identity(conn)
+    conn.close()
+    (report / "manifest.json").write_text(json.dumps(manifest))
+
+    out = _run(
+        report, FakeQfqAdapter(), resume=True, migrate_throttle=True,
+        throttle=None, start="20120101", end=None, codes=None,
+    )
+
+    assert out["status"] == "error"
+    assert out["error_kind"] == "manifest_mismatch"
+
+
+def test_negative_throttle_returns_invalid_args(pg_test, tmp_path):
+    out = _run(tmp_path / "negative", FakeQfqAdapter(), throttle=-1)
+
+    assert out["status"] == "error"
+    assert out["error_kind"] == "invalid_args"
+
+
+def test_empty_upstream_response_resets_connection_failure_count(pg_test, tmp_path):
+    adapter = FakeQfqAdapter({
+        "600000": FetchError("login failed", kind="connection"),
+        "600001": _payload("600001", []),
+        "600002": FetchError("login failed", kind="connection"),
+        "600003": FetchError("login failed", kind="connection"),
+        "600004": _payload("600004", ["2024-01-02"]),
+    })
+
+    out = _run(
+        tmp_path / "breaker-empty", adapter,
+        codes=("600000", "600001", "600002", "600003", "600004"),
+    )
+
+    assert out["summary"]["stopped"] is None
+    assert [call[0] for call in adapter.calls] == [
+        "600000", "600001", "600002", "600003", "600004",
+    ]
+
+
+def test_resume_after_breaker_retries_remaining_and_resets_count(pg_test, tmp_path):
+    report = tmp_path / "breaker-resume"
+    adapter = FakeQfqAdapter({
+        "600000": _payload("600000", ["2024-01-02"]),
+        "600001": FetchError("login failed", kind="connection"),
+        "600002": FetchError("login failed", kind="connection"),
+        "600003": FetchError("login failed", kind="connection"),
+        "600004": _payload("600004", ["2024-01-02"]),
+    })
+    first = _run(
+        report, adapter,
+        codes=("600000", "600001", "600002", "600003", "600004"),
+        start="20120101",
+    )
+    assert first["summary"]["stopped"] == "upstream_unreachable"
+
+    adapter.responses["600001"] = _payload("600001", ["2024-01-02"])
+    adapter.responses["600002"] = _payload("600002", ["2024-01-02"])
+    adapter.responses["600003"] = _payload("600003", ["2024-01-02"])
+    second = _run(
+        report, adapter, resume=True, codes=None, throttle=None, end=None,
+        start="20120101",
+    )
+
+    assert second["status"] == "ok", second
+    assert second["summary"]["connection_failures"] == 0
+    assert second["summary"]["committed"] == 5

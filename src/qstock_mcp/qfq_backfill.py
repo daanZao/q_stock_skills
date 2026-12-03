@@ -38,7 +38,10 @@ from .baostock_errors import (
     BaostockError,
     BaostockLocked,
     BaostockLoginLimit,
+    BaostockTimeout,
+    BaostockUpstreamError,
 )
+from .baostock_throttle import ThrottlePolicy
 from .db import connect, ensure_schema
 from .dates import is_trading_day, normalize_date, today_str
 from .ledger import record_collection
@@ -62,10 +65,8 @@ PAGE_SIZE = 2000
 DEFAULT_START = "20120101"
 FULL_HISTORY_START = "20050101"
 PRODUCTION_STARTS = (DEFAULT_START, FULL_HISTORY_START)
-# 2026-11-20 实测（#208，20 只股票 / 112 个协议动作）：会话内 110 条相邻
-# 发送间隔 ≥1.5 秒（最小 1.501087 秒），单票 qfq 平均 2.2 页 / 13.527 秒。
-# 长期 TPS、并发上限和全市场工期未验证；固定串行、≥1.5 秒，不外推容量。
-DEFAULT_THROTTLE_S = 1.5
+# 2026-12-03 用户接受 #225 默认随机 50–888ms 并直接启用；长期 TPS、
+# 并发上限和全市场工期仍未验证。旧固定 1.5 秒由 min=max 策略表达。
 PRODUCTION_ENV = "QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION"
 FIELDS = (
     "date", "code", "open", "high", "low", "close", "preclose", "volume",
@@ -356,6 +357,10 @@ def _adapter_result(adapter, stock_code: str, start: str, end: str) -> dict:
 
 # --------------------------------------------------------------- manifest
 
+def _policy_seed(run_id: str) -> int:
+    return int.from_bytes(hashlib.sha256(run_id.encode()).digest()[:8], "big")
+
+
 def build_manifest(
     *,
     run_id: str,
@@ -366,7 +371,7 @@ def build_manifest(
     universe: Universe,
     universe_mode: str,
     limit: int | None,
-    throttle: float,
+    throttle: float | None,
     max_runtime_seconds: int | None,
     production_enabled: bool,
     backup_dir: str | None = None,
@@ -374,8 +379,15 @@ def build_manifest(
     reason: str | None = None,
 ) -> dict:
     codes = list(universe.codes)
+    policy = (
+        None if throttle == 0
+        else ThrottlePolicy.fixed(throttle, seed=_policy_seed(run_id))
+        if throttle is not None
+        else ThrottlePolicy.default(seed=_policy_seed(run_id))
+    )
+    policy_payload = policy.to_dict() if policy is not None else None
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "issue": "214" if command == REFRESH_TOOL else "211",
         "command": command,
         "run_id": run_id,
@@ -394,6 +406,12 @@ def build_manifest(
         "fields_text": FIELDS_TEXT,
         "adjustflag": 2,
         "throttle": throttle,
+        "throttle_policy": policy_payload,
+        "throttle_history": [{
+            "reason": "run_created",
+            "recorded_at": created_at.isoformat(timespec="seconds"),
+            "policy": policy_payload,
+        }],
         "max_runtime_seconds": max_runtime_seconds,
         "production_enabled": production_enabled,
         "backup_dir": backup_dir,
@@ -408,8 +426,10 @@ def build_manifest(
 def validate_manifest_for_resume(
     manifest: dict, *, db_id: str, command: str = TOOL
 ) -> None:
-    if manifest.get("schema_version") != 1:
+    if manifest.get("schema_version") not in (1, 2):
         raise ValueError("manifest schema_version 不兼容")
+    if manifest.get("throttle_policy") is not None:
+        ThrottlePolicy.from_dict(manifest["throttle_policy"])
     if manifest.get("command") != command:
         raise ValueError(f"manifest command={manifest.get('command')!r} 不是 {command}")
     if manifest.get("db_identity") != db_id:
@@ -422,6 +442,38 @@ def validate_manifest_for_resume(
         raise ValueError("manifest codes 哈希不自洽")
     if bool(manifest.get("production_enabled")) != _is_production_enabled():
         raise ValueError("生产开关状态与 manifest 不一致；零上游、零写入退出")
+
+
+def _manifest_throttle_policy(manifest: dict) -> ThrottlePolicy | None:
+    payload = manifest.get("throttle_policy")
+    if payload is not None:
+        return ThrottlePolicy.from_dict(payload)
+    legacy = manifest.get("throttle")
+    if legacy is not None and float(legacy) > 0:
+        return ThrottlePolicy.fixed(float(legacy), seed=_policy_seed(manifest["run_id"]))
+    return None
+
+
+def _migrate_manifest_throttle(manifest: dict, *, migrated_at: str) -> None:
+    if manifest.get("throttle_policy") is not None:
+        raise ValueError("当前 manifest 已有区间策略，无需迁移")
+    legacy_policy = _manifest_throttle_policy(manifest)
+    history = list(manifest.get("throttle_history") or [])
+    history.append({
+        "reason": "legacy_fixed",
+        "recorded_at": migrated_at,
+        "policy": legacy_policy.to_dict() if legacy_policy else None,
+    })
+    new_policy = ThrottlePolicy.default(seed=_policy_seed(manifest["run_id"]))
+    history.append({
+        "reason": "user_approved_225",
+        "recorded_at": migrated_at,
+        "policy": new_policy.to_dict(),
+    })
+    manifest["schema_version"] = 2
+    manifest["throttle"] = None
+    manifest["throttle_policy"] = new_policy.to_dict()
+    manifest["throttle_history"] = history
 
 
 # ---------------------------------------------------------------- 工件写入
@@ -635,6 +687,12 @@ def _preflight(
         "write_tables": ["stock_daily_qfq", "qfq_backfill_commit", "collection_log"],
         "max_runtime_seconds": manifest.get("max_runtime_seconds"),
         "backup_dir": backup_dir,
+        "throttle_policy": (
+            policy.to_dict() if (policy := _manifest_throttle_policy(manifest))
+            else None
+        ),
+        "throttle_history": manifest.get("throttle_history") or [],
+        "connection_failure_breaker": {"threshold": 3, "scope": "logical_query"},
         "checks": checks,
         "ok": ok,
     }
@@ -919,20 +977,7 @@ def _recover_committing(
 
 # ---------------------------------------------------------------- 运行主体
 
-class _Pacer:
-    def __init__(self, interval_s: float) -> None:
-        self.interval_s = max(0.0, interval_s)
-        self._last = 0.0
-
-    def wait(self) -> None:
-        if self.interval_s <= 0:
-            return
-        now = time.monotonic()
-        if self._last:
-            wait = self.interval_s - (now - self._last)
-            if wait > 0:
-                time.sleep(wait)
-        self._last = time.monotonic()
+# 正常协议节奏统一由 BaostockApi 承载（#225）；本模块不再叠加每股 Pacer。
 
 
 def _budget_total(provider: Callable[[], dict | None] | None) -> int | None:
@@ -946,6 +991,14 @@ def _budget_total(provider: Callable[[], dict | None] | None) -> int | None:
         return None
     total = snapshot.get("total")
     return int(total) if total is not None else None
+
+
+def _is_connection_failure(exc: Exception) -> bool:
+    if isinstance(exc, BaostockTimeout):
+        return True
+    if isinstance(exc, BaostockUpstreamError):
+        return bool(exc.details.get("retryable"))
+    return isinstance(exc, FetchError) and exc.kind == "connection"
 
 
 def _failure(
@@ -1078,6 +1131,7 @@ def _run_qfq_operation(
     progress: Callable[[dict], None] | None = None,
     operation: str = TOOL,
     reason: str | None = None,
+    migrate_throttle: bool = False,
 ) -> dict:
     """执行 qfq 初始化或单票恢复；返回结构化结果，不抛业务异常。"""
     refresh = operation == REFRESH_TOOL
@@ -1086,8 +1140,13 @@ def _run_qfq_operation(
         "start": start, "end": end, "report_dir": report_dir,
         "throttle": throttle, "max_runtime_seconds": max_runtime_seconds,
         "limit": limit, "resume": resume, "reason": reason,
+        "migrate_throttle": migrate_throttle,
     }
     code_list = _normalize_codes(codes)
+    if migrate_throttle and not resume:
+        return _error("--migrate-throttle 只能与 --resume 一起使用", kind="invalid_args")
+    if throttle is not None and (not math.isfinite(throttle) or throttle < 0):
+        return _error("throttle 必须是有限的非负数", kind="invalid_args")
     if resume:
         if (
             all_market or code_list is not None or limit is not None
@@ -1129,10 +1188,6 @@ def _run_qfq_operation(
                 f"目标库 {db} 不是 qstock_test*，且未设置 {PRODUCTION_ENV}=true；"
                 "零上游、零写入退出",
                 kind="production_disabled",
-            )
-        if not test_db and throttle is not None and throttle < DEFAULT_THROTTLE_S:
-            return _error(
-                f"--throttle 不得小于 {DEFAULT_THROTTLE_S}", kind="invalid_args"
             )
         if not test_db and max_runtime_seconds is None and not resume:
             return _error(
@@ -1195,6 +1250,15 @@ def _run_qfq_operation(
                     "生产 resume 缺少 max_runtime_seconds", kind="invalid_args"
                 )
             max_runtime_seconds = manifest.get("max_runtime_seconds")
+            if migrate_throttle:
+                try:
+                    _migrate_manifest_throttle(
+                        manifest,
+                        migrated_at=_utc_now(now).isoformat(timespec="seconds"),
+                    )
+                except ValueError as exc:
+                    return _error(str(exc), kind="manifest_mismatch")
+                _write_json(report / "manifest.json", manifest)
         else:
             try:
                 end_d = resolve_end(end, now=now)
@@ -1241,7 +1305,6 @@ def _run_qfq_operation(
                 universe = Universe(
                     codes=universe.codes[:limit], excluded=universe.excluded
                 )
-            throttle_s = DEFAULT_THROTTLE_S if throttle is None else throttle
             run_id = new_run_id(now)
             created_at = _utc_now(now)
             manifest = build_manifest(
@@ -1255,7 +1318,7 @@ def _run_qfq_operation(
                     "refresh" if refresh else "all" if all_market else "codes"
                 ),
                 limit=limit,
-                throttle=throttle_s,
+                throttle=throttle,
                 max_runtime_seconds=max_runtime_seconds,
                 production_enabled=production_enabled,
                 backup_dir=backup_dir,
@@ -1285,6 +1348,8 @@ def _run_qfq_operation(
                 report_dir=str(report),
             )
 
+        if adapters is None:
+            _configure_baostock_throttle(manifest, report)
         codes_all = list(manifest["codes"])
         if backup_dir and not resume:
             try:
@@ -1312,8 +1377,6 @@ def _run_qfq_operation(
 
         adapter = adapters[0] if adapters else _default_adapter()
         source = getattr(adapter, "name", "baostock")
-        throttle_s = float(manifest.get("throttle") or DEFAULT_THROTTLE_S)
-        pacer = _Pacer(throttle_s)
         started = time.monotonic()
         total = len(codes_all)
         previous_summary: dict = {}
@@ -1338,6 +1401,7 @@ def _run_qfq_operation(
         previous_requests = requests
         budget_before = _budget_total(budget_provider)
         stopped: str | None = None
+        connection_failures = 0
         index = 0
 
         for index, stock_code in enumerate(codes_all, 1):
@@ -1413,7 +1477,6 @@ def _run_qfq_operation(
                     report, stock_code, state="fetching", run_id=manifest["run_id"],
                     start=start_d, end=end_d,
                 )
-                pacer.wait()
                 before = _budget_total(budget_provider)
                 fetch_started = time.monotonic()
                 try:
@@ -1464,6 +1527,13 @@ def _run_qfq_operation(
                         outcome=kind, error=str(exc),
                     )
                     requests += 1
+                    if _is_connection_failure(exc):
+                        connection_failures += 1
+                        if connection_failures >= 3:
+                            stopped = "upstream_unreachable"
+                            break
+                    else:
+                        connection_failures = 0
                     continue
                 except FetchError as exc:
                     kind = fetch_failure_kind(exc)
@@ -1484,7 +1554,15 @@ def _run_qfq_operation(
                         outcome=error_kind, error=str(exc),
                     )
                     requests += 1
+                    if _is_connection_failure(exc):
+                        connection_failures += 1
+                        if connection_failures >= 3:
+                            stopped = "upstream_unreachable"
+                            break
+                    else:
+                        connection_failures = 0
                     continue
+                connection_failures = 0
                 duration = time.monotonic() - fetch_started
                 after = _budget_total(budget_provider)
                 actions = (after - before) if (after is not None and before is not None) else 1 + payload["pages"]
@@ -1591,6 +1669,8 @@ def _run_qfq_operation(
                     "error_kind": (failures.get(stock_code) or {}).get("error_kind"),
                     "pages": pages_total,
                     "protocol_actions": actions_total,
+                    "connection_failures": connection_failures,
+                    "stopped": stopped,
                     "budget_total": _budget_total(budget_provider),
                     "next_checkpoint": codes_all[index] if index < total else None,
                 }
@@ -1611,10 +1691,20 @@ def _run_qfq_operation(
                 "本轮未处理" if stopped else "未处理",
                 resumable=True, next_action="resume",
             )
-        failed_rows = list(failures.values())
+        failed_rows = [
+            {
+                **item,
+                "connection_failures": connection_failures,
+                "stopped": stopped,
+            }
+            for item in failures.values()
+        ]
         _write_csv(
             report / "failures.csv",
-            ("stock_code", "stage", "error_kind", "error", "resumable", "committed", "next_action"),
+            (
+                "stock_code", "stage", "error_kind", "error", "resumable",
+                "committed", "next_action", "connection_failures", "stopped",
+            ),
             failed_rows,
         )
         _write_csv(
@@ -1624,7 +1714,10 @@ def _run_qfq_operation(
         )
         budget_after = _budget_total(budget_provider)
         elapsed = time.monotonic() - started
-        if (
+        if stopped == "upstream_unreachable":
+            status = "partial_error"
+            stage = "partial"
+        elif (
             committed == total
             and not failed_rows
             and not stopped
@@ -1672,6 +1765,12 @@ def _run_qfq_operation(
                 ) if refresh else 0
             ),
             "stopped": stopped,
+            "connection_failures": connection_failures,
+            "throttle_policy": (
+                policy.to_dict() if (policy := _manifest_throttle_policy(manifest))
+                else None
+            ),
+            "throttle_history": manifest.get("throttle_history") or [],
             **({"reason": manifest.get("reason")} if refresh else {}),
             "excluded": list(manifest.get("excluded") or []),
         }
@@ -1715,6 +1814,7 @@ def run_qfq_backfill(
     now: datetime | None = None,
     budget_provider: Callable[[], dict | None] | None = None,
     progress: Callable[[dict], None] | None = None,
+    migrate_throttle: bool = False,
 ) -> dict:
     return _run_qfq_operation(
         all_market=all_market, codes=codes, start=start, end=end,
@@ -1722,6 +1822,7 @@ def run_qfq_backfill(
         max_runtime_seconds=max_runtime_seconds, limit=limit, resume=resume,
         backup_dir=backup_dir, adapters=adapters, now=now,
         budget_provider=budget_provider, progress=progress,
+        migrate_throttle=migrate_throttle,
     )
 
 
@@ -1739,6 +1840,29 @@ def finalize_qfq_backfill_cleanup(
         )
     summary["budget_after"] = budget_after
     _write_json(Path(report_dir) / "summary.json", summary)
+
+
+def _configure_baostock_throttle(manifest: dict, report: Path) -> None:
+    from .baostock_api import BaostockApi
+
+    policy = _manifest_throttle_policy(manifest)
+    if policy is None:
+        return
+    action_index = 0
+
+    def observe(action: str, wait_s: float) -> None:
+        nonlocal action_index
+        action_index += 1
+        payload = {
+            "action_index": action_index,
+            "action": action,
+            "wait_s": round(wait_s, 6),
+            "recorded_at": _utc_now(None).isoformat(timespec="seconds"),
+        }
+        with (report / "actions.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, ensure_ascii=False) + "\n")
+
+    BaostockApi.get(throttle_policy=policy, action_observer=observe)
 
 
 def _default_adapter() -> QfqDailyAdapter:

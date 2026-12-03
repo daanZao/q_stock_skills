@@ -7,6 +7,8 @@
 > **2026-11-28 #214 开工决策：** 固定历史抽样日为 20150105；用户批准本地重锚对账的 `1E-9` 绝对/相对双容差。生产 refresh 固定 2012 起点，仅测试库允许不超过 183 天的真实短窗；完整 2012 行为用 fake/暂存响应验证。#214 另交付人工生产重置 SQL 与恢复手册，但实现 agent 不执行生产清表；raw 不补历史，清表至回填、切读验收期间停服。
 >
 > **2026-11-30 #215 可行性评审：** #211 的隔离环境全市场数据经 #217 硬验收后，由 #223 冻结并导出为生产候选产物；#224 完成派生数据验证，#215/#216 再迁移消费者。#218 改为生产导入与有界增量追赶，不再默认执行生产全量 `qfq-backfill`。本文保留 backfill 的现有工具契约，但下述生产初始化示例不再是默认执行路径；#223 未交付安全提升工件前不得据此执行生产重置。
+>
+> **2026-12-03 #225 节流实施：** 正常协议动作统一使用随机 50–888ms，旧固定策略以 `min_ms=max_ms=1500` 表达；已移除外层 Pacer 和请求级强制值，连续 3 个逻辑查询连接失败即熔断。真实短窗探针证据见 `docs/research/2026-12-03-baostock-throttle-smoke-225.md`。当前 #211 下次 resume 必须显式使用 `--migrate-throttle` 记录迁移。
 
 ## 1. 适用场景与边界
 
@@ -83,7 +85,7 @@ PG_DSN=postgresql://localhost/qstock_test_qfq \
 | `--start D` | 默认 20120101；生产另允许 20050101（全历史扩展）；其他起点只允许隔离测试 |
 | `--end D` | 必填；一次运行的固定数据截止日，不随执行时间前移。当日仅在收盘后（15:00 后）允许；收盘前拒绝。上游当日未就绪时按空/缺数据处理，不额外探测 |
 | `--report-dir PATH` | 运行工件目录；新建运行时目录必须不存在或为空。缺省 `files/qfq-backfill_<start>_<end>` |
-| `--throttle SECONDS` | 默认且最小 1.5，只能调高；login/query/page/logout 的实际发送起点都受此约束 |
+| `--throttle SECONDS` | 显式固定协议间隔，缺省使用 `ThrottlePolicy` 随机 50–888ms；login/query/page/logout 统一由 `BaostockApi` 执行，不再叠加外层 Pacer |
 | `--max-runtime-seconds N` | 生产必填；到期后不再开始新股票，完成当前请求/事务并安全退出，可用 resume 继续 |
 | `--limit N` | 可选测试限制，仅允许 `qstock_test*`；结果恒为 limited/partial，不得用于生产完成声明 |
 | `--backup-dir PATH` | 写前逻辑备份目录（gzip JSON 行快照 + 每票哈希）；生产初始化/resume 必填，测试可选 |
@@ -97,7 +99,7 @@ PG_DSN=... qstock-scheduler qfq-backfill \
   --resume --report-dir files/qfq-backfill_20120101_20261120
 ```
 
-`--resume` 从 manifest 读取命令类型、Universe、窗口、字段、节流、备份位置和生产参数，只能配 `--report-dir`；不得同时传入 `--all/--codes/--start/--end/--limit/--throttle/--backup-dir` 改写运行。目标数据库的 `db_identity` 必须与 manifest 精确一致；任何不一致均零上游、零写入退出。
+`--resume` 从 manifest 读取命令类型、Universe、窗口、字段、节流、备份位置和生产参数，只能配 `--report-dir`；不得同时传入 `--all/--codes/--start/--end/--limit/--throttle/--backup-dir` 改写运行。当前 #211 另允许显式 `--migrate-throttle`，把旧固定策略及新随机策略追加到 `throttle_history` 后 resume，其他旧 manifest 不静默迁移。目标数据库的 `db_identity` 必须与 manifest 精确一致；任何不一致均零上游、零写入退出。
 
 ### 2.3 人工刷新
 
@@ -157,10 +159,10 @@ pending → fetching → fetched_valid → committing → committed
 
 新建运行首先写 `manifest.json`，至少包含：
 
-- schema_version、issue、command、run_id、创建时间；
+- schema_version=2（旧 schema_version=1 只允许按旧固定策略 resume）、issue、command、run_id、创建时间；
 - 目标数据库标识 `db_identity`：`sha256(current_database() | coalesce(inet_server_addr()::text,'local') | inet_server_port())`，不保存完整 DSN、密码或 token；resume 必须精确匹配；
 - start/end、排序后的 codes、Universe 数量与 SHA256；
-- fields、adjustflag、throttle、max-runtime、生产开关是否启用；
+- fields、adjustflag、throttle_policy（algorithm/min_ms/max_ms/seed）、throttle_history、max-runtime、生产开关是否启用；
 - 实现版本、响应规范化版本和业务哈希算法版本。
 
 resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新上市或新增代码属于新运行。
@@ -196,7 +198,8 @@ resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新
 - CLI 首次实际抓取时自动 acquire 当前实例租约，整个运行复用单会话，正常或异常结束均 finally close/release；不使用独立三段式锁流程。
 - 锁冲突返回 `baostock_locked`，不重试、不换源、不 force。只有人工确认持有进程终止后才可按既有租约手册清理 stale。
 - 每股数据库咨询锁：`qfq_stock_lock(conn, code)`，key = 固定 namespace + `hashtext('qfq_stock:'||code)`；与 #212/#213 事件管线共用，#211 先实现。#213 追加与补偿使用该 key 的会话级锁覆盖整轮，逐事件写库仍使用事务级锁，防止并发越过旧 pending。
-- 全程串行；login/query/page/logout 的实际发送起点间隔至少 1.5 秒。协议计数包括 login/logout/query/page，45,000 警告、50,000 停止。
+- 全程串行；login/query/page/logout 由 `BaostockApi` 统一执行随机 50–888ms 的 `ThrottlePolicy`，固定旧策略以 min=max 表达，不再叠加外层 Pacer。异常重试仍固定 1.5 秒。协议计数包括 login/logout/query/page，45,000 警告、50,000 停止。
+- 同一命令连续 3 个逻辑查询最终以连接类错误失败即熔断，收到响应重置，人工 resume 重置；`stopped=upstream_unreachable`、partial_error 和剩余清单写工件。50–888ms 为用户接受的待验证默认值，不写成上游 SLA。
 - #208 的正式样本只代表 20 只股票：单票 qfq 平均 2.2 页、13.527 秒，最大 25.183 秒。它只能用于预检估算，不能写成全市场工期或长期 TPS。
 - 生产不得与 morning/close/daily、另一回填/refresh 或其他 baostock 数据进程并发。数据库层面使用全局命令锁防止两个回填交错，并使用每股锁与事件管线互斥。
 - 日志写 stderr，stdout 只输出最终 JSON。每 50 只或 60 秒（先到者）输出进度：完成/失败/剩余、当前股票、协议动作、预算和预计断点。
@@ -229,6 +232,7 @@ backup/                 # 生产写前的备份及恢复工件
 | --- | --- |
 | preflight.json | 目标库、窗口、各相关表现有最大日期、Universe、预计各状态断点数、请求估算、写入表、运行时上限、备份/恢复位置及检查结果 |
 | requests.jsonl | 每条逻辑查询的股票、窗口、pages、protocol_actions、budget_before/after、duration、outcome；不保存 token 或 DSN |
+| actions.jsonl | 正常协议动作序号、action、实际 wait_s 和记录时间，供随机策略与熔断审计；不要求 resume 后 RNG 序列逐项一致 |
 | response.json.gz | 上游 fields/原始字符串行、分页与校验元数据；不保存 token、密码或完整 DSN |
 | validation.json | 规范化行数、首末日期、空值统计、响应 SHA256、业务 SHA256、完整性证明或失败原因 |
 | commit.json | committing/committed 状态、写前/暂存目标/实际业务哈希、事务前后行数、实际 anchor、pending 清除数、提交时间和台账 id |

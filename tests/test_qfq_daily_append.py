@@ -813,4 +813,4 @@ def test_baostock_qfq_event_adapter_ignores_back_and_adjust_factor(monkeypatch):
         ("fetch_daily_adjust_factor", "20240104"),
         ("fetch_qfq_factor_history", "sh.600519", "19900101", "20240104"),
     ]
-    assert intervals == [1.5, 1.5]
+    assert intervals == [None, None]

@@ -6,6 +6,7 @@
 import psycopg2
 
 from qstock_mcp.adapters import FetchError
+from qstock_mcp.baostock_breaker import ConnectionFailureBreaker
 from qstock_mcp.dates import is_trading_day
 from qstock_mcp.db import ensure_schema
 from qstock_mcp.repository import select_daily, upsert_daily
@@ -365,7 +366,9 @@ def test_factor_unknown_preserves_raw_without_provisional_derivation(pg_test):
     class FactorUnavailable(FakeAdjustmentAdapter):
         def fetch_daily_adjust_factor(self, trade_date):
             self.factor_calls.append(trade_date)
-            raise FetchError("factor unavailable", kind="connection")
+            if trade_date == "20240102":
+                raise FetchError("factor unavailable", kind="connection")
+            return []
 
     _init(pg_test)
     adapter = FactorUnavailable()
@@ -448,7 +451,7 @@ def test_fetch_raw_middle_gap_does_not_report_complete(pg_test):
     assert result["adjust"]["coverage"] == "partial"
 
 
-def test_factor_day_response_is_shared_and_throttled(pg_test, monkeypatch):
+def test_factor_day_response_is_shared_without_outer_pacer(pg_test, monkeypatch):
     _init(pg_test)
     _seed_baseline(pg_test)
     adapter = FakeAdjustmentAdapter(
@@ -478,7 +481,7 @@ def test_factor_day_response_is_shared_and_throttled(pg_test, monkeypatch):
     assert second["status"] == "ok"
     assert third["status"] != "error"
     assert adapter.factor_calls == ["20240102", "20240103"]
-    assert sleeps == [1.5, 1.5, 1.5, 1.5]
+    assert sleeps == []
     conn = psycopg2.connect(pg_test)
     with conn.cursor() as cur:
         cur.execute("SELECT stock_code FROM stock_adjust_factor")
@@ -655,3 +658,65 @@ def test_upgrade_preserves_pending_with_unrelated_repair_reason(pg_test):
         )
         assert cur.fetchone()[0] is True
     conn.close()
+
+
+def test_factor_loop_stops_at_third_connection_failure(pg_test):
+    _init(pg_test)
+    _seed_baseline(pg_test)
+    adapter = FakeAdjustmentAdapter(factor_events=[])
+    calls = []
+
+    def fail_factor(trade_date):
+        calls.append(trade_date)
+        if len(calls) > 3:
+            raise AssertionError("第三个连接失败后不应继续请求")
+        raise FetchError("login failed", kind="connection")
+
+    adapter.fetch_daily_adjust_factor = fail_factor
+
+    out = fetch_daily(
+        "600519", start="20240102", end="20240105", adapters=[adapter]
+    )
+
+    assert out["status"] == "error"
+    assert out["stopped"] == "upstream_unreachable"
+    assert len(calls) == 3
+    assert out["factor_errors"]
+
+
+def test_raw_connection_failures_stop_third_logical_query(pg_test):
+    _init(pg_test)
+    adapter = FakeAdjustmentAdapter()
+    calls = []
+
+    def fail_raw(stock_code, start, end, adj="qfq"):
+        calls.append(stock_code)
+        raise FetchError("raw connection failed", kind="connection")
+
+    adapter.fetch_daily = fail_raw
+    breaker = ConnectionFailureBreaker()
+    results = [
+        fetch_daily(
+            "600519", start="20240102", end="20240102",
+            adapters=[adapter], breaker=breaker,
+        )
+        for _ in range(3)
+    ]
+
+    assert results[-1]["status"] == "error"
+    assert results[-1]["stopped"] == "upstream_unreachable"
+    assert breaker.failures == 3
+    assert len(calls) == 9
+
+
+def test_missing_factor_adapter_does_not_change_count_after_raw_response(pg_test):
+    _init(pg_test)
+    adapter = FakeAdapter("tencent")
+    breaker = ConnectionFailureBreaker(failures=1)
+
+    fetch_daily(
+        "600519", start="20240102", end="20240102",
+        adapters=[adapter], breaker=breaker,
+    )
+
+    assert breaker.failures == 0

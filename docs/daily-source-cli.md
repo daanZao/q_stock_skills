@@ -48,8 +48,8 @@ qstock-scheduler daily --codes 600519 --date 20261020 --adj hfq --check
   `limited` 并按 `partial_error` 报告，不能当作全市场验收通过。
 - 写库模式的 `--adj` 仅为兼容保留并原样回显：无论传 `qfq/hfq/none`，都写 raw+B，
   不再直接写对应口径的 `stock_daily` 行。`--adj` 只在 `--check` 时选择对拍口径。
-- `--throttle` 单票模式控制逐 code 的调用间隔（缺省 0），不控制单票内部的逐日因子请求；
-  `--all` 由全市场管线固定串行，缺省相邻 baostock 请求至少 1.5 秒，显式值覆盖缺省。
+- `--throttle` 显式固定协议间隔秒；单票与 `--all` 均统一由 `BaostockApi` 执行随机 50–888ms 的缺省策略，不再叠加逐 code 或外层 Pacer。
+  同一命令连续 3 个逻辑查询连接失败即停止本轮并输出 `stopped=upstream_unreachable`；收到响应重置，人工 resume 重置。
   单票窗口越长，逐日因子请求数按交易日数增长，调用前须按数据源预算与最短间隔评估。
   单请求 60 秒硬超时、会话与预算由 baostock 公共层承载。
 - `--check` 逐源直取结束日 bar，不落库。hfq 只比成交量/成交额/换手率；qfq/none

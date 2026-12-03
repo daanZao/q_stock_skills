@@ -74,7 +74,7 @@ PG_DSN=... .venv/bin/qstock-scheduler adj-backfill \
 | `--limit N` | 只本地重建前 N 只事件票；不减少按日 raw 请求；结果标记 `limited`，不宣称完整 |
 | `--force` | 忽略台账断点，整窗重抓事件与 raw |
 | `--report-dir` | 审计产物目录；缺省 `files/adj-backfill_<start>_<end>` |
-| `--throttle` | 相邻上游请求间隔秒；缺省 1.5 |
+| `--throttle` | 显式固定协议间隔秒；缺省由 `BaostockApi` 统一随机 50–888ms，不叠加外层 Pacer |
 
 ## 执行流程
 
@@ -319,8 +319,8 @@ COMMIT;
 
 ## 数据源纪律与实测记录
 
-- 串行、无并发；相邻上游请求默认 1.5s。单请求 60s 超时、`10001001` 重登一次
-  重试同一请求、瞬时错误最多重试一次，均由 `BaostockApi` 承载（ADR 0019）。
+- 串行、无并发；正常协议动作由 `BaostockApi` 统一随机 50–888ms，显式 throttle 可固定区间。单请求 60s 超时、`10001001` 重登一次
+  重试同一请求、瞬时错误最多重试一次，连续 3 个逻辑查询连接失败由回填循环熔断（ADR 0019）。
 - 正式回填使用 **CLI 命令级自动实例租约**（ADR 0019/#173）：首次实际抓取自动 acquire，
   整个回填进程复用一个 `BaostockApi` 会话，正常或异常结束先关会话再 finally release；
   禁止每请求 login/logout，`10001011` 致命零重试。

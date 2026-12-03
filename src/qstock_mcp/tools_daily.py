@@ -191,7 +191,7 @@ _ADJUST_FALLBACK_NOTE = (
 
 def _run(
     stock_code: str, days, start, end, adj, adapters, tool: str, now=None,
-    force: bool = False, adjustment: bool = True,
+    force: bool = False, adjustment: bool = True, breaker=None,
 ):
     params = {
         "stock_code": stock_code,
@@ -229,12 +229,21 @@ def _run(
         if adjustment:
             cover = ensure_adjustment_coverage(
                 conn, adapters, stock_code, start_d, end_d,
-                defer_dates=defer, force=force,
+                defer_dates=defer, force=force, breaker=breaker,
             )
         else:
             cover = ensure_coverage(
                 conn, adapters, stock_code, adj, start_d, end_d,
                 defer_dates=defer, force=force,
+            )
+        if cover.get("stopped"):
+            return None, _error(
+                tool,
+                params,
+                "连续 3 个逻辑查询连接失败，停止本轮",
+                error_kind=cover["stopped"],
+                stopped=cover["stopped"],
+                factor_errors=cover.get("factor_errors", []),
             )
         if cover["ok"] and cover["segments"]:
             # 采集台账（issue #77）：真实发生抓取/写库才落账；无缺口零动作不落账
@@ -289,10 +298,12 @@ def fetch_daily(
     adapters: Sequence[DailyAdapter] | None = None,
     now=None,
     force: bool = False,
+    breaker=None,
 ) -> dict:
     """抓取 raw 与累计 B 并重建派生；adj 仅为兼容保留，不选择写入口径。"""
     ctx, err = _run(
-        stock_code, days, start, end, adj, adapters, "fetch_daily", now, force=force
+        stock_code, days, start, end, adj, adapters, "fetch_daily", now,
+        force=force, breaker=breaker,
     )
     if err:
         return err
@@ -320,6 +331,8 @@ def fetch_daily(
             if out.get("note")
             else _ADJUST_FALLBACK_NOTE
         )
+    if ctx.factor_errors:
+        out["factor_errors"] = ctx.factor_errors
     return out
 
 

@@ -12,7 +12,7 @@
 - 断点续跑读 `collection_log`：因子日/raw 日校验台账与库内行数一致才跳过；
   `--force` 忽略台账整窗重抓。全程串行，不接替代源。
 
-数据源纪律：固定单会话串行、相邻请求 ≥1.5s、单请求 60s 外部硬超时。
+数据源纪律：固定单会话串行，正常协议动作由 BaostockApi 统一随机 50–888ms，单请求 60s 外部硬超时；长期安全性待验证。
 2026-11-08 全市场 raw 只读样本（20230103–05、20261103）单日 4906/5224 行、
 约 6–10 秒，全部 adj=none 且含停牌行；长期容量与全历史完备率仍待全窗口验证。
 """
@@ -31,6 +31,7 @@ from time import monotonic
 from psycopg2.extras import execute_values  # type: ignore[import-untyped]
 
 from .adapters.base import FetchError, fetch_failure_kind
+from .baostock_breaker import ConnectionFailureBreaker
 from .adjustment import adjustment_window_start, rebuild_stock
 from .adjustment_audit import audit_adjustment_migration
 from .baostock_errors import BaostockError
@@ -49,9 +50,8 @@ from .tools_baostock import baostock_error
 
 log = logging.getLogger(__name__)
 
-# 2026-11-04/05 实测：baostock 串行、相邻请求 ≥1.5s 可承载；并发/长期 TPS
-# 未验证，回填固定串行并使用该间隔（不据此推断全历史容量）。
-ADJ_BACKFILL_THROTTLE_S = 1.5
+# 2026-12-03 用户接受 #225 默认随机 50–888ms；回填保持串行，正常协议
+# 节奏由 BaostockApi 统一承载，长期 TPS/并发上限待验证。
 ADJ_BACKFILL_RETRIES = 3
 ADJ_BACKFILL_BACKOFF_S = (0.5, 1.0)
 PROGRESS_LOG_EVERY = 20
@@ -79,22 +79,7 @@ def _pause(seconds: float) -> None:
         sleep(seconds)
 
 
-class _Pacer:
-    """只在真正发上游请求前按最小间隔等待；跳过项不占节流时间。"""
-
-    def __init__(self, interval: float):
-        self.interval = max(0.0, float(interval))
-        self._last: float | None = None
-
-    def before_request(self) -> None:
-        if self.interval <= 0:
-            return
-        now = monotonic()
-        if self._last is not None:
-            wait = self.interval - (now - self._last)
-            if wait > 0:
-                _pause(wait)
-        self._last = monotonic()
+# 请求重试退避仍按本模块既定序列执行，正常协议间隔由 BaostockApi 统一承载。
 
 
 def _utcnow() -> datetime:
@@ -382,14 +367,17 @@ def _replace_day_events(
     return retracted, equal_b_skipped, len(kept)
 
 
-def _fetch_with_retries(operation: Callable[[], list[dict]], retries: int,
-                        pacer: _Pacer) -> tuple[list[dict] | None, int, FetchError | None]:
+def _fetch_with_retries(
+    operation: Callable[[], list[dict]], retries: int,
+    breaker: ConnectionFailureBreaker,
+) -> tuple[list[dict] | None, int, FetchError | None]:
     """串行调一次上游操作，按退避重试；返回 (rows|None, attempts, error)。"""
     last_error = None
     for attempt in range(1, retries + 1):
-        pacer.before_request()
         try:
-            return list(operation()), attempt, None
+            rows = list(operation())
+            breaker.response()
+            return rows, attempt, None
         except FetchError as e:
             last_error = e
             if attempt < retries:
@@ -398,23 +386,30 @@ def _fetch_with_retries(operation: Callable[[], list[dict]], retries: int,
                         min(attempt - 1, len(ADJ_BACKFILL_BACKOFF_S) - 1)
                     ]
                 )
+                continue
+            if e.kind == "connection":
+                breaker.fail()
+            else:
+                breaker.response()
+            return None, attempt, e
     return None, retries, last_error
 
 
-def _fetch_factor_day(adapter, trade_date: str, retries: int,
-                      pacer: _Pacer) -> dict:
+def _fetch_factor_day(
+    adapter, trade_date: str, retries: int, breaker: ConnectionFailureBreaker
+) -> dict:
     """调一次逐日因子接口，失败按退避重试；返回 attempts/events/error。"""
     events, attempts, error = _fetch_with_retries(
-        lambda: adapter.fetch_daily_adjust_factor(trade_date), retries, pacer
+        lambda: adapter.fetch_daily_adjust_factor(trade_date), retries, breaker
     )
     return {"events": events, "attempts": attempts, "error": error}
 
 
 def _ingest_event_day(conn, adapter, trade_date: str, start: str, end: str,
-                      retries: int, pacer: _Pacer) -> dict:
+                      retries: int, breaker: ConnectionFailureBreaker) -> dict:
     """抓取并落一个交易日的事件集；失败保留旧事件、落 error 台账。"""
     started = _utcnow()
-    result = _fetch_factor_day(adapter, trade_date, retries, pacer)
+    result = _fetch_factor_day(adapter, trade_date, retries, breaker)
     if result["events"] is None:
         error = result["error"]
         kind = _failure_kind(error)
@@ -573,10 +568,10 @@ def _record_repairs(conn, stock_code: str, trade_date: str,
 
 
 def _ingest_raw_day(conn, adapter, trade_date: str, start: str, end: str,
-                    retries: int, pacer: _Pacer) -> dict:
+                    retries: int, breaker: ConnectionFailureBreaker) -> dict:
     started = _utcnow()
     rows, attempts, error = _fetch_with_retries(
-        lambda: adapter.fetch_astock_daily(trade_date), retries, pacer
+        lambda: adapter.fetch_astock_daily(trade_date), retries, breaker
     )
     if rows is None:
         kind = _failure_kind(error)
@@ -924,14 +919,15 @@ def run_adjustment_backfill(
     if not window_days:
         return _error(tool, params, f"窗口内无交易日：{start_d}~{end_d}")
 
+    from .baostock_api import BaostockApi
+    from .baostock_throttle import ThrottlePolicy
+
+    if throttle is not None and throttle > 0:
+        BaostockApi.get(throttle_policy=ThrottlePolicy.fixed(throttle))
     if adapter is None:
         from .adapters.baostock_adapter import BaostockAdapter
 
         adapter = BaostockAdapter()
-    pause = (
-        ADJ_BACKFILL_THROTTLE_S
-        if throttle is None else max(ADJ_BACKFILL_THROTTLE_S, throttle)
-    )
     conn, err = connect()
     if err:
         return _error(tool, params, err)
@@ -966,7 +962,8 @@ def run_adjustment_backfill(
         day_results: list[dict] = []
         failed_days: list[dict] = []
         retracted_codes = _load_retracted_codes(conn, start_d, end_d)
-        pacer = _Pacer(pause)
+        breaker = ConnectionFailureBreaker()
+        stopped = None
         factor_attempts = 0
         last_logged = monotonic()
         for index, day in enumerate(window_days, 1):
@@ -986,13 +983,16 @@ def run_adjustment_backfill(
             else:
                 result = _ingest_event_day(
                     conn, adapter, day, start_d, end_d,
-                    ADJ_BACKFILL_RETRIES, pacer,
+                    ADJ_BACKFILL_RETRIES, breaker,
                 )
                 factor_attempts += result.get("attempts", 0)
                 retracted_codes.update(result.pop("retracted_codes", []))
                 day_results.append(result)
                 if result["status"] == "error":
                     failed_days.append(result)
+                if breaker.tripped:
+                    stopped = "upstream_unreachable"
+                    break
             now_m = monotonic()
             if (
                 index % PROGRESS_LOG_EVERY == 0
@@ -1022,6 +1022,9 @@ def run_adjustment_backfill(
         raw_checkpoints = _raw_day_checkpoints(conn, start_d, end_d)
         raw_day_counts = _raw_day_counts(conn, raw_days[0], raw_days[-1])
         for index, day in enumerate(raw_days, 1):
+            if breaker.tripped:
+                stopped = "upstream_unreachable"
+                break
             checkpoint = raw_checkpoints.get(day)
             if (
                 not force and checkpoint is not None
@@ -1036,10 +1039,13 @@ def run_adjustment_backfill(
             else:
                 result = _ingest_raw_day(
                     conn, adapter, day, start_d, end_d,
-                    ADJ_BACKFILL_RETRIES, pacer,
+                    ADJ_BACKFILL_RETRIES, breaker,
                 )
             raw_day_results.append(result)
             raw_attempts += result["attempts"]
+            if breaker.tripped:
+                stopped = "upstream_unreachable"
+                break
             log.info(
                 "adj-backfill raw 日 %d/%d：%s rows=%d error=%s",
                 index, len(raw_days), day, result["rows"], result["error_kind"],
@@ -1182,7 +1188,9 @@ def run_adjustment_backfill(
                 "state_without_raw", "classification_mismatches",
             )
         )
-        if failed_days and not event_codes:
+        if stopped == "upstream_unreachable":
+            status = "partial_error"
+        elif failed_days and not event_codes:
             status = "error"
         elif (
             failed_days or failed_raw_days or failed_stocks or repairs or limited
@@ -1207,6 +1215,8 @@ def run_adjustment_backfill(
             "stage": stage,
             "window": {"start": start_d, "end": end_d},
             "source": adapter.name,
+            "stopped": stopped,
+            "connection_failures": breaker.failures,
             "allow_baseline_init": allow_baseline_init,
             "trading_days": len(window_days),
             "days": {

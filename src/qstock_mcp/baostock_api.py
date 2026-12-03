@@ -36,6 +36,7 @@ from .baostock_errors import (
     BaostockUpstreamError,
 )
 from .baostock_lease import BaostockBudget
+from .baostock_throttle import ThrottlePolicy
 from .dates import dash_date
 
 logger = logging.getLogger(__name__)
@@ -104,6 +105,8 @@ class BaostockApi:
         sleep: Callable[[float], None] = time.sleep,
         min_interval_s: float = 0.0,
         clock: Callable[[], float] = time.monotonic,
+        throttle_policy: ThrottlePolicy | None = None,
+        action_observer: Callable[[str, float], None] | None = None,
     ) -> None:
         self._client_factory = client_factory or _load_baostock
         self.budget = budget or BaostockBudget()
@@ -111,6 +114,12 @@ class BaostockApi:
         self._retry_backoff_s = retry_backoff_s
         self._sleep = sleep
         self._min_interval_s = max(0.0, min_interval_s)
+        self._throttle_policy = throttle_policy or (
+            ThrottlePolicy.fixed(min_interval_s)
+            if min_interval_s > 0
+            else ThrottlePolicy.default()
+        )
+        self._action_observer = action_observer
         self._clock = clock
         self._last_action_at: float | None = None
         self._lock = threading.Lock()
@@ -336,7 +345,9 @@ class BaostockApi:
                     try:
                         while True:
                             if _will_fetch_page(result):
-                                self._pace_locked()
+                                wait = self._pace_locked()
+                                if self._action_observer is not None:
+                                    self._action_observer("page", wait)
                             if stop_for_budget:
                                 raise BaostockBudgetExhausted(
                                     self.budget.snapshot(),
@@ -456,20 +467,24 @@ class BaostockApi:
             )
         self._warn_if_needed(snapshot)
 
-    def _pace_locked(self) -> None:
-        """协议动作发送起点最小间隔；0 表示不额外限速（默认）。"""
-        if self._min_interval_s <= 0:
-            return
+    def _pace_locked(self) -> float:
+        interval = max(
+            self._throttle_policy.next_interval_s(), self._min_interval_s
+        )
         now = self._clock()
+        wait = 0.0
         if self._last_action_at is not None:
-            wait = self._min_interval_s - (now - self._last_action_at)
+            wait = max(0.0, interval - (now - self._last_action_at))
             if wait > 0:
                 self._sleep(wait)
                 now = self._clock()
         self._last_action_at = now
+        return wait
 
     def _record_or_raise_locked(self, action: str) -> None:
-        self._pace_locked()
+        wait = self._pace_locked()
+        if self._action_observer is not None:
+            self._action_observer(action, wait)
         self._check_budget_locked()
         self._warn_if_needed(self.budget.record(action))
 

@@ -25,9 +25,6 @@ _QFQ_FIELDS = (
     "turn,tradestatus,pctChg,isST"
 )
 _ADJUSTFLAG = {"qfq": "2", "hfq": "1", "none": "3"}
-# #213 多 pending 补偿沿用 2026-10-31/11-04 单会话串行 ≥1.5 秒的实测节奏；
-# BaostockApi 对每个协议动作（含翻页）执行，长期 TPS/并发上限仍待验证。
-_QFQ_EVENT_MIN_INTERVAL_S = 1.5
 
 
 def to_baostock_code(stock_code: str) -> str:
@@ -281,10 +278,7 @@ class BaostockAdapter:
         return map_adjust_factor_rows(result.fields, result.rows)
 
     def fetch_qfq_daily_events(self, trade_date: str) -> list[dict]:
-        result = self._call_api(
-            "fetch_daily_adjust_factor", trade_date,
-            min_interval_s=_QFQ_EVENT_MIN_INTERVAL_S,
-        )
+        result = self._call_api("fetch_daily_adjust_factor", trade_date)
         return map_qfq_daily_event_rows(result.fields, result.rows)
 
     def fetch_qfq_factor_history(
@@ -296,8 +290,7 @@ class BaostockAdapter:
                 kind="unsupported",
             )
         result = self._call_api(
-            "fetch_qfq_factor_history", to_baostock_code(stock_code), start, end,
-            min_interval_s=_QFQ_EVENT_MIN_INTERVAL_S,
+            "fetch_qfq_factor_history", to_baostock_code(stock_code), start, end
         )
         return map_qfq_factor_rows(result.fields, result.rows)
 
