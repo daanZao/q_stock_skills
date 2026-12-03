@@ -1,14 +1,16 @@
 # 人工生产重置操作手册（#214）
 
-适用场景：操作者已决定废弃当前 raw/qfq 覆盖，并由 #218 重建默认 2012 以来的 qfq。重置后不补历史 raw；恢复采集后只积累新 raw。常规 backfill/refresh 不执行本流程，仍使用完整单票响应后的事务替换。
+适用场景：操作者已决定废弃当前 raw/qfq 覆盖，并由 #218 导入 #223 已冻结、验收的默认 2012 以来 qfq 产物，再追赶冻结后的有界缺口。raw 不补冻结截止日之前的历史；只在导入后追赶冻结截止日至恢复目标日的数据并持续积累。常规 backfill/refresh 不执行本流程，仍使用完整单票响应后的事务替换。
+
+> **2026-11-30 决策修订**：生产默认路径已从重新全量 `qfq-backfill` 改为导入已验收产物。#223 的安全导出/提升工件尚未交付前，本手册不能用于生产执行；现有 `qfq-restore` 只是写前版本恢复入口，不是生产提升工具。
 
 ## 1. 角色与硬边界
 
 - #214 只交付 SQL 和手册；实现 agent 不执行生产清表或生产 refresh。
 - 生产执行归 #218，必须由操作者独立确认。清表前停止相关服务及 daily/morning/close 等写入方。
-- 从清表开始，到 #218 回填和 #219 切读验收完成前保持停服；`stock_daily_qfq` 无数据即不提供服务，不回退 legacy/hfq，不增加程序空表检测。
+- 从清表开始，到 #218 导入/追赶和 #219 切读验收完成前保持停服；`stock_daily_qfq` 无数据即不提供服务，不回退 legacy/hfq，不增加程序空表检测。
 - 固定 SQL：`scripts/qfq_production_reset.sql`。它只清 `stock_daily_raw`、`stock_daily_qfq`、`qfq_backfill_commit`，不使用 `CASCADE`；保留 `stock_qfq_event`、`collection_log` 和 legacy/hfq/state。
-- 清空 qfq 造成的零 pending 不是健康证据。清表后禁止旧 manifest/resume，重建必须使用新 run/report。
+- 清空 qfq 造成的零 pending 不是健康证据。清表后禁止旧 manifest/resume；生产导入必须使用 #223 新冻结的交付工件和独立审计，不得续跑旧回填。
 
 ## 2. 预检
 
@@ -89,23 +91,16 @@ unset PGOPTIONS
 
 SQL 会拒绝数据库名不符或确认令牌缺失的执行，并在事务内复核三表为零。清后记录三表行数、schema 保留情况以及 `stock_qfq_event`、`collection_log` 和其他表未受影响的证据。
 
-## 5. 重建与恢复服务
+## 5. 导入、追赶与恢复服务
 
-1. 保持停服，由 #218 使用新工件执行生产 qfq 回填：
-
-   ```bash
-   QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
-     qstock-scheduler qfq-backfill --all --start 20120101 --end YYYYMMDD \
-     --max-runtime-seconds 7200 --backup-dir "$RUN_DIR/backfill-backup" \
-     --report-dir "$RUN_DIR/backfill"
-   ```
-
-2. 不补历史 raw。只有在获批的恢复采集时点之后才重新启用 daily/morning，raw 从此向前积累；不得从 qfq 反推历史。
-3. #219 完成查询、消费者、pending 和真实场景验收后才恢复服务。清表期间不得回退 legacy/hfq。
+1. 保持停服，由 #218 使用 #223 交付的固定导出/提升工件导入已验收 qfq。导入前核对来源 manifest、Universe、冻结截止日、内容哈希、目标库、新鲜度和冲突；#223 未交付前不得把现有 `qfq-restore` 或写前 backup 当作替代。
+2. 不补冻结截止日之前的 raw。导入后逐日追赶 `(冻结截止日, 恢复目标日]` 的权威 raw 和事件集：无事件行以 `raw_identity` 追加，有事件股票只重锚事件日前价格，新增上市股票走显式单票初始化；不得从 qfq 反推 raw。
+3. 追赶后核验 qfq/raw 实际覆盖和全部未决 pending。派生输入发生变化时，用 #224 已验证代码重算受影响结果，不导入陈旧派生快照。
+4. #219 完成查询、消费者、pending 和真实场景验收后才恢复服务。清表期间不得回退 legacy/hfq。
 
 ## 6. 回滚
 
-若新回填尚未开始或已明确需要回到重置前版本，保持停服，使用同一 SQL 再次清除未验收的新版本，然后恢复三份备份：
+若新导入/追赶尚未开始或已明确需要回到重置前版本，保持停服，使用同一 SQL 再次清除未验收的新版本，然后恢复三份备份：
 
 ```bash
 pg_restore --dbname="$PG_DSN" --data-only "$RUN_DIR/stock_daily_raw.dump"
@@ -114,7 +109,7 @@ psql "$PG_DSN" --set=ON_ERROR_STOP=1 -c \
   "\\COPY qfq_backfill_commit (run_id, stock_code, target_hash, pre_hash, rows, first_date, last_date, anchor_date, window_start, window_end, committed_at) FROM '$RUN_DIR/qfq_backfill_commit.csv' WITH CSV HEADER"
 ```
 
-恢复后逐票比较 raw/qfq/提交台账的行数、首末日期、业务哈希和 pending 快照；不一致则继续停止，不开始新的回填。`collection_log` 保留追加审计，不因回滚删除。
+恢复后逐票比较 raw/qfq/提交台账的行数、首末日期、业务哈希和 pending 快照；不一致则继续停止，不开始新的导入或追赶。`collection_log` 保留追加审计，不因回滚删除。
 
 ## 7. 隔离测试证据边界
 
