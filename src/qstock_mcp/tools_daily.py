@@ -46,6 +46,7 @@ from .repository import (
     select_daily_qfq,
     select_daily_raw_fixed,
     select_dates,
+    select_qfq_mixed_window,
     select_qfq_pending_rows,
     set_qfq_adjustment_status,
     upsert_daily,
@@ -763,6 +764,17 @@ def append_daily_qfq(
                     if event_day == day:
                         current_finished = True
                     continue
+                mixed = select_qfq_mixed_window(
+                    conn, stock_code, "00000000", event_day
+                )
+                if mixed is not None:
+                    return _error(
+                        "append_daily_qfq", params,
+                        f"窗口 {mixed['start']}~{mixed['end']} 含 adjustflag=3，禁止事件重锚",
+                        error_kind="mixed_adjustflag", rows_upserted=count,
+                        event_applied=False, reanchored_rows=0,
+                        mixed_window=mixed,
+                    )
                 failed_status = "reanchor_pending"
                 history = list(
                     adapter.fetch_qfq_factor_history(stock_code, "19900101", event_day)
@@ -849,6 +861,14 @@ def _query_fixed_daily(
         return _error(tool, params, err)
     try:
         if basis == "qfq":
+            mixed = select_qfq_mixed_window(conn, stock_code, start_d, end_d)
+            if mixed is not None:
+                return _error(
+                    tool, params,
+                    f"窗口 {mixed['start']}~{mixed['end']} 含 adjustflag=3，整窗不可作为 qfq 使用",
+                    error_kind="mixed_adjustflag", count=0, rows=[],
+                    mixed_window=mixed,
+                )
             rows = select_daily_qfq(conn, stock_code, start_d, end_d)
             pending_rows = select_qfq_pending_rows(conn, stock_code)
             pending_dates = [row["event_date"] for row in pending_rows]

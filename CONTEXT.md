@@ -202,12 +202,12 @@ ADR 0018 旧模型的 `F=B/B0` 及 hfq 派生因子，已随 B0/hfq 一并淘汰
 _Avoid_: 把事件表 B 与 hfq 表 F 混为同一 factor_cum、新模型归一因子
 
 **前复权读模型**:
-以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。
-_Avoid_: qfq 读时 hfq 派生、point-in-time qfq、固定历史前复权价
+以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。
+_Avoid_: qfq 读时 hfq 派生、point-in-time qfq、固定历史前复权价、归档响应即 qfq 可用
 
 **全市场 qfq（qfq 全市场初始化）**:
-`qstock-scheduler qfq-backfill` 的默认 Universe：`stock_list` 中的沪深 A 股，北交所 4/8/9 显式排除并在 manifest/summary 记 excluded，不计 failed；首轮默认起点 2012，2005 为经批准的全历史扩展；北交所数据路径与 opt-in 归 #168（ADR 0021 §1.1）。
-_Avoid_: 把北交所缺失计为全市场失败、静默纳入北交所、用清单源差异改变“全市场”口径
+`qstock-scheduler qfq-backfill` 的默认 Universe：`stock_list` 中的沪深 A 股，北交所 4/8/9 显式排除并在 manifest/summary 记 excluded，不计 failed；首轮默认起点 2012，2005 为经批准的全历史扩展；截止日后上市股票经证据核实后排除。北交所数据路径与 opt-in 归 #168（ADR 0021 §1.1）。归档完成只表示完整响应入库，含 `3` 的隔离窗口不计为可用 qfq 覆盖。
+_Avoid_: 把北交所缺失计为全市场失败、静默纳入北交所、用清单源差异改变“全市场”口径、归档完成即纯 qfq 完整
 
 **qfq 初始化运行（qfq-backfill run）**:
 以 manifest 冻结 command/run_id/目标库 db_identity/Universe/窗口/字段/节流/备份位置的运行单元；新运行必须新报告目录，续跑只能同一 manifest，不能用新参数改写。
@@ -226,24 +226,28 @@ T 日事件以单次因子 `f_T=fore_prev/fore_cur` 只更新 `date<T` 的历史
 _Avoid_: 重放全部历史事件、每次事件重抓全历史、修改 T 日及之后价格
 
 **前复权锚日期**:
-某行 qfq 已纳入的复权版本；初始化行取实际数据截止交易日，日常新增行为空，事件重锚后事件日前历史行取该事件日。它不是该行交易日实际发生除权的声明，也不是历史时点快照。
-_Avoid_: 实际除权日、point-in-time 版本、最新 raw 日期与 F_latest 的组合
+某行 qfq 已纳入的复权版本；纯 `2` 初始化行取实际数据截止交易日，日常新增行为空，事件重锚后事件日前历史行取该事件日。混合响应隔离窗口的所有行均为空。它不是该行交易日实际发生除权的声明，也不是历史时点快照。
+_Avoid_: 实际除权日、point-in-time 版本、最新 raw 日期与 F_latest 的组合、混合响应借 raw 行日期设锚
 
 **价格来源（value_origin）**:
-qfq 价格字段的来源分类：`upstream_qfq` 为上游直接 qfq，`raw_identity` 为最新 raw 恒等写入，`local_reanchor` 为本地事件乘算；不据此推断成交量、成交额等非价格字段也被本地计算。
-_Avoid_: 整行本地计算、raw 恒等行即上游 qfq
+qfq 价格字段的来源分类：初始化响应行的 `upstream_qfq` 只表示来自 qfq 初始化请求，不证明单行实际为 qfq，单行口径以 `adjustflag` 为准；`raw_identity` 为最新 raw 恒等写入，`local_reanchor` 为本地事件乘算。不据此推断成交量、成交额等非价格字段也被本地计算。
+_Avoid_: upstream_qfq 即每行都是 qfq、整行本地计算、raw 恒等行即上游 qfq
+
+**混合响应隔离（mixed_adjustflag）**:
+qfq 初始化窗口内出现任一 `adjustflag=3` 时，整窗响应原样归档但不可作为 qfq 使用，也不得参与事件重锚；全 `3` 同样隔离。混合窗口各行 `qfq_anchor_date=NULL`、`adjustment_status=NULL`，解除只能依靠可信纯 `2` 数据的整窗替换，不属于可自动补偿的 pending。
+_Avoid_: 只过滤 3 行后使用 2 行、混合窗口逐行重锚、有行即 qfq 可用、混合响应即 reanchor_pending
 
 **复权待处理（pending）**:
-`factor_unverified` 表示当日除权事件集未核验，`reanchor_pending` 表示已确认事件但事件日前历史尚未重锚；只描述股票已初始化且当日权威 raw 已落库后的复权状态，不承载 raw 获取失败。同一股票的多个 pending 按事件日期升序补偿，首败暂停该股票后续重锚；T 日及之后的新行仍然有效。
-_Avoid_: 当日数据错误、raw 获取失败即 qfq pending、成功空日即失败、最多一个 pending、越过旧 pending 重锚新事件
+`factor_unverified` 表示当日除权事件集未核验，`reanchor_pending` 表示已确认事件但事件日前历史尚未重锚；只描述股票已初始化且当日权威 raw 已落库后的复权状态，不承载 raw 获取失败。同一股票的多个 pending 按事件日期升序补偿，首败暂停该股票后续重锚；T 日及之后的新行仍然有效。混合响应隔离不是 pending，不进入自动补偿。
+_Avoid_: 当日数据错误、raw 获取失败即 qfq pending、成功空日即失败、最多一个 pending、越过旧 pending 重锚新事件、mixed_adjustflag 即 reanchor_pending
 
 **复权覆盖（coverage）**:
-新价格模型按 raw/qfq 各自日期覆盖和未决 pending 判定可用性；有行不等于完整，`factor_unverified`、`reanchor_pending` 或已知缺口不得判 complete，不再以 B0/hfq/state 为前提。
-_Avoid_: 有行即完整、采集成功即 complete、以旧因子状态代替 qfq 覆盖
+新价格模型按 raw/qfq 各自日期覆盖和未决 pending 判定可用性；有行不等于完整，`factor_unverified`、`reanchor_pending` 或已知缺口不得判 complete，不再以 B0/hfq/state 为前提。含 `3` 的混合响应整窗为 qfq 不可用，不按其中 `2` 行计算可用覆盖。
+_Avoid_: 有行即完整、采集成功即 complete、以旧因子状态代替 qfq 覆盖、混合响应按 2 行凑 qfq 覆盖
 
 **复权切读**:
-全局个股价格读取从 legacy/旧影子模型切到 raw/qfq 双口径，覆盖区间序列、横截面、窗口极值、最新日期、coverage、强势股和申万自算，不只切换单个查询工具；回填、硬验收、消费迁移和生产切读分别完成。
-_Avoid_: 只切 query_daily、以开发完成代替生产完成、沿用旧 B0 八项验收
+全局个股价格读取从 legacy/旧影子模型切到 raw/qfq 双口径，覆盖区间序列、横截面、窗口极值、最新日期、coverage、强势股和申万自算，不只切换单个查询工具；回填、硬验收、消费迁移和生产切读分别完成。混合响应隔离窗口必须保持不可用，不得以归档行数通过切读验收。
+_Avoid_: 只切 query_daily、以开发完成代替生产完成、沿用旧 B0 八项验收、隔离窗口随切读泄漏
 
 **修复回滚**:
 ADR 0018 旧影子模型恢复 legacy 读取的历史术语；ADR 0021 不采用该回滚链，新模型异常通过 pending 补偿或人工单票全量刷新处理。

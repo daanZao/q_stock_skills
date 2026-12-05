@@ -145,6 +145,7 @@ from .fetch_chain import (
 from .ledger import record_collection, summarize_attempted
 from .output import aggregate_batch_status
 from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
+from .qfq_mixed_import import run_qfq_mixed_import
 from .qfq_refresh import run_qfq_refresh
 from .parity_acceptance import run_parity_acceptance
 from .repository import select_all_qfq_pending, select_stock_codes, upsert_stock_list
@@ -382,6 +383,19 @@ def cmd_qfq_backfill(
     if result.get("error_kind") == "invalid_args":
         return 2
     return 1
+
+
+def cmd_qfq_mixed_import(
+    *, source_report: str, report_dir: str, backup_dir: str | None = None
+) -> int:
+    """既有混合响应的零上游暂存导入（issue #226）。"""
+    result = run_qfq_mixed_import(
+        source_report=source_report,
+        report_dir=report_dir,
+        backup_dir=backup_dir,
+    )
+    _emit(result)
+    return 0 if result.get("status") == "ok" else 1
 
 
 def cmd_qfq_refresh(
@@ -1301,6 +1315,15 @@ def _main(argv: list[str] | None = None,
                        help="显式将旧固定节流策略迁移为 #225 默认随机策略")
     p_qfq.add_argument("--backup-dir", default=None,
                        help="写前逻辑备份目录；生产必填")
+    p_qfq_mixed = sub.add_parser(
+        "qfq-mixed-import",
+        help="既有混合 adjustflag 响应的零上游暂存导入（issue #226）")
+    p_qfq_mixed.add_argument("--source-report", required=True,
+                             help="来源 qfq-backfill 报告目录")
+    p_qfq_mixed.add_argument("--report-dir", required=True,
+                             help="新导入工件目录，必须不存在或为空")
+    p_qfq_mixed.add_argument("--backup-dir", default=None,
+                             help="58 只目标股票的写前逻辑备份目录")
     p_qfq_refresh = sub.add_parser(
         "qfq-refresh", help="人工单票 qfq 恢复（issue #214，ADR 0021）")
     p_qfq_refresh.add_argument("--code", default=None, help="单票代码；resume 从 manifest 读取")
@@ -1543,6 +1566,12 @@ def _main(argv: list[str] | None = None,
                 limit=args.limit, resume=args.resume,
                 backup_dir=args.backup_dir,
                 migrate_throttle=args.migrate_throttle,
+            )
+        if args.command == "qfq-mixed-import":
+            return cmd_qfq_mixed_import(
+                source_report=args.source_report,
+                report_dir=args.report_dir,
+                backup_dir=args.backup_dir,
             )
         if args.command == "qfq-refresh":
             return cmd_qfq_refresh(

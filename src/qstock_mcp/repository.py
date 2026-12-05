@@ -132,11 +132,11 @@ def replace_daily_qfq_rows(
     rows: list[dict],
     source: str,
     *,
-    anchor: str,
+    anchor: str | None,
     value_origin: str = "upstream_qfq",
     adjustment_status: str | None = None,
 ) -> int:
-    """在调用方事务内替换单票 [start,end] 的 qfq 行；不提交。"""
+    """在调用方事务内替换单票 [start,end] 的 qfq 初始化响应行；不提交。"""
     values = [
         [
             stock_code,
@@ -148,7 +148,7 @@ def replace_daily_qfq_rows(
             _decimal(row.get("preclose")),
             row.get("volume"),
             row.get("amount"),
-            2,
+            row.get("adjustflag", 2),
             row.get("turnover_rate"),
             row.get("tradestatus"),
             row.get("change_percent"),
@@ -310,7 +310,7 @@ def insert_qfq_commit(
     rows: int,
     first_date: str,
     last_date: str,
-    anchor_date: str,
+    anchor_date: str | None,
     window_start: str,
     window_end: str,
 ) -> int:
@@ -351,6 +351,28 @@ def select_qfq_commit(conn, run_id: str, stock_code: str) -> dict | None:
         row,
     ))
 
+
+
+def select_qfq_mixed_window(
+    conn, stock_code: str, start: str, end: str
+) -> dict | None:
+    """返回与请求范围相交、当前仍含 adjustflag=3 的提交窗口。"""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT c.window_start, c.window_end FROM qfq_backfill_commit c"
+            " JOIN stock_daily_qfq q ON q.stock_code=c.stock_code"
+            " AND q.trade_date BETWEEN c.window_start AND c.window_end"
+            " AND q.adjustflag=3"
+            " WHERE c.stock_code=%s AND c.window_start IS NOT NULL"
+            " AND c.window_end IS NOT NULL"
+            " AND c.window_start <= %s AND c.window_end >= %s"
+            " ORDER BY c.window_start, c.window_end LIMIT 1",
+            (stock_code, end, start),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return None
+    return {"start": row[0], "end": row[1]}
 
 
 def select_daily_qfq(

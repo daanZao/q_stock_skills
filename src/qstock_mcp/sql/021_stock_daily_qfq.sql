@@ -1,6 +1,6 @@
--- raw/qfq 双日线模型的前复权读表（issue #210，spec #206，ADR 0021）。
--- 承载：写 initialize_daily_qfq、append_daily_qfq（#212/#213）及后续人工刷新管线；读 query_daily_qfq、close pending 汇总（#213）与后续固定价格接缝。
--- 初始化/人工刷新写 upstream_qfq；日常与事件管线写 raw_identity/local_reanchor。
+-- raw/qfq 双日线模型的响应归档与前复权读表（issue #210/#226，spec #206，ADR 0021）。
+-- 承载：写 initialize_daily_qfq、append_daily_qfq（#212/#213）、人工刷新及 #226 暂存导入；读 query_daily_qfq、close pending 汇总（#213）与后续固定价格接缝。
+-- 初始化/人工刷新写 upstream_qfq；日常与事件管线写 raw_identity/local_reanchor。含 3 窗口只归档并整窗隔离。
 CREATE TABLE IF NOT EXISTS stock_daily_qfq (
     stock_code         text NOT NULL,
     trade_date         text NOT NULL,
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS stock_daily_qfq (
     created_at         timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at         timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (stock_code, trade_date),
-    CONSTRAINT stock_daily_qfq_adjustflag CHECK (adjustflag = 2),
+    CONSTRAINT stock_daily_qfq_adjustflag CHECK (adjustflag IN (2, 3)),
     CONSTRAINT stock_daily_qfq_value_origin CHECK (
         value_origin IN ('upstream_qfq', 'raw_identity', 'local_reanchor')
     ),
@@ -35,3 +35,21 @@ CREATE TABLE IF NOT EXISTS stock_daily_qfq (
 
 CREATE INDEX IF NOT EXISTS idx_stock_daily_qfq_date
     ON stock_daily_qfq (trade_date);
+
+DO $$
+DECLARE
+    chk_name text;
+BEGIN
+    SELECT c.conname INTO chk_name
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE c.contype = 'c' AND t.relname = 'stock_daily_qfq' AND n.nspname = 'public'
+      AND pg_get_constraintdef(c.oid) LIKE '%adjustflag%'
+      AND pg_get_constraintdef(c.oid) NOT LIKE '%3%';
+    IF chk_name IS NOT NULL THEN
+        EXECUTE format('ALTER TABLE stock_daily_qfq DROP CONSTRAINT %I', chk_name);
+        EXECUTE 'ALTER TABLE stock_daily_qfq ADD CONSTRAINT stock_daily_qfq_adjustflag
+            CHECK (adjustflag IN (2, 3))';
+    END IF;
+END $$;

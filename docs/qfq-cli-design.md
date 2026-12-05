@@ -9,6 +9,8 @@
 > **2026-11-30 #215 可行性评审：** #211 的隔离环境全市场数据经 #217 硬验收后，由 #223 冻结并导出为生产候选产物；#224 完成派生数据验证，#215/#216 再迁移消费者。#218 改为生产导入与有界增量追赶，不再默认执行生产全量 `qfq-backfill`。本文保留 backfill 的现有工具契约，但下述生产初始化示例不再是默认执行路径；#223 未交付安全提升工件前不得据此执行生产重置。
 >
 > **2026-12-03 #225 节流实施：** 正常协议动作统一使用随机 50–888ms，旧固定策略以 `min_ms=max_ms=1500` 表达；已移除外层 Pacer 和请求级强制值，连续 3 个逻辑查询连接失败即熔断。真实短窗探针证据见 `docs/research/2026-12-03-baostock-throttle-smoke-225.md`。当前 #211 下次 resume 必须显式使用 `--migrate-throttle` 记录迁移。
+>
+> **2026-12-05 #226 混合响应决策：** 通用 `qfq-backfill` 抓取、校验与 resume 保持严格 `adjustflag=2`；仅 #226 的独立暂存导入允许既有响应中的 `2/3` 任意组合原样归档，含 `3` 窗口整窗隔离，不可 qfq 查询或重锚。#226 已实现并完成 `qstock_test_qfq` 的 58 份暂存导入，生产导入与切读未执行。
 
 ## 1. 适用场景与边界
 
@@ -16,7 +18,7 @@
 
 用于：
 
-- 按沪深 A 股 Universe（`stock_list` 排除北交所 4/8/9，ADR 0021 §1.1）初始化默认 2012 年以来的 `stock_daily_qfq`；2005 起点为经批准的全历史扩展；
+- 按沪深 A 股 Universe（`stock_list` 排除北交所 4/8/9，ADR 0021 §1.1）归档默认 2012 年以来的 qfq 初始化响应；2005 起点为经批准的全历史扩展。纯 `2` 响应进入可用 qfq 读模型，含 `3` 响应原样入库但整窗隔离；
 - 在隔离测试库做小样本或全市场演练；
 - 从同一运行工件的有效断点续跑；
 - 输出覆盖、失败、请求预算和业务哈希证据。
@@ -32,7 +34,7 @@
 
 ### 1.2 `qfq-refresh`
 
-用于人工判断后，对一只明确指定的股票重新抓取默认 2012 年（或经批准的 2005 全历史）至截止日的完整上游 qfq，恢复统一上游版本并清除该股票全部 pending。典型原因包括长期 pending、抽样超差、事件关系无法证明或操作者决定回到上游原值。多票恢复必须拆成多次独立人工决定和独立工件，不能批量放大。
+用于人工判断后，对一只明确指定的股票重新抓取默认 2012 年（或经批准的 2005 全历史）至截止日的完整上游 qfq，恢复统一上游版本并清除该股票全部 pending。典型原因包括长期 pending、抽样超差、事件关系无法证明或操作者决定回到上游原值。多票恢复必须拆成多次独立人工决定和独立工件，不能批量放大。只有完整纯 `2` 响应才能恢复并解除混合响应隔离；含 `3` 响应保留旧版本和原隔离状态。
 
 不用于：
 
@@ -43,13 +45,14 @@
 
 ### 1.3 共同数据语义
 
-- 唯一上游为 baostock `query_history_k_data_plus()`，frequency=d、adjustflag=2；不切换替代源。
-- 初始化和刷新只请求 qfq，不额外请求 raw 或因子。每日 raw_identity、fore-only 事件重锚和抽样对账属于其他任务。
+- 唯一上游为 baostock `query_history_k_data_plus()`，frequency=d、adjustflag=2；不切换替代源。该参数是请求口径，不保证响应逐行都是 `2`。
+- 通用 backfill 仍只接受全 `2` 响应；只有 #226 的独立暂存导入接受并原样保存既有响应中的 `adjustflag=2/3` 任意组合，包括全 `3`、交错和 raw 后缀，非法 flag 仍拒绝。窗口内出现任一 `3` 即整窗隔离，不得只过滤 `3` 后使用其余 `2` 行。
+- 初始化和刷新只请求 qfq，不额外请求 raw 或因子。每日 raw_identity、fore-only 事件重锚和抽样对账属于其他任务；刷新仍只接受纯 `2` 完整响应用于恢复。
 - backAdjustFactor/adjustFacto(r) 不参与初始化、刷新、计算或 pending 门禁。
 - 上游字段固定为 date/code/OHLC/preclose/volume/amount/adjustflag/turn/tradestatus/pctChg/isST。
 - 库内 date 使用 `yyyymmdd`，amount 由元转万元，volume 为股；价格使用 Decimal/numeric，保留上游 qfq 的 10 位精度，不经二进制 float 中转。
 - 空字符串按上游空值保存，不以 0 填充 volume、amount、turn、pctChg 或其他字段。
-- 业务键为 `(stock_code, trade_date)`。成功写入行均为 `source='baostock'`、`value_origin='upstream_qfq'`、`adjustment_status=NULL`；`qfq_anchor_date` 取该股票本次响应的实际最大交易日，而不是命令运行日或统一请求的 end。
+- 业务键为 `(stock_code, trade_date)`。初始化响应行均为 `source='baostock'`、`value_origin='upstream_qfq'`、`adjustment_status=NULL`；这里的 `upstream_qfq` 只表示来自 qfq 初始化请求。纯 `2` 响应的 `qfq_anchor_date` 取实际最大交易日，而不是命令运行日或统一请求的 end；混合响应整窗所有行的 `qfq_anchor_date=NULL`。
 - raw、legacy、hfq 和旧 state 不被这两条命令修改。
 - 默认 Universe 为 `stock_list` 中的沪深 A 股；北交所 4/8/9 默认排除并在 manifest/summary 记 excluded，不计 failed（ADR 0021 §1.1）。
 
@@ -101,6 +104,21 @@ PG_DSN=... qstock-scheduler qfq-backfill \
 
 `--resume` 从 manifest 读取命令类型、Universe、窗口、字段、节流、备份位置和生产参数，只能配 `--report-dir`；不得同时传入 `--all/--codes/--start/--end/--limit/--throttle/--backup-dir` 改写运行。当前 #211 另允许显式 `--migrate-throttle`，把旧固定策略及新随机策略追加到 `throttle_history` 后 resume，其他旧 manifest 不静默迁移。目标数据库的 `db_identity` 必须与 manifest 精确一致；任何不一致均零上游、零写入退出。
 
+### 2.2.1 混合响应暂存导入（#226）
+
+```bash
+PG_DSN=postgresql://localhost/qstock_test_qfq \
+.venv/bin/qstock-scheduler qfq-mixed-import \
+  --source-report ".venv/bin/files/qfq-backfill-full-20120101_‘20261201‘" \
+  --report-dir files/qfq-mixed-import-20120101_20261201 \
+  --backup-dir files/qfq-mixed-import-20120101_20261201-backup
+```
+
+- 使用独立固定 CLI 和新报告目录，复用来源运行中已经完整暂存的混合响应；来源 manifest、`db_identity`、窗口、响应哈希和目标库必须一致，全程零新增 baostock 请求。读取 `response.json.gz`，对既有未压缩 `response.json` 只读兼容且不改写来源文件。
+- #211 本次只导入 failures 中 58 只 `invalid_response` 股票，不重抓 retry9 已完成的 9 只，不导入截止日后上市的 `688845` 空响应。来源 summary/failures/state 保持原样。
+- 新运行写自己的 run_id、manifest、响应与业务哈希、逐票事务和提交台账；重复执行幂等，失败保留旧版本，不留下半段单票历史。
+- CLI 输出混合响应股票数、`adjustflag=3/2` 行数及“入库不代表 qfq 可用”。完成只表示 58 份响应归档，不解除任何整窗隔离。
+
 ### 2.3 人工刷新
 
 ```bash
@@ -143,13 +161,14 @@ pending → fetching → fetched_valid → committing → committed
 1. **冻结身份**：将股票代码、窗口、字段和 Universe 项写入 manifest；运行中不刷新股票清单。
 2. **完整抓取**：一次逻辑查询展开全部分页。原始 fields/rows、页数、每页行数、终止页信息、请求耗时和错误写入暂存文件，文件以临时名写入后原子 rename。
 3. **响应校验**：至少验证：
-   - fields 与请求完全一致，每行 code 等于请求代码，adjustflag=2；
+   - fields 与请求完全一致，每行 code 等于请求代码，通用 backfill 的 `adjustflag` 仍必须全为 `2`；
    - 日期在窗口内、业务键无重复、顺序可规范化，行数与分页记录一致；
+   - 仅 #226 独立暂存导入允许 `2/3` 并原样保留；任一行为 `3` 即将该股票整个窗口标为混合响应隔离，包括全 `3`、交错和 raw 后缀，不得只过滤 `3` 行后提交其余 `2` 行；
    - 价格、数量和金额可按规定 Decimal 规则解析，空值保持空值；
    - 成功空响应不视为可提交的完整历史，进入失败/待归因清单；
    - 终止页行数、页码推进和错误码能够证明翻页正常结束。若最后满页无法区分“正常结束”和客户端静默截断，则标 `completeness_unverified`，不得提交。
 4. **提交前冲突检查**：若库内该股票最新日期晚于 end，或**同一窗口**已存在不属于本运行的较新业务版本，停止该股票并报告 `window_behind_data` / `commit_conflict`，不得覆盖；不同窗口按各自窗口替换，窗口外行保留。
-5. **单事务替换**：进入 committing 前持久化写前业务哈希和暂存目标哈希。在与事件管线共用的每股数据库咨询锁（`qfq_stock_lock`，见 §5）下，删除该股票 `[start,end]` 的旧 qfq 行并批量插入暂存行；窗口外行不动。refresh 在同一事务中清除该股票所有 qfq pending，但不删除前向因子审计事实。事务内回读行数、首末日期和业务哈希，与暂存结果一致后以本运行的 `run_id + stock_code` 写 `qfq_backfill_commit`（与业务行同事务），再提交；不一致则整个事务回滚。`collection_log` 另记一条 append-only 审计行，不承担断点判据。
+5. **单事务替换**：进入 committing 前持久化写前业务哈希和暂存目标哈希。在与事件管线共用的每股数据库咨询锁（`qfq_stock_lock`，见 §5）下，删除该股票 `[start,end]` 的旧行并批量插入暂存行，透传每行 `adjustflag=2/3`；窗口外行不动。纯 `2` 响应沿用原锚日期规则，混合响应整窗所有行 `qfq_anchor_date=NULL`、`adjustment_status=NULL`。refresh 只接受纯 `2` 响应，并在同一事务中清除该股票所有 qfq pending，但不删除前向因子审计事实。事务内回读行数、首末日期和业务哈希，与暂存结果一致后以本运行的 `run_id + stock_code` 写 `qfq_backfill_commit`（与业务行同事务），再提交；不一致则整个事务回滚。`collection_log` 另记一条 append-only 审计行，不承担断点判据。
 6. **提交后确认**：只读复核已提交业务哈希、行数和首末日期，全部一致才写 committed 标记。若数据库已提交但本地确认失败，保留 committing 状态供 resume 只读核验，不得自动重抓或重复提交。
 7. **汇总**：单票失败不破坏其他已提交股票；最终只要有失败、跳过、limited、预算停止或运行时停止，整体就不是 ok。
 
@@ -198,6 +217,7 @@ resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新
 - CLI 首次实际抓取时自动 acquire 当前实例租约，整个运行复用单会话，正常或异常结束均 finally close/release；不使用独立三段式锁流程。
 - 锁冲突返回 `baostock_locked`，不重试、不换源、不 force。只有人工确认持有进程终止后才可按既有租约手册清理 stale。
 - 每股数据库咨询锁：`qfq_stock_lock(conn, code)`，key = 固定 namespace + `hashtext('qfq_stock:'||code)`；与 #212/#213 事件管线共用，#211 先实现。#213 追加与补偿使用该 key 的会话级锁覆盖整轮，逐事件写库仍使用事务级锁，防止并发越过旧 pending。
+- 混合响应隔离：窗口内任一 `adjustflag=3` 时，`query_daily_qfq` 整窗拒绝并明确报告 `mixed_adjustflag`，不得返回其中的 `2` 行或伪装成普通空数据；事件重锚同样整窗拒绝。该状态不是 `reanchor_pending`，不进入自动补偿，只能由可信纯 `2` 数据整窗替换解除。当前不新增混合响应公共查询入口。
 - 全程串行；login/query/page/logout 由 `BaostockApi` 统一执行随机 50–888ms 的 `ThrottlePolicy`，固定旧策略以 min=max 表达，不再叠加外层 Pacer。异常重试仍固定 1.5 秒。协议计数包括 login/logout/query/page，45,000 警告、50,000 停止。
 - 同一命令连续 3 个逻辑查询最终以连接类错误失败即熔断，收到响应重置，人工 resume 重置；`stopped=upstream_unreachable`、partial_error 和剩余清单写工件。50–888ms 为用户接受的待验证默认值，不写成上游 SLA。
 - #208 的正式样本只代表 20 只股票：单票 qfq 平均 2.2 页、13.527 秒，最大 25.183 秒。它只能用于预检估算，不能写成全市场工期或长期 TPS。
@@ -225,6 +245,7 @@ stocks/<code>/commit.json
 failures.csv
 stock_hashes.csv
 summary.json
+postflight.json           # 真实导入后的覆盖、哈希、查询与测试证据
 backup/                 # 生产写前的备份及恢复工件
 ```
 
@@ -238,13 +259,14 @@ backup/                 # 生产写前的备份及恢复工件
 | commit.json | committing/committed 状态、写前/暂存目标/实际业务哈希、事务前后行数、实际 anchor、pending 清除数、提交时间和台账 id |
 | failures.csv | 股票、阶段、error_kind、错误、可否 resume、是否已提交、下一动作 |
 | stock_hashes.csv | 每票规范化业务行数、首末日期和 SHA256，不含运行时间戳 |
-| summary.json | 全部计数、状态、stage、请求/页数/预算、耗时、universe/selected/excluded/skip/failed/committed、工件路径和剩余风险 |
+| summary.json | 全部计数、状态、stage、请求/页数/预算、耗时、universe/selected/excluded/skip/failed/committed、混合响应股票数、raw/qfq 行数、工件路径和剩余风险；明确归档不等于 qfq 可用 |
+| postflight.json | 真实导入后的最终股票/行数、既有股票哈希差异、混合隔离查询、备份内容、真实暂存复检与测试结果 |
 
 所有工件原子写入。summary 必须区分 `universe/selected/excluded/fetched/committed/skipped/failed/limited`，并分别记录 `logical_queries`、`pages`、`protocol_actions`、`budget_before/after`。不能用已选股票数代替已提交数。
 
 ## 7. 输出与退出码
 
-- `status='ok', stage='ingested'`：backfill 选定股票全部提交（universe 中排除的北交所项不计入 selected，单独记 excluded）；只表示数据处理完成。
+- `status='ok', stage='ingested'`：backfill 选定股票的完整响应全部提交（universe 中排除的北交所项不计入 selected，单独记 excluded）；只表示响应归档完成，不表示全部为可用 qfq。含 `3` 窗口单独说明数量与 raw/qfq 行数，并保持整窗隔离。
 - `status='ok', stage='restored'`：refresh 的目标股票已恢复为上游版本并清除 pending。
 - `status='partial_error'`：部分提交、存在失败/limited/运行时或预算停止；summary 必须给剩余代码。
 - `status='error'`：预检失败、manifest/断点冲突、致命上游或清理失败，未形成可接受完整运行。
@@ -290,7 +312,7 @@ backup/                 # 生产写前的备份及恢复工件
 1. 保存命令、manifest、preflight 和备份位置；确认报告目录未被其他运行占用。
 2. 启动固定命令，监视 stderr 进度和日预算；达到 45,000 警告线或运行时上限时安全停止新股票并记录原因，达到 50,000 时由预算门禁强制停止，均不得强行继续。
 3. 结束后保存 stdout 最终 JSON，检查 committed/selected、失败清单、预算和 cleanup。
-4. partial_error 时先按恢复矩阵分类；不得直接重跑全市场，不得删除报告目录重新开始。
+4. partial_error 时先按恢复矩阵分类；不得直接重跑全市场，不得删除报告目录重新开始。既有混合响应的暂存导入按 §2.2.1 新建独立运行，不能通过反复 resume 或手改原 summary 伪造完成。
 5. backfill 成功后另做覆盖/业务哈希核验并交 #217/#223；refresh 成功后交 #214 对账与人工复核。两者都不是生产切读，#223 冻结导出也不等于生产导入授权。
 
 ## 9. 备份与回滚
@@ -331,7 +353,8 @@ qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backu
 ## 10. 非目标与后续归属
 
 - #210：qfq/raw 表和单票 walking skeleton，是本设计的 schema 前置。
-- #211：实现 backfill、resume、工件、备份恢复和全市场测试库演练；全市场演练与 #214 解耦，北交所 opt-in 归 #168。
+- #211：实现 backfill、resume、工件、备份恢复和全市场测试库演练；全市场演练与 #214 解耦，北交所 opt-in 归 #168。最终收尾依赖 #226 的混合响应归档与 58 只暂存导入。
+- #226：不改通用 backfill，实现独立暂存导入的 `adjustflag=2/3` 原样归档、含 `3` 窗口整窗查询/重锚隔离及 58 份暂存零上游导入；不接其他源，不执行生产。
 - #212/#213：fore-only 每日事件与 pending；不得复用 backfill 作为每日重锚替代。
 - #214：实现 refresh、抽样对账、容差报告和人工恢复闭环；交付生产重置 SQL/备份恢复手册但不执行生产清表，不补历史 raw，不实现空表停服代码。
 - #217：复权核心硬验收，输出是否允许冻结导出。
