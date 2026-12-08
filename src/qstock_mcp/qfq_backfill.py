@@ -1132,6 +1132,7 @@ def _run_qfq_operation(
     operation: str = TOOL,
     reason: str | None = None,
     migrate_throttle: bool = False,
+    allow_full_history_test: bool = False,
 ) -> dict:
     """执行 qfq 初始化或单票恢复；返回结构化结果，不抛业务异常。"""
     refresh = operation == REFRESH_TOOL
@@ -1267,7 +1268,7 @@ def _run_qfq_operation(
                 return _error(str(exc), kind="invalid_args")
             if start_d > end_d:
                 return _error(f"start({start_d}) 晚于 end({end_d})", kind="invalid_args")
-            if refresh and test_db and adapters is None:
+            if refresh and test_db and adapters is None and not allow_full_history_test:
                 if _refresh_window_over_limit(start_d, end_d):
                     return _error(
                         "真实上游 refresh 测试窗口不得超过 183 个自然日；"

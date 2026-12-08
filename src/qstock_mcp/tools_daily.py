@@ -994,6 +994,7 @@ def append_daily_qfq(
         reason="#227 候选事件双日核验失败，单票恢复",
         report_dir=str(report_dir),
         backup_dir=str(report_dir / "backup"),
+        allow_full_history_test=True,
         adapters=cast(Sequence[QfqDailyAdapter], [adapter]),
     )
     if refreshed["status"] != "ok":

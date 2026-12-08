@@ -6,7 +6,7 @@
 
 1. **A：响应保真**：对 `000001、600519、000603、001239、001872、302132、688808` 的全部行逐字段与原始暂存比较，另验 `688845` 零行和 58 只混合窗口查询隔离。零上游请求。
 2. **B：真实事件计算**：对 `001381、600519、688300、601398、688008` 获取截至 `20261201` 的 raw 和 fore，按 ADR 0021 逐事件升序、每事件至多一次、只修改 `date<T` 的 OHLC/preclose。与候选库 qfq 做绝对/相对 `1E-9` 对账，覆盖最早存储日、事件前一日和 `20150105`。历史模拟不写业务表。
-3. **refresh/reset**：在独立 `qstock_test*` 工作库执行完整 2012–2024 窗口、4,414 行、3 页 refresh、非零 pending 清除、失败回滚和生产重置恢复。真实 refresh 证据仅引用 600519 的 171 天、117 行短窗。
+3. **refresh/reset**：在独立 `qstock_test*` 工作库执行完整 2012–2024 窗口、4,414 行、3 页 refresh、非零 pending 清除、失败回滚和生产重置恢复。真实 refresh 证据仅引用 600519 的 171 天、117 行短窗。#227 候选 mismatch 的内部恢复例外允许完整窗口，但仅限 `qstock_test*`、显式内部开关、独立备份和串行执行，不改变 #214 普通 refresh 的 183 天限制。
 4. **C：真实增补**：只有 A/B/refresh/failure-matrix 全绿且 #227 统一锚核验与单票刷新路径已实施才执行。无事件使用 raw_identity，候选事件按 `qfq_anchor_date + MAX(created_at)` 筛选并在处理后核验原锚定日与当前最后一日，通过统一推进全股锚，失败单票完整刷新；新上市股票显式初始化，混合窗口继续隔离。`prerequisites_ok=False` 时上游请求为 0。
 
 任一 `mismatch`、`unverified`、字段差异、重复事件或隔离泄漏均令 `verified=false`，`allow_223=false`，不得进入 #223。
@@ -70,6 +70,13 @@ files/qfq-acceptance-20120101_20261201/
 
 `summary.json` 分别记录 `code_complete`、`data_processing_complete`、`hard_acceptance_verified` 和 `allow_223`。只有全部阶段通过才可写 `verified=true` 与 `allow_223=true`。58 只混合响应始终只算归档覆盖，不算可用 qfq 覆盖；生产导入、其他源更正和切读均不在本入口授权范围内。
 
+## 最终结果（2026-12-08，#227/#217 硬验收通过）
+
+- 从增量前备份恢复 `qstock_test_qfq_227_20261208`，A/B、refresh/reset、failure-matrix 和三日增量全部完成；12 月 2 日 6 个、3 日 6 个、4 日 6 个事件共 18/18 对账通过。
+- `600710` 曾因 `completeness_unverified` 保留 pending，单票复核获得 3,623 行/2 页后经 #227 单票刷新恢复，最终对账通过。
+- 独立 postflight 零上游请求：raw_identity 零差异、58 只混合窗口全部保持隔离、新上市 `688845` 初始化 3 行、`688121` 继续存在 1,269 行、全库 pending 为 0。
+- 最终证据：`files/qfq-acceptance-227-20120101_20261201/final-summary.json`（`verified=true`、`allow_223=true`）与 `postflight.json`。原始失败摘要和恢复工件均保留。
+
 ## 本次结果与纠偏（2026-12-08）
 
 - A、B、refresh/reset、failure-matrix 全部通过；真实 C 完成三日追加 15,656 行、新上市初始化 1 只、写入 18 条事件，`688121` 经单票空响应探针记为 `expected_absent`。
@@ -77,7 +84,7 @@ files/qfq-acceptance-20120101_20261201/
 - 17 个 mismatch 中，9 个大误差按“初始 qfq 抓取晚于事件日、基线已包含事件，本地又重复重锚”归 #227 修复；另外 8 个微小精度差也通过 #227 的双日核验与单票刷新路径复核，现行 `1E-9` 双容差不变。
 - 当前 `verified=false`、`allow_223=false`。#227 的统一锚核验、必要单票刷新和全部 18 只事件重跑未通过前不得进入 #223，也不得直接在已写入的候选库上重复追赶。
 
-## #227 统一锚核验与恢复（已实现，待 #217 重跑）
+## #227 统一锚核验与恢复（#227/#217，干净库验收通过）
 
 1. 对当前 `qfq_anchor_date` 所属的全部行取 `MAX(created_at)`；先取较大日期范围的全市场事件超集，再按 `anchor < event_date <= MAX(created_at)` 筛选每股候选事件，`created_at` 转东八区日期。
 2. 保留现有每日事件逻辑，候选事件按日期升序处理。每轮保存原锚日期，处理后以当前事件点的 qfq/raw 核验原锚定日与当前最后一日，重合时去重。

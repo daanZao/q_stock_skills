@@ -24,6 +24,7 @@ def run_qfq_refresh(
     now: datetime | None = None,
     budget_provider: Callable[[], dict | None] | None = None,
     progress: Callable[[dict], None] | None = None,
+    allow_full_history_test: bool = False,
 ) -> dict:
     result = _run_qfq_operation(
         codes=None if resume else [code], start=start, end=end, reason=reason,
@@ -32,6 +33,7 @@ def run_qfq_refresh(
         backup_dir=backup_dir, adapters=adapters, now=now,
         budget_provider=budget_provider, progress=progress,
         operation=REFRESH_TOOL,
+        allow_full_history_test=allow_full_history_test,
     )
     result["job"] = REFRESH_TOOL
     return result

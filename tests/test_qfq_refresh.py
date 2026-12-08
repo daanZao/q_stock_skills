@@ -124,6 +124,22 @@ def test_refresh_rejects_real_test_window_over_183_days_before_upstream(
     assert adapter.calls == []
 
 
+def test_refresh_allows_explicit_227_full_history_test_recovery(
+    pg_test, tmp_path, monkeypatch
+):
+    adapter = FakeQfqAdapter([_row("2024-01-02")])
+    monkeypatch.setattr("qstock_mcp.qfq_backfill._default_adapter", lambda: adapter)
+
+    out = run_qfq_refresh(
+        code="600519", end=END, reason="#227 候选核验恢复",
+        report_dir=str(tmp_path / "full-history-227"),
+        allow_full_history_test=True, throttle=0, now=NOW,
+    )
+
+    assert out["status"] == "ok", out
+    assert adapter.calls == [("600519", "20120101", END)]
+
+
 def test_invalid_refresh_preserves_original_version_and_pending(pg_test, tmp_path):
     seed = FakeQfqAdapter([_row("2024-01-02")])
     assert run_qfq_backfill(
