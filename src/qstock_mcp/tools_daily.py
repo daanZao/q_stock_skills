@@ -9,9 +9,11 @@
 """
 
 import logging
+import os
 from datetime import datetime, timezone
 from decimal import Decimal
-from typing import NamedTuple, Sequence
+from pathlib import Path
+from typing import Any, NamedTuple, Sequence, cast
 
 from .adapters import (
     DailyAdapter,
@@ -39,6 +41,7 @@ from .qfq_backfill import (
     unlock_qfq_stock_session,
 )
 from .qfq_reconcile import reconcile_qfq_event
+from .qfq_refresh import run_qfq_refresh
 from .repository import (
     reanchor_daily_qfq,
     replace_daily_qfq,
@@ -46,8 +49,10 @@ from .repository import (
     select_daily_qfq,
     select_daily_raw_fixed,
     select_dates,
+    select_latest_qfq_trade_date,
     select_qfq_mixed_window,
     select_qfq_pending_rows,
+    select_qfq_anchor_baseline,
     set_qfq_adjustment_status,
     upsert_daily,
     upsert_qfq_raw_identity,
@@ -616,13 +621,13 @@ def _update_qfq_pending(
 
 def _apply_qfq_event(
     conn, stock_code: str, event_day: str, event_values: tuple[Decimal, Decimal],
-    source: str,
+    source: str, apply_price: bool = True,
 ) -> tuple[bool, int]:
     with conn:
         with conn.cursor() as cur:
             lock_qfq_stock(cur, stock_code)
             return reanchor_daily_qfq(
-                cur, stock_code, event_day, *event_values, source
+                cur, stock_code, event_day, *event_values, source, apply_price
             )
 
 
@@ -672,7 +677,7 @@ def _fail_qfq_append(
     return out
 
 
-def append_daily_qfq(
+def _append_daily_qfq_once(
     stock_code: str,
     trade_date: str,
     adapters: Sequence[QfqEventAdapter] | None = None,
@@ -701,6 +706,9 @@ def append_daily_qfq(
             error_kind="write_failed",
         )
     try:
+        baseline_anchor, baseline_created_day = select_qfq_anchor_baseline(
+            conn, stock_code
+        )
         try:
             with conn:
                 with conn.cursor() as cur:
@@ -742,12 +750,10 @@ def append_daily_qfq(
         ]
         if day not in pending_by_date:
             work.append((day, None))
-        event_applied = False
-        reanchored_rows = 0
-        event_values = None
-        reconciliation = None
-        current_finished = False
         current_status_after_failure = "reanchor_pending" if current_event else None
+        prepared: dict[str, dict[str, Any]] = {}
+        recovery = None
+        unverified = None
         for event_day, reason in work:
             failed_status = reason or current_status_after_failure or "factor_unverified"
             try:
@@ -760,9 +766,7 @@ def append_daily_qfq(
                         for row in pending_events
                     )
                 if not has_event:
-                    _update_qfq_pending(conn, stock_code, [(event_day, None)])
-                    if event_day == day:
-                        current_finished = True
+                    prepared[event_day] = {"has_event": False}
                     continue
                 mixed = select_qfq_mixed_window(
                     conn, stock_code, "00000000", event_day
@@ -780,10 +784,109 @@ def append_daily_qfq(
                     adapter.fetch_qfq_factor_history(stock_code, "19900101", event_day)
                 )
                 values = _qfq_event_factor(history, stock_code, event_day)
-                applied, changed = _apply_qfq_event(
-                    conn, stock_code, event_day, values, adapter.name
+                apply_price = not (
+                    baseline_anchor is not None and event_day <= baseline_anchor
                 )
-                if applied:
+                event_reconciliation = None
+                if (
+                    baseline_anchor is not None
+                    and baseline_created_day is not None
+                    and baseline_anchor < event_day <= baseline_created_day
+                ):
+                    event_reconciliation = reconcile_qfq_event(
+                        stock_code, event_day, adapters=[adapter],
+                        factor_history=history,
+                        required_sample_dates=(baseline_anchor, day),
+                    )
+                    apply_price = False
+                    if event_reconciliation["status"] == "unverified" and unverified is None:
+                        unverified = event_reconciliation
+                    if event_reconciliation["status"] == "mismatch" and recovery is None:
+                        recovery = {
+                            "event_day": event_day,
+                            "verification_day": day,
+                            "baseline_anchor": baseline_anchor,
+                            "reason": event_reconciliation["status"],
+                            "factor_history": history,
+                            "reconciliation": event_reconciliation,
+                        }
+                prepared[event_day] = {
+                    "has_event": True,
+                    "history": history,
+                    "values": values,
+                    "apply_price": apply_price,
+                    "reconciliation": event_reconciliation,
+                }
+            except Exception as exc:
+                updates = [(event_day, failed_status)]
+                if event_day != day:
+                    updates.append((day, current_status_after_failure))
+                return _fail_qfq_append(
+                    conn, params=params, day=day, source=adapter.name, count=count,
+                    started=started, exc=exc, updates=updates,
+                    detail=f"候选事件预检于 {event_day} 失败，后续事件停止",
+                )
+
+        if recovery is not None:
+            recovery["events"] = [
+                {
+                    "event_day": event_day,
+                    "values": step["values"],
+                }
+                for event_day, step in prepared.items()
+                if step["has_event"]
+            ]
+            return {
+                "status": "ok",
+                "tool": "append_daily_qfq",
+                "params": params,
+                "rows_upserted": count,
+                "event_applied": False,
+                "reanchored_rows": 0,
+                "reconciliation": recovery["reconciliation"],
+                "recovery_required": recovery,
+            }
+
+        if recovery is None and unverified is not None:
+            event_day = unverified["event_date"]
+            _update_qfq_pending(conn, stock_code, [(event_day, "reanchor_pending")])
+            return {
+                "status": "error",
+                "tool": "append_daily_qfq",
+                "params": params,
+                "rows_upserted": count,
+                "event_applied": False,
+                "reanchored_rows": 0,
+                "error_kind": "reconciliation_unverified",
+                "error": "候选事件对账未完成，保留 reanchor_pending",
+                "reconciliation": unverified,
+            }
+
+        event_applied = False
+        event_processed = False
+        reanchored_rows = 0
+        event_values = None
+        reconciliation = None
+        current_finished = False
+        for event_day, reason in work:
+            failed_status = reason or current_status_after_failure or "factor_unverified"
+            try:
+                step = prepared[event_day]
+                if not step["has_event"]:
+                    _update_qfq_pending(conn, stock_code, [(event_day, None)])
+                    if event_day == day:
+                        current_finished = True
+                    continue
+                failed_status = "reanchor_pending"
+                history = step["history"]
+                values = step["values"]
+                apply_price = step["apply_price"]
+                if event_day == day and step["reconciliation"] is not None:
+                    reconciliation = step["reconciliation"]
+                applied, changed = _apply_qfq_event(
+                    conn, stock_code, event_day, values, adapter.name, apply_price
+                )
+                if applied and apply_price:
                     try:
                         reconciliation = reconcile_qfq_event(
                             stock_code, event_day, adapters=[adapter],
@@ -794,8 +897,10 @@ def append_daily_qfq(
                             "status": "unverified",
                             "error": f"{type(exc).__name__}: {exc}",
                         }
+                baseline_anchor = event_day
                 if event_day == day:
-                    event_applied = applied
+                    event_applied = applied and apply_price
+                    event_processed = applied
                     reanchored_rows = changed
                     event_values = values
                     current_finished = True
@@ -833,6 +938,7 @@ def append_daily_qfq(
         "params": params,
         "rows_upserted": count,
         "event_applied": event_applied,
+        "event_processed": event_processed,
         "reanchored_rows": reanchored_rows,
         **(
             {"event_factor": format(event_values[1].normalize(), "f")}
@@ -841,6 +947,147 @@ def append_daily_qfq(
         **({} if count else {"empty_kind": "no_data_for_date"}),
         **({"reconciliation": reconciliation} if reconciliation is not None else {}),
     }
+
+
+def _write_recovery_pending(stock_code: str, event_days: Sequence[str]) -> str | None:
+    conn, err = connect()
+    if err:
+        return err
+    try:
+        _update_qfq_pending(
+            conn, stock_code, [(event_day, "reanchor_pending") for event_day in event_days]
+        )
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc}"
+    finally:
+        conn.close()
+    return None
+
+
+def append_daily_qfq(
+    stock_code: str,
+    trade_date: str,
+    adapters: Sequence[QfqEventAdapter] | None = None,
+) -> dict:
+    """追加 raw_identity 与事件；候选复验失败时先单票刷新再恢复事件处理。"""
+    result = _append_daily_qfq_once(stock_code, trade_date, adapters)
+    required = result.get("recovery_required")
+    if required is None:
+        return result
+    adapter = (adapters if adapters is not None else default_qfq_event_adapters())[0]
+    day = result["params"]["trade_date"]
+    refresh_end = day
+    conn, err = connect()
+    if not err:
+        latest = select_latest_qfq_trade_date(conn, stock_code)
+        conn.close()
+        if latest is not None and latest > refresh_end:
+            refresh_end = str(latest)
+    report_dir = (
+        Path(os.environ.get("QSTOCK_QFQ_RECONCILE_ROOT", "files"))
+        / f"qfq-anchor-recovery_{day}" / stock_code
+        / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    )
+    refreshed = run_qfq_refresh(
+        code=stock_code,
+        end=refresh_end,
+        reason="#227 候选事件双日核验失败，单票恢复",
+        report_dir=str(report_dir),
+        backup_dir=str(report_dir / "backup"),
+        adapters=cast(Sequence[QfqDailyAdapter], [adapter]),
+    )
+    if refreshed["status"] != "ok":
+        pending_error = _write_recovery_pending(
+            stock_code, [event["event_day"] for event in required["events"]]
+        )
+        if pending_error:
+            return {
+                **result,
+                "status": "error",
+                "error_kind": "write_failed",
+                "error": f"恢复失败且 pending 写入失败: {pending_error}",
+            }
+        return {
+            **result,
+            "status": "error",
+            "error_kind": refreshed.get("error_kind", "write_failed"),
+            "error": refreshed.get("error", "单票 qfq 刷新失败"),
+            "recovery": {"status": "failed", "report_dir": str(report_dir)},
+        }
+    conn, err = connect()
+    if err:
+        return {
+            **result,
+            "status": "error",
+            "error_kind": "write_failed",
+            "error": f"刷新后恢复事件登记失败: {err}",
+            "recovery": {"status": "failed", "report_dir": str(report_dir)},
+        }
+    try:
+        for event in required["events"]:
+            _apply_qfq_event(
+                conn, stock_code, event["event_day"], event["values"],
+                adapter.name, False,
+            )
+    except Exception as exc:
+        conn.close()
+        return {
+            **result,
+            "status": "error",
+            "error_kind": "write_failed",
+            "error": f"刷新后恢复事件登记失败: {type(exc).__name__}: {exc}",
+            "recovery": {"status": "failed", "report_dir": str(report_dir)},
+        }
+    conn.close()
+    if refresh_end == day:
+        resumed = _append_daily_qfq_once(stock_code, trade_date, adapters)
+    else:
+        resumed = {**result, "status": "ok", "event_processed": True}
+    if resumed.get("recovery_required") is not None:
+        return {
+            **resumed,
+            "status": "error",
+            "error_kind": "reanchor_pending",
+            "error": "单票刷新后仍无法通过候选事件核验",
+            "recovery": {"status": "failed", "report_dir": str(report_dir)},
+        }
+    if resumed.get("reconciliation", {}).get("status") != "passed":
+        verification = reconcile_qfq_event(
+            stock_code,
+            required["event_day"],
+            adapters=[adapter],
+            factor_history=None,
+            required_sample_dates=(
+                (required["baseline_anchor"], required["verification_day"])
+                if required.get("baseline_anchor") else (required["verification_day"],)
+            ),
+        )
+        if verification["status"] != "passed":
+            pending_error = _write_recovery_pending(
+            stock_code, [event["event_day"] for event in required["events"]]
+        )
+            if pending_error:
+                return {
+                    **resumed,
+                    "status": "error",
+                    "error_kind": "write_failed",
+                    "error": f"对账失败且 pending 写入失败: {pending_error}",
+                }
+            return {
+                **resumed,
+                "status": "error",
+                "error_kind": "reconciliation_mismatch",
+                "error": "单票刷新后仍未通过对账",
+                "reconciliation": verification,
+                "recovery": {"status": "failed", "report_dir": str(report_dir)},
+            }
+        resumed["reconciliation"] = verification
+    resumed["recovery"] = {
+        "status": "refreshed" if resumed["status"] == "ok" else "resume_failed",
+        "report_dir": str(report_dir),
+        "pending_cleared": refreshed.get("summary", {}).get("pending_cleared"),
+    }
+    return resumed
 
 
 def _query_fixed_daily(

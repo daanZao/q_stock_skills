@@ -11,6 +11,8 @@
 > **2026-12-03 #225 节流实施：** 正常协议动作统一使用随机 50–888ms，旧固定策略以 `min_ms=max_ms=1500` 表达；已移除外层 Pacer 和请求级强制值，连续 3 个逻辑查询连接失败即熔断。真实短窗探针证据见 `docs/research/2026-12-03-baostock-throttle-smoke-225.md`。当前 #211 下次 resume 必须显式使用 `--migrate-throttle` 记录迁移。
 >
 > **2026-12-05 #226 混合响应决策：** 通用 `qfq-backfill` 抓取、校验与 resume 保持严格 `adjustflag=2`；仅 #226 的独立暂存导入允许既有响应中的 `2/3` 任意组合原样归档，含 `3` 窗口整窗隔离，不可 qfq 查询或重锚。#226 已实现并完成 `qstock_test_qfq` 的 58 份暂存导入，生产导入与切读未执行。
+>
+> **2026-12-08 #227 基线事件版本纠偏：** qfq 请求的行情截止日不限制上游已应用的除权事件。以每股 `qfq_anchor_date + MAX(created_at)` 从全市场事件超集筛选候选，保留现有事件逻辑并核验原锚定日与当前最后一日；通过则统一推进全股锚，失败则单票完整刷新。#227 已实现，待 #217 从干净备份重跑验收。
 
 ## 1. 适用场景与边界
 
@@ -52,7 +54,7 @@
 - 上游字段固定为 date/code/OHLC/preclose/volume/amount/adjustflag/turn/tradestatus/pctChg/isST。
 - 库内 date 使用 `yyyymmdd`，amount 由元转万元，volume 为股；价格使用 Decimal/numeric，保留上游 qfq 的 10 位精度，不经二进制 float 中转。
 - 空字符串按上游空值保存，不以 0 填充 volume、amount、turn、pctChg 或其他字段。
-- 业务键为 `(stock_code, trade_date)`。初始化响应行均为 `source='baostock'`、`value_origin='upstream_qfq'`、`adjustment_status=NULL`；这里的 `upstream_qfq` 只表示来自 qfq 初始化请求。纯 `2` 响应的 `qfq_anchor_date` 取实际最大交易日，而不是命令运行日或统一请求的 end；混合响应整窗所有行的 `qfq_anchor_date=NULL`。
+- 业务键为 `(stock_code, trade_date)`。初始化响应行均为 `source='baostock'`、`value_origin='upstream_qfq'`、`adjustment_status=NULL`；这里的 `upstream_qfq` 只表示来自 qfq 初始化请求。纯 `2` 响应的 `qfq_anchor_date` 取实际最大交易日，而不是命令运行日或统一请求的 end；候选事件核验通过或单票刷新成功后，全股统一推进到事件日，无事件新增行继承当前锚。混合响应整窗所有行的 `qfq_anchor_date=NULL`。
 - raw、legacy、hfq 和旧 state 不被这两条命令修改。
 - 默认 Universe 为 `stock_list` 中的沪深 A 股；北交所 4/8/9 默认排除并在 manifest/summary 记 excluded，不计 failed（ADR 0021 §1.1）。
 
@@ -225,7 +227,15 @@ resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新
 - 日志写 stderr，stdout 只输出最终 JSON。每 50 只或 60 秒（先到者）输出进度：完成/失败/剩余、当前股票、协议动作、预算和预计断点。
 - `10001011` 等致命错误按既有契约零重试；普通瞬时错误只使用 BaostockApi 已有重试，不在 CLI 再叠加隐藏重试循环。
 
-### 5.1 事件抽样对账（#214）
+### 5.1 统一锚核验与单票恢复（#227，已实现，待 #217 重跑）
+
+- qfq 请求的行情截止日只过滤返回行，不限制上游已经应用的除权事件；初始化 `qfq_anchor_date` 和本地事件表为空均不能单独证明事件版本。
+- 对当前 `qfq_anchor_date` 所属全部行取 `MAX(created_at)`。先取得较大日期范围的全市场事件超集，再按 `anchor < event_date <= MAX(created_at)` 筛选候选，`created_at` 转东八区日期，不为每只股票逐日补抓事件。
+- 保留现有每日事件逻辑，候选事件按日期升序处理。每轮保存原锚日期，处理后以当前事件点的 qfq/raw 核验原锚定日与当前最后一日，重合时去重，按现行双容差判定。
+- 两日都正确则不再次改价，全股统一推进 `qfq_anchor_date` 到事件日；任一日不正确则单票完整 `qfq-refresh` 至事件日，成功后统一全股锚，失败保留旧版本并写 `reanchor_pending`。无事件新增行继承当前统一锚，混合窗口仍整窗隔离。
+- #227 实现及回归未经 #217 干净库重跑验收前，不得执行 #218 的生产追赶；#217 的 C 阶段只可在该隔离重跑中验证。
+
+### 5.2 事件抽样对账（#214）
 
 - 对账嵌入事件处理，不新增独立对账 CLI，不修改 raw/legacy/hfq/state，也不自动调用 `qfq-refresh`。
 - 每个事件股票抽取最早存储日、事件前一交易日和固定历史日 `20150105`，与上游最新 qfq 比较 OHLC/preclose；样本重合去重。固定日早于上市日、非交易日等无适用样本时记 `not_applicable`，不漂移到邻近日；上游失败记 `unverified`，不得当作通过。
@@ -347,7 +357,7 @@ qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backu
 - 执行前停止相关服务和写入方，记录两表行数/首末日期、qfq pending、提交台账数量、switch mode 和备份路径。raw 使用 `pg_dump` 形成可恢复工件；qfq 复用 `backup_qfq()` 的逻辑备份与 `qfq-restore` 核验；提交台账先单独导出。
 - SQL 在单事务中显式 `TRUNCATE stock_daily_raw, stock_daily_qfq, qfq_backfill_commit`，不使用 `CASCADE`。保留 `stock_qfq_event`、`collection_log`、legacy/hfq/state；旧 manifest/resume 不得复用，生产导入必须使用 #223 新冻结的交付工件和独立审计。
 - 清表后 `stock_daily_qfq` 无数据即不提供服务，停服持续到 #218 导入/追赶和 #219 切读验收完成，不回退 legacy/hfq。这是操作规约，不实现全局空表检测。
-- 重置后不补冻结截止日前 raw，也不从 qfq 反推。#218 导入 #223 的默认 2012 qfq 产物后，只追赶 `(冻结截止日, 恢复目标日]` 的权威 raw 与事件并持续积累；无事件行用 `raw_identity`，有事件股票按 fore-only 重锚。清表造成的零 pending 在导入和追赶验收前不代表健康。
+- 重置后不补冻结截止日前 raw，也不从 qfq 反推。#218 导入 #223 的默认 2012 qfq 产物后，只追赶 `(冻结截止日, 恢复目标日]` 的权威 raw 与事件并持续积累；无事件行用 `raw_identity` 并继承当前统一锚，有事件股票保留现有逻辑并按 #227 筛选候选、双日核验，通过统一推进全股锚，失败则单票完整刷新。清表造成的零 pending 在导入和追赶验收前不代表健康；#227 实现及回归未经 #217 干净库重跑验收前，不得执行该生产追赶。
 - 清后核验目标表为零、schema 保留、未授权表计数不变；恢复演练要求 raw/qfq/提交台账的行数、日期、哈希及 qfq pending 快照与备份一致。生产重置不是 backfill/refresh 的默认前置步骤，常规逐票事务替换保持不变。
 
 ## 10. 非目标与后续归属
@@ -355,7 +365,7 @@ qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backu
 - #210：qfq/raw 表和单票 walking skeleton，是本设计的 schema 前置。
 - #211：实现 backfill、resume、工件、备份恢复和全市场测试库演练；全市场演练与 #214 解耦，北交所 opt-in 归 #168。最终收尾依赖 #226 的混合响应归档与 58 只暂存导入。
 - #226：不改通用 backfill，实现独立暂存导入的 `adjustflag=2/3` 原样归档、含 `3` 窗口整窗查询/重锚隔离及 58 份暂存零上游导入；不接其他源，不执行生产。
-- #212/#213：fore-only 每日事件与 pending；不得复用 backfill 作为每日重锚替代。
+- #212/#213：fore-only 每日事件与 pending；不得复用 backfill 作为每日重锚替代。#227 保留其现有事件逻辑，增加 `anchor + MAX(created_at)` 候选筛选、双日核验、统一全股锚和失败单票刷新，未实施前不得继续 #217 的真实增量追赶。
 - #214：实现 refresh、抽样对账、容差报告和人工恢复闭环；交付生产重置 SQL/备份恢复手册但不执行生产清表，不补历史 raw，不实现空表停服代码。
 - #217：复权核心硬验收，输出是否允许冻结导出。
 - #223：冻结并导出直接接口数据交付产物；回填后的结果导出不同于本设计现有的写前 backup。

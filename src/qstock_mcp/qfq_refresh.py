@@ -1,4 +1,4 @@
-"""人工单票 qfq 恢复入口（issue #214，ADR 0021）。"""
+"""单票 qfq 恢复入口（#214 人工恢复、#227 候选核验恢复）。"""
 
 from __future__ import annotations
 

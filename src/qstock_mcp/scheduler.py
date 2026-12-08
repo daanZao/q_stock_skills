@@ -144,6 +144,7 @@ from .fetch_chain import (
 )
 from .ledger import record_collection, summarize_attempted
 from .output import aggregate_batch_status
+from .qfq_acceptance import run_qfq_acceptance
 from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
 from .qfq_mixed_import import run_qfq_mixed_import
 from .qfq_refresh import run_qfq_refresh
@@ -383,6 +384,33 @@ def cmd_qfq_backfill(
     if result.get("error_kind") == "invalid_args":
         return 2
     return 1
+
+
+def cmd_qfq_acceptance(
+    *,
+    source_report: str,
+    retry_report: str,
+    mixed_report: str,
+    report_dir: str,
+    backup_path: str,
+    incremental_start: str,
+    incremental_end: str,
+) -> int:
+    """#217 原始响应、事件、隔离恢复与真实增量硬验收。"""
+    import os
+
+    result = run_qfq_acceptance(
+        source_report=source_report,
+        retry_report=retry_report,
+        mixed_report=mixed_report,
+        report_dir=report_dir,
+        backup_path=backup_path,
+        incremental_start=incremental_start,
+        incremental_end=incremental_end,
+        work_dsn=os.environ.get("QSTOCK_ACCEPTANCE_WORK_DSN"),
+    )
+    _emit(result)
+    return 0 if result.get("verified") else 1
 
 
 def cmd_qfq_mixed_import(
@@ -1315,6 +1343,15 @@ def _main(argv: list[str] | None = None,
                        help="显式将旧固定节流策略迁移为 #225 默认随机策略")
     p_qfq.add_argument("--backup-dir", default=None,
                        help="写前逻辑备份目录；生产必填")
+    p_qfq_acceptance = sub.add_parser(
+        "qfq-acceptance", help="qfq 核心硬验收与有界增量追赶（issue #217）")
+    p_qfq_acceptance.add_argument("--source-report", required=True)
+    p_qfq_acceptance.add_argument("--retry-report", required=True)
+    p_qfq_acceptance.add_argument("--mixed-report", required=True)
+    p_qfq_acceptance.add_argument("--report-dir", required=True)
+    p_qfq_acceptance.add_argument("--backup", required=True, dest="backup_path")
+    p_qfq_acceptance.add_argument("--incremental-start", required=True)
+    p_qfq_acceptance.add_argument("--incremental-end", required=True)
     p_qfq_mixed = sub.add_parser(
         "qfq-mixed-import",
         help="既有混合 adjustflag 响应的零上游暂存导入（issue #226）")
@@ -1566,6 +1603,16 @@ def _main(argv: list[str] | None = None,
                 limit=args.limit, resume=args.resume,
                 backup_dir=args.backup_dir,
                 migrate_throttle=args.migrate_throttle,
+            )
+        if args.command == "qfq-acceptance":
+            return cmd_qfq_acceptance(
+                source_report=args.source_report,
+                retry_report=args.retry_report,
+                mixed_report=args.mixed_report,
+                report_dir=args.report_dir,
+                backup_path=args.backup_path,
+                incremental_start=args.incremental_start,
+                incremental_end=args.incremental_end,
             )
         if args.command == "qfq-mixed-import":
             return cmd_qfq_mixed_import(

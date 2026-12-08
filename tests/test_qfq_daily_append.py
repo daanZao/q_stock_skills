@@ -66,7 +66,15 @@ class FakeQfqEventAdapter:
         self.qfq_calls.append((stock_code, start, end))
         if self.qfq_payload is None:
             raise FetchError("没有 fake 对账响应")
-        return self.qfq_payload
+        raw_rows = [
+            row for row in self.qfq_payload["raw_rows"]
+            if start <= row[0].replace("-", "") <= end
+        ]
+        return {
+            **self.qfq_payload,
+            "raw_rows": raw_rows,
+            "rows": map_qfq_rows(list(FIELDS), raw_rows),
+        }
 
 
 def _qfq_rows():
@@ -101,6 +109,13 @@ def _init(pg_test):
         end="20240131",
         adapters=[FakeQfqAdapter(_qfq_rows())],
     )["status"] == "ok"
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute(
+            "UPDATE stock_daily_qfq SET created_at='2024-01-03 12:00+00'"
+        )
+    conn.commit()
+    conn.close()
 
 
 def _insert_raw(pg_test, **overrides):
@@ -182,7 +197,7 @@ def test_append_without_event_copies_raw_identity_without_factor_history(pg_test
     assert latest["change_percent"] == 97.5
     assert latest["source"] == "baostock"
     assert latest["value_origin"] == "raw_identity"
-    assert latest["qfq_anchor_date"] is None
+    assert latest["qfq_anchor_date"] == "20240103"
     assert latest["adjustment_status"] is None
 
 
@@ -387,10 +402,16 @@ def test_concurrent_append_cannot_pass_in_flight_older_pending(pg_test):
             assert release.wait(5)
             return [{
                 "stock_code": "600519", "ex_date": "20240104",
-                "foreAdjustFactor": Decimal("0.5"),
+                "foreAdjustFactor": Decimal("1"),
             }]
 
-    adapter = BlockingAdapter()
+    payload = _identity_payload()
+    payload["raw_rows"].append([
+        "2024-01-05", "sh.600519", "20.25", "21.5", "19.75", "20.0",
+        "10.1234567891", "654321", "2345.6789", "2", "2.5", "1", "97.5", "0",
+    ])
+    payload["rows"] = map_qfq_rows(list(FIELDS), payload["raw_rows"])
+    adapter = BlockingAdapter(qfq_payload=payload)
     results = []
     errors = []
 
@@ -422,6 +443,23 @@ def test_concurrent_append_cannot_pass_in_flight_older_pending(pg_test):
     assert qfq["rows"][-1]["trade_date"] == "20240106"
 
 
+def _multi_pending_payload():
+    raw_rows = [[
+        day, "sh.600519", close, close, close, close, close,
+        "1000", "200000", "2", "1", "1", "0.5", "0",
+    ] for day, close in (
+        ("2024-01-02", "80.9876543128"),
+        ("2024-01-03", "80.9876543128"),
+        ("2024-01-04", "640.0000000000"),
+        ("2024-01-05", "320.0000000000"),
+        ("2024-01-06", "160.0000000000"),
+    )]
+    return {
+        "fields": list(FIELDS), "raw_rows": raw_rows,
+        "rows": map_qfq_rows(list(FIELDS), raw_rows), "pages": 1,
+    }
+
+
 def test_multiple_pending_recover_in_event_order_and_replay_is_idempotent(pg_test):
     from qstock_mcp.tools_daily import append_daily_qfq
 
@@ -433,13 +471,19 @@ def test_multiple_pending_recover_in_event_order_and_replay_is_idempotent(pg_tes
         }
     )
     for day in ("20240104", "20240105"):
-        _insert_raw(pg_test, trade_date=day)
+        _insert_raw(
+            pg_test, trade_date=day, open=160, high=160, low=160,
+            close=160, preclose=160,
+        )
         assert append_daily_qfq("600519", day, adapters=[failing])["status"] == "error"
     assert query_daily_qfq("600519", days=1)["pending_event_dates"] == [
         "20240104", "20240105"
     ]
 
-    _insert_raw(pg_test, trade_date="20240106")
+    _insert_raw(
+        pg_test, trade_date="20240106", open=160, high=160, low=160,
+        close=160, preclose=160,
+    )
     recovering = FakeQfqEventAdapter(
         daily_events=[
             {"stock_code": "600519", "ex_date": day}
@@ -455,19 +499,21 @@ def test_multiple_pending_recover_in_event_order_and_replay_is_idempotent(pg_tes
                 ("20240105", "0.25"), ("20240106", "0.125"),
             )
         ],
+        qfq_payload=_multi_pending_payload(),
     )
     result = append_daily_qfq("600519", "20240106", adapters=[recovering])
 
     assert result["status"] == "ok"
-    assert result["event_applied"] is True
+    assert result["event_applied"] is False
+    assert result["recovery"]["status"] == "refreshed"
     assert [call[2] for call in recovering.factor_calls] == [
-        "20240104", "20240105", "20240106"
+        "20240104", "20240105", "20240106", "20240106"
     ]
     recovered = query_daily_qfq("600519", start="20240101", end="20240131")
     assert recovered["adjustment_pending"] is False
     assert [row["close"] for row in recovered["rows"]] == [
         "80.9876543128", "80.9876543128",
-        "80.0000000000", "40.0000000000", "20.0000000000",
+        "640.0000000000", "320.0000000000", "160.0000000000",
     ]
     assert [row["qfq_anchor_date"] for row in recovered["rows"][:2]] == [
         "20240106", "20240106"
@@ -615,6 +661,155 @@ def _reconcile_payload():
     }
 
 
+def _identity_payload():
+    rows = []
+    for day in ("2024-01-02", "2024-01-03"):
+        rows.append([
+            day, "sh.600519", "10.1234567891", "11.1234567891",
+            "9.1234567891", "10.1234567891", "9.8765432109",
+            "123456", "2345.6789", "2", "2.5", "1", "97.5", "0",
+        ])
+    rows.append([
+        "2024-01-04", "sh.600519", "20.25", "21.5", "19.75", "20.0",
+        "10.1234567891", "654321", "2345.6789", "2", "2.5", "1", "97.5", "0",
+    ])
+    return {
+        "fields": list(FIELDS), "raw_rows": rows,
+        "rows": map_qfq_rows(list(FIELDS), rows), "pages": 1,
+    }
+
+
+def test_candidate_event_already_in_baseline_only_advances_unified_anchor(pg_test):
+    from qstock_mcp.tools_daily import append_daily_qfq
+
+    _init(pg_test)
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute("UPDATE stock_daily_qfq SET created_at='2024-01-05 12:00+00'")
+    conn.commit()
+    conn.close()
+    _insert_raw(pg_test)
+    before = query_daily_qfq("600519", start="20240101", end="20240103")["rows"]
+    adapter = FakeQfqEventAdapter(
+        daily_events=[{"stock_code": "600519", "ex_date": "20240104"}],
+        factor_history=[
+            {"stock_code": "600519", "ex_date": "20200101", "foreAdjustFactor": Decimal("0.5")},
+            {"stock_code": "600519", "ex_date": "20240104", "foreAdjustFactor": Decimal("1")},
+        ],
+        qfq_payload=_identity_payload(),
+    )
+
+    result = append_daily_qfq("600519", "20240104", adapters=[adapter])
+
+    assert result["status"] == "ok", result
+    assert result["event_applied"] is False
+    assert result["reanchored_rows"] == 0
+    assert result["reconciliation"]["status"] == "passed"
+    assert any(
+        sample["sample_date"] == "20240104" and sample["status"] == "passed"
+        for sample in result["reconciliation"]["samples"]
+    )
+    after = query_daily_qfq("600519", start="20240101", end="20240131")["rows"]
+    assert [row["close"] for row in after] == ["10.1234567891", "10.1234567891", "20.0000000000"]
+    assert {row["qfq_anchor_date"] for row in after} == {"20240104"}
+    assert [dict(row) for row in after[:2]] == [
+        {**row, "qfq_anchor_date": "20240104"} for row in before
+    ]
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM stock_qfq_event")
+        assert cur.fetchone()[0] == 1
+    conn.close()
+
+
+def test_candidate_mismatch_refreshes_stock_and_unifies_anchor(pg_test):
+    from qstock_mcp.tools_daily import append_daily_qfq
+
+    _init(pg_test)
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute("UPDATE stock_daily_qfq SET created_at='2024-01-05 12:00+00'")
+    conn.commit()
+    conn.close()
+    _insert_raw(pg_test)
+    payload = _reconcile_payload()
+    payload["raw_rows"][0][5] = "20.2469135882"
+    payload["raw_rows"][1][5] = "20.2469135882"
+    payload["rows"] = map_qfq_rows(list(FIELDS), payload["raw_rows"])
+    adapter = FakeQfqEventAdapter(
+        daily_events=[{"stock_code": "600519", "ex_date": "20240104"}],
+        factor_history=[
+            {"stock_code": "600519", "ex_date": "20200101", "foreAdjustFactor": Decimal("0.5")},
+            {"stock_code": "600519", "ex_date": "20240104", "foreAdjustFactor": Decimal("1")},
+        ],
+        qfq_payload=payload,
+    )
+
+    result = append_daily_qfq("600519", "20240104", adapters=[adapter])
+
+    assert result["status"] == "ok", result
+    assert result["recovery"]["status"] == "refreshed"
+    rows = query_daily_qfq("600519", start="20240101", end="20240131")["rows"]
+    assert [row["close"] for row in rows] == [
+        "20.2469135882", "20.2469135882", "20.0000000000",
+    ]
+    assert {row["qfq_anchor_date"] for row in rows} == {"20240104"}
+    assert [row["value_origin"] for row in rows] == [
+        "upstream_qfq", "upstream_qfq", "raw_identity",
+    ]
+    assert query_daily_qfq("600519", days=1)["adjustment_pending"] is False
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM stock_qfq_event")
+        assert cur.fetchone()[0] == 1
+    conn.close()
+
+
+def test_candidate_refresh_failure_preserves_pending(pg_test):
+    from qstock_mcp.tools_daily import append_daily_qfq
+
+    _init(pg_test)
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute("UPDATE stock_daily_qfq SET created_at='2024-01-05 12:00+00'")
+    conn.commit()
+    conn.close()
+    _insert_raw(pg_test)
+    payload = _reconcile_payload()
+    payload["raw_rows"][0][5] = "20.2469135882"
+    payload["raw_rows"][1][5] = "20.2469135882"
+    payload["rows"] = map_qfq_rows(list(FIELDS), payload["raw_rows"])
+
+    class InvalidRefreshAdapter(FakeQfqEventAdapter):
+        def fetch_qfq_daily_result(self, stock_code, start, end):
+            if start == "20120101":
+                raise FetchError("注入单票刷新失败")
+            return super().fetch_qfq_daily_result(stock_code, start, end)
+
+    adapter = InvalidRefreshAdapter(
+        daily_events=[{"stock_code": "600519", "ex_date": "20240104"}],
+        factor_history=[
+            {"stock_code": "600519", "ex_date": "20200101", "foreAdjustFactor": Decimal("0.5")},
+            {"stock_code": "600519", "ex_date": "20240104", "foreAdjustFactor": Decimal("1")},
+        ],
+        qfq_payload=payload,
+    )
+
+    result = append_daily_qfq("600519", "20240104", adapters=[adapter])
+
+    assert result["status"] == "error", result
+    assert result["recovery"]["status"] == "failed"
+    qfq = query_daily_qfq("600519", start="20240101", end="20240131")
+    assert qfq["adjustment_pending"] is True
+    assert qfq["pending_event_dates"] == ["20240104"]
+    assert qfq["rows"][-1]["adjustment_status"] == "reanchor_pending"
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM stock_qfq_event")
+        assert cur.fetchone()[0] == 0
+    conn.close()
+
+
 def test_applied_event_runs_reconciliation_without_changing_append_contract(pg_test):
     from qstock_mcp.tools_daily import append_daily_qfq
 
@@ -687,7 +882,7 @@ def test_single_event_reanchors_only_prior_prices_and_saves_forward_factor(pg_te
             assert actual[field] == original[field]
     assert rows[2]["close"] == "20.0000000000"
     assert rows[2]["value_origin"] == "raw_identity"
-    assert rows[2]["qfq_anchor_date"] is None
+    assert rows[2]["qfq_anchor_date"] == "20240104"
     conn = psycopg2.connect(pg_test)
     with conn.cursor() as cur:
         cur.execute(
@@ -766,7 +961,8 @@ def test_back_only_anomaly_does_not_change_prices_or_pending(pg_test):
     assert result["event_applied"] is True
     assert result["event_factor"] == "1"
     assert result["reanchored_rows"] == 0
-    assert after["rows"][:2] == before["rows"]
+    expected = [{**row, "qfq_anchor_date": "20240104"} for row in before["rows"]]
+    assert after["rows"][:2] == expected
     assert after["rows"][2]["value_origin"] == "raw_identity"
     assert after["adjustment_pending"] is False
     conn = psycopg2.connect(pg_test)

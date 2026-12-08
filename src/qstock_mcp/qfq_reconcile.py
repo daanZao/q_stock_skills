@@ -116,6 +116,7 @@ def reconcile_qfq_event(
     adapters: Sequence | None = None,
     report_root: str | None = None,
     factor_history: Sequence[dict] | None = None,
+    required_sample_dates: Sequence[str] = (),
 ) -> dict:
     """只读比较本地与上游样本；任何失败都形成 unverified 工件。"""
     root = Path(
@@ -138,11 +139,12 @@ def reconcile_qfq_event(
         _write_json(artifact, report)
         return {**report, "artifact": str(artifact)}
     try:
-        local_rows = select_qfq_business_rows(conn, stock_code, "00000000", event_date)
+        query_end = max([event_date, *required_sample_dates])
+        local_rows = select_qfq_business_rows(conn, stock_code, "00000000", query_end)
         raw_by_date = {}
         if factor_history is not None and local_rows:
             raw_rows = select_daily_raw_fixed(
-                conn, stock_code, str(local_rows[0]["trade_date"]), event_date
+                conn, stock_code, str(local_rows[0]["trade_date"]), query_end
             )
             raw_by_date = {str(row["trade_date"]): row for row in raw_rows}
     except Exception as exc:
@@ -180,6 +182,12 @@ def reconcile_qfq_event(
         else:
             fixed_reason = "固定交易日缺少本地行"
     specs.append(("fixed_history", FIXED_SAMPLE_DAY, fixed, fixed_reason))
+    for required_day in required_sample_dates:
+        local = by_date.get(required_day)
+        specs.append((
+            "required_anchor", required_day, local,
+            None if local is not None else "原锚定日缺少本地行",
+        ))
 
     samples: list[dict] = []
     seen_dates: set[str] = set()
@@ -187,7 +195,8 @@ def reconcile_qfq_event(
         if local is None:
             status = (
                 "unverified"
-                if kind == "fixed_history" and reason == "固定交易日缺少本地行"
+                if kind == "required_anchor"
+                or (kind == "fixed_history" and reason == "固定交易日缺少本地行")
                 else "not_applicable"
             )
             sample = _not_applicable(kind, day, reason or "无适用样本")
@@ -214,9 +223,9 @@ def reconcile_qfq_event(
     adapter = (adapters if adapters is not None else default_qfq_event_adapters())[0]
     start = min(query_days)
     try:
-        payload = _adapter_result(adapter, stock_code, start, event_date)
+        payload = _adapter_result(adapter, stock_code, start, query_end)
         validation = validate_qfq_payload(
-            stock_code=stock_code, start=start, end=event_date,
+            stock_code=stock_code, start=start, end=query_end,
             source=adapter.name, fields=payload["fields"],
             raw_rows=payload["raw_rows"], mapped_rows=payload["rows"],
             pages=payload["pages"],

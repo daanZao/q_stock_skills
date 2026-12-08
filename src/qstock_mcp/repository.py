@@ -178,7 +178,7 @@ def replace_daily_qfq_rows(
 
 
 def upsert_qfq_raw_identity(cur, stock_code: str, trade_date: str) -> int:
-    """在调用方事务内把当日 raw 恒等追加到 qfq；不提交。"""
+    """在调用方事务内把当日 raw 恒等追加到 qfq 并继承当前统一锚；不提交。"""
     cur.execute(
         "SELECT max(trade_date) FROM stock_daily_qfq WHERE stock_code=%s",
         (stock_code,),
@@ -189,13 +189,19 @@ def upsert_qfq_raw_identity(cur, stock_code: str, trade_date: str) -> int:
     if trade_date < latest:
         raise ValueError(f"qfq 追加日期 {trade_date} 早于已初始化尾日 {latest}")
     cur.execute(
+        "SELECT max(qfq_anchor_date) FROM stock_daily_qfq WHERE stock_code=%s",
+        (stock_code,),
+    )
+    anchor_row = cur.fetchone()
+    anchor = anchor_row[0] if anchor_row else None
+    cur.execute(
         "INSERT INTO stock_daily_qfq ("
         "stock_code, trade_date, open, high, low, close, preclose, volume, amount,"
         " adjustflag, turnover_rate, tradestatus, change_percent, is_st, source,"
         " value_origin, qfq_anchor_date, adjustment_status)"
         " SELECT stock_code, trade_date, open, high, low, close, preclose, volume,"
         " amount, 2, turnover_rate, tradestatus, change_percent, NULL, source,"
-        " 'raw_identity', NULL, NULL FROM stock_daily_raw"
+        " 'raw_identity', %s, NULL FROM stock_daily_raw"
         " WHERE stock_code=%s AND trade_date=%s"
         " ON CONFLICT (stock_code, trade_date) DO UPDATE SET"
         " open=EXCLUDED.open, high=EXCLUDED.high, low=EXCLUDED.low,"
@@ -203,10 +209,10 @@ def upsert_qfq_raw_identity(cur, stock_code: str, trade_date: str) -> int:
         " amount=EXCLUDED.amount, adjustflag=2, turnover_rate=EXCLUDED.turnover_rate,"
         " tradestatus=EXCLUDED.tradestatus, change_percent=EXCLUDED.change_percent,"
         " is_st=NULL, source=EXCLUDED.source, value_origin='raw_identity',"
-        " qfq_anchor_date=NULL,"
+        " qfq_anchor_date=%s,"
         " adjustment_status=stock_daily_qfq.adjustment_status,"
         " updated_at=CURRENT_TIMESTAMP",
-        (stock_code, trade_date),
+        (anchor, stock_code, trade_date, anchor),
     )
     return cur.rowcount
 
@@ -238,6 +244,31 @@ def clear_qfq_pending(cur, stock_code: str) -> int:
     return cur.rowcount
 
 
+def select_latest_qfq_trade_date(conn, stock_code: str) -> str | None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT max(trade_date) FROM stock_daily_qfq WHERE stock_code=%s",
+            (stock_code,),
+        )
+        row = cur.fetchone()[0]
+    return str(row) if row is not None else None
+
+
+def select_qfq_anchor_baseline(conn, stock_code: str) -> tuple[str | None, str | None]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT qfq_anchor_date, max(created_at) FROM stock_daily_qfq"
+            " WHERE stock_code=%s AND qfq_anchor_date IS NOT NULL"
+            " GROUP BY qfq_anchor_date ORDER BY qfq_anchor_date DESC LIMIT 1",
+            (stock_code,),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return None, None
+    created_day = row[1].astimezone(timezone(timedelta(hours=8))).strftime("%Y%m%d")
+    return str(row[0]), created_day
+
+
 def reanchor_daily_qfq(
     cur,
     stock_code: str,
@@ -245,8 +276,9 @@ def reanchor_daily_qfq(
     fore_latest: Decimal,
     event_factor: Decimal,
     source: str,
+    apply_price: bool = True,
 ) -> tuple[bool, int]:
-    """在调用方事务内应用一次 fore 事件，返回是否新应用及重锚行数。"""
+    """在调用方事务内登记一次 fore 事件并按需重锚，统一全股锚；不提交。"""
     cur.execute(
         "SELECT 1 FROM stock_qfq_event WHERE stock_code=%s AND ex_date=%s",
         (stock_code, ex_date),
@@ -255,7 +287,7 @@ def reanchor_daily_qfq(
         set_qfq_adjustment_status(cur, stock_code, ex_date, None)
         return False, 0
     reanchored = 0
-    if event_factor != 1:
+    if apply_price and event_factor != 1:
         cur.execute(
             "UPDATE stock_daily_qfq SET"
             " open=round(open * %s, 10), high=round(high * %s, 10),"
@@ -274,6 +306,12 @@ def reanchor_daily_qfq(
         " (stock_code, ex_date, fore_latest, event_factor, source)"
         " VALUES (%s, %s, %s, %s, %s)",
         (stock_code, ex_date, fore_latest, event_factor, source),
+    )
+    cur.execute(
+        "UPDATE stock_daily_qfq SET qfq_anchor_date=%s, updated_at=CURRENT_TIMESTAMP"
+        " WHERE stock_code=%s"
+        " AND (qfq_anchor_date IS NULL OR qfq_anchor_date < %s)",
+        (ex_date, stock_code, ex_date),
     )
     set_qfq_adjustment_status(cur, stock_code, ex_date, None)
     return True, reanchored
@@ -306,7 +344,7 @@ def insert_qfq_commit(
     run_id: str,
     stock_code: str,
     target_hash: str,
-    pre_hash: str,
+    pre_hash: str | None,
     rows: int,
     first_date: str,
     last_date: str,
