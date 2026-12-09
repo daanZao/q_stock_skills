@@ -967,6 +967,40 @@ def _restore_commits(family_dir: Path, manifest: dict) -> list[dict]:
     return [dict(zip(_QFQ_COMMIT_COLUMNS, row)) for row in data["rows"]]
 
 
+def _read_qfq_stock(family_dir: Path, record: dict, start: str, end: str) -> tuple[list[dict], str, dict[int, int]]:
+    code = record["stock_code"]
+    relative = record["data_file"]
+    if relative != f"data/stocks/{code}.jsonl.gz":
+        raise DeliveryError("artifact_schema_mismatch", f"{code} 数据工件路径不符")
+    data = _read_jsonl_gz(family_dir / relative, "stock_daily_qfq", _QFQ_COLUMNS)
+    if (
+        data["file_sha256"] != record["data_file_sha256"]
+        or data["content_sha256"] != record["content_sha256"]
+        or len(data["rows"]) != int(record["rows"])
+    ):
+        raise DeliveryError("artifact_hash_mismatch", f"{code} 数据文件哈希或行数不符")
+    rows = [dict(zip(_QFQ_COLUMNS, row)) for row in data["rows"]]
+    if any(row["stock_code"] != code or not start <= row["trade_date"] <= end for row in rows):
+        raise DeliveryError("universe_mismatch", f"{code} 数据含越界代码或日期")
+    dates = [row["trade_date"] for row in rows]
+    if dates != sorted(dates) or len(set(dates)) != len(dates):
+        raise DeliveryError("invalid_artifact", f"{code} 日期未排序或业务键重复")
+    digest = business_hash(rows)
+    if digest != record["business_sha256"]:
+        raise DeliveryError("artifact_hash_mismatch", f"{code} 业务哈希不符")
+    flags = {flag: sum(1 for row in rows if row["adjustflag"] == flag) for flag in (2, 3)}
+    if record["adjustflag_distribution"] != f"2:{flags[2]};3:{flags[3]}":
+        raise DeliveryError("artifact_hash_mismatch", f"{code} adjustflag 分布不符")
+    mixed = flags[3] > 0
+    if mixed != (record["mixed_quarantine"] == "True"):
+        raise DeliveryError("quarantine_violation", f"{code} 混合隔离标记不符")
+    if mixed and any(row["qfq_anchor_date"] is not None or row["adjustment_status"] is not None for row in rows):
+        raise DeliveryError("quarantine_violation", f"{code} 混合窗口锚或 pending 非空")
+    if dates[0] != record["first_date"] or dates[-1] != record["last_date"]:
+        raise DeliveryError("artifact_hash_mismatch", f"{code} 首末日期不符")
+    return rows, digest, flags
+
+
 def _load_qfq_restore(family_dir: Path, manifest: dict) -> dict:
     csv_path = family_dir / "stock_manifest.csv"
     if _file_sha256(csv_path) != manifest.get("stock_manifest_sha256"):
@@ -980,36 +1014,19 @@ def _load_qfq_restore(family_dir: Path, manifest: dict) -> dict:
     start = manifest["window"]["start"]
     end = manifest["window"]["end"]
     stocks: list[dict[str, Any]] = []
+    expected_quarantine = []
     for record in records:
         code = record["stock_code"]
-        relative = record["data_file"]
-        data = _read_jsonl_gz(family_dir / relative, "stock_daily_qfq", _QFQ_COLUMNS)
-        if (
-            data["file_sha256"] != record["data_file_sha256"]
-            or data["content_sha256"] != record["content_sha256"]
-            or len(data["rows"]) != int(record["rows"])
-        ):
-            raise DeliveryError("artifact_hash_mismatch", f"{code} 数据文件哈希或行数不符")
-        rows = [dict(zip(_QFQ_COLUMNS, row)) for row in data["rows"]]
-        if any(row["stock_code"] != code or not start <= row["trade_date"] <= end for row in rows):
-            raise DeliveryError("universe_mismatch", f"{code} 数据含越界代码或日期")
-        dates = [row["trade_date"] for row in rows]
-        if dates != sorted(dates) or len(set(dates)) != len(dates):
-            raise DeliveryError("invalid_artifact", f"{code} 日期未排序或业务键重复")
-        digest = business_hash(rows)
-        if digest != record["business_sha256"]:
-            raise DeliveryError("artifact_hash_mismatch", f"{code} 业务哈希不符")
-        flags = {flag: sum(1 for row in rows if row["adjustflag"] == flag) for flag in (2, 3)}
-        if record["adjustflag_distribution"] != f"2:{flags[2]};3:{flags[3]}":
-            raise DeliveryError("artifact_hash_mismatch", f"{code} adjustflag 分布不符")
-        mixed = flags[3] > 0
-        if mixed != (record["mixed_quarantine"] == "True"):
-            raise DeliveryError("quarantine_violation", f"{code} 混合隔离标记不符")
-        if mixed and any(row["qfq_anchor_date"] is not None or row["adjustment_status"] is not None for row in rows):
-            raise DeliveryError("quarantine_violation", f"{code} 混合窗口锚或 pending 非空")
-        if dates[0] != record["first_date"] or dates[-1] != record["last_date"]:
-            raise DeliveryError("artifact_hash_mismatch", f"{code} 首末日期不符")
-        stocks.append({"code": code, "rows": rows, "hash": digest, "record": record})
+        rows, digest, flags = _read_qfq_stock(family_dir, record, start, end)
+        if flags[3] > 0:
+            expected_quarantine.append({
+                "stock_code": code, "rows": len(rows),
+                "adjustflag_2_rows": flags[2], "adjustflag_3_rows": flags[3],
+                "first_date": rows[0]["trade_date"], "last_date": rows[-1]["trade_date"],
+            })
+        stocks.append({
+            "code": code, "row_count": len(rows), "hash": digest, "record": record,
+        })
     supporting = manifest.get("supporting_files") or {}
     for name in ("mixed_quarantine", "pending_snapshot"):
         info = supporting.get(name) or {}
@@ -1017,17 +1034,6 @@ def _load_qfq_restore(family_dir: Path, manifest: dict) -> dict:
         if info.get("path") != f"{name}.json" or _file_sha256(path) != info.get("file_sha256"):
             raise DeliveryError("artifact_hash_mismatch", f"{name} 文件哈希不符")
     quarantine_payload = _read_json(family_dir / "mixed_quarantine.json")
-    expected_quarantine = []
-    for item in stocks:
-        if item["record"]["mixed_quarantine"] != "True":
-            continue
-        rows = item["rows"]
-        expected_quarantine.append({
-            "stock_code": item["code"], "rows": len(rows),
-            "adjustflag_2_rows": sum(row["adjustflag"] == 2 for row in rows),
-            "adjustflag_3_rows": sum(row["adjustflag"] == 3 for row in rows),
-            "first_date": rows[0]["trade_date"], "last_date": rows[-1]["trade_date"],
-        })
     if (
         quarantine_payload.get("stocks") != len(expected_quarantine)
         or quarantine_payload.get("rows") != expected_quarantine
@@ -1107,20 +1113,42 @@ def _qfq_target_preflight(conn, manifest: dict, payload: dict) -> dict:
     return {"insert_stock_list": stock_list_empty}
 
 
-def _restore_qfq(conn, manifest: dict, payload: dict, preflight: dict, dry_run: bool) -> dict:
+def _restore_qfq(conn, family_dir: Path, manifest: dict, payload: dict, preflight: dict, dry_run: bool) -> dict:
     hashes = payload["stock_hashes"]
-    rows_total = sum(len(item["rows"]) for item in payload["stocks"])
+    rows_total = sum(item["row_count"] for item in payload["stocks"])
     verification = {"stocks": len(hashes), "rows": rows_total, "stock_hashes": hashes}
     if dry_run:
         return verification
     try:
+        start = manifest["window"]["start"]
+        end = manifest["window"]["end"]
         for item in payload["stocks"]:
+            rows, _, _ = _read_qfq_stock(family_dir, item["record"], start, end)
             with conn.cursor() as cur:
                 execute_values(
                     cur,
                     f"INSERT INTO stock_daily_qfq ({', '.join(_QFQ_COLUMNS)}) VALUES %s",
-                    [[row[column] for column in _QFQ_COLUMNS] for row in item["rows"]],
+                    [[row[column] for column in _QFQ_COLUMNS] for row in rows],
                 )
+                cur.execute(
+                    f"SELECT {', '.join(_QFQ_COLUMNS)} FROM stock_daily_qfq"
+                    " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s ORDER BY trade_date",
+                    (item["code"], start, end),
+                )
+                actual = [dict(zip(_QFQ_COLUMNS, row)) for row in cur.fetchall()]
+            actual_hash = business_hash(actual)
+            timestamps_match = len(actual) == len(rows) and all(
+                _plain(after[column]) == before[column]
+                for before, after in zip(rows, actual)
+                for column in ("created_at", "updated_at")
+            )
+            if len(actual) != len(rows) or actual_hash != item["hash"] or not timestamps_match:
+                failure = {
+                    "stock_code": item["code"], "expected_rows": len(rows),
+                    "actual_rows": len(actual), "expected_hash": item["hash"],
+                    "actual_hash": actual_hash, "timestamps_match": timestamps_match,
+                }
+                raise DeliveryError("restore_verification_failed", json.dumps(failure, ensure_ascii=False))
         with conn.cursor() as cur:
             if payload["commits"]:
                 execute_values(
@@ -1134,31 +1162,6 @@ def _restore_qfq(conn, manifest: dict, payload: dict, preflight: dict, dry_run: 
                     f"INSERT INTO stock_list ({', '.join(_STOCK_LIST_COLUMNS)}) VALUES %s",
                     payload["stock_list"],
                 )
-        failures = []
-        start = manifest["window"]["start"]
-        end = manifest["window"]["end"]
-        for item in payload["stocks"]:
-            with conn.cursor() as cur:
-                cur.execute(
-                    f"SELECT {', '.join(_QFQ_COLUMNS)} FROM stock_daily_qfq"
-                    " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s ORDER BY trade_date",
-                    (item["code"], start, end),
-                )
-                actual = [dict(zip(_QFQ_COLUMNS, row)) for row in cur.fetchall()]
-            actual_hash = business_hash(actual)
-            timestamps_match = len(actual) == len(item["rows"]) and all(
-                _plain(after[column]) == before[column]
-                for before, after in zip(item["rows"], actual)
-                for column in ("created_at", "updated_at")
-            )
-            if len(actual) != len(item["rows"]) or actual_hash != item["hash"] or not timestamps_match:
-                failures.append({
-                    "stock_code": item["code"], "expected_rows": len(item["rows"]),
-                    "actual_rows": len(actual), "expected_hash": item["hash"],
-                    "actual_hash": actual_hash, "timestamps_match": timestamps_match,
-                })
-        if failures:
-            raise DeliveryError("restore_verification_failed", json.dumps(failures[:3], ensure_ascii=False))
     except DeliveryError:
         raise
     except Exception as exc:
@@ -1332,7 +1335,7 @@ def run_direct_restore(
         _target_guard(conn, root)
         if family == "qfq":
             preflight = _qfq_target_preflight(conn, manifest, payload)
-            verification = _restore_qfq(conn, manifest, payload, preflight, dry_run)
+            verification = _restore_qfq(conn, family_dir, manifest, payload, preflight, dry_run)
         else:
             _generic_target_preflight(conn, family, manifest, payload)
             verification = _restore_generic(conn, family, manifest, payload, dry_run)
