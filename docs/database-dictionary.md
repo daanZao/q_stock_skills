@@ -156,9 +156,9 @@
 
 - **含义/键**：#206 的初始化响应归档与固定前复权日线读模型，键 `(stock_code, trade_date)`；不是 point-in-time 价格快照。#210 交付单票 walking skeleton，#211 交付全市场 `qfq-backfill`（首轮默认 2012 起点，2005 为全历史扩展），#212 交付日常 raw_identity 与单事件重锚，#213 交付多 pending 顺序补偿与披露；尚无生产导入或消费切读。#226 已交付独立暂存导入，允许 `adjustflag=2/3` 原样归档并对含 `3` 窗口整窗隔离；通用 backfill 保持严格 `2`。
 - **何时写/来源**：单票 `initialize_daily_qfq` 与 `qstock-scheduler qfq-backfill` 均通过 baostock `query_history_k_data_plus(adjustflag=2)` 取得完整单票响应后，按窗口单事务删除并重建；失败或响应校验失败保留旧版本。`append_daily_qfq` 以当日权威 raw 已落库为前提恒等追加 qfq；全日除权事件集失败保留新行并写 `factor_unverified`，已确认事件的因子或重锚失败写 `reanchor_pending`。历史 pending 按事件日期升序补偿，首败停止该股票后续重锚；重锚、事件登记和状态清除同事务。raw 获取失败或无 raw 行不属于本状态机。#226 的 `qfq-mixed-import` 只读既有暂存，零上游写入混合响应并整窗隔离。#214 交付事件抽样对账和单票 `qfq-refresh`，生产固定 2012 起点、测试库真实短窗不超过 183 天；另交付人工生产重置 SQL，但实现 agent 不执行生产清表。
-- **读方**：`query_daily_qfq` 纯读本表，无 adj、无上游自愈；OHLC/preclose 在响应中以字符串保留 10 位，避免 JSON float 丢精度，并按股票披露全部未决 pending 和分原因文案。close 只读汇总全市场 pending 的数量、代码、事件日期和状态原因，零上游请求且不因此改变退出码。`qfq-backfill` 的提交前/后业务哈希也读本表。旧 query_daily/PriceReader 尚未迁移。#226 已交付整窗隔离：窗口内任一 `adjustflag=3` 时查询与事件重锚均明确拒绝 `mixed_adjustflag`，不返回其中的 `2` 行，不进入 pending 自动补偿。
+- **读方**：`query_daily_qfq` 纯读本表，无 adj、无上游自愈；OHLC/preclose 在响应中以字符串保留 10 位，避免 JSON float 丢精度，并按股票披露全部未决 pending 和分原因文案。close 只读汇总全市场 pending 的数量、代码、事件日期和状态原因，零上游请求且不因此改变退出码。`qfq-backfill` 的提交前/后业务哈希也读本表。#223 `direct-export` 冻结结果行，`direct-restore` 在独立哈希与目标门禁后恢复本表。旧 query_daily/PriceReader 尚未迁移。#226 已交付整窗隔离：窗口内任一 `adjustflag=3` 时查询与事件重锚均明确拒绝 `mixed_adjustflag`，不返回其中的 `2` 行，不进入 pending 自动补偿。
 - **字段来源**：纯 `2` 初始化 OHLC/preclose 为上游 qfq，numeric 保留 10 位；混合响应中各价格行按 `adjustflag` 区分实际上游口径，不能统称为 qfq。日常新行从 raw 恒等复制，事件仅本地乘算未隔离窗口的事件日前 OHLC/preclose。volume/amount/turn/tradestatus/pctChg/isST 不从 back 或事件因子派生；amount 元转万元、volume 为股。source/value_origin/qfq_anchor_date/adjustment_status 为 M。初始化 value_origin=upstream_qfq 只表示来自 qfq 初始化请求；纯 `2` 响应 anchor 为该票实际最大交易日，候选事件核验通过或单票刷新成功后全股统一推进到事件日，无事件新增行继承当前锚；混合响应整窗 anchor/status 均为 NULL；正常状态为 NULL，异常状态只取 factor_unverified/reanchor_pending。
-- **获取边界**：初始化/人工刷新需完整单票响应，可重取但会重锚历史；重复执行不得产生重复键或窗口外删除。通用 backfill 保持全 `2` 校验，#226 独立暂存导入接受任意 `2/3`，refresh 只接受纯 `2` 并用于解除隔离；其他源更正不在本期范围。#210/#212 证据来自 fake 适配器 + qstock_test，不证明生产可用；#211/#226 已完成 qstock_test_qfq 全市场响应归档与混合隔离验收。全市场默认只覆盖沪深 A 股（排除北交所 4/8/9，ADR 0021 §1.1），归档覆盖也不等于可用 qfq 覆盖。人工生产重置清空本表后必须停服，零行和零 pending 不代表健康；目标路径为 #217 硬验收、#223 冻结导出、#218 导入并追赶冻结后缺口、#219 验收后才恢复服务，这些后续任务尚未交付。
+- **获取边界**：初始化/人工刷新需完整单票响应，可重取但会重锚历史；重复执行不得产生重复键或窗口外删除。通用 backfill 保持全 `2` 校验，#226 独立暂存导入接受任意 `2/3`，refresh 只接受纯 `2` 并用于解除隔离；其他源更正不在本期范围。#210/#212 证据来自 fake 适配器 + qstock_test，不证明生产可用；#211/#226 已完成 qstock_test_qfq 全市场响应归档与混合隔离验收。全市场默认只覆盖沪深 A 股（排除北交所 4/8/9，ADR 0021 §1.1），归档覆盖也不等于可用 qfq 覆盖。人工生产重置清空本表后必须停服，零行和零 pending 不代表健康；目标路径为 #217 硬验收、#223 冻结导出、#218 导入并追赶冻结后缺口、#219 验收后才恢复服务。#217 与 #223 固定导出/恢复入口已交付；实际冻结数据处理、生产导入和切读仍分别验收。
 
 #### `stock_qfq_event`
 
@@ -172,7 +172,7 @@
 
 - **含义/键**：`qfq-backfill` 的提交台账，主键 `(run_id, stock_code)`；记录本次运行写入的 window_start/window_end、target_hash、写前 pre_hash、行数、首末交易日和锚日期。它不是审计流水，`collection_log` 才是 append-only 审计。
 - **何时写/来源**：与 `stock_daily_qfq` 的窗口替换在**同一事务**内写入；`committing` 崩溃恢复用它区分“事务已提交但本地标记缺失”和“事务未提交”。
-- **读方**：`qfq-backfill --resume` 的恢复矩阵；不供普通查询、close 或 skills 读取。
+- **读方**：`qfq-backfill --resume` 的恢复矩阵；#223 `direct-export` 的响应/提交信任链与 `direct-restore` 的台账恢复核验；不供普通查询、close 或 skills 读取。
 - **字段来源**：全部为本地运行元数据（run_id/窗口/哈希/行数/日期），不含上游行情值；哈希算法版本随 manifest 固定。旧行的 window 为空，新运行按同窗口比对。
 - **获取边界**：只能备份恢复，不能从上游重取；常规历史运行台账保留，新的同窗口运行使用新 run_id，不覆盖旧行。人工生产重置是唯一例外：#214 SQL 在单独导出后备份清空该活台账，避免同窗口重建被旧 target hash 判为 commit_conflict；清空后禁止旧 manifest/resume。
 
@@ -223,7 +223,7 @@
 - **trend 历史回补入库链**：`backfill --source sw` → `fetch_sw_board_history` → 申万 trend → `map_sw_trend_rows` → `upsert_board_history`。`change_percent=官网 markup`、`change_amount=官网 hike`，为 U；preclose 取上一行、振幅本地计算，为 L。代码：`adapters/sw_adapter.py:180-195`、`adapters/_sw_board.py:102-142`、`repository.py:749-765`。
 - **source 的三个层级**：`SwSResearchAdapter.name='swsresearch'` 可出现在工具响应和采集台账，无论 current 还是 trend。表内 `market_boards.source` 则不同：current 经 `BOARD_FIELDS` 通用 upsert，字段集不含 source，故为 `NULL`；trend 由 `upsert_board_history` 显式写 `swsresearch`。手册冒烟中的“source=swsresearch”若指工具响应，不能据此推断表内 current 行也有该值。
 - **与自算板块的区别**：`query_sw_board_daily` 是“申万成分字典 × 库内个股日线”的查询时成交额加权聚合，`basis=sw_amount_weighted`，不写 `market_boards`。它由 issue #75 建立、#92 修正横截面 adj；#105/#111/#118 定稿官网 current/trend 为主源。2026-11-30 目标边界进一步收窄为当日 current 缺失降级与当日交叉验证，历史只读 trend、缺口不转自算；#224/#215/#216 完成前现有任意日期能力只代表现状。两条链不能混称。
-- **读方**：query_board_data、daily-review 和 limit-up-analysis；daily-review 以申万官网发布行为板块主口径，目标规则为当日缺失才降级到 `query_sw_board_daily`，历史 trend 缺失只披露。
+- **读方**：query_board_data、daily-review 和 limit-up-analysis；#223 `direct-export` 只冻结 industry_l1/l2 的 trend 历史与 current 截止日行，`direct-restore` 恢复同一来源口径。daily-review 以申万官网发布行为板块主口径，目标规则为当日缺失才降级到 `query_sw_board_daily`，历史 trend 缺失只披露。
 - **获取边界**：trend 可按日期重取，current 仅取当前。实时、回补和退役留档不能混成同口径；`NULL` 还可能包含旧东财实时留档，必须结合 `board_type`、业务日期和台账判断。upsert 不清理改名或消失板块。
 - **时点证据（2026-11-19 只读核验）**：表内 `swsresearch` 的 industry_l1/l2 合计 16,120 行；`NULL` 的 concept/industry 合计 1,002 行且均为 20261013 留档。该分布只描述当前库，不改变上述 current/trend 代码契约。
 
@@ -231,7 +231,7 @@
 
 - **含义/键**：涨停 zt、跌停 dt、炸板 zb 事件池，键 `(trade_date, pool_type, stock_code)`。这些事件是 close 复盘、涨停分析和强势股规则的必要输入；历史覆盖短或上游深史未验证，不构成删除该数据面的理由。
 - **何时写/来源**：close、limitpool 和 fetch_board_snapshot 从 THS 涨停揭秘 dataapi 写入；每日每池一次、池间/分页间默认 20 秒退避。
-- **读方**：limit-up-analysis、daily-review 和强势股自算。
+- **读方**：limit-up-analysis、daily-review 和强势股自算；#223 `direct-export` 逐交易日核对 THS 成功/空结果台账后冻结，`direct-restore` 恢复行与对应台账。
 - **字段来源**：价格、首封、板型、封单额、题材为 U/UD；连板数含本地解析。THS 不提供行业等字段，保持 NULL。
 - **获取边界**：2026-10-20 THS dataapi 限定调研记录 4 天历史可取，这是接口样本，不是库内总覆盖或已证明的最大历史深度。2026-10-23 `qstock_test_120` 三次低频冒烟验证当日三池字段，并非深史验证；详见 ADR 0012。每日一次守卫使重跑可能故意零请求。
 - **时点证据（2026-11-19 只读核验）**：业务库现有 1,713 行、20 个有事件记录的交易日期，范围 20260914–20261019；有行日期不等于区间内每日三池均已成功采集，完整性仍须结合交易日历与采集台账核验。
@@ -257,14 +257,14 @@
 #### `sw_industry_meta`
 
 - **含义/键**：申万行业代码、名称和级别参考表，键 `industry_code`。
-- **何时写/来源**：import_sw_industry_meta 从仓库内置 CSV 种子写入；自算板块和 coverage 读取。
+- **何时写/来源**：import_sw_industry_meta 从仓库内置 CSV 种子写入；自算板块和 coverage 读取；#223 `direct-export/reference` 冻结参考快照，`direct-restore` 在空目标恢复。
 - **字段来源**：来自固定种子，不是某日官网快照；种子合并多版本，新版名称优先。
 - **获取边界**：同一 commit 的种子可本地重放；跨版本集合可变化，upsert 不删除种子已移除代码。
 
 #### `sw_industry_class`
 
 - **含义/键**：股票到行业的生效日期变更史，键 `(source_system, stock_code, board_code, effective_date)`。
-- **何时写/来源**：固定文件导入，或 sw-dict 下载申万当前 xls 后按 source_system 整体替换；自算板块和行业归属读取 point-in-time 版本。
+- **何时写/来源**：固定文件导入，或 sw-dict 下载申万当前 xls 后按 source_system 整体替换；自算板块和行业归属读取 point-in-time 版本；#223 `direct-export/reference` 只冻结 sw 体系，`direct-restore` 在空目标恢复。
 - **字段来源**：sw 来自申万 xls，代码和日期经本地映射；em 为退役留档。
 - **获取边界**：固定同一文件可确定重放并清陈旧行；在线 URL 只提供当前发布版本，不能恢复过去某次文件版本。
 
@@ -312,8 +312,8 @@
 #### `stock_list`
 
 - **含义/键**：当前 A 股代码和名称清单，键 `stock_code`，没有历史 Universe 或上市/退市生效轴。
-- **何时写/来源**：init 和 stock-list 触发，当前链为 akshare 交易所官网清单 → baostock；两者市场覆盖能力不同。
-- **读方**：全量回溯、快照清单、coverage 和名称补充。
+- **何时写/来源**：init 和 stock-list 触发，当前链为 akshare 交易所官网清单 → baostock；两者市场覆盖能力不同。#223 `direct-restore/qfq` 仅在目标表为空时恢复冻结快照，非空表只核对不覆盖。
+- **读方**：全量回溯、快照清单、coverage 和名称补充；#223 `direct-export/qfq` 将当时表内容固化为 Universe 参考快照，快照 artifact 不试图把本表改成历史生效轴。
 - **字段来源**：代码名称为 U，source/updated_at 为 M。
 - **获取边界**：仅取当前；按 code upsert 不删除缺席代码，不能重建历史 Universe。
 
@@ -334,7 +334,7 @@
 #### `collection_log`
 
 - **含义/键**：采集、导入、自算、拒收、计划缺席和复权修复的 append-only 台账，仅代理 id，无业务唯一键。
-- **何时写/读**：各写路径执行动作时记录；就绪归因、断点续跑、复权完备性和 THS 低频守卫读取。
+- **何时写/读**：各写路径执行动作时记录；就绪归因、断点续跑、复权完备性和 THS 低频守卫读取。#223 `direct-export` 冻结申万/zt_pool 对应台账，`direct-restore` 恢复该数据族的台账快照并另写本地恢复报告，不伪造一次新采集。
 - **字段来源**：section/status/source/rows/error_kind/detail 都是一次动作的 M 摘要，detail 不是原始响应。
 - **获取边界**：故意非幂等，每次动作新增行；台账可能缺行且历史 repair 不等于当前 pending，精确运行史只能由本地备份恢复。
 

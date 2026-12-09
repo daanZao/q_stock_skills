@@ -10,7 +10,8 @@
 -- stock_factor_retracted（事件撤销事实标记，status=ok）。repair 的 error_kind
 -- 是复权审计原因词表，不复用 ADR 0007 的抓取三态；抓取失败行仍严格三态。
 -- 承载：写一切写库路径（ledger.record_collection；复权回填另有同事务直插
--- stock_factor_retracted）；读 query_collection_log（就绪检查归因）
+-- stock_factor_retracted）及 #223 direct-restore；读 query_collection_log（就绪检查归因）、
+-- 断点续跑、复权完备性、THS 低频守卫与 #223 direct-export
 CREATE TABLE IF NOT EXISTS collection_log (
     id          bigserial PRIMARY KEY,
     trade_date  char(8) NOT NULL,   -- 采集目标交易日 yyyymmdd（区间采集记区间尾日，区间见 detail）

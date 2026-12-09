@@ -144,6 +144,7 @@ from .fetch_chain import (
 )
 from .ledger import record_collection, summarize_attempted
 from .output import aggregate_batch_status
+from .direct_delivery import run_direct_export, run_direct_restore
 from .qfq_acceptance import run_qfq_acceptance
 from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
 from .qfq_mixed_import import run_qfq_mixed_import
@@ -516,6 +517,40 @@ def cmd_qfq_restore(*, backup: str, dry_run: bool = False) -> int:
         conn.close()
     _emit({"job": tool, **result})
     return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_direct_export(
+    *,
+    family: str,
+    report_dir: str,
+    lineage_reports: list[str],
+    acceptance_report: str | None,
+    start: str | None,
+    end: str | None,
+    allow_partial: bool,
+) -> int:
+    """直接接口数据结果冻结导出（issue #223）。"""
+    result = run_direct_export(
+        family=family, report_dir=report_dir, lineage_reports=lineage_reports,
+        acceptance_report=acceptance_report, start=start, end=end,
+        allow_partial=allow_partial,
+    )
+    _emit(result)
+    if result.get("status") == "ok":
+        return 0
+    return 2 if result.get("error_kind") == "invalid_args" else 1
+
+
+def cmd_direct_restore(*, family: str, report_dir: str, dry_run: bool, allow_partial: bool) -> int:
+    """独立核验并恢复直接数据冻结产物（issue #223）。"""
+    result = run_direct_restore(
+        family=family, report_dir=report_dir, dry_run=dry_run,
+        allow_partial=allow_partial,
+    )
+    _emit(result)
+    if result.get("status") == "ok":
+        return 0
+    return 2 if result.get("error_kind") == "invalid_args" else 1
 
 
 def cmd_adj_acceptance(
@@ -1380,6 +1415,31 @@ def _main(argv: list[str] | None = None,
                                help="备份目录或 qfq_backup_*.json.gz 文件")
     p_qfq_restore.add_argument("--dry-run", action="store_true",
                                help="只校验，不写库")
+    p_direct_export = sub.add_parser(
+        "direct-export", help="冻结导出 qfq/申万/zt_pool/参考直接数据（issue #223）")
+    p_direct_export.add_argument(
+        "--family", required=True, choices=("qfq", "sw", "zt_pool", "reference"))
+    p_direct_export.add_argument("--report-dir", required=True)
+    p_direct_export.add_argument(
+        "--lineage-report", action="append", default=[], dest="lineage_reports",
+        help="qfq 来源运行目录；每次提交/刷新运行各传一次")
+    p_direct_export.add_argument("--acceptance-report", default=None,
+                                 help="#217 final-summary.json 与 postflight.json 所在目录")
+    p_direct_export.add_argument("--start", default=None, help="非 qfq 数据族冻结起点")
+    p_direct_export.add_argument("--end", default=None, help="非 qfq 数据族冻结截止日")
+    p_direct_export.add_argument(
+        "--allow-partial", action="store_true",
+        help="仅记录非完整中间产物；不得标为完整交付或用于生产")
+    p_direct_restore = sub.add_parser(
+        "direct-restore", help="独立核验并跨库恢复 #223 冻结产物")
+    p_direct_restore.add_argument(
+        "--family", required=True, choices=("qfq", "sw", "zt_pool", "reference"))
+    p_direct_restore.add_argument("--report-dir", required=True)
+    p_direct_restore.add_argument("--dry-run", action="store_true",
+                                  help="执行同一套工件与目标门禁，但不写库")
+    p_direct_restore.add_argument(
+        "--allow-partial", action="store_true",
+        help="仅 qstock_test* 的申万/zt_pool 中间合并；禁止 qfq 与生产目标")
     p_adj_acceptance = sub.add_parser(
         "adj-acceptance", help="复权迁移八项硬验收（issue #165）：本地全检 + 可选上游 smoke")
     p_adj_acceptance.add_argument("--migration-dir", required=True,
@@ -1629,6 +1689,18 @@ def _main(argv: list[str] | None = None,
             )
         if args.command == "qfq-restore":
             return cmd_qfq_restore(backup=args.backup, dry_run=args.dry_run)
+        if args.command == "direct-export":
+            return cmd_direct_export(
+                family=args.family, report_dir=args.report_dir,
+                lineage_reports=args.lineage_reports,
+                acceptance_report=args.acceptance_report,
+                start=args.start, end=args.end, allow_partial=args.allow_partial,
+            )
+        if args.command == "direct-restore":
+            return cmd_direct_restore(
+                family=args.family, report_dir=args.report_dir, dry_run=args.dry_run,
+                allow_partial=args.allow_partial,
+            )
         if args.command == "adj-acceptance":
             return cmd_adj_acceptance(
                 migration_dir=args.migration_dir, smoke_days=args.smoke_days,

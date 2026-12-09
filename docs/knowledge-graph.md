@@ -8,6 +8,7 @@
 > baostock 节流修订（2026-12-03）：#225 已实现统一协议级随机 50–888ms、固定值以 min=max 表达、连续 3 个逻辑查询连接失败熔断，以及 #211 下次 resume 显式 `--migrate-throttle` 迁移。真实短窗证据见 `research/2026-12-03-baostock-throttle-smoke-225.md`；长期安全性仍待验证，全局定义以 ADR 0019 为准。
 > 混合响应修订（2026-12-05）：#226 已交付独立暂存导入，对 `2/3` 任意组合原样归档并对含 `3` 窗口整窗隔离；通用 backfill 保持严格 `2`。58 份暂存已在 `qstock_test_qfq` 零上游导入，生产导入与切读未执行。
 > #217 最终结果（2026-12-08）：#227 已实现统一锚核验与恢复。干净隔离库 A/B、refresh/reset、故障矩阵和三日增量均通过，18/18 事件对账通过，raw_identity 零差异、58 只混合窗口保持隔离、pending 为 0。`verified=true`、`allow_223=true`，#223 解除阻塞；生产导入和切读仍分别验收。
+> #223 固定入口（2026-12-09）：`direct-export` / `direct-restore` 已实现按数据族结果冻结、独立哈希核验、跨测试库恢复与冲突/新鲜度门禁；实际数据族冻结状态见交付 manifest，生产导入和切读仍分别验收。
 数据表的业务含义、日期轴、真实来源/使用方与重取/重算边界见 [数据库字典](database-dictionary.md)；改表或新增消费路径时同步查阅。
 
 ## 总览图
@@ -137,7 +138,12 @@ zt_pool/strong_stocks 承载切换（issue #120，ADR 0012，仅生产路径—�
 
 - **qfq 硬验收 — `qfq_acceptance.py` + `qstock-scheduler qfq-acceptance`（issue #217）**：A 原始响应保真、B raw/fore 真实事件重放、refresh/reset 与故障矩阵、C 全 Universe 有界增补；A/B 全绿且 #227 统一锚核验与单票刷新路径已实施才允许重跑 C，`verified` 与 `allow_223` 分开。手册 `docs/qfq-acceptance-cli.md`。
 
+- **直接数据冻结交付 — `direct_delivery.py` + `qstock-scheduler direct-export/direct-restore`（issue #223）**：按 qfq、申万、zt_pool、参考事实分别冻结结果行、来源 db_identity、窗口、Universe、覆盖和内容哈希；qfq 另保留逐票业务哈希、原始响应/validation/commit 信任链、混合隔离与 pending 快照。恢复独立读取工件重算哈希，在可序列化事务内执行目标冲突、新鲜度门禁、写入和回读核验，失败整体回滚；dry-run 同门禁零写入。手册 `docs/direct-delivery-cli.md`，测试 `tests/test_direct_delivery.py`。
+
 ### 编排与落库
+
+
+
 
 - **`fetch_chain.py`**：fallback 编排核心。每源最多重试 2 次（3 次尝试），同源重试间按 `RETRY_BACKOFF_S`（0.5/1/2s ±25% 抖动）退避，`failure_kind=unsupported` 的源单次即弃不重试（issue #87，spec #86）；空结果视为成功（停牌/无交易日）不触发 fallback；全失败抛 `AllSourcesFailed` 携带 `attempted_sources`（每源实际尝试次数、错误与 `failure_kind` 故障分类——unsupported/connection/other，ADR 0007）（`fetch_chain.py:77-104`）。只依赖适配器协议，不感知具体第三方库（`fetch_chain.py:1-9`）。全局 socket 超时 60s 在 `adapters/__init__.py` 导入时装配（issue #88：上游连接挂死从无限阻塞变为有界失败，CLI 与 MCP 进程同享）。
 - **`gaps.py`**：头尾缺口规则——库内已有日期集合的最早/最晚之外才补抓，最多两段（`gaps.py:10-21`）。
