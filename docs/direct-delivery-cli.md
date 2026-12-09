@@ -6,7 +6,7 @@
 
 - 固定入口为 `qstock-scheduler direct-export` 和 `direct-restore`，核心层为 `direct_delivery.py`。导出与恢复均不请求上游。
 - 数据族为 `qfq`、`sw`、`zt_pool`、`reference`。各数据族可从不同只读来源库导出到同一报告目录，并分别记录 `source.db_identity`。
-- 根 `manifest.json` 在四个数据族均完整且具备生产候选资格前保持 `status=partial`、`delivery_complete=false`。仅含单票/小窗口 Universe 的来源 manifest、少于 10 个交易日的 `zt_pool`、`--allow-partial` 产物都不是完整生产交付。
+- 根 `manifest.json` 在四个数据族均完整且具备生产候选资格前保持 `status=partial`、`delivery_complete=false`。仅含单票/小窗口 Universe 的来源 manifest、少于 10 个交易日的 `zt_pool`、`--allow-partial` 产物都不是完整生产交付。申万官网缺日单独以 `calendar_complete=false` 和 `coverage.missing_days` 披露，不等于来源采集失败。
 - 含 `adjustflag=3` 的 qfq 窗口原样导出并保持整窗隔离；`archive_complete` 不表示纯 qfq 完整。任何 pending、未解释缺口、混合提交证据缺失或验收后的较新源数据都会阻止 qfq 导出。
 - raw 不补冻结截止日前历史，后续只由 #218 追赶 `(冻结截止日, 恢复目标日]` 并持续追加。
 - 冻结导出、派生验证、消费者迁移、生产导入和生产切读分别验收。本票不执行生产写入。
@@ -56,7 +56,7 @@ PG_DSN=... .venv/bin/qstock-scheduler direct-export \
   --report-dir files/direct-delivery_20120101_20261204
 ```
 
-申万历史不混入 current、自算结果或当前成分回看；`zt_pool` 只声明台账可证明的连续窗口，不宣称 2012 以来完整。参考事实单独记录来源、行数和哈希，不能复用 qfq manifest 代替。
+申万历史不混入 current、自算结果或当前成分回看；`archive_complete` 只证明已验证 Universe 的 trend/current 实际发布结果及来源链完整，`calendar_complete` 才表示请求窗口逐交易日无缺口。官网缺日不阻止直接数据交付，但必须保留 `coverage.missing_days`，不得自算或插值；替代源与算法研究归 #228。`zt_pool` 只声明台账可证明的连续窗口，不宣称 2012 以来完整。参考事实单独记录来源、行数和哈希，不能复用 qfq manifest 代替。
 
 `--allow-partial` 只允许保留申万或涨停池的中间审计产物，输出仍为 limited/partial。恢复默认拒绝；只有在 `qstock_test*` 做中间合并时可对 `direct-restore` 再显式传 `--allow-partial`，qfq 和生产目标始终禁止。部分产物不能进入最终完整交付或生产提升。
 

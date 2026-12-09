@@ -138,7 +138,7 @@ zt_pool/strong_stocks 承载切换（issue #120，ADR 0012，仅生产路径—�
 
 - **qfq 硬验收 — `qfq_acceptance.py` + `qstock-scheduler qfq-acceptance`（issue #217）**：A 原始响应保真、B raw/fore 真实事件重放、refresh/reset 与故障矩阵、C 全 Universe 有界增补；A/B 全绿且 #227 统一锚核验与单票刷新路径已实施才允许重跑 C，`verified` 与 `allow_223` 分开。手册 `docs/qfq-acceptance-cli.md`。
 
-- **直接数据冻结交付 — `direct_delivery.py` + `qstock-scheduler direct-export/direct-restore`（issue #223）**：按 qfq、申万、zt_pool、参考事实分别冻结结果行、来源 db_identity、窗口、Universe、覆盖和内容哈希；qfq 另保留逐票业务哈希、原始响应/validation/commit 信任链、混合隔离与 pending 快照。恢复独立读取工件重算哈希，在可序列化事务内执行目标冲突、新鲜度门禁、写入和回读核验，失败整体回滚；dry-run 同门禁零写入。手册 `docs/direct-delivery-cli.md`，测试 `tests/test_direct_delivery.py`。
+- **直接数据冻结交付 — `direct_delivery.py` + `qstock-scheduler direct-export/direct-restore`（issue #223）**：按 qfq、申万、zt_pool、参考事实分别冻结结果行、来源 db_identity、窗口、Universe、覆盖和内容哈希；qfq 另保留逐票业务哈希、原始响应/validation/commit 信任链、混合隔离与 pending 快照。申万官网实际发布结果与日历完整性分开，缺日以 `calendar_complete=false` 披露但不自算、不阻断来源交付；替代源/算法研究归 #228。恢复独立读取工件重算哈希，在可序列化事务内执行目标冲突、新鲜度门禁、写入和回读核验，失败整体回滚；dry-run 同门禁零写入。手册 `docs/direct-delivery-cli.md`，测试 `tests/test_direct_delivery.py`。
 
 ### 编排与落库
 

@@ -553,3 +553,20 @@ def test_sw_partial_intermediate_requires_explicit_test_restore(pg_test, restore
     )
     assert restored["status"] == "ok", restored
     assert restored["limited"] is True
+
+
+def test_sw_published_gaps_do_not_block_direct_source_delivery(pg_test, tmp_path):
+    _seed_sw(pg_test)
+    result = run_direct_export(
+        family="sw", report_dir=str(tmp_path / "delivery"),
+        start="20261117", end=END, now=NOW,
+    )
+    assert result["status"] == "ok", result
+    manifest = result["manifest"]
+    assert manifest["archive_complete"] is True
+    assert manifest["production_candidate"] is True
+    assert manifest["calendar_complete"] is False
+    assert manifest["limited"] is False
+    assert manifest["failures"] == []
+    assert manifest["coverage"]["missing_days"] == ["20261117"]
+    assert manifest["counts"] == {"rows": 2, "trend_rows": 1, "current_rows": 1}

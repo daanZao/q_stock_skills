@@ -578,8 +578,6 @@ def _export_sw(conn, family_dir: Path, start: str, end: str, now: datetime, allo
         problems.append("缺少申万 trend 历史行")
     if not current_rows or not current_proven:
         problems.append("截止日缺少申万 current 行或官网采集台账")
-    if missing_days:
-        problems.append(f"交易日覆盖缺口: {missing_days[:10]}")
     if problems and not allow_partial:
         raise DeliveryError("coverage_incomplete", "; ".join(problems))
     artifacts = {
@@ -608,6 +606,8 @@ def _export_sw(conn, family_dir: Path, start: str, end: str, now: datetime, allo
         },
         "archive_complete": not problems,
         "production_candidate": not problems,
+        "calendar_complete": not missing_days,
+        "coverage_note": "官网缺日仅披露，不自算、不插值；日历缺口不等于采集失败",
         "limited": bool(problems), "failures": problems,
         "artifacts": artifacts,
     }
@@ -774,6 +774,7 @@ def _write_root(report_dir: Path, family: str, manifest: dict, now: datetime) ->
         "manifest_sha256": _file_sha256(report_dir / f"families/{family}/manifest.json"),
         "archive_complete": manifest.get("archive_complete") is True,
         "production_candidate": manifest.get("production_candidate") is True,
+        "calendar_complete": manifest.get("calendar_complete"),
         "window": manifest.get("window"),
         "counts": manifest.get("counts"),
         "source": manifest.get("source"),
