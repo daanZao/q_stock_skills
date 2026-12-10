@@ -11,7 +11,8 @@ from qstock_mcp.adapters import FetchError
 from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
 from qstock_mcp.qfq_backfill import FIELDS
 from qstock_mcp.db import ensure_schema
-from qstock_mcp.tools_daily import initialize_daily_qfq, query_daily_qfq, query_daily_raw
+from qstock_mcp.tools_daily import initialize_daily_qfq, query_daily_qfq
+from qstock_mcp.repository import select_daily_raw_fixed
 
 
 @pytest.fixture(autouse=True)
@@ -180,8 +181,10 @@ def test_append_without_event_copies_raw_identity_without_factor_history(pg_test
     assert result["event_applied"] is False
     assert adapter.daily_calls == ["20240104"]
     assert adapter.factor_calls == []
-    raw = query_daily_raw("600519", start="20240104", end="20240104")
-    assert raw["count"] == 1
+    conn = psycopg2.connect(pg_test)
+    raw = select_daily_raw_fixed(conn, "600519", "20240104", "20240104")
+    conn.close()
+    assert len(raw) == 1
     qfq = query_daily_qfq("600519", start="20240101", end="20240131")
     assert qfq["count"] == 3
     latest = qfq["rows"][-1]

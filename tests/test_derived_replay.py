@@ -108,14 +108,10 @@ def _day_rows(conn, day):
 
 
 def test_replay_complete_window_and_legacy_reader_untouched(conn, monkeypatch):
-    import qstock_mcp.price_reader as pr
-
     def _boom(*args, **kwargs):
-        raise AssertionError("derived 不得读取全局旧 PriceReader")
+        raise AssertionError("derived 不得读取旧影子 PriceReader")
 
-    for name in ("select_dominant_adj", "select_window_anchor", "select_today_rows",
-                 "select_window_max_close"):
-        monkeypatch.setattr(pr, name, _boom)
+    monkeypatch.setattr("qstock_mcp.price_reader.NewPriceReader.query_daily", _boom)
     days = _seed_strong(conn)
     _insert_old_strong(conn, days[0])  # 窗口外旧行不受影响
 

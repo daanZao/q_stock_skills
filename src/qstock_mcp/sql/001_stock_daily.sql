@@ -1,6 +1,6 @@
 -- legacy 个股日线（前复权 OHLCV），结构继承旧 appdb 实测
--- 承载：写 legacy fetch_daily/query_daily 自愈、init 全量回溯、legacy 模式次晨批；
--- 读 LegacyPriceReader；cutover 后改名 stock_daily_legacy 只读留档，DDL 不重建新空表。
+-- 承载：写 legacy 模式次晨批与 rollback 修复；旧公共 fetch/query 自愈已由 #220 删除。
+-- 无公共读方；旧状态机内部表操作保留至 #230，物理表删除归 #221。
 DO $$
 BEGIN
     IF to_regclass('public.stock_daily') IS NULL

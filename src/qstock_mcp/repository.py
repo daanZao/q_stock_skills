@@ -94,20 +94,6 @@ def upsert_daily_rows(conn, rows: list[dict], source: str) -> int:
     return len(values)
 
 
-def select_daily(
-    conn, stock_code: str, adj: str, start: str, end: str
-) -> list[dict]:
-    from .price_reader import select_daily as read_daily
-
-    return read_daily(conn, stock_code, adj, start, end)
-
-
-def select_dates(conn, stock_code: str, adj: str, start: str, end: str) -> set[str]:
-    from .price_reader import select_dates as read_dates
-
-    return read_dates(conn, stock_code, adj, start, end)
-
-
 def replace_daily_qfq(
     conn, stock_code: str, start: str, end: str, rows: list[dict], source: str
 ) -> int:
@@ -1562,21 +1548,7 @@ def upsert_sw_industry_meta(conn, rows: list[dict]) -> int:
     return len(values)
 
 
-# ---------------------------------------------------------------- 申万板块自算行情（issue #75）
-
-
-def select_latest_daily_date(conn) -> str | None:
-    """个股价格最新交易日，经统一价格读取接缝。"""
-    from .price_reader import select_latest_date
-
-    return select_latest_date(conn)
-
-
-def select_dominant_adj(conn, trade_date: str) -> str | None:
-    """当日横截面口径 adj，经统一价格读取接缝。"""
-    from .price_reader import select_dominant_adj as read_dominant_adj
-
-    return read_dominant_adj(conn, trade_date)
+# ---------------------------------------------------------------- 申万成分字典
 
 
 def select_sw_dict_as_of(conn) -> str | None:
@@ -1588,12 +1560,3 @@ def select_sw_dict_as_of(conn) -> str | None:
         )
         d = cur.fetchone()[0]
         return d.strftime("%Y%m%d") if d is not None else None
-
-
-def select_sw_board_daily(
-    conn, trade_date: str, level: int, prefix: str | None = None, adj: str = "qfq"
-) -> list[dict]:
-    """point-in-time 成分 × 个股价格截面聚合，经统一价格读取接缝。"""
-    from .price_reader import select_sw_board_daily as read_sw_board_daily
-
-    return read_sw_board_daily(conn, trade_date, level, prefix, adj)

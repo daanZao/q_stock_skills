@@ -9,7 +9,6 @@ from qstock_mcp.adapters import FetchError
 from qstock_mcp.baostock_breaker import ConnectionFailureBreaker
 from qstock_mcp.dates import is_trading_day
 from qstock_mcp.db import ensure_schema
-from qstock_mcp.repository import select_daily, upsert_daily
 from qstock_mcp.tools_daily import fetch_daily
 
 from fakes import FakeAdjustmentAdapter, FakeAdapter, trading_rows, weekday_rows

@@ -4,9 +4,9 @@
 
 ## Context
 
-query_daily 对停牌交易日产出占位行（issue #80：`tradestatus=0` 权威标注，
-缺失时启发式——OHLC 全等且 volume/change_percent 为 null）。indicator-tools
-的 `parse_cols` 原契约对 OHLCV/amount 六列全有全无校验，停牌占位行
+`query_daily_qfq` 对停牌交易日产出占位行（早期 `query_daily` 同语义，#220 已退役；
+`tradestatus=0` 权威标注，缺失时启发式——OHLC 全等且 volume/change_percent 为 null）。
+indicator-tools 的 `parse_cols` 原契约对 OHLCV/amount 六列全有全无校验，停牌占位行
 （volume/amount 为 null）直接 exit 1，002813/002860 型含停牌区间的序列
 任何指标都算不出末点（09 取证案例，`files/09-historical-review-hardening.md` W2）。
 

@@ -1,6 +1,6 @@
 """采集台账（issue #77，spec #71/W4）：写库路径落账 + query_collection_log 查询。
 
-任何表任何日期的采集历史可查：所有写库路径（fetch_daily/query_daily 自愈、
+任何表任何日期的采集历史可查：所有写库路径（内部 CLI `daily` 采集、
 fetch_market_snapshot、fetch_board_snapshot 逐 section、init 各 part、
 成分字典导入）每次执行落一条台账（trade_date/section/status(ok·empty·error)/
 source/rows/error_kind/detail/起止时间，全历史保留，append-only）。

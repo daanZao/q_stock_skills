@@ -137,14 +137,14 @@ def test_mcp_baostock_tool_without_instance_lease_stops_before_core(
 ):
     monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path))
     monkeypatch.setattr(
-        server.tools_daily,
-        "fetch_daily",
+        server.tools_init,
+        "init_database",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("无实例租约不得进入核心工具")
         ),
     )
 
-    out = server.fetch_daily("600519", days=5)
+    out = server.init_database()
 
     assert out["status"] == "error"
     assert out["error_kind"] == "baostock_locked"
@@ -152,30 +152,22 @@ def test_mcp_baostock_tool_without_instance_lease_stops_before_core(
 
 def test_mcp_holder_can_use_data_tool_and_then_release(tmp_path, monkeypatch):
     monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path))
-    expected = {"status": "ok", "rows_upserted": 0}
+    expected = {"status": "ok", "parts": {}}
     monkeypatch.setattr(
-        server.tools_daily, "fetch_daily", lambda *args, **kwargs: expected
+        server.tools_init, "init_database", lambda *args, **kwargs: expected
     )
 
     assert server.baostock_lock("acquire")["status"] == "ok"
-    assert server.fetch_daily("600519", days=5) == expected
+    assert server.init_database() == expected
     assert server.baostock_lock("release")["released"] is True
 
 
-def test_mcp_new_price_query_requires_lease_before_core(tmp_path, monkeypatch):
-    monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path))
-    monkeypatch.setenv("QSTOCK_PRICE_SOURCE", "new")
-    monkeypatch.setattr(
-        server.tools_daily,
-        "query_daily",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("可自愈的 new 查询不得跳过入口租约")
-        ),
-    )
+def test_public_daily_contract_only_exposes_qfq():
+    tools = asyncio.run(server.mcp.list_tools())
+    names = {tool.name for tool in tools}
 
-    out = server.query_daily("600519", days=5)
-    assert out["status"] == "error"
-    assert out["error_kind"] == "baostock_locked"
+    assert "query_daily_qfq" in names
+    assert names.isdisjoint({"query_daily", "query_daily_raw", "fetch_daily"})
 
 
 def test_baostock_data_tools_declare_instance_lease_and_user_confirmation():
@@ -184,8 +176,6 @@ def test_baostock_data_tools_declare_instance_lease_and_user_confirmation():
 
     for name in (
         "init_database",
-        "fetch_daily",
-        "query_daily",
         "get_fundamentals",
     ):
         description = by_name[name].description or ""

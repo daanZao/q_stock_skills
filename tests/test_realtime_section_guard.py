@@ -14,18 +14,16 @@ import psycopg2
 
 from qstock_mcp.db import ensure_schema
 from qstock_mcp.tools_board import fetch_board_snapshot
-from qstock_mcp.tools_daily import fetch_daily, query_daily
+from qstock_mcp.tools_daily import fetch_daily
 from qstock_mcp.tools_init import init_database
 from qstock_mcp.tools_snapshot import fetch_market_snapshot
 
 from fakes import (
     INDEX_ROWS,
     FakeAdjustmentAdapter,
-    FakeAdapter,
     FakeBoardAdapter,
     FakeInitAdapter,
     FakeSnapshotAdapter,
-    trading_rows,
 )
 
 _TZ8 = timezone(timedelta(hours=8))
@@ -219,20 +217,6 @@ def test_intraday_daily_write_skipped(pg_test):
     assert _count(pg_test, "stock_daily_raw", "WHERE trade_date = '20261016'") == 0
     assert _count(pg_test, "stock_daily_raw", "WHERE trade_date < '20261016'") > 0
     assert _count(pg_test, "stock_adjust_factor", "WHERE ex_date = '20261016'") == 0
-
-
-def test_intraday_query_returns_but_not_persisted(pg_test):
-    """盘中 legacy query_daily：返回含当日行（标注 note）但不落库。"""
-    _init(pg_test)
-    out = query_daily(
-        "600519", start="20261013", end=_TODAY,
-        adapters=[FakeAdapter("efake", rows_fn=trading_rows)], now=_INTRADAY,
-    )
-    assert out["status"] == "ok"
-    assert "note" in out
-    dates = [r["trade_date"] for r in out["rows"]]
-    assert _TODAY in dates
-    assert _count(pg_test, "stock_daily", "WHERE trade_date = '20261016'") == 0
 
 
 def test_after_close_daily_write_unchanged(pg_test):

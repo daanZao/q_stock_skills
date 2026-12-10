@@ -70,8 +70,8 @@ def test_active_cli_lease_blocks_other_cli_and_mcp_until_finally_release(
 ):
     monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path))
     monkeypatch.setattr(
-        server.tools_daily,
-        "fetch_daily",
+        server.tools_init,
+        "init_database",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("MCP 不得越过实例租约门禁")
         ),
@@ -79,7 +79,7 @@ def test_active_cli_lease_blocks_other_cli_and_mcp_until_finally_release(
     holder = _start_child(tmp_path, hold=True)
     try:
         _wait_ready(tmp_path, holder)
-        locked_mcp = server.fetch_daily("600519", days=5)
+        locked_mcp = server.init_database()
         assert locked_mcp["error_kind"] == "baostock_locked"
         assert locked_mcp["lock"]["entry"] == "cli"
 

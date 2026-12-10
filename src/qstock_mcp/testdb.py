@@ -18,7 +18,7 @@ _state = threading.local()
 
 @contextmanager
 def test_runner_lock(maintenance_dsn: str):
-    """同一进程可重入；不同 pytest/live 进程互斥持有测试库。"""
+    """同一进程可重入；不同测试 runner 互斥持有测试库。"""
     if getattr(_state, "held", False):
         yield
         return
@@ -29,7 +29,7 @@ def test_runner_lock(maintenance_dsn: str):
         got = bool(cur.fetchone()[0])
     if not got:
         conn.close()
-        raise TestRunnerConflict("另一个 pytest/live 进程正持有 qstock_test runner 锁")
+        raise TestRunnerConflict("另一个测试 runner 正持有 qstock_test runner 锁")
     _state.held = True
     try:
         yield

@@ -289,7 +289,7 @@ backup/                 # 生产写前的备份及恢复工件
 
 ### 8.1 测试库演练（#211/#214 实现后）
 
-前置：schema 已由 #210 建立，PG_DSN 明确指向 `qstock_test*`，不与 pytest/live-sample 共用测试库 runner。
+前置：schema 已由 #210 建立，PG_DSN 明确指向独立的 `qstock_test*` 验收库，不与 pytest 的 `qstock_test` 或其他触库命令并发。
 
 1. 用 600519、000001 跑小窗口 backfill，检查字段、10 位价格、amount 万元、volume 股和实际 anchor。
 2. 对同一运行执行 resume，验证 fetched_valid 暂存可直接提交、committed 股票跳过，有效暂存的上游请求为 0；另用新目录独立验证重复提交的幂等结果，不复用其他运行暂存。
@@ -373,6 +373,16 @@ qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backu
 - #223：冻结并导出直接接口数据交付产物；回填后的结果导出不同于本设计现有的写前 backup。
 - #224：在冻结输入上完成派生代码/测试、连续窗口完整运行、全量机检与抽样验证。
 - #215/#216：派生验证后迁移内部消费者与 skills；对外日线只用纯读 `query_daily_qfq`，raw 仅内部使用。申万当日只读 current、历史只读 trend，缺失均披露，自算仅研究/诊断并待 #228 对齐。
-- #220/#230：#220 在 #216 后、#219 前删除公共 `query_daily`、`query_daily_raw`、`fetch_daily`；#230 在 #219 后清理 B0/hfq/state 与旧状态机。
+- #220/#230：#220 已删除公共 `query_daily`、`query_daily_raw`、`fetch_daily` 并退役 legacy `live-sample`；#230 在 #219 后清理 B0/hfq/state 与旧状态机。
 - #218/#219：生产导入追赶、生产切读分别验收；#218 的操作者执行生产重置并导入 #223 的 2012 qfq 产物，再追赶冻结后缺口，#219 验收对外只有 qfq、内部 raw 不覆盖冻结截止日前历史且停服期间不回退 legacy。
 - #205：close/morning 调度职责独立澄清。本设计不迁移、新增或删除任何调度入口。
+
+## 11. 公共契约退役清单（#220）
+
+这是 breaking change：外部 agent 的个股日线读取必须改用纯读 `query_daily_qfq`，不得再传 `adj`、依赖查询自愈或经 MCP 补数。缺口、pending 和混合隔离按响应披露处理；采集、追赶和修复只走内部 CLI/运维入口。
+
+- 删除 MCP `query_daily`、`query_daily_raw`、`fetch_daily` 及其旧 adj 兼容、legacy 自愈和旧查询专用读取委托；内部 CLI `daily` 仍复用核心采集实现，不属于公共 MCP 契约。
+- 退役 CLI `live-sample`、其实现、测试和手册；coverage 只保留 `qfq` 与内部 raw（`adj=none`），不再接受 `legacy_qfq`。
+- 保留内部 `stock_daily_raw` 读取、qfq 追加/重锚、coverage 和 CLI 运维路径。B0/hfq/state、旧切读状态机及物理表分别仍归 #230/#221，不因公共契约删除而提前清理。
+- 本仓库四个 skill 与 indicator-tools 已由 #216 改用 `query_daily_qfq`。可见的 `q_stock_analysis` 仓库未发现这三个 MCP 工具的调用；其中 `SKILLProject/skills/stock-data/scripts/fetch_daily.py` 等是独立同名脚本，不经过本 MCP server，不属于本次退役或迁移范围。
+- 未发现的其他外部调用方应按上述 breaking-change 口径自行排查；本票不修改独立仓库的同名本地脚本。

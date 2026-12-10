@@ -1,6 +1,6 @@
 # MCP server 的能力边界：五个数据能力面，指标计算留在 skill 侧
 
-2026-12-10 修订：用户确认对外日线只提供 `stock_daily_qfq` 的纯读查询；`stock_daily_raw` 仅作内部事实，不形成 MCP 或 skill 消费契约。旧 `query_daily`、公共 `query_daily_raw` 和 `fetch_daily` 由 #220 在 #216 消费迁移后、#219 生产切读前删除。本修订是目标边界，不表示公共工具已经完成退出。
+2026-12-10 修订：用户确认对外日线只提供 `stock_daily_qfq` 的纯读查询；`stock_daily_raw` 仅作内部事实，不形成 MCP 或 skill 消费契约。#220 已删除旧 `query_daily`、公共 `query_daily_raw` 和 `fetch_daily`，并退役依赖 legacy 自愈的 `live-sample`；生产导入与切读仍分别由 #218/#219 验收。
 
 本项目的 MCP 数据服务是旧 B/S 分析系统 Server 端的替代品，能力边界定为五个数据面：init（建库初始化）、fetch/ingest（抓取并规格化落库）、proxy（基本面数据透传封装，不落库）、query（库内数据统一查询；对外日线为固定 qfq 纯读，不含缺数据自动补抓）、conclusions（分析结论读写）。日线采集、追赶和修复走内部 CLI/运维入口，不经公共 MCP 日线工具。
 

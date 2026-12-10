@@ -2,10 +2,12 @@
 
 Issue [#166](https://github.com/daanZao/q_stock_skills/issues/166)。本方案只使用小规模代表性样本，目标是 **100% 覆盖约定的公开接口、边界条件和状态转换**，不是复制全市场数据，也不代替 #183 的生产八项完整复验。
 
+> 本节保留 #166 原始矩阵供审计。#220 已删除旧公共 `query_daily`、`LegacyPriceReader` 及其用例；矩阵中相应名称不再是可执行测试。当前回归以文末更新后的命令和 `tests/test_adjustment_switch.py` 的表状态断言为准，旧内部实现最终由 #230 清理。
+
 ## 测试接缝
 
-- `price_reader`：new/legacy 的区间行、覆盖日期、最新日期、横截面口径、窗口锚点、当日截面、窗口极值和申万聚合。
-- `tools_*` 核心层：`query_daily`、`compute_strong_rows`、`query_sw_board_daily`、`verify_history_coverage`、`fetch_morning_batch` 的公开输出。
+- 旧内部 `NewPriceReader`：区间行、覆盖日期、最新日期、横截面口径、窗口锚点、当日截面、窗口极值和申万聚合；legacy 公共读取已由 #220 删除。
+- `tools_*` 核心层：`compute_strong_rows`、`query_sw_board_daily`、`verify_history_coverage`、`fetch_morning_batch` 的公开输出，以及 `adjustment_switch` 的表状态结果。
 - `adjustment_switch.run_adjustment_switch` 与 `qstock-scheduler adj-switch`：结构化输出、表名状态、修复计数和零上游请求。
 - 所有数据库案例仅使用 `qstock_test`，不触生产库；复权计算案例不请求上游。
 
@@ -44,11 +46,9 @@ Issue [#166](https://github.com/daanZao/q_stock_skills/issues/166)。本方案�
   tests/test_price_reader_global.py \
   tests/test_adjustment_switch.py \
   tests/test_adjustment_lock.py \
-  tests/test_query_daily_adjustment.py \
   tests/test_adjustment.py \
   tests/test_morning_batch.py \
-  tests/test_sw_board_daily.py \
-  tests/test_price_reader.py -q
+  tests/test_sw_board_daily.py -q
 ```
 
 生产八项硬验收仍由 `docs/adj-acceptance-cli.md` 和 #183 承担；真实生产切读由 #184 单独预检、执行和记录。

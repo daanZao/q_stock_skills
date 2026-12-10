@@ -51,6 +51,13 @@ def _run(capsys, argv, adapters=None):
     return rc, out
 
 
+def test_live_sample_command_is_retired(capsys):
+    with pytest.raises(SystemExit) as exc:
+        scheduler.main(["live-sample", "--help"])
+
+    assert exc.value.code == 2
+
+
 def _ledger_rows(dsn, section=None):
     conn = psycopg2.connect(dsn)
     try:

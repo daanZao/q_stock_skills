@@ -5,7 +5,6 @@ from .adapters.base import is_bse_code
 from .dates import normalize_date, trading_days_between
 from .db import connect
 from .output import error as _error
-from .price_reader import LegacyPriceReader
 from .repository import (
     select_qfq_mixed_window,
     select_qfq_pending_rows,
@@ -43,7 +42,7 @@ def _entry(code: str, name: str | None, present: set[str], calendar: list[str]) 
 
 
 def verify_history_coverage(start: str, end: str, adj: str = "qfq") -> dict:
-    """按交易日历核验覆盖；adj=qfq/none 为固定口径，legacy_qfq 仅供 live-sample 兼容。"""
+    """按交易日历核验固定 qfq 或内部 raw 覆盖。"""
     tool = "verify_history_coverage"
     params = {"start": start, "end": end, "adj": adj}
     try:
@@ -52,11 +51,8 @@ def verify_history_coverage(start: str, end: str, adj: str = "qfq") -> dict:
         return _error(tool, params, str(e))
     if start_d > end_d:
         return _error(tool, params, f"start({start_d}) 晚于 end({end_d})")
-    if adj not in ("qfq", "none", "legacy_qfq"):
-        return _error(
-            tool, params,
-            "覆盖核验支持固定 qfq、raw（adj=none）及 live-sample 显式 legacy_qfq 兼容口径",
-        )
+    if adj not in ("qfq", "none"):
+        return _error(tool, params, "覆盖核验仅支持固定 qfq 或内部 raw（adj=none）")
     calendar = trading_days_between(start_d, end_d)
     if not calendar:
         return _error(tool, params, "窗口内无交易日")
@@ -71,12 +67,7 @@ def verify_history_coverage(start: str, end: str, adj: str = "qfq") -> dict:
         for code in stock_codes:
             if code in excluded_bse:
                 continue
-            if adj == "legacy_qfq":
-                present = LegacyPriceReader().select_dates(
-                    conn, code, "qfq", start_d, end_d,
-                )
-            else:
-                present = _dates(conn, price_table, "stock_code", code, start_d, end_d)
+            present = _dates(conn, price_table, "stock_code", code, start_d, end_d)
             pending = select_qfq_pending_rows(conn, code) if adj == "qfq" else []
             mixed = select_qfq_mixed_window(conn, code, start_d, end_d) if adj == "qfq" else None
             if mixed is not None:
@@ -195,7 +186,7 @@ def verify_history_coverage(start: str, end: str, adj: str = "qfq") -> dict:
         "range": {"start": start_d, "end": end_d},
         "calendar_days": len(calendar),
         "universe": {
-            "price_basis": adj if adj == "legacy_qfq" else ("qfq" if adj == "qfq" else "raw"),
+            "price_basis": "qfq" if adj == "qfq" else "raw",
             "excluded_bse_codes": excluded_bse,
         },
         "summary": {"gaps": gaps},

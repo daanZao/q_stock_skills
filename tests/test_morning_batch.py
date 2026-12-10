@@ -14,7 +14,7 @@ import pytest
 from qstock_mcp import scheduler
 from qstock_mcp.adapters.base import FetchError
 from qstock_mcp.db import ensure_schema
-from qstock_mcp.repository import select_daily, select_index_daily, upsert_index_daily
+from qstock_mcp.repository import select_index_daily, upsert_index_daily
 from qstock_mcp.tools_morning import fetch_morning_batch
 from fakes import FakeInitAdapter, FakeSwBoardsAdapter
 
@@ -88,7 +88,17 @@ def _morning_rows(target=TARGET):
 def _stock_daily_rows(dsn, stock_code):
     conn = psycopg2.connect(dsn)
     try:
-        return select_daily(conn, stock_code, "none", "20000101", "20991231")
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT trade_date, close, volume, amount, turnover_rate, tradestatus, source"
+                " FROM stock_daily WHERE stock_code=%s AND adj='none' ORDER BY trade_date",
+                (stock_code,),
+            )
+            cols = (
+                "trade_date", "close", "volume", "amount", "turnover_rate",
+                "tradestatus", "source",
+            )
+            return [dict(zip(cols, row)) for row in cur.fetchall()]
     finally:
         conn.close()
 

@@ -1,107 +1,9 @@
-"""全局个股价格读取接缝（issue #159/#166）；默认 legacy，可切换 new。"""
+"""旧影子模型的内部读取实现；公共日线只使用 query_daily_qfq。"""
 
 import os
 
 from .adapters.base import BAR_FIELDS
 from .adjustment import adjustment_window_start
-
-
-def _legacy_table(conn) -> str:
-    with conn.cursor() as cur:
-        cur.execute("SELECT to_regclass('public.stock_daily_legacy')")
-        return "stock_daily_legacy" if cur.fetchone()[0] is not None else "stock_daily"
-
-
-class LegacyPriceReader:
-    def select_daily(self, conn, stock_code: str, adj: str, start: str, end: str) -> list[dict]:
-        with conn.cursor() as cur:
-            cur.execute(
-                f"""
-                SELECT trade_date, open, high, low, close, volume, amount, amplitude,
-                    change_percent, change_amount, turnover_rate, source, tradestatus
-                FROM {_legacy_table(conn)}
-                WHERE stock_code=%s AND adj=%s AND trade_date BETWEEN %s AND %s
-                ORDER BY trade_date
-                """,
-                (stock_code, adj, start, end),
-            )
-            return [
-                dict(zip(BAR_FIELDS + ("source", "tradestatus"), row))
-                for row in cur.fetchall()
-            ]
-
-    def select_dates(self, conn, stock_code: str, adj: str, start: str, end: str) -> set[str]:
-        with conn.cursor() as cur:
-            cur.execute(
-                f"SELECT trade_date FROM {_legacy_table(conn)}"
-                " WHERE stock_code=%s AND adj=%s AND trade_date BETWEEN %s AND %s",
-                (stock_code, adj, start, end),
-            )
-            return {row[0] for row in cur.fetchall()}
-
-    def select_latest_date(self, conn) -> str | None:
-        with conn.cursor() as cur:
-            cur.execute(f"SELECT max(trade_date) FROM {_legacy_table(conn)}")
-            return cur.fetchone()[0]
-
-    def select_dominant_adj(self, conn, trade_date: str) -> str | None:
-        with conn.cursor() as cur:
-            cur.execute(
-                f"SELECT adj FROM {_legacy_table(conn)} WHERE trade_date=%s"
-                " GROUP BY adj ORDER BY COUNT(*) DESC,"
-                " CASE WHEN adj='qfq' THEN 0 ELSE 1 END, adj LIMIT 1",
-                (trade_date,),
-            )
-            row = cur.fetchone()
-            return row[0] if row else None
-
-    def select_window_anchor(self, conn, trade_date: str, days: int) -> str | None:
-        with conn.cursor() as cur:
-            cur.execute(
-                f"SELECT DISTINCT trade_date FROM {_legacy_table(conn)}"
-                " WHERE trade_date<=%s ORDER BY trade_date DESC LIMIT %s",
-                (trade_date, days),
-            )
-            rows = cur.fetchall()
-        return rows[-1][0] if rows else None
-
-    def select_today_rows(self, conn, trade_date: str, adj: str) -> dict[str, dict]:
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT stock_code, close, change_percent, volume, amount, turnover_rate"
-                f" FROM {_legacy_table(conn)} WHERE trade_date=%s AND adj=%s",
-                (trade_date, adj),
-            )
-            cols = ("stock_code", "close", "change_percent", "volume", "amount", "turnover_rate")
-            return {row[0]: dict(zip(cols, row)) for row in cur.fetchall()}
-
-    def select_window_max_close(self, conn, adj: str, start: str, end: str) -> dict[str, float]:
-        with conn.cursor() as cur:
-            cur.execute(
-                f"SELECT stock_code, MAX(close) FROM {_legacy_table(conn)}"
-                " WHERE adj=%s AND trade_date BETWEEN %s AND %s"
-                " AND close IS NOT NULL GROUP BY stock_code",
-                (adj, start, end),
-            )
-            return {row[0]: row[1] for row in cur.fetchall()}
-
-    def select_sw_board_daily(
-        self, conn, trade_date: str, level: int, prefix: str | None = None, adj: str = "qfq"
-    ) -> list[dict]:
-        where, args = "", [trade_date, level, trade_date, adj]
-        if prefix is not None:
-            where = "WHERE p.board_code LIKE %s"
-            args.append(prefix + "%")
-        price_join = (
-            f"{_legacy_table(conn)} d ON d.stock_code=p.stock_code"
-            " AND d.trade_date=%s AND d.adj=%s"
-        )
-        with conn.cursor() as cur:
-            cur.execute(
-                _SW_BOARD_AGG_SQL.format(where=where, price_join=price_join),
-                args,
-            )
-            return _map_sw_rows(cur.fetchall(), adj)
 
 
 _SW_BOARD_AGG_SQL = """
@@ -171,18 +73,10 @@ class NewPriceReader:
 
         window_start = adjustment_window_start()
         if adj == "qfq" and end < window_start:
-            rows = LegacyPriceReader().select_daily(conn, stock_code, "qfq", start, end)
-            for row in rows:
-                row["price_basis"] = "legacy_qfq"
-            return {
-                "rows": rows,
-                "adjust": {
-                    "anchor": rows[-1]["trade_date"] if rows else None,
-                    "events": [],
-                    "coverage": "partial",
-                },
-                "note": "2023 年以前为 legacy qfq 只读口径，不与新派生序列拼接",
-            }
+            raise PriceQueryError(
+                "legacy qfq 已退役；固定 qfq 只从 stock_daily_qfq 读取",
+                "data_unavailable",
+            )
         if adj == "qfq" and start < window_start:
             raise PriceQueryError(
                 "qfq 请求跨越新旧复权边界，请按 2023-01-01 分界分别查询",
@@ -417,7 +311,7 @@ class NewPriceReader:
             return _map_sw_rows(cur.fetchall(), adj)
 
 
-_READERS = {"legacy": LegacyPriceReader(), "new": NewPriceReader()}
+_READERS = {"new": NewPriceReader()}
 
 
 def register_price_reader(name: str, reader) -> None:
@@ -425,42 +319,8 @@ def register_price_reader(name: str, reader) -> None:
 
 
 def get_price_reader():
-    name = os.environ.get("QSTOCK_PRICE_SOURCE", "legacy")
+    name = os.environ.get("QSTOCK_PRICE_SOURCE", "new")
     try:
         return _READERS[name]
     except KeyError as exc:
         raise RuntimeError(f"QSTOCK_PRICE_SOURCE={name!r} 尚未注册或实现") from exc
-
-
-def select_daily(conn, stock_code: str, adj: str, start: str, end: str) -> list[dict]:
-    return get_price_reader().select_daily(conn, stock_code, adj, start, end)
-
-
-def select_dates(conn, stock_code: str, adj: str, start: str, end: str) -> set[str]:
-    return get_price_reader().select_dates(conn, stock_code, adj, start, end)
-
-
-def select_latest_date(conn) -> str | None:
-    return get_price_reader().select_latest_date(conn)
-
-
-def select_dominant_adj(conn, trade_date: str) -> str | None:
-    return get_price_reader().select_dominant_adj(conn, trade_date)
-
-
-def select_window_anchor(conn, trade_date: str, days: int) -> str | None:
-    return get_price_reader().select_window_anchor(conn, trade_date, days)
-
-
-def select_today_rows(conn, trade_date: str, adj: str) -> dict[str, dict]:
-    return get_price_reader().select_today_rows(conn, trade_date, adj)
-
-
-def select_window_max_close(conn, adj: str, start: str, end: str) -> dict[str, float]:
-    return get_price_reader().select_window_max_close(conn, adj, start, end)
-
-
-def select_sw_board_daily(
-    conn, trade_date: str, level: int, prefix: str | None = None, adj: str = "qfq"
-) -> list[dict]:
-    return get_price_reader().select_sw_board_daily(conn, trade_date, level, prefix, adj)

@@ -32,7 +32,7 @@ def _reachable(dsn: str) -> bool:
         return False
 
 
-# pytest 与 live-sample 共用同一把会话级咨询锁；同进程嵌套调用可重入。
+# pytest 会话持有 runner 咨询锁；同进程嵌套调用可重入。
 @pytest.fixture(scope="session", autouse=True)
 def _single_test_runner():
     """拒绝并发 runner：拿不到咨询锁直接退出（返回码 3），不产出误导性红结果。"""
@@ -44,7 +44,7 @@ def _single_test_runner():
             yield
     except TestRunnerConflict:
         pytest.exit(
-            "另一个 pytest/live 进程正持有 qstock_test runner 锁"
+            "另一个测试 runner 正持有 qstock_test runner 锁"
             "（共享库不可并发，并发会互相清空数据制造假失败）；请先结束它再跑",
             returncode=3,
         )

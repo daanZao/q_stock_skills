@@ -1,9 +1,8 @@
-"""fetch/query 能力面：raw+B 持续采集、派生查询与 legacy 兼容。
+"""内部日线采集与固定 qfq 查询。
 
 #167 的写入口由 `adjustment_pipeline` 承载：baostock 优先取 raw，逐日确认累计 B，
-再重建 hfq/state；因子未知与替代源权威字段缺失均不得判 complete。legacy 查询
-仍走腾讯 → 新浪 → baostock 与旧表。new 查询在新窗口内盘后自愈，盘中当日禁写。
-全失败返回结构化错误与 attempted_sources，不伪造数据。
+再重建 hfq/state；因子未知与替代源权威字段缺失均不得判 complete。该写入口仅供
+内部 CLI 使用。公共日线查询只读 `stock_daily_qfq`，不接受 adj、不触发上游自愈。
 
 三源对拍在 `daily_parity.py`，固定 CLI 为 `qstock-scheduler daily --check`。
 """
@@ -31,11 +30,10 @@ from .adjustment_pipeline import ensure_adjustment_coverage
 from .baostock_errors import BaostockError
 from .dates import is_trading_time, resolve_range, today_str
 from .db import connect
-from .fetch_chain import AllSourcesFailed, aggregate_error_kind, fetch_with_fallback
-from .gaps import head_tail_gaps
+from .fetch_chain import aggregate_error_kind
 from .ledger import record_collection, summarize_attempted
 from .output import error as _error
-from .price_reader import NewPriceReader, PriceQueryError, get_price_reader
+from .price_reader import NewPriceReader
 from .qfq_backfill import (
     lock_qfq_stock,
     lock_qfq_stock_session,
@@ -46,16 +44,12 @@ from .qfq_refresh import run_qfq_refresh
 from .repository import (
     reanchor_daily_qfq,
     replace_daily_qfq,
-    select_daily,
     select_daily_qfq,
-    select_daily_raw_fixed,
-    select_dates,
     select_latest_qfq_trade_date,
     select_qfq_mixed_window,
     select_qfq_pending_rows,
     select_qfq_anchor_baseline,
     set_qfq_adjustment_status,
-    upsert_daily,
     upsert_qfq_raw_identity,
 )
 from .tools_baostock import baostock_error
@@ -63,60 +57,9 @@ from .tools_baostock import baostock_error
 log = logging.getLogger(__name__)
 
 
-def ensure_coverage(
-    conn,
-    adapters: Sequence[DailyAdapter],
-    stock_code: str,
-    adj: str,
-    start: str,
-    end: str,
-    defer_dates: frozenset[str] = frozenset(),
-    force: bool = False,
-) -> dict:
-    """补齐 [start, end] 的头尾缺口，返回 {"ok", "segments", "deferred_rows"}。
-
-    仅承载 legacy 查询自愈；#167 新写入走 adjustment_pipeline。
-    defer_dates：禁写日期集（盘中禁写防线，issue #78）——命中行不落库，
-    收集进 deferred_rows 由调用方决定如何呈现。force=True 时整窗重抓。
-    """
-    existing = select_dates(conn, stock_code, adj, start, end)
-    gaps = [(start, end)] if force else head_tail_gaps(existing, start, end)
-    segments: list[dict] = []
-    deferred_rows: list[dict] = []
-    for seg_start, seg_end in gaps:
-        try:
-            result = fetch_with_fallback(adapters, stock_code, seg_start, seg_end, adj)
-        except AllSourcesFailed as e:
-            log.warning("分段补抓失败 %s~%s: %s", seg_start, seg_end, e)
-            return {
-                "ok": False,
-                "failed_segment": {"start": seg_start, "end": seg_end},
-                "attempted_sources": e.attempted,
-                "segments": segments,
-                "deferred_rows": deferred_rows,
-            }
-        keep = [r for r in result["rows"] if r["trade_date"] not in defer_dates]
-        deferred = [r for r in result["rows"] if r["trade_date"] in defer_dates]
-        n = upsert_daily(conn, stock_code, adj, keep, result["source"])
-        segment = {
-            "start": seg_start,
-            "end": seg_end,
-            "source": result["source"],
-            "rows": n,
-        }
-        if result.get("adjust_fallback"):
-            # 复权回落可见化（issue #112）：上游缺复权键按 day 数据落库
-            segment["adjust_fallback"] = True
-        if deferred:
-            segment["deferred"] = len(deferred)
-            deferred_rows.extend({**r, "source": result["source"]} for r in deferred)
-        segments.append(segment)
-    return {"ok": True, "segments": segments, "deferred_rows": deferred_rows}
-
-
 def _ledger_daily(
     conn, start: str, end: str, segments: list[dict], started: datetime,
-    section: str = "stock_daily",
+    section: str,
 ) -> None:
     """日线采集落账（issue #77）：一次区间补抓一行，trade_date 记区间尾日。"""
     rows = sum(s["rows"] for s in segments)
@@ -197,9 +140,10 @@ _ADJUST_FALLBACK_NOTE = (
 
 
 def _run(
-    stock_code: str, days, start, end, adj, adapters, tool: str, now=None,
-    force: bool = False, adjustment: bool = True, breaker=None,
+    stock_code: str, days, start, end, adj, adapters, now=None,
+    force: bool = False, breaker=None,
 ):
+    tool = "fetch_daily"
     params = {
         "stock_code": stock_code,
         "adj": adj,
@@ -213,7 +157,7 @@ def _run(
         start_d, end_d = resolve_range(days, start, end)
     except ValueError as e:
         return None, _error(tool, params, str(e))
-    if adjustment and start_d < adjustment_window_start():
+    if start_d < adjustment_window_start():
         return None, _error(
             tool,
             params,
@@ -221,28 +165,17 @@ def _run(
             error_kind="invalid_range",
         )
     if adapters is None:
-        if adjustment:
-            adapters = default_adjustment_adapters()
-        else:
-            from .adapters import default_daily_adapters
-
-            adapters = default_daily_adapters()
+        adapters = default_adjustment_adapters()
     conn, err = connect()
     if err:
         return None, _error(tool, params, err)
     try:
         started = datetime.now(timezone.utc)
         defer = frozenset({today_str(now)}) if is_trading_time(now) else frozenset()
-        if adjustment:
-            cover = ensure_adjustment_coverage(
-                conn, adapters, stock_code, start_d, end_d,
-                defer_dates=defer, force=force, breaker=breaker,
-            )
-        else:
-            cover = ensure_coverage(
-                conn, adapters, stock_code, adj, start_d, end_d,
-                defer_dates=defer, force=force,
-            )
+        cover = ensure_adjustment_coverage(
+            conn, adapters, stock_code, start_d, end_d,
+            defer_dates=defer, force=force, breaker=breaker,
+        )
         if cover.get("stopped"):
             return None, _error(
                 tool,
@@ -253,16 +186,15 @@ def _run(
                 factor_errors=cover.get("factor_errors", []),
             )
         if cover["ok"] and cover["segments"]:
-            # 采集台账（issue #77）：真实发生抓取/写库才落账；无缺口零动作不落账
             _ledger_daily(
                 conn, start_d, end_d, cover["segments"], started,
-                section="stock_daily_raw" if adjustment else "stock_daily",
+                section="stock_daily_raw",
             )
         if not cover["ok"]:
             record_collection(
                 conn,
                 trade_date=end_d,
-                section="stock_daily_raw" if adjustment else "stock_daily",
+                section="stock_daily_raw",
                 status="error",
                 error_kind=aggregate_error_kind(cover["attempted_sources"]),
                 detail=f"range {start_d}~{end_d}; "
@@ -277,15 +209,11 @@ def _run(
                 attempted_sources=cover["attempted_sources"],
                 healed=cover["segments"],
             )
-        coverage = None
-        if tool == "fetch_daily":
-            read_result = NewPriceReader().query_daily(
-                conn, stock_code, "none", start_d, end_d
-            )
-            rows = read_result["rows"]
-            coverage = read_result["adjust"]["coverage"]
-        else:
-            rows = select_daily(conn, stock_code, adj, start_d, end_d)
+        read_result = NewPriceReader().query_daily(
+            conn, stock_code, "none", start_d, end_d
+        )
+        rows = read_result["rows"]
+        coverage = read_result["adjust"]["coverage"]
     except BaostockError as exc:
         return None, baostock_error(tool, params, exc)
     finally:
@@ -309,7 +237,7 @@ def fetch_daily(
 ) -> dict:
     """抓取 raw 与累计 B 并重建派生；adj 仅为兼容保留，不选择写入口径。"""
     ctx, err = _run(
-        stock_code, days, start, end, adj, adapters, "fetch_daily", now,
+        stock_code, days, start, end, adj, adapters, now,
         force=force, breaker=breaker,
     )
     if err:
@@ -340,136 +268,6 @@ def fetch_daily(
         )
     if ctx.factor_errors:
         out["factor_errors"] = ctx.factor_errors
-    return out
-
-
-def _query_derived(reader, stock_code, days, start, end, adj, adapters, now) -> dict:
-    params = {"stock_code": stock_code, "adj": adj, "days": days, "start": start, "end": end}
-    try:
-        start_d, end_d = resolve_range(days, start, end)
-    except ValueError as e:
-        return _error("query_daily", params, str(e))
-    conn, err = connect()
-    if err:
-        return _error("query_daily", params, err)
-    healed: list[dict] = []
-    deferred_rows: list[dict] = []
-    try:
-        window_start = adjustment_window_start()
-        should_heal = end_d >= window_start and start_d >= window_start
-        if should_heal:
-            if adapters is None:
-                adapters = default_adjustment_adapters()
-            started = datetime.now(timezone.utc)
-            defer = frozenset({today_str(now)}) if is_trading_time(now) else frozenset()
-            try:
-                cover = ensure_adjustment_coverage(
-                    conn, adapters, stock_code, start_d, end_d, defer_dates=defer
-                )
-            except BaostockError as exc:
-                return baostock_error("query_daily", params, exc)
-            healed = cover["segments"]
-            deferred_rows = cover["deferred_rows"]
-            if healed:
-                _ledger_daily(
-                    conn, start_d, end_d, healed, started, section="stock_daily_raw"
-                )
-            if not cover["ok"]:
-                record_collection(
-                    conn,
-                    trade_date=end_d,
-                    section="stock_daily_raw",
-                    status="error",
-                    error_kind=aggregate_error_kind(cover["attempted_sources"]),
-                    detail=summarize_attempted(cover["attempted_sources"]),
-                    started_at=started,
-                )
-                return _error(
-                    "query_daily",
-                    params,
-                    "分段补抓失败（各数据源错误见 attempted_sources）",
-                    failed_segment=cover["failed_segment"],
-                    attempted_sources=cover["attempted_sources"],
-                    healed=healed,
-                )
-        try:
-            result = reader.query_daily(conn, stock_code, adj, start_d, end_d)
-        except PriceQueryError as e:
-            return _error("query_daily", params, str(e), error_kind=e.error_kind)
-    finally:
-        conn.close()
-    rows = result["rows"]
-    rows = rows[-days:] if days is not None else rows
-    rows = [_mark_suspension(dict(row)) for row in rows]
-    out = {
-        "status": "ok",
-        "tool": "query_daily",
-        "params": params,
-        "range": {"start": start_d, "end": end_d},
-        "data_range": _data_range(rows),
-        "count": len(rows),
-        "healed": healed,
-        "adjust": result["adjust"],
-        "rows": rows,
-    }
-    if result["adjust"]["coverage"] != "complete":
-        out["note"] = result.get("note", "复权数据覆盖不完整")
-    if deferred_rows:
-        out["note"] = (
-            f"{out['note']}；{_INTRADAY_NOTE}" if out.get("note") else _INTRADAY_NOTE
-        )
-        out["deferred_rows"] = len(deferred_rows)
-    return out
-
-
-def query_daily(
-    stock_code: str,
-    days: int | None = None,
-    start: str | None = None,
-    end: str | None = None,
-    adj: str = "qfq",
-    adapters: Sequence[DailyAdapter] | None = None,
-    now=None,
-) -> dict:
-    """查询个股日线：新窗口内盘后自愈写 raw+B；盘中当日行禁写。"""
-    reader = get_price_reader()
-    if hasattr(reader, "query_daily"):
-        return _query_derived(reader, stock_code, days, start, end, adj, adapters, now)
-    ctx, err = _run(
-        stock_code, days, start, end, adj, adapters, "query_daily", now,
-        adjustment=False,
-    )
-    if err:
-        return err
-    rows = ctx.rows
-    if ctx.deferred_rows:
-        seen = {r["trade_date"] for r in rows}
-        rows = sorted(
-            rows + [r for r in ctx.deferred_rows if r["trade_date"] not in seen],
-            key=lambda r: r["trade_date"],
-        )
-    rows = rows[-days:] if days is not None else rows
-    rows = [_mark_suspension(dict(r)) for r in rows]
-    for row in rows:
-        row["price_basis"] = "legacy_qfq" if adj == "qfq" else ("raw" if adj == "none" else adj)
-    out = {
-        "status": "ok",
-        "tool": "query_daily",
-        "params": ctx.params,
-        "range": {"start": ctx.start, "end": ctx.end},
-        "data_range": _data_range(rows),
-        "count": len(rows),
-        "healed": ctx.segments,
-        "adjust": {
-            "anchor": rows[-1]["trade_date"] if rows else None,
-            "events": [],
-            "coverage": "partial",
-        },
-        "rows": rows,
-        "note": "legacy 价格口径未接入新复权覆盖核验",
-    }
-    if ctx.deferred_rows:
-        out["note"] += "；" + _INTRADAY_NOTE + "；响应中当日行为盘中未收盘数据"
     return out
 
 
@@ -1110,69 +908,63 @@ def _qfq_universe_exclusion(stock_code: str) -> tuple[str, str] | None:
     return None
 
 
-def _query_fixed_daily(
+def query_daily_qfq(
     stock_code: str,
-    days: int | None,
-    start: str | None,
-    end: str | None,
-    basis: str,
+    days: int | None = None,
+    start: str | None = None,
+    end: str | None = None,
 ) -> dict:
-    tool = f"query_daily_{basis}"
+    tool = "query_daily_qfq"
     params = {"stock_code": stock_code, "days": days, "start": start, "end": end}
     try:
         start_d, end_d = resolve_range(days, start, end)
     except ValueError as exc:
         return _error(tool, params, str(exc))
-    universe_exclusion = _qfq_universe_exclusion(stock_code) if basis == "qfq" else None
+    universe_exclusion = _qfq_universe_exclusion(stock_code)
     try:
-        query_code = normalize_stock_code(stock_code) if basis == "qfq" else stock_code
+        query_code = normalize_stock_code(stock_code)
     except FetchError:
         query_code = stock_code
     conn, err = connect()
     if err:
         return _error(tool, params, err)
     try:
-        if basis == "qfq":
-            if universe_exclusion is not None and select_latest_qfq_trade_date(
-                conn, query_code
-            ) is None:
-                reason, note = universe_exclusion
-                return {
-                    "status": "ok",
-                    "tool": tool,
-                    "params": params,
-                    "price_basis": basis,
-                    "range": {"start": start_d, "end": end_d},
-                    "data_range": None,
-                    "count": 0,
-                    "healed": [],
-                    "rows": [],
-                    "adjustment_pending": False,
-                    "pending_event_dates": [],
-                    "empty_kind": "outside_qfq_universe",
-                    "universe": {"included": False, "reason": reason},
-                    "note": note,
-                }
-            mixed = select_qfq_mixed_window(conn, query_code, start_d, end_d)
-            if mixed is not None:
-                message = (
-                    "请求范围含 adjustflag=3 且缺少提交窗口元数据，"
-                    "无法证明可用 qfq 窗口，整窗不可用"
-                    if mixed.get("window_unverified") else
-                    f"窗口 {mixed['start']}~{mixed['end']} 含 adjustflag=3，整窗不可作为 qfq 使用"
-                )
-                return _error(
-                    tool, params, message,
-                    error_kind="mixed_adjustflag", count=0, rows=[],
-                    mixed_window=mixed,
-                )
-            rows = select_daily_qfq(conn, query_code, start_d, end_d)
-            pending_rows = select_qfq_pending_rows(conn, query_code)
-            pending_dates = [row["event_date"] for row in pending_rows]
-        else:
-            rows = select_daily_raw_fixed(conn, stock_code, start_d, end_d)
-            pending_rows = []
-            pending_dates = []
+        if universe_exclusion is not None and select_latest_qfq_trade_date(
+            conn, query_code
+        ) is None:
+            reason, note = universe_exclusion
+            return {
+                "status": "ok",
+                "tool": tool,
+                "params": params,
+                "price_basis": "qfq",
+                "range": {"start": start_d, "end": end_d},
+                "data_range": None,
+                "count": 0,
+                "healed": [],
+                "rows": [],
+                "adjustment_pending": False,
+                "pending_event_dates": [],
+                "empty_kind": "outside_qfq_universe",
+                "universe": {"included": False, "reason": reason},
+                "note": note,
+            }
+        mixed = select_qfq_mixed_window(conn, query_code, start_d, end_d)
+        if mixed is not None:
+            message = (
+                "请求范围含 adjustflag=3 且缺少提交窗口元数据，"
+                "无法证明可用 qfq 窗口，整窗不可用"
+                if mixed.get("window_unverified") else
+                f"窗口 {mixed['start']}~{mixed['end']} 含 adjustflag=3，整窗不可作为 qfq 使用"
+            )
+            return _error(
+                tool, params, message,
+                error_kind="mixed_adjustflag", count=0, rows=[],
+                mixed_window=mixed,
+            )
+        rows = select_daily_qfq(conn, query_code, start_d, end_d)
+        pending_rows = select_qfq_pending_rows(conn, query_code)
+        pending_dates = [row["event_date"] for row in pending_rows]
     except Exception as exc:
         return _error(tool, params, f"日线查询失败: {exc}", error_kind="query_failed")
     finally:
@@ -1183,40 +975,21 @@ def _query_fixed_daily(
         "status": "ok",
         "tool": tool,
         "params": params,
-        "price_basis": basis,
+        "price_basis": "qfq",
         "range": {"start": start_d, "end": end_d},
         "data_range": _data_range(rows),
         "count": len(rows),
         "healed": [],
         "rows": rows,
+        "adjustment_pending": bool(pending_dates),
+        "pending_event_dates": pending_dates,
     }
-    if basis == "qfq":
-        out["adjustment_pending"] = bool(pending_dates)
-        out["pending_event_dates"] = pending_dates
-        if pending_dates:
-            reasons = {row["reason"] for row in pending_rows}
-            notes = []
-            if "factor_unverified" in reasons:
-                notes.append("部分日期除权事件集尚未核验")
-            if "reanchor_pending" in reasons:
-                notes.append("事件日前历史尚未完成重锚")
-            out["note"] = "；".join([*notes, "当日及之后新行仍然有效"])
+    if pending_dates:
+        reasons = {row["reason"] for row in pending_rows}
+        notes = []
+        if "factor_unverified" in reasons:
+            notes.append("部分日期除权事件集尚未核验")
+        if "reanchor_pending" in reasons:
+            notes.append("事件日前历史尚未完成重锚")
+        out["note"] = "；".join([*notes, "当日及之后新行仍然有效"])
     return out
-
-
-def query_daily_qfq(
-    stock_code: str,
-    days: int | None = None,
-    start: str | None = None,
-    end: str | None = None,
-) -> dict:
-    return _query_fixed_daily(stock_code, days, start, end, "qfq")
-
-
-def query_daily_raw(
-    stock_code: str,
-    days: int | None = None,
-    start: str | None = None,
-    end: str | None = None,
-) -> dict:
-    return _query_fixed_daily(stock_code, days, start, end, "raw")

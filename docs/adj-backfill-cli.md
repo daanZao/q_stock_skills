@@ -24,7 +24,7 @@ Issue [#163](https://github.com/daanZao/q_stock_skills/issues/163)，spec [#158]
 1. `PG_DSN` 指向目标库；正式回填前**备份**四张复权影子表（或整库）：
    `stock_daily_raw`、`stock_adjust_factor`、`stock_daily_hfq`、`stock_factor_state`。
 2. `.venv` 已安装 baostock（`pip install -e ".[sources]"`）。
-3. 不与 pytest / `live-sample` 并发（共享测试库 runner 锁）。
+3. 不与 pytest 或其他触库命令并发；pytest 持有 runner 锁，本命令使用独立隔离测试库并避开其运行窗口。
 4. 窗口起点可用 `QSTOCK_ADJ_WINDOW_START` 覆盖，默认 `20230101`。
 5. 交易日历来自 `dates._MARKET_CLOSURES`（2023–2026 已列）；2027 起需按
    交易所公告补齐，否则休市日会被多请求并记 `empty`（只会多不会漏事件，

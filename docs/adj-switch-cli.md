@@ -2,6 +2,8 @@
 
 Issue [#166](https://github.com/daanZao/q_stock_skills/issues/166)，spec [#158](https://github.com/daanZao/q_stock_skills/issues/158) §2.5、§6.3、§7.4。实现位于 `src/qstock_mcp/adjustment_switch.py`；抽样测试方案见 [adj-switch-test-plan.md](adj-switch-test-plan.md)。
 
+> #220 已删除公共 `query_daily` 与 `LegacyPriceReader`。本命令现在只是 ADR 0018 旧内部状态机的暂存实现，待 #230 清理；`QSTOCK_PRICE_SOURCE=legacy` 不再启用任何公共 legacy 查询，也不构成生产回退路径。生产切读归 #219，本手册中的 #184 旧归属仅作历史审计。
+
 ## 适用场景与门禁
 
 固定入口用于：
@@ -66,8 +68,8 @@ export QSTOCK_PRICE_SOURCE=new
 
 ## 验收清单
 
-- 全局 new 读取覆盖 `query_daily`、强势股、申万、coverage、最新日期与窗口极值。
-- legacy-only、跨边界和窗口外行为符合 spec；旧表归档后 legacy 全局读取仍可用。
+- 旧 `stock_daily` 归档、恢复和修复由内部状态机完成；公共 `query_daily` 与 legacy 全局读取已由 #220 删除。
+- 跨边界和窗口外行为不再形成公共契约；旧表归档后不允许重新启用 legacy 对外读取。
 - 重复 `ensure_schema` 不重建空 `stock_daily`。
 - new 模式 morning 不双写 legacy，raw/因子持续。
 - 分别演练立即回滚、运行后修复回滚和 roll-forward；修复计数与实际行数一致，所有动作 `upstream_requests=0`。

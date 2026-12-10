@@ -390,25 +390,13 @@ def test_qfq_coverage_rejects_orphan_mixed_row_without_commit_metadata(pg_test):
     assert queried["mixed_window"] == entry["mixed_window"]
 
 
-def test_coverage_legacy_qfq_compatibility_is_explicit(pg_test):
-    conn = _conn(pg_test)
-    conn.cursor().execute(
-        "INSERT INTO stock_list (stock_code, stock_name, source)"
-        " VALUES ('600001', '旧口径股', 'fake')"
-    )
-    conn.cursor().execute(
-        "INSERT INTO stock_daily (stock_code, trade_date, adj, close)"
-        " VALUES ('600001', '20240102', 'qfq', 10)"
-    )
-    conn.commit()
-    conn.close()
+def test_coverage_rejects_retired_legacy_qfq():
+    result = verify_history_coverage("20240102", "20240102", adj="legacy_qfq")
 
-    legacy = verify_history_coverage("20240102", "20240102", adj="legacy_qfq")
-    fixed = verify_history_coverage("20240102", "20240102", adj="qfq")
-
-    assert legacy["sections"]["stock_daily"][0]["coverage"] == "complete"
-    assert legacy["universe"]["price_basis"] == "legacy_qfq"
-    assert fixed["sections"]["stock_daily"][0]["coverage"] == "partial"
+    assert result["status"] == "error"
+    assert "qfq" in result["error"]
+    assert "raw" in result["error"]
+    assert "legacy_qfq" not in result["error"]
 
 
 def test_coverage_qfq_excludes_bse_without_hiding_raw_gap(pg_test):

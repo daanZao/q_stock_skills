@@ -39,7 +39,8 @@ baostock 官方黑名单页只写了一条额度规则：**每日 API 请求不�
    - 相关数据工具在整个工具入口验证当前实例租约，在 PG 或其他数据源工作前返回
      `baostock_locked`。仅持有实例可正常 release，release 同时关闭当前进程会话。
    - #167 前 new `query_daily` 曾是纯 PG 并豁免租约；#167 接入自愈后该豁免取消，
-     入口统一验租约，缓存命中仍可在持锁后零上游。其他非 baostock 工具不受影响。
+     入口统一验租约，缓存命中仍可在持锁后零上游。#220 已删除该旧公共查询及公共
+     `fetch_daily`/`query_daily_raw`；固定 `query_daily_qfq` 纯读免租约。其他非 baostock 工具不受影响。
 4. **stale 只经人工确认，代际变更不得误删。**
    - 不做 TTL 或自动进程存活判定。`status` 展示实例信息；操作者确认持有进程终止后才执行
      `release --force`。

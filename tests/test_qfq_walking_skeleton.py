@@ -11,7 +11,6 @@ from qstock_mcp.db import ensure_schema
 from qstock_mcp.tools_daily import (
     initialize_daily_qfq,
     query_daily_qfq,
-    query_daily_raw,
 )
 
 
@@ -268,38 +267,6 @@ def test_query_daily_qfq_allows_opt_in_bse_rows_and_normalizes_prefixed_code(pg_
     assert "empty_kind" not in result
 
 
-def test_query_daily_raw_reads_existing_raw_without_adj(pg_test):
-    _init(pg_test)
-    conn = psycopg2.connect(pg_test)
-    with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO stock_daily_raw (stock_code, trade_date, open, high, low, close,"
-            " preclose, volume, amount, amplitude, change_percent, change_amount,"
-            " turnover_rate, tradestatus, source)"
-            " VALUES ('600519', '20240103', 10, 11, 9, 10.5, 10, 1000, 20.5,"
-            " 2.5, 5, 0.5, 1.2, 1, 'baostock')"
-        )
-    conn.commit()
-    conn.close()
-
-    result = query_daily_raw("600519", start="20240101", end="20240131")
-
-    assert result["status"] == "ok"
-    assert result["tool"] == "query_daily_raw"
-    assert "adj" not in result["params"]
-    assert result["count"] == 1
-    row = result["rows"][0]
-    assert row["price_basis"] == "raw"
-    assert row["adjustflag"] == 3
-    assert row["preclose"] == 10
-    assert row["amount"] == 20.5
-    assert row["volume"] == 1000
-    assert row["isST"] is None
-    assert row["amplitude"] == 2.5
-    assert row["change_amount"] == 0.5
-    assert "adjustment_pending" not in result
-
-
 def test_initialize_qfq_empty_connection_and_write_failures_are_structured(
     pg_test, monkeypatch
 ):
@@ -373,12 +340,10 @@ def test_qfq_baostock_mapping_preserves_decimal_prices_and_converts_amount():
 def test_fixed_query_contract_and_mcp_registration(pg_test):
     _init(pg_test)
     assert "adj" not in inspect.signature(query_daily_qfq).parameters
-    assert "adj" not in inspect.signature(query_daily_raw).parameters
 
     from qstock_mcp import server
 
     tools = asyncio.run(server.mcp.list_tools())
     by_name = {tool.name: tool for tool in tools}
-    for name in ("query_daily_qfq", "query_daily_raw"):
-        assert name in by_name
-        assert "adj" not in by_name[name].input_schema["properties"]
+    assert "query_daily_qfq" in by_name
+    assert "adj" not in by_name["query_daily_qfq"].input_schema["properties"]

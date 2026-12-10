@@ -113,8 +113,8 @@ pg_dump "$PG_DSN" \
 ## 验证
 
 ```bash
-.venv/bin/pytest tests/test_fetch_daily.py tests/test_query_daily_adjustment.py \
-  tests/test_scheduler.py tests/test_init_full.py tests/test_morning_batch.py
+.venv/bin/pytest tests/test_fetch_daily.py tests/test_scheduler.py \
+  tests/test_init_full.py tests/test_morning_batch.py
 .venv/bin/pytest tests/
 ```
 

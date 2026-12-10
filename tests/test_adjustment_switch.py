@@ -6,7 +6,6 @@ from qstock_mcp.adjustment import rebuild_stock
 from qstock_mcp.adjustment_switch import run_adjustment_switch
 from qstock_mcp.db import ensure_schema, list_tables
 from qstock_mcp.repository import upsert_daily
-from qstock_mcp.tools_daily import query_daily
 
 
 def _conn(pg_test):
@@ -34,6 +33,19 @@ def _raw(trade_date, close):
     }
 
 
+def _legacy_daily(conn, stock_code, start, end):
+    with conn.cursor() as cur:
+        cur.execute("SELECT to_regclass('public.stock_daily_legacy')")
+        table = "stock_daily_legacy" if cur.fetchone()[0] is not None else "stock_daily"
+        cur.execute(
+            f"SELECT trade_date, close FROM {table}"
+            " WHERE stock_code=%s AND adj='qfq' AND trade_date BETWEEN %s AND %s"
+            " ORDER BY trade_date",
+            (stock_code, start, end),
+        )
+        return [{"trade_date": day, "close": close} for day, close in cur.fetchall()]
+
+
 def test_cutover_schema_idempotency_legacy_boundary_and_immediate_rollback(
     pg_test, monkeypatch, tmp_path
 ):
@@ -55,10 +67,10 @@ def test_cutover_schema_idempotency_legacy_boundary_and_immediate_rollback(
     conn.close()
 
     monkeypatch.setenv("QSTOCK_PRICE_SOURCE", "new")
-    legacy = query_daily("600519", start="20221230", end="20221230")
-    assert legacy["status"] == "ok"
-    assert legacy["rows"][0]["close"] == 9.0
-    assert legacy["rows"][0]["price_basis"] == "legacy_qfq"
+    conn = _conn(pg_test)
+    legacy = _legacy_daily(conn, "600519", "20221230", "20221230")
+    conn.close()
+    assert legacy[0]["close"] == 9.0
 
     rollback = run_adjustment_switch("rollback", report_dir=str(tmp_path / "rollback"))
 
@@ -101,9 +113,10 @@ def test_rollback_repairs_reanchored_legacy_and_roll_forward_keeps_facts(
     assert rollback["repair"] == {"none": 2, "hfq": 2, "qfq": 2}
     assert rollback["upstream_requests"] == 0
     monkeypatch.setenv("QSTOCK_PRICE_SOURCE", "legacy")
-    repaired = query_daily("600519", start="20240102", end="20240103")
-    assert repaired["status"] == "ok"
-    assert [row["close"] for row in repaired["rows"]] == [5.0, 11.0]
+    conn = _conn(pg_test)
+    repaired = _legacy_daily(conn, "600519", "20240102", "20240103")
+    conn.close()
+    assert [row["close"] for row in repaired] == [5.0, 11.0]
 
     forward = run_adjustment_switch(
         "roll-forward", report_dir=str(tmp_path / "roll-forward")
@@ -127,8 +140,10 @@ def test_rollback_repairs_reanchored_legacy_and_roll_forward_keeps_facts(
     assert second_rollback["status"] == "ok"
     assert second_rollback["repair"]["qfq"] == 3
     monkeypatch.setenv("QSTOCK_PRICE_SOURCE", "legacy")
-    continued = query_daily("600519", start="20240102", end="20240104")
-    assert [row["close"] for row in continued["rows"]] == [5.0, 11.0, 12.0]
+    conn = _conn(pg_test)
+    continued = _legacy_daily(conn, "600519", "20240102", "20240104")
+    conn.close()
+    assert [row["close"] for row in continued] == [5.0, 11.0, 12.0]
 
 
 def test_adj_switch_cli_status(pg_test, capsys):
@@ -143,38 +158,6 @@ def test_adj_switch_cli_status(pg_test, capsys):
     assert out["status"] == "ok"
     assert out["job"] == "adj-switch"
     assert out["mode"] == "legacy"
-
-
-def test_archived_legacy_table_supports_global_legacy_reads(pg_test, monkeypatch, tmp_path):
-    from qstock_mcp import price_reader
-
-    conn = _conn(pg_test)
-    upsert_daily(
-        conn,
-        "600519",
-        "qfq",
-        [_raw("20240102", 10.0), _raw("20240103", 11.0)],
-        "legacy-source",
-    )
-    conn.close()
-    assert run_adjustment_switch(
-        "cutover", report_dir=str(tmp_path / "cutover")
-    )["status"] == "ok"
-    monkeypatch.setenv("QSTOCK_PRICE_SOURCE", "legacy")
-    try:
-        conn = _conn(pg_test)
-        rows = price_reader.select_daily(
-            conn, "600519", "qfq", "20240102", "20240103",
-        )
-        latest = price_reader.select_latest_date(conn)
-        conn.close()
-
-        assert [(row["trade_date"], row["close"]) for row in rows] == [
-            ("20240102", 10.0), ("20240103", 11.0),
-        ]
-        assert latest == "20240103"
-    finally:
-        run_adjustment_switch("rollback", report_dir=str(tmp_path / "rollback"))
 
 
 def test_report_failure_does_not_misreport_committed_cutover(pg_test, monkeypatch, tmp_path):
@@ -253,9 +236,7 @@ def test_rollback_removes_stale_qfq_when_anchor_becomes_unavailable(
         "stale_qfq": 0,
     }
     monkeypatch.setenv("QSTOCK_PRICE_SOURCE", "legacy")
-    from qstock_mcp.price_reader import select_daily
-
     conn = _conn(pg_test)
-    rows = select_daily(conn, "600519", "qfq", "20240102", "20240103")
+    rows = _legacy_daily(conn, "600519", "20240102", "20240103")
     conn.close()
     assert rows == []

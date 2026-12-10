@@ -1,6 +1,6 @@
 -- 复权影子表（issue #160）：raw + 累计 B → 物化 hfq + 每股状态；qfq 不落表。
 -- 承载：写 rebuild_stock 单票竖切（morning #161、adj-backfill #163、daily/T+0/init
--- #167 共用）；读 adjustment 快照、NewPriceReader 与统一价格接缝。
+-- #167 共用）；读 adjustment 快照、NewPriceReader（旧内部读取，公共委托已由 #220 删除）。
 -- daily/T+0/init/adj-backfill 另写 collection_log 的 stock_adjust_factor/
 -- stock_daily_raw/stock_factor_repair/stock_factor_retracted 审计行（逐日证据、
 -- 断点续跑、待修复台账与事件撤销标记）。
