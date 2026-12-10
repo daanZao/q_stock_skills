@@ -8,7 +8,7 @@ spec #71/W5 验收演练（issue #85）：以 20261014 为历史场景跑数据�
 - 复盘日 `trade_date=20261014` < 执行日 20261017 → 步骤 1 判**历史模式**：
   `fetch_board_snapshot`/`fetch_market_snapshot`/`init_database`/`mx_search`
   一律不调（服务端防线为第二道，不依赖它兜底）。
-- 20261014 是 spec 取证日：`market_boards` 当日缺失（板块节降级案例日）。
+- 20261014 是 spec 取证日：`market_boards` 当日缺失（板块节缺口案例日）。
 
 ## 台账归因（query_collection_log，trade_date=20261014）
 
@@ -37,8 +37,8 @@ spec #71/W5 验收演练（issue #85）：以 20261014 为历史场景跑数据�
 
 ## 判定线适用
 
-核心 section 永久缺失 1 项（boards）< 2 → 直接降级出报，板块轮动节切换
-申万行业自算口径（见 SKILL.md"板块节降级"节），就绪台账随报告落盘。
+核心 section 永久缺失 1 项（boards）< 2 → 直接降级出报，板块轮动节按
+申万官网行情缺口披露（见 SKILL.md"板块节缺口"节），不切换自算口径，就绪台账随报告落盘。
 若缺失 ≥2 项，开工前提示用户确认（默认继续）。
 
 ## 复现

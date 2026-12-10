@@ -9,7 +9,7 @@ description: 涨停/连板分析编排（收盘后），可单独调用、也是
 
 本技能以复盘为主、可单独调用；每日复盘（daily-review skill）调用本技能并把其摘要编进复盘报告（引用键见"输出形态"节）。
 
-**MCP 实例显式租约**：baostock 相关数据工具无锁时返回 `baostock_locked`；agent 先询问用户，得到确认后才 `baostock_lock(action="acquire")`，不得自动申请。成功后仅当前 MCP 实例可用，完成后由持有实例显式 `release`。`query_daily` 可触发自愈，不豁免租约。
+**查询与租约边界**：个股历史只使用纯读 `query_daily_qfq`，不触发上游、自愈或写库，不需要 baostock 租约；不得使用旧 `query_daily`、`query_daily_raw` 或 `fetch_daily`。其他仍需租约的 baostock 工具只有在实际调用时才按“先询问用户、确认后 acquire、持有实例显式 release”执行。
 
 ## 触发与模式
 
@@ -22,7 +22,7 @@ description: 涨停/连板分析编排（收盘后），可单独调用、也是
 1. **确定交易日**：`trade_date` 格式 `yyyymmdd`，缺省取当日，用户可指定。建议先用 `query_board_data("zt_pool")`（不带日期）确认库内最新交易日，避免拿非交易日空查。
 2. **数据就绪检查**：对当日逐表查行数——
    - 核心：`zt_pool` 经 `query_board_data("zt_pool", trade_date)`（`count=0` 即核心缺失）。zt_pool 由同花顺涨停揭秘承载（issue #120）：行内 `sealed_amount`（封单额，万元）/`reason_type`（涨停原因题材）/`limit_up_type`（板型）可直接用于龙头点评与归因；**THS 无所属行业字段，`industry` 列恒为 null**。
-   - 关键：`strong_stocks` 经 `query_board_data("strong_stocks", trade_date)`，`market_snapshot` 经 `query_snapshot(trade_date)`，`market_boards` 经 `query_board_data("market_boards", trade_date)`（分别支撑入选理由聚类、大小票/业绩粗分、行业背景参考——现仅申万行业口径，概念维度已退役 issue #119）。strong_stocks 现为**库内自算**（60 日新高 ∪ 近 10 日多次涨停，`reason` 为规则文本）：当日为 empty 且采集记录为 no_data_for_date 时说明自算输入（stock_daily 当日行）未就绪——先补日线（`fetch_daily`/`qstock-scheduler daily`）再重跑 `limitpool`，不当作上游故障。
+   - 关键：`strong_stocks` 经 `query_board_data("strong_stocks", trade_date)`，`market_snapshot` 经 `query_snapshot(trade_date)`，`market_boards` 经 `query_board_data("market_boards", trade_date)`（分别支撑入选理由聚类、大小票/业绩粗分、行业背景参考——现仅申万行业口径，概念维度已退役 issue #119）。strong_stocks 现为**库内自算**（固定 qfq 的 60 日新高 ∪ 近 10 日多次涨停，`reason` 为规则文本）：当日为 empty 且采集记录为 no_data_for_date 时，说明 qfq/zt_pool 必需输入未就绪，不当作上游故障，也不得调用公共日线工具补数。由操作者走内部 qfq 追加/追赶路径后再重跑 `limitpool`；未完成前将受影响分支列入 `data_gaps`。多次涨停分支只依赖 zt_pool；60 日新高分支受相关历史 pending 或混合窗口隔离影响，二者不得混述为当日价格错误，也不得缺一分支就把另一部分标成完整并集。
    - 缺失先补抓后重查：`fetch_board_snapshot(trade_date, sections=<缺失 section 逗号分隔>)`（sections 取值含 `zt_pool,strong_stocks`；`market_boards` 属 `boards`）、`fetch_market_snapshot(trade_date)`；重查仍缺则列入 `data_gaps`，对应归因维度降级。
    - **核心数据 `zt_pool` 全缺且补抓失败时中止分析**，向用户明确报告缺失范围与失败原因，不得基于残缺数据生成涨停结论。注意 zt_pool 补抓受 THS 低频纪律约束：当日已采集即跳过；封禁（`error_kind=upstream_unreachable`）当日勿重试。
 3. **昨日 zt_pool 同查**（晋级率输入）：取前一交易日的 `zt_pool`。前一交易日以自然日回溯逐个探测（周末/节假日自然跳过，最多回溯 5 个自然日，命中 `count>0` 即停）。昨日数据缺失（含补抓失败）时：今日梯队照常分析，晋级率维度降级并在 `data_gaps` 标注"无昨日涨停池，晋级率不可算"。
@@ -82,6 +82,6 @@ payload 结构由本 skill 约定（server 不校验，见 ADR 0003），字段�
 
 - **数据缺失不编造**：某维度数据缺失时，在结论 `data_gaps` 与对话文本中标注，该维度降级为定性描述或直接缺省，不得编造家数、晋级率、市值或点评依据。
 - **晋级率/梯队只认管道输出**：`promote_rate`、`ladder`、`ladder_detail`、`promoted`、`failed` 一律取自 indicator-tools promote 指标输出，agent 不得手算；管道返回 `insufficient_data` 时如实标注，不得用其他口径凑数。
-- **停牌表述**：连板股历史序列中停牌交易日的占位行（`query_daily` 行带 `suspended=true`/`suspended_basis`，词汇见 CONTEXT.md"停牌占位行"）由 indicator-tools 管道入口自动剔除（剔除明细见响应 `excluded_suspended`），无需手工预处理；文本表述统一为"停牌"（不写"无数据"）。
+- **停牌表述**：连板股历史序列中停牌交易日的占位行（`query_daily_qfq` 行带 `suspended=true`/`suspended_basis`，词汇见 CONTEXT.md"停牌占位行"）由 indicator-tools 管道入口自动剔除（剔除明细见响应 `excluded_suspended`），无需手工预处理；文本表述统一为"停牌"（不写"无数据"）。
 - **核心数据全缺即中止**：`zt_pool` 当日数据全缺且补抓失败时，中止分析并向用户报告缺失范围与失败原因；关键数据（strong_stocks / market_snapshot / market_boards / 昨日 zt_pool）部分缺失时标注缺失维度后继续。
 - **落库失败即中止**：`save_conclusion` 失败时向用户报告失败，不算分析完成。

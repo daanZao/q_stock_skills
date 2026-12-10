@@ -1,8 +1,9 @@
 """query_sw_board_daily 申万查询时自算（issue #75/#215，ADR 0020/0021）。
 
 当日使用 point-in-time 成分字典 × stock_daily_qfq 的有效非价格字段，复用 #224
-核心做成交额加权；current 缺失时是降级，current 存在时仅作交叉验证。历史只读
-market_boards 的官网 trend 覆盖并披露缺口，不生成或拼接本地自算历史序列。
+核心做成交额加权，仅供研究/诊断；sw_amount_weighted 与官网指数未证明对齐，
+不作为 current 缺失降级或正式报告数据源。历史只读 market_boards 的官网 trend
+覆盖并披露缺口，不生成或拼接本地自算历史序列。
 """
 
 import logging

@@ -1,4 +1,6 @@
-## 20261117 每日复盘（收盘）
+# 【已作废】20261117 每日复盘（收盘）
+
+> 本报告包含历史申万自算与 legacy/none 口径，属于当时测试留档。2026-12-10 起正式复盘只读 qfq 与申万官网 current/trend，任何日期均不消费申万自算；不得复用本报告的板块数值、主线结论或取数路径。详见 ADR 0020/0021。
 
 > **测试运行说明（非完整复盘）**：本次按 `skills/daily-review` 历史模式（`trade_date=20261117` < 执行日 20261118）执行，走默认 MCP 读取口径（`QSTOCK_PRICE_SOURCE` 未设置，即 legacy）。五个核心 section（boards / zt_pool / strong_stocks / indices / market_snapshot）在 20261117 均无采集台账、无当日行；报告仅覆盖 `index_daily`、申万行业自算板块、指数相关性与量价判定，涨停/龙虎榜/前 75/个股维度整节缺失。**未调用 `save_conclusion` 落库**。数据缺口与根因见文末。
 

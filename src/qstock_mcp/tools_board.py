@@ -43,8 +43,8 @@ boards 行业段申万承接（issue #118，spec #111）：boards section 的 fa
 分类文件）经 SwSResearchAdapter 申万专属协议供调度 CLI 调用。申万不发布的
 量比/领涨股/资金流三字段按 #113 第四态语义废弃：PLANNED_ABSENT_BOARD_FIELDS
 机器可读声明进 boards 响应与台账 detail，列恒 NULL 不报故障；板块历史回补
-（1999 起）走 scheduler backfill --source sw，申万官网故障时复盘降级用库内
-自算 query_sw_board_daily（daily-review skill 板块节降级节）。
+（1999 起）走 scheduler backfill --source sw，申万官网 current/trend 缺失时复盘
+只披露缺口；库内自算 query_sw_board_daily 仅供研究/诊断，不作正式降级。
 
 第四态 planned_absent（issue #113，spec #111/#102，ADR 0007 补记）：已定方向
 待接线的 section 在 PLANNED_ABSENT_SECTIONS 登记后以第四态占位——循环内最先

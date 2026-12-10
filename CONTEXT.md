@@ -67,8 +67,8 @@ _Avoid_: 手（库内成交量口径）
 _Avoid_: 板块映射表
 
 **自算板块行情**:
-成分字典 × 库内个股日线在**查询时实时聚合**的当日板块行情（成交额加权涨跌幅、涨跌家数、成交额合计），不加列、不物化。只用于申万 current 当日缺失时的降级与当日交叉验证，降级日整节切换并标注口径；历史只读申万 trend，历史缺口不转自算，也不用当前成分反推历史板块。
-_Avoid_: 板块回补数据、当前成分历史回看、历史自算补缺
+成分字典 × 库内个股 qfq 在**查询时实时聚合**的当日板块研究/诊断结果（成交额加权涨跌幅、涨跌家数、成交额合计），不加列、不物化。`sw_amount_weighted` 与申万官网指数的对齐尚未证明，不进入正式报告或 skill 消费；current/trend 缺失只披露，恢复正式消费须 #228 对齐研究和新的明确决策。公共工具仍限当日，全历史研究只用隔离测试库/离线入口。
+_Avoid_: 官网指数替代、正式降级口径、板块回补数据、当前成分历史回看、历史自算补缺
 
 **自算强势股**:
 strong_stocks 的库内派生产出口径（issue #120/#215，ADR 0012/0021）：固定 qfq 的 60 日新高 ∪ zt_pool 近 10 日涨停 ≥2 次，并集入选，`reason` 列为规则文本（"60日新高"/"多次涨停（近10日 N 次）"）。公共入口复用 #224 派生核心，不读旧 hfq/state；pending 与混合隔离只阻断新高分支，多次涨停分支仅依赖 zt_pool。无外部强势股池源，台账来源记 `selfcalc`。必需输入缺失按 no_data_for_date 正常语义跳过，非故障；缺一个分支不得把另一部分结果标成完整并集。
@@ -86,7 +86,7 @@ _Avoid_: 跳过 section、禁用 section
 每张表的写入方与读取方在其 DDL 文件头注释成文（`sql/NNN_*.sql` 头注"承载：写 X；读 Y"）；新增表或新写入路径必须同步头注。
 
 **停牌占位行**:
-`query_daily` 对停牌交易日输出的占位行：`tradestatus=0` 为权威标注（其余源为 null），无标注时启发式兜底（OHLC 全等且 volume/change_percent 为 null），行带 `suspended`/`suspended_basis` 字段。消费方（indicator-tools 等）按"无该交易日数据"剔除，不填充不伪造，剔除明细记 `excluded_suspended`（决策见 `docs/adr/0009`）。
+`query_daily_qfq` 对停牌交易日输出的占位行：`tradestatus=0` 为权威标注（其余源为 null），无标注时启发式兜底（OHLC 全等且 volume/change_percent 为 null），行带 `suspended`/`suspended_basis` 字段。消费方（indicator-tools 等）按"无该交易日数据"剔除，不填充不伪造，剔除明细记 `excluded_suspended`（决策见 `docs/adr/0009`）。
 _Avoid_: 停牌零值行
 
 ### 数据表语义
@@ -206,8 +206,8 @@ ADR 0018 旧模型的 `F=B/B0` 及 hfq 派生因子，已随 B0/hfq 一并淘汰
 _Avoid_: 把事件表 B 与 hfq 表 F 混为同一 factor_cum、新模型归一因子
 
 **前复权读模型**:
-以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。
-_Avoid_: qfq 读时 hfq 派生、point-in-time qfq、固定历史前复权价、归档响应即 qfq 可用
+以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。
+_Avoid_: qfq 读时 hfq 派生、point-in-time qfq、固定历史前复权价、归档响应即 qfq 可用、对外 raw 日线
 
 **全市场 qfq（qfq 全市场初始化）**:
 `qstock-scheduler qfq-backfill` 的默认 Universe：`stock_list` 中的沪深 A 股，北交所 4/8/9 显式排除并在 manifest/summary 记 excluded，不计 failed；首轮默认起点 2012，2005 为经批准的全历史扩展；截止日后上市股票经证据核实后排除。北交所数据路径与 opt-in 归 #168（ADR 0021 §1.1）。归档完成只表示完整响应入库，含 `3` 的隔离窗口不计为可用 qfq 覆盖。
@@ -262,8 +262,8 @@ _Avoid_: 当日数据错误、raw 获取失败即 qfq pending、成功空日即�
 _Avoid_: 有行即完整、采集成功即 complete、以旧因子状态代替 qfq 覆盖、混合响应按 2 行凑 qfq 覆盖
 
 **复权切读**:
-全局个股价格读取从 legacy/旧影子模型切到 raw/qfq 双口径，覆盖区间序列、横截面、窗口极值、最新日期、coverage、强势股和申万自算，不只切换单个查询工具；回填、硬验收、消费迁移和生产切读分别完成。混合响应隔离窗口必须保持不可用，不得以归档行数通过切读验收。
-_Avoid_: 只切 query_daily、以开发完成代替生产完成、沿用旧 B0 八项验收、隔离窗口随切读泄漏
+全局个股价格读取从 legacy/旧影子模型切到“内部 raw、对外 qfq”模型，覆盖区间序列、横截面、窗口极值、最新日期、coverage、强势股和四个 skill，不只切换单个查询工具；公共 query/raw/fetch 旧入口在生产切读前退出，raw 仅保留内部事实与覆盖核验。回填、硬验收、消费迁移、公共契约收口和生产切读分别完成。混合响应隔离窗口必须保持不可用，不得以归档行数通过切读验收。
+_Avoid_: 只切 query_daily、对外 raw/qfq 双服务、以开发完成代替生产完成、沿用旧 B0 八项验收、隔离窗口随切读泄漏
 
 **修复回滚**:
 ADR 0018 旧影子模型恢复 legacy 读取的历史术语；ADR 0021 不采用该回滚链，新模型异常通过 pending 补偿或人工单票全量刷新处理。
@@ -316,7 +316,7 @@ _Avoid_: skill（不加限定时）
 _Avoid_: agent skill
 
 **工具函数 skill**:
-基础证券计算能力的 agent skill，内含 Python 脚本。指标计算（MA/MACD/BOLL/RSI 等）与序列数学工具（一阶/二阶导数）。经管道组合消费统一查询吐出的 JSON（stdin 进 stdout 出），不直接访问数据库；现算现用，结果不物化。
+基础证券计算能力的 agent skill，内含 Python 脚本。指标计算（MA/MACD/BOLL/RSI 等）与序列数学工具（一阶/二阶导数）。经管道组合消费纯读 `query_daily_qfq` 吐出的 JSON（stdin 进 stdout 出），不直接访问数据库；现算现用，结果不物化，并传递 pending、混合隔离和 Universe 排除披露。
 _Avoid_: 指标库
 
 **方法论 skill**:

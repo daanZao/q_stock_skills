@@ -1,8 +1,8 @@
 """T2 新增指标（corr / vol_price / promote）管道行为测试。
 
 只测管道外部行为：stdin JSON → stdout JSON + 退出码，不测内部函数。
-corr 为多标的输入（{"series": {代码: query_daily 输出}}），vol_price 复用
-query_daily 单标的契约，promote 为昨日/今日连板数据输入。
+corr 为多标的输入（{"series": {代码: query_daily_qfq 输出}}），vol_price 复用
+query_daily_qfq 单标的契约，promote 为昨日/今日连板数据输入。
 """
 
 import io
@@ -60,7 +60,7 @@ def _corr_payload(series_map):
 def _daily_payload(closes, amounts=None, code="600519"):
     return {
         "status": "ok",
-        "tool": "query_daily",
+        "tool": "query_daily_qfq",
         "params": {"stock_code": code},
         "rows": _rows(closes, amounts),
     }

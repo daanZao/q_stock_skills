@@ -1,20 +1,20 @@
 ---
 name: sepa
-description: SEPA（Specific Entry Point Analysis，Minervini 超级绩效）分析方法论。当用户请求对个股做 SEPA 分析/趋势模板检查/VCP 入场点评估，或对三源选股结论做妙想 mx-data 抽样验证时使用；经 MCP query_daily + indicator-tools 管道获取指标、get_fundamentals 获取基本面，产出覆盖趋势、基本面、入场点、风险排查的结构化结论，验证结论落 sepa.mx_verified。
+description: SEPA（Specific Entry Point Analysis，Minervini 超级绩效）分析方法论。当用户请求对个股做 SEPA 分析/趋势模板检查/VCP 入场点评估，或对三源选股结论做妙想 mx-data 抽样验证时使用；经 MCP query_daily_qfq + indicator-tools 管道获取指标、get_fundamentals 获取基本面，产出覆盖趋势、基本面、入场点、风险排查的结构化结论，验证结论落 sepa.mx_verified。
 ---
 
 # SEPA 方法论
 
-Minervini SEPA 框架的 A 股分析指引。本 skill 为方法论 skill，主体是**判断逻辑**；指标计算一律调用 `indicator-tools`（工具函数 skill，不内嵌实现），数据一律来自 MCP 工具（`query_daily`、`get_fundamentals`），不直接访问数据库。`query_daily` 输出结构为跨仓库稳定契约，见 ADR 0001（`docs/adr/0001-mcp-server-boundary.md`）。
+Minervini SEPA 框架的 A 股分析指引。本 skill 为方法论 skill，主体是**判断逻辑**；指标计算一律调用 `indicator-tools`（工具函数 skill，不内嵌实现），数据一律来自 MCP 工具（`query_daily_qfq`、`get_fundamentals`），不直接访问数据库。`query_daily_qfq` 输出结构为跨仓库稳定契约，见 ADR 0001（`docs/adr/0001-mcp-server-boundary.md`）。
 
-**MCP 实例显式租约**：baostock 相关数据工具无锁时返回 `baostock_locked`；agent 先询问用户，得到确认后才 `baostock_lock(action="acquire")`，不得自动申请。成功后仅当前 MCP 实例可用，完成后由持有实例显式 `release`。`query_daily` 可触发自愈，不豁免租约。
+**查询与租约边界**：`query_daily_qfq` 为纯读固定 qfq，不触发上游、自愈或写库，不需要 baostock 租约，不得改用旧 `query_daily`、`query_daily_raw` 或 `fetch_daily`。`get_fundamentals` 等仍需租约的 baostock 相关工具无锁时返回 `baostock_locked`；只有实际调用这些工具时才先询问用户，确认后 acquire，并由持有实例显式 release。
 
 核心哲学：只做 Stage 2（上升阶段）的市场领导者；只在 VCP 突破枢轴点时入场；7-8% 硬止损；拒绝抄底、拒绝弱势股、拒绝无催化剂交易。
 
 ## 输入契约（取数链路）
 
-1. **日线数据**：MCP `query_daily(stock_code, days=400)`（adj 用默认 `qfq` 前复权；需 ≥250 个交易日以覆盖 200 日线与 52 周窗口；400 根同时保证 EMA 收敛）。`query_daily` 库内缺数据自动补抓（自愈），无需单独补抓步骤。**`count < 250` 时明确报告数据缺口并终止，不硬算**；`status != ok` 时如实转述错误，不拿旧数据充数。
-2. **指标结果**：将 `query_daily` 的 JSON 输出作为 stdin 管道给 `indicator-tools` 的 `scripts/indicators.py`（指标口径与边界规则见该 skill，此处不重复）：
+1. **日线数据**：MCP `query_daily_qfq(stock_code, days=400)`（固定前复权，无 `adj` 参数；需 ≥250 个交易日以覆盖 200 日线与 52 周窗口；400 根同时保证 EMA 收敛）。OHLC/preclose 为 10 位小数字符串，直接交给 indicator-tools 处理。查询只读现有数据，缺数据不自动补抓。**`count < 250` 时明确报告数据缺口并终止，不硬算**；`status != ok` 时保留 `error_kind` 并如实转述，不拿旧数据充数。`error_kind=mixed_adjustflag` 表示整窗不可用，不能按行过滤后继续。`empty_kind=outside_qfq_universe`（如北交所）表示默认 Universe 外，不是普通空数据或全市场失败，同样终止本股分析。`adjustment_pending=true` 时必须在报告中列出 `pending_event_dates`、事件原因说明和涉及价格行的 `value_origin` / `qfq_anchor_date`；pending 不等于当日及之后新行错误，但受影响历史结论须降低置信度，不得静默忽略。
+2. **指标结果**：将 `query_daily_qfq` 的 JSON 输出作为 stdin 管道给 `indicator-tools` 的 `scripts/indicators.py`（指标口径与边界规则见该 skill，此处不重复）：
    - `ma --periods 5,10,20,50,150,200`（趋势模板、均线排列）
    - `macd`（动量辅助：0 轴上方运行、死叉次数）
    - `rolling_max`/`rolling_min --window 250`（52 周高/低点）
@@ -22,9 +22,9 @@ Minervini SEPA 框架的 A 股分析指引。本 skill 为方法论 skill，主�
    - `chg --window 250`（个股 250 日涨幅；与沪深300 同期对比得 RS 近似，指数基线取法见第 4 条）
    - `ma --on volume --periods 20`（20 日均量，VCP 量能判断）
    - `diff1 --on ma200`（200 日线方向判断，判定口径见判断逻辑第一/二步）
-   - 指标返回 `insufficient_data` 时按数据缺口处理（加大 `days` 重新 `query_daily` 后重算；仍不足则报告缺口）。
+   - 指标返回 `insufficient_data` 时按数据缺口处理（加大 `days` 重新 `query_daily_qfq` 后重算；仍不足则报告缺口）。
 3. **基本面数据**：MCP `get_fundamentals(stock_code)`（proxy 透传，字段名保留上游，需自行解读）。需要：最近 4 个季度 EPS、营收、毛利率、扣非净利润、ROE。各数据源 section 不同（akshare：`financial_abstract` 新浪财务摘要 / `valuation` 百度股市通估值日序列；baostock：`profit`/`growth` 单季；`base_info` 已随东财链路退役（弃用声明见响应 `planned_absent` 键，issue #121）），`data` 中可能带 `errors` 键列出失败 section。E 维度五字段（EPS/营收/毛利率/扣非/ROE）全部在 `financial_abstract`（新浪幸存源）；**`status=error`（全部数据源失败）或所需字段缺失时，E 维度明确降级标注缺失，不臆断计分，绝不编造**（计分口径见输出契约第 3 条；兜底态 baostock 缺扣非净利润/营收同比，"加速/4 季度"类判断不可做，按降级规则标注）。
-4. **指数基线**：沪深300 等指数日线不在 `query_daily` 覆盖范围（仅个股）。RS 对比与大盘阶段判断的降级路径：`query_board_data("market_indices")` 盘面指数快照做近期表现近似（该表为盘面落库数据，查不到时先 `fetch_board_snapshot` 补抓当日盘面）；需要指数 250 日序列而无法经 MCP 获得时，RS 与大盘阶段标注"近似/降级"并说明置信度影响。
+4. **指数基线**：沪深300 等指数使用 `query_index_daily(index_code, limit=400)` 获取历史日线，并复用 chg/ma 等管道；不得用 `query_daily_qfq` 查询指数。指数行数不足 250 或缺少所需交易日时，RS 与大盘阶段明确标注缺口；只有无法取得指数历史时，才用 `query_board_data("market_indices")` 盘面快照做近期表现近似，并标注"近似/降级"及置信度影响。
 5. **催化剂/风险信息**：近期公告、新闻（会话中由用户提供或检索获得；不可得则标注缺失）。
 
 ## 判断逻辑（按顺序执行，任一否决即终止）
@@ -62,7 +62,7 @@ Stage 1/3/4 或 200 日线走平向下：**一票否决，输出"放弃"并终�
 
 ### 第五步：市场环境过滤
 
-大盘（沪深300/上证）需处于 Stage 2 或至少高于 200 日线。指数历史序列不可经 MCP 获得时，用 `query_board_data("market_indices")` 快照做近似判断并标注降级（见输入契约第 4 条）。大盘 Stage 4：仓位减半或空仓；大盘横盘：只参与 RS 90+ 且止损收紧至 5%。
+大盘（沪深300/上证）需处于 Stage 2 或至少高于 200 日线，历史序列经 `query_index_daily` 获取。指数历史不足时，才用 `query_board_data("market_indices")` 快照做近似判断并标注降级（见输入契约第 4 条）。大盘 Stage 4：仓位减半或空仓；大盘横盘：只参与 RS 90+ 且止损收紧至 5%。
 
 ## 输出契约（结构化结论）
 

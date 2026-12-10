@@ -190,6 +190,84 @@ def test_qfq_initialization_preserves_rows_outside_window(pg_test):
     ]
 
 
+def test_query_daily_qfq_discloses_bse_exclusion(pg_test):
+    result = query_daily_qfq("920001", start="20240101", end="20240131")
+
+    assert result == {
+        "status": "ok",
+        "tool": "query_daily_qfq",
+        "params": {
+            "stock_code": "920001", "days": None,
+            "start": "20240101", "end": "20240131",
+        },
+        "price_basis": "qfq",
+        "range": {"start": "20240101", "end": "20240131"},
+        "data_range": None,
+        "count": 0,
+        "healed": [],
+        "rows": [],
+        "adjustment_pending": False,
+        "pending_event_dates": [],
+        "empty_kind": "outside_qfq_universe",
+        "universe": {"included": False, "reason": "bse_excluded"},
+        "note": "北交所不进入默认 qfq Universe；这不是普通空数据或全市场失败",
+    }
+
+
+@pytest.mark.parametrize("stock_code", ["200901", "900901"])
+def test_query_daily_qfq_discloses_b_shares_without_calling_them_bse(
+    pg_test, stock_code
+):
+    result = query_daily_qfq(stock_code, start="20240101", end="20240131")
+
+    assert result["status"] == "ok"
+    assert result["count"] == 0
+    assert result["empty_kind"] == "outside_qfq_universe"
+    assert result["universe"] == {"included": False, "reason": "unsupported_stock_code"}
+    assert "B 股" in result["note"]
+    assert "北交所" not in result["note"]
+
+
+def test_query_daily_qfq_recognizes_official_old_bse_code(pg_test):
+    result = query_daily_qfq("430047", start="20240101", end="20240131")
+
+    assert result["status"] == "ok"
+    assert result["empty_kind"] == "outside_qfq_universe"
+    assert result["universe"] == {"included": False, "reason": "bse_excluded"}
+
+
+def test_query_daily_qfq_does_not_call_old_third_board_codes_bse(pg_test):
+    result = query_daily_qfq("400001", start="20240101", end="20240131")
+
+    assert result["status"] == "ok"
+    assert result["empty_kind"] == "outside_qfq_universe"
+    assert result["universe"] == {"included": False, "reason": "unsupported_stock_code"}
+    assert "北交所" not in result["note"]
+    assert "B 股" not in result["note"]
+
+
+def test_query_daily_qfq_allows_opt_in_bse_rows_and_normalizes_prefixed_code(pg_test):
+    _init(pg_test)
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO stock_daily_qfq (stock_code, trade_date, open, high, low, close,"
+            " preclose, volume, amount, adjustflag, turnover_rate, tradestatus,"
+            " change_percent, source, value_origin, qfq_anchor_date)"
+            " VALUES ('920001', '20240103', 10, 11, 9, 10.5, 10, 1000, 20.5,"
+            " 2, 1.2, 1, 5, 'baostock', 'upstream_qfq', '20240103')"
+        )
+    conn.commit()
+    conn.close()
+
+    result = query_daily_qfq("bj920001", start="20240101", end="20240131")
+
+    assert result["status"] == "ok"
+    assert result["count"] == 1
+    assert result["rows"][0]["trade_date"] == "20240103"
+    assert "empty_kind" not in result
+
+
 def test_query_daily_raw_reads_existing_raw_without_adj(pg_test):
     _init(pg_test)
     conn = psycopg2.connect(pg_test)

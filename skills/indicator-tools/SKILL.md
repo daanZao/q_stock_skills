@@ -1,21 +1,21 @@
 ---
 name: indicator-tools
-description: 证券指标计算与序列数学工具（MA/MACD/BOLL/RSI/窗口极值/最大回撤/N 日涨跌幅/一阶二阶导数/相关性矩阵/量价判定/晋级率/偏离值累计）。管道版：stdin 吃 MCP query_daily 工具的 JSON 输出（corr/promote/deviation 为各自专用输入），stdout 吐指标 JSON；纯标准库，不访问数据库，现算现用不物化。
+description: 证券指标计算与序列数学工具（MA/MACD/BOLL/RSI/窗口极值/最大回撤/N 日涨跌幅/一阶二阶导数/相关性矩阵/量价判定/晋级率/偏离值累计）。管道版：stdin 吃 MCP query_daily_qfq 工具的 JSON 输出（corr/promote/deviation 为各自专用输入），stdout 吐指标 JSON；纯标准库，不访问数据库，现算现用不物化。
 ---
 
 # indicator-tools
 
-工具函数 skill：指标按"名称 + 计算方法 + 使用方法"目录式组织。输入为 `query_daily` 工具输出的 JSON（stdin），输出为标准化指标 JSON（stdout）；纯 Python 标准库，无第三方依赖，任何能跑 Python 3.11+ 的 agent 环境可用（与仓库 pyproject 口径一致）。
+工具函数 skill：指标按"名称 + 计算方法 + 使用方法"目录式组织。输入为 `query_daily_qfq` 工具输出的 JSON（stdin），输出为标准化指标 JSON（stdout）；纯 Python 标准库，无第三方依赖，任何能跑 Python 3.11+ 的 agent 环境可用（与仓库 pyproject 口径一致）。
 
 ## 调用方式
 
 ```bash
-<query_daily 输出 JSON> | python scripts/indicators.py --indicator <指标名> [参数...]
+<query_daily_qfq 输出 JSON> | python scripts/indicators.py --indicator <指标名> [参数...]
 ```
 
-典型组合：agent 调用 MCP `query_daily` 拿到日线 JSON 后，直接作为本脚本的 stdin（可经临时文件或 heredoc 传递）。
+典型组合：agent 调用 MCP `query_daily_qfq` 拿到日线 JSON 后，直接作为本脚本的 stdin（可经临时文件或 heredoc 传递）。
 
-**MCP 实例显式租约**：baostock 相关数据工具无锁时返回 `baostock_locked`；agent 先询问用户，得到确认后才 `baostock_lock(action="acquire")`，不得自动申请。成功后仅当前 MCP 实例可用，完成后由持有实例显式 `release`。`query_daily` 可触发自愈，不豁免租约；本 skill 的指标脚本本身不直连 baostock。
+**纯读边界**：`query_daily_qfq` 只读库内固定 qfq，不接受 `adj`，不触发上游、自愈或写库，也不需要 baostock 租约。不得改用旧 `query_daily`、`query_daily_raw` 或 `fetch_daily` 补数；数据不足、pending、混合隔离和北交所排除均按下述披露处理。
 
 公共参数：`--tail N`（输出末尾 N 个点，默认 60，0=全部）。
 
@@ -25,27 +25,33 @@ description: 证券指标计算与序列数学工具（MA/MACD/BOLL/RSI/窗口�
 - `1`：输入/运行时错误（stdin 非法 JSON、上游 `status!=ok`、行数据缺列或非数值）
 - `2`：参数错误（argparse 校验失败、`--on` 等取值非法）
 
-**输入契约**（`query_daily` 输出结构，属跨仓库稳定契约，见 ADR 0001）：
+**输入契约**（`query_daily_qfq` 输出结构，属跨仓库稳定契约，见 ADR 0001）：
 
 ```json
 {
   "status": "ok",
-  "tool": "query_daily",
-  "params": {"stock_code": "600519", "adj": "qfq", "days": null, "start": null, "end": null},
+  "tool": "query_daily_qfq",
+  "params": {"stock_code": "600519", "days": null, "start": null, "end": null},
+  "price_basis": "qfq",
   "range": {"start": "...", "end": "..."},
   "data_range": {"start": "...", "end": "..."},
   "count": 250,
   "healed": [],
-  "adjust": {"anchor": "...", "events": [], "coverage": "complete"},
+  "adjustment_pending": false,
+  "pending_event_dates": [],
   "rows": [
-    {"trade_date": "...", "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0,
-     "volume": 1.0, "amount": 1.0, "amplitude": null, "change_percent": null,
-     "change_amount": null, "turnover_rate": null, "source": "...", "price_basis": "qfq"}
+    {"trade_date": "...", "open": "1.0000000000", "high": "1.1000000000",
+     "low": "0.9000000000", "close": "1.0500000000", "preclose": "1.0000000000",
+     "volume": 1000, "amount": 20000.5, "amplitude": null, "change_percent": 1.25,
+     "change_amount": null, "turnover_rate": 2.5, "source": "baostock",
+     "value_origin": "upstream_qfq", "qfq_anchor_date": "...", "price_basis": "qfq"}
   ]
 }
 ```
 
-`rows` 按 `trade_date` 升序；`open/high/low/close/volume/amount` 须为数值（缺失视为输入错误，exit 1）。`stock_code` 从 `params` 回显到输出。行级 `price_basis` 取 `qfq/hfq/raw/legacy_qfq`；`adjust.coverage=partial/unknown` 时响应必带 `note`，指标脚本仍只消费既有数值列，消费侧口径门控由 #157 承接。
+`rows` 按 `trade_date` 升序；OHLC/preclose 是保留 10 位小数的数值字符串，脚本转为浮点数计算；volume/amount 也须可转为数值，change_percent 为数值或 null。缺失或非法必需列仍为输入错误（exit 1）。`stock_code` 从 `params` 回显到输出，行级 `price_basis` 固定为 `qfq`，不再有 hfq/raw/legacy_qfq 或 `adjust.coverage` 口径。
+
+**披露传递**：单标的输出保留顶层 `price_basis`、`adjustment_pending`、`pending_event_dates`、`note`；corr 使用 `series_disclosures`，deviation 使用 `leg_disclosures` 分标的保留。qfq 输入带行级元数据时，对应披露含 `price_metadata`（按交易日映射 `value_origin` / `qfq_anchor_date`），无需回读原始 JSON 即可引用价格来源与锚日期；指数腿或无行输入不伪造该字段。上游 `error_kind=mixed_adjustflag` 原样进入错误输出，corr/deviation 在日期对齐前拒绝对应标的，不得只取混合窗口中的部分行。北交所、沪深 B 股等默认 Universe 外代码在无 opt-in qfq 行时以上游 `empty_kind=outside_qfq_universe` 和 `universe.reason=bse_excluded/unsupported_stock_code` 传递，即使指标状态为 `insufficient_data` 也不得改写成普通空数据或全市场失败；已有 opt-in qfq 行时正常计算，pending 不表示当日及之后新行错误。
 
 **停牌行消费规则**（spec #71 / W2）：停牌占位行按"无该交易日数据"剔除，不填充不伪造。判定顺序——有标注以标注为准（`suspended=true` 或 `tradestatus=0`）；无标注时兜底启发式：`open=high=low=close` 且 `volume`/`change_percent` 为 `null`。剔除后必需列校验继续严格（非停牌行缺列仍 exit 1），剔除后长度喂 `available_length` 与最小长度检查。剔除明细以 `excluded_suspended`（`{"count", "dates"}`；`corr` 按标的代码、`deviation` 按 `stock`/`benchmark` 腿分键）记入响应，无剔除时该字段不出现。
 
@@ -53,7 +59,7 @@ description: 证券指标计算与序列数学工具（MA/MACD/BOLL/RSI/窗口�
 
 **输出契约**：`status=ok` 时含 `stock_code`、`indicator`、`params`（参数回显）、`data_range`、`required_length`/`available_length`、`boundary_rule`、`series`（每点含 `trade_date`，数值保留 4 位小数，头部按边界规则为 null）。`status=insufficient_data` 时明确给出 `required_length` 与 `available_length`，exit 0。
 
-**前置**：调用 `query_daily` 时取够长度（MACD 至少 35 根，EMA 收敛建议 ≥200 根；rolling/maxdd/chg 默认窗口 250）。数据不足时本脚本只报 `insufficient_data`，需要 agent 用更大的 `days`/`start` 重新查询。
+**前置**：调用 `query_daily_qfq` 时取够长度（MACD 至少 35 根，EMA 收敛建议 ≥200 根；rolling/maxdd/chg 默认窗口 250）。数据不足时本脚本只报 `insufficient_data`，需要 agent 用更大的 `days`/`start` 重新查询。
 
 ## 指标目录
 
@@ -102,7 +108,7 @@ description: 证券指标计算与序列数学工具（MA/MACD/BOLL/RSI/窗口�
 ### corr — 多标的相关性矩阵
 
 - **计算方法**：多标的按 `trade_date` 交集对齐后（任一侧取值为 null 的交易日剔除），两两计算 Pearson 相关系数。方差为 0 的标的（如一字横盘）对应矩阵位置为 null。**窗口由调用方传入的序列长度控制**（20 日窗口就传 20 根），`--tail` 不适用。
-- **使用方法**：`--indicator corr [--on change_percent]`。输入为多标的对象，每个标的值就是一份 `query_daily` 输出（至少含 `rows`）：
+- **使用方法**：`--indicator corr [--on change_percent]`。输入为多标的对象，每个标的值就是一份 `query_daily_qfq` 输出（至少含 `rows`）：
 
 ```json
 {"status": "ok",
@@ -110,12 +116,12 @@ description: 证券指标计算与序列数学工具（MA/MACD/BOLL/RSI/窗口�
             "399001": {"status": "ok", "rows": [...]}}}
 ```
 
-至少 2 个标的、交集至少 2 个交易日，否则分别 exit 1 / `insufficient_data`（exit 0）。输出含 `symbols`（排序后代码表）、`aligned_length`、`data_range` 与 `matrix`（`{行代码: {列代码: 相关系数}}`，4 位小数，对称、对角线为 1）。`--on` 支持 `open`/`high`/`low`/`close`/`volume`/`amount`/`maN`，另支持 corr 专用的 `change_percent`（涨跌幅序列——**指数/个股相关性的标准口径**，`query_daily` 与 `query_index_daily` 的 rows 均含此列；区间内 null 点从对齐交集剔除）。典型用途：个股与指数/板块的相关性、组合内标的共振检查。
+至少 2 个标的、交集至少 2 个交易日，否则分别 exit 1 / `insufficient_data`（exit 0）。输出含 `symbols`（排序后代码表）、`aligned_length`、`data_range` 与 `matrix`（`{行代码: {列代码: 相关系数}}`，4 位小数，对称、对角线为 1）。`--on` 支持 `open`/`high`/`low`/`close`/`volume`/`amount`/`maN`，另支持 corr 专用的 `change_percent`（涨跌幅序列——**指数/个股相关性的标准口径**，`query_daily_qfq` 与 `query_index_daily` 的 rows 均含此列；区间内 null 点从对齐交集剔除）。典型用途：个股与指数/板块的相关性、组合内标的共振检查。
 
 ### vol_price — 量价背离/配合判定
 
 - **计算方法**：逐日算价格环比 `price_chg = (close/前收-1)*100` 与成交额环比 `amount_chg = (amount/前额-1)*100`；按阈值 θ（`--threshold`，小数，默认 0.2=20%）分量档：`amount_chg >= θ*100` 放量，`<= -θ*100` 缩量，其间平量。形态 = 量档 + 价向：**放量上涨/缩量上涨/平量上涨/放量下跌/缩量下跌/平量下跌/平盘**。`divergence=true` 仅当**缩量上涨**（价升量减，经典量价背离）；放量上涨/缩量下跌为量价配合。首点无环比为 null。
-- **使用方法**：`--indicator vol_price [--threshold 0.2]`（输入即标准 `query_daily` 输出，`close`/`amount` 列）。输出列 `price_chg`/`amount_chg`（%，4 位小数）、`vol_price`（形态标签）、`divergence`（布尔）。至少需要 2 根日线。
+- **使用方法**：`--indicator vol_price [--threshold 0.2]`（输入即标准 `query_daily_qfq` 输出，`close`/`amount` 列）。输出列 `price_chg`/`amount_chg`（%，4 位小数）、`vol_price`（形态标签）、`divergence`（布尔）。至少需要 2 根日线。
 
 ### promote — 晋级率与连板梯队
 

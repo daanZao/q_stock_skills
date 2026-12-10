@@ -146,6 +146,9 @@ def query_daily_qfq(
     价格字符串保留 10 位，返回行级来源/锚日期和股票级全部 pending，即使 pending
     不在返回窗口内也不会丢失。factor_unverified 表示事件集尚未核验；
     reanchor_pending 表示事件日前历史尚未完成重锚；两种情况的当日及之后新行仍然有效。
+    北交所、沪深 B 股等默认 Universe 外代码在无 opt-in qfq 行时返回
+    empty_kind=outside_qfq_universe 和具体排除原因，不表示普通空数据或全市场失败；
+    已有 opt-in qfq 行时正常查询。
     """
     return tools_daily.query_daily_qfq(stock_code, days=days, start=start, end=end)
 
@@ -188,12 +191,14 @@ def query_sw_board_daily(
     level: int = 1,
     industry_code: str | None = None,
 ) -> dict:
-    """申万板块查询（纯读不补抓）：当日以 point-in-time 成分 × stock_daily_qfq 非价格字段自算，current 缺失时降级、存在时仅作交叉验证。
+    """申万板块研究/诊断查询（纯读不补抓）：当日以 point-in-time 成分 × stock_daily_qfq 非价格字段自算。
 
-    输出成交额加权涨跌幅、涨/跌/平家数、成交额（万元）、成分覆盖和 pending/混合隔离披露，
-    每行携带 basis="sw_amount_weighted"。历史只披露 market_boards 官网 trend 覆盖，
-    不生成或拼接本地自算历史序列。trade_date 缺省取 qfq 最新交易日；level 1=一级 /
-    2=二级；industry_code 支持 2/4 位前缀或 6 位完整码。空结果 count:0 非错误。
+    sw_amount_weighted 与官网指数的对齐尚未证明，不作为 current 缺失降级或正式报告数据源；
+    恢复正式消费须 #228 对齐研究和新的明确决策。输出成交额加权涨跌幅、涨/跌/平家数、
+    成交额（万元）、成分覆盖和 pending/混合隔离披露，每行携带 basis="sw_amount_weighted"。
+    历史只披露 market_boards 官网 trend 覆盖，不生成或拼接本地自算历史序列。
+    trade_date 缺省取 qfq 最新交易日；level 1=一级 / 2=二级；industry_code 支持
+    2/4 位前缀或 6 位完整码。空结果 count:0 非错误。
     """
     return tools_sw_board.query_sw_board_daily(trade_date, level, industry_code)
 

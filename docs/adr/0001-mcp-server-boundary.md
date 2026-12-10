@@ -1,13 +1,16 @@
 # MCP server 的能力边界：五个数据能力面，指标计算留在 skill 侧
 
-本项目的 MCP 数据服务是旧 B/S 分析系统 Server 端的替代品，能力边界定为五个数据面：init（建库初始化）、fetch/ingest（抓取并规格化落库）、proxy（基本面数据透传封装，不落库）、query（库内数据统一查询，日线缺数据自动补抓的自愈契约）、conclusions（分析结论读写）。
+2026-12-10 修订：用户确认对外日线只提供 `stock_daily_qfq` 的纯读查询；`stock_daily_raw` 仅作内部事实，不形成 MCP 或 skill 消费契约。旧 `query_daily`、公共 `query_daily_raw` 和 `fetch_daily` 由 #220 在 #216 消费迁移后、#219 生产切读前删除。本修订是目标边界，不表示公共工具已经完成退出。
 
-**指标计算（MA/MACD/BOLL/RSI 等）不在 MCP 边界内**，而是留在 agent skill 侧：skill 内嵌 Python 脚本经管道组合消费 query 工具吐出的 JSON（stdin 进 stdout 出），现算现用，结果不物化、不写回数据库。
+本项目的 MCP 数据服务是旧 B/S 分析系统 Server 端的替代品，能力边界定为五个数据面：init（建库初始化）、fetch/ingest（抓取并规格化落库）、proxy（基本面数据透传封装，不落库）、query（库内数据统一查询；对外日线为固定 qfq 纯读，不含缺数据自动补抓）、conclusions（分析结论读写）。日线采集、追赶和修复走内部 CLI/运维入口，不经公共 MCP 日线工具。
 
-理由：指标是库内日线数据的纯函数，物化只会引入一致性问题；数据接口的变化频率远低于指标清单，把指标放在 skill 侧让 MCP server 保持稳定，指标演进不拖累 server 发版；管道组合让 skill 不直接依赖数据库连接，任何能跑 Python 的通用 agent 环境都可用。
+**指标计算（MA/MACD/BOLL/RSI 等）不在 MCP 边界内**，而是留在 agent skill 侧：skill 内嵌 Python 脚本经管道组合消费 `query_daily_qfq` 等 query 工具吐出的 JSON（stdin 进 stdout 出），现算现用，结果不物化、不写回数据库。
+
+理由：指标是库内日线数据的纯函数，物化只会引入一致性问题；数据接口的变化频率远低于指标清单，把指标放在 skill 侧让 MCP server 保持稳定，指标演进不拖累 server 发版；管道组合让 skill 不直接依赖数据库连接，任何能跑 Python 的通用 agent 环境都可用。对外只保留 qfq 还避免 raw、none、hfq 等多套价格口径经 `adj` 或隐藏转发重新进入分析链。
 
 ## Consequences
 
 - 新增指标不需要改 MCP server，只需要改/新增 skill。
-- skill 脚本的输入契约是 MCP query 工具的输出 JSON 结构，该输出结构因此成为跨仓库的稳定契约，变更需谨慎。
-- 调用方需保证查询的日线长度满足指标收敛要求（如 MACD 建议 ≥200 根）。
+- skill 脚本的日线输入契约是纯读 `query_daily_qfq` 的输出 JSON 结构，该输出结构因此成为跨仓库的稳定契约，变更需谨慎；高精度价格字符串、来源、锚日期、pending 和混合隔离均是契约的一部分。
+- `stock_daily_raw` 只供内部 qfq 追加、事件重锚、覆盖核验和生产追赶使用，不得经 skill 或公共 MCP 查询暴露。
+- 调用方需保证查询的日线长度满足指标收敛要求（如 MACD 建议 ≥200 根）；查询不触发补抓，数据不足或隔离必须显式披露。

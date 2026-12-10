@@ -19,7 +19,7 @@ import indicators  # noqa: E402
 
 
 def _query_payload(closes, code="600519"):
-    """构造 query_daily 输出结构（升序 rows）。"""
+    """构造 query_daily_qfq 输出结构（升序 rows）。"""
     rows = [
         {
             "trade_date": f"2026-01-{i + 1:02d}" if i < 31 else f"2026-02-{i - 30:02d}",
@@ -40,14 +40,15 @@ def _query_payload(closes, code="600519"):
     ]
     return {
         "status": "ok",
-        "tool": "query_daily",
-        "params": {"stock_code": code, "adj": "qfq", "days": None,
-                   "start": None, "end": None},
+        "tool": "query_daily_qfq",
+        "params": {"stock_code": code, "days": None, "start": None, "end": None},
         "range": {"start": rows[0]["trade_date"], "end": rows[-1]["trade_date"]},
         "data_range": {"start": rows[0]["trade_date"], "end": rows[-1]["trade_date"]},
         "count": len(rows),
         "healed": [],
-        "adjust": {"anchor": rows[-1]["trade_date"], "events": [], "coverage": "complete"},
+        "price_basis": "qfq",
+        "adjustment_pending": False,
+        "pending_event_dates": [],
         "rows": rows,
     }
 
@@ -218,17 +219,19 @@ class TestCLI:
         assert out["series"][-1]["ma5"] == pytest.approx(
             sum(closes[-5:]) / 5, abs=1e-4)
 
-    @pytest.mark.parametrize("coverage", ["partial", "unknown"])
-    def test_new_adjust_metadata_keeps_existing_indicator_input_compatible(
-        self, monkeypatch, capsys, coverage
+    def test_qfq_pending_metadata_keeps_existing_indicator_input_compatible(
+        self, monkeypatch, capsys
     ):
         payload = _query_payload([1.0, 2.0, 3.0])
-        payload["adjust"]["coverage"] = coverage
-        payload["note"] = "覆盖状态说明"
+        payload["adjustment_pending"] = True
+        payload["pending_event_dates"] = ["2026-01-02"]
+        payload["note"] = "事件日前历史尚未完成重锚"
         rc, out = _run_cli(monkeypatch, capsys, payload, "--indicator", "diff1")
         assert rc == 0
         assert out["status"] == "ok"
         assert out["series"][-1]["diff1_close"] == 1.0
+        assert out["pending_event_dates"] == ["2026-01-02"]
+        assert out["note"] == "事件日前历史尚未完成重锚"
 
     def test_tail_zero_outputs_all(self, monkeypatch, capsys):
         rc, out = _run_cli(monkeypatch, capsys, _query_payload([10.0, 11.0, 12.0]),
@@ -284,7 +287,7 @@ class TestCLI:
         assert out["status"] == "error"
 
     def test_upstream_error_status_exit_1(self, monkeypatch, capsys):
-        payload = {"status": "error", "tool": "query_daily", "error": "分段补抓失败"}
+        payload = {"status": "error", "tool": "query_daily_qfq", "error": "上游查询失败"}
         rc, out = _run_cli(monkeypatch, capsys, payload, "--indicator", "ma")
         assert rc == 1
         assert out["status"] == "error"

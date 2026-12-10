@@ -1,28 +1,28 @@
-"""indicator-tools（管道版）：stdin 吃 query_daily 输出 JSON，stdout 吐指标 JSON。
+"""indicator-tools（管道版）：stdin 吃 query_daily_qfq 输出 JSON，stdout 吐指标 JSON。
 
 口径基线继承旧契约（旧系统 data_provider/base.py calculate_indicators）：
 min_periods=窗口、MACD EMA(12/26,9) adjust=False、RSI Wilder 平滑、BOLL(20,2) ddof=0。
 纯标准库实现，不直接访问数据库，指标现算现用、不物化（边界见 docs/adr/0001）。
 
 用法：
-    <query_daily JSON> | python indicators.py --indicator macd [--tail 60]
-    <query_daily JSON> | python indicators.py --indicator ma --periods 5,10,20,60
-    <query_daily JSON> | python indicators.py --indicator diff1 --on close
+    <query_daily_qfq JSON> | python indicators.py --indicator macd [--tail 60]
+    <query_daily_qfq JSON> | python indicators.py --indicator ma --periods 5,10,20,60
+    <query_daily_qfq JSON> | python indicators.py --indicator diff1 --on close
     <corr JSON>      | python indicators.py --indicator corr [--on change_percent]
     <promote JSON>   | python indicators.py --indicator promote
 
-corr 输入为多标的：{"status":"ok","series":{代码: query_daily 输出}}；
+corr 输入为多标的：{"status":"ok","series":{代码: query_daily_qfq 输出}}；
 --on 可用 change_percent（涨跌幅序列，仅 corr 支持，null 点从对齐交集中剔除）。
 promote 输入为昨日/今日连板数据：{"status":"ok","yesterday":{...},"today":{...}}，
 其中 yesterday.boards 应只含昨日连板股（limit_count >= 2），today.boards 为
 今日全部涨停股。
-deviation 输入为个股/基准双腿：{"status":"ok","stock":<query_daily 输出>,
-"benchmark":<query_daily/query_index_daily 输出>}，按 trade_date 交集对齐、
+deviation 输入为个股/基准双腿：{"status":"ok","stock":<query_daily_qfq 输出>,
+"benchmark":<query_daily_qfq/query_index_daily 输出>}，按 trade_date 交集对齐、
 剔除任一侧 change_percent 为 null 的交易日，逐日偏离值 = 个股涨跌幅 − 基准
 涨跌幅，按 --windows（默认 10,30）滚动累计；--skip-leading N 剔除个股序列
 前 N 个交易日（新股上市无涨跌幅限制期不计入，调用方负责让序列从上市首日起）。
 
-停牌占位行（query_daily 输出的 suspended=true / tradestatus=0 行，或无标注的
+停牌占位行（query_daily_qfq 输出的 suspended=true / tradestatus=0 行，或无标注的
 OHLC 全等且 volume/change_percent 为 null 的行）在 parse_cols 入口按
 "无该交易日数据"剔除，不填充不伪造；剔除后必需列校验继续严格。剔除数量
 以 excluded_suspended 字段记入响应（count + dates；无剔除时字段不出现）。
@@ -249,7 +249,7 @@ def pearson(xs: list, ys: list) -> Optional[float]:
 
 BASE_COLUMNS = ("open", "high", "low", "close", "volume", "amount")
 
-# corr 专用 --on 列：涨跌幅序列（query_daily/query_index_daily 的 rows 均含此列，
+# corr 专用 --on 列：涨跌幅序列（query_daily_qfq/query_index_daily 的 rows 均含此列，
 # 可为 null）；其余指标的 --on 不支持（None 无法参与窗口/差分计算）
 CORR_EXTRA_COLUMNS = ("change_percent",)
 
@@ -329,6 +329,19 @@ def emit(payload: dict) -> None:
     print(json.dumps(payload, ensure_ascii=False))
 
 
+class PayloadError(ValueError):
+    def __init__(self, message: str, error_kind: str | None = None):
+        super().__init__(message)
+        self.error_kind = error_kind
+
+
+def _input_error(exc: Exception) -> dict:
+    out = {"status": "error", "error": str(exc)}
+    if isinstance(exc, PayloadError) and exc.error_kind:
+        out["error_kind"] = exc.error_kind
+    return out
+
+
 def _read_payload() -> dict:
     """读取 stdin JSON 并做公共校验（合法 JSON、dict、status=ok）；失败抛 ValueError。"""
     try:
@@ -338,14 +351,16 @@ def _read_payload() -> dict:
     if not isinstance(payload, dict):
         raise ValueError("stdin 须为 JSON 对象")
     if payload.get("status") != "ok":
-        raise ValueError(
+        raise PayloadError(
             f"上游 status={payload.get('status')!r}（{payload.get('error', '无 error 字段')}），"
-            "请传入 status=ok 的输入")
+            "请传入 status=ok 的输入",
+            payload.get("error_kind"),
+        )
     return payload
 
 
 def load_stdin() -> dict:
-    """读取 stdin 的 query_daily 输出 JSON；失败抛 ValueError。"""
+    """读取 stdin 的 query_daily_qfq 输出 JSON；失败抛 ValueError。"""
     payload = _read_payload()
     rows = payload.get("rows")
     if not isinstance(rows, list):
@@ -400,8 +415,37 @@ def _excluded_field(excluded: list) -> dict:
     return {"count": len(excluded), "dates": excluded}
 
 
+def _qfq_disclosure(payload: dict) -> dict:
+    out = {
+        key: payload[key]
+        for key in (
+            "price_basis", "adjustment_pending", "pending_event_dates", "note",
+            "empty_kind", "universe",
+        )
+        if key in payload
+    }
+    price_metadata = {}
+    for row in payload.get("rows", []):
+        if not isinstance(row, dict) or not row.get("trade_date"):
+            continue
+        metadata = {
+            key: row[key]
+            for key in ("value_origin", "qfq_anchor_date")
+            if key in row
+        }
+        if metadata:
+            price_metadata[row["trade_date"]] = metadata
+    if price_metadata:
+        out["price_metadata"] = price_metadata
+    return out
+
+
+def _attach_qfq_disclosure(out: dict, payload: dict) -> None:
+    out.update(_qfq_disclosure(payload))
+
+
 def run_corr(args, params) -> int:
-    """corr：多标的相关性矩阵。输入 {"series": {代码: query_daily 输出}}，
+    """corr：多标的相关性矩阵。输入 {"series": {代码: query_daily_qfq 输出}}，
     按 trade_date 交集对齐后两两计算 Pearson。"""
     try:
         payload = _read_payload()
@@ -409,19 +453,26 @@ def run_corr(args, params) -> int:
         if not isinstance(raw, dict) or len(raw) < 2:
             raise ValueError(
                 "corr 输入须含 series 对象（至少 2 个标的："
-                '{"status":"ok","series":{代码: query_daily 输出}}）')
+                '{"status":"ok","series":{代码: query_daily_qfq 输出}}）')
         per: dict[str, tuple[list, Series]] = {}
         excluded: dict[str, list] = {}
+        disclosures = {}
         for code, sub in raw.items():
             rows = sub.get("rows") if isinstance(sub, dict) else None
             if not isinstance(rows, list):
                 raise ValueError(f"series[{code!r}] 缺少 rows 数组")
+            if sub.get("status") not in (None, "ok"):
+                raise PayloadError(
+                    f"series[{code!r}] 上游错误（{sub.get('error', '无 error 字段')}）",
+                    sub.get("error_kind"),
+                )
+            disclosures[code] = _qfq_disclosure(sub)
             dates, cols, excl = parse_cols(rows)
             per[code] = (dates, resolve_base_series(cols, args.on))
             if excl:
                 excluded[code] = excl
     except (ValueError, TypeError, AttributeError) as e:
-        emit({"status": "error", "error": str(e)})
+        emit(_input_error(e))
         return 1
 
     common: Optional[set] = None
@@ -440,6 +491,8 @@ def run_corr(args, params) -> int:
                    "message": f"corr 至少需要 2 个对齐交易日，当前交集仅 {len(aligned)} 个"}
         if excluded_field:
             payload["excluded_suspended"] = excluded_field
+        if any(disclosures.values()):
+            payload["series_disclosures"] = disclosures
         emit(payload)
         return 0
 
@@ -462,6 +515,8 @@ def run_corr(args, params) -> int:
            "matrix": matrix}
     if excluded_field:
         out["excluded_suspended"] = excluded_field
+    if any(disclosures.values()):
+        out["series_disclosures"] = disclosures
     emit(out)
     return 0
 
@@ -469,7 +524,7 @@ def run_corr(args, params) -> int:
 def run_deviation(args, windows: list) -> int:
     """deviation：个股对基准指数的偏离值窗口累计（严重异动监控口径）。
 
-    输入 {"stock": <query_daily 输出>, "benchmark": <query_daily/query_index_daily 输出>}；
+    输入 {"stock": <query_daily_qfq 输出>, "benchmark": <query_daily_qfq/query_index_daily 输出>}；
     按 trade_date 交集对齐、剔除任一侧 change_percent 为 null 的交易日与
     --skip-leading 指定的个股前 N 个交易日，逐日偏离值 = 个股涨跌幅 − 基准涨跌幅，
     各窗口滚动累计（min_periods=窗口，头部 null）。aligned < min(windows) 报
@@ -478,10 +533,17 @@ def run_deviation(args, windows: list) -> int:
         payload = _read_payload()
         legs = {}
         leg_excluded: dict[str, list] = {}
+        disclosures = {}
         for key in ("stock", "benchmark"):
             leg = payload.get(key)
             if not isinstance(leg, dict) or not isinstance(leg.get("rows"), list):
                 raise ValueError(f"输入缺少 {key}.rows 数组")
+            if leg.get("status") not in (None, "ok"):
+                raise PayloadError(
+                    f"{key} 上游错误（{leg.get('error', '无 error 字段')}）",
+                    leg.get("error_kind"),
+                )
+            disclosures[key] = _qfq_disclosure(leg)
             dates, cols, excl = parse_cols(leg["rows"])
             leg_params = leg.get("params") or {}
             code = leg_params.get("stock_code") or leg_params.get("index_code")
@@ -490,7 +552,7 @@ def run_deviation(args, windows: list) -> int:
             if excl:
                 leg_excluded[key] = excl
     except (ValueError, TypeError, AttributeError) as e:
-        emit({"status": "error", "error": str(e)})
+        emit(_input_error(e))
         return 1
 
     stock, bench = legs["stock"], legs["benchmark"]
@@ -514,6 +576,8 @@ def run_deviation(args, windows: list) -> int:
                               f"当前交集仅 {len(aligned)} 个"}
         if excluded_suspended:
             payload["excluded_suspended"] = excluded_suspended
+        if any(disclosures.values()):
+            payload["leg_disclosures"] = disclosures
         emit(payload)
         return 0
 
@@ -541,6 +605,8 @@ def run_deviation(args, windows: list) -> int:
            "series": points}
     if excluded_suspended:
         out["excluded_suspended"] = excluded_suspended
+    if any(disclosures.values()):
+        out["leg_disclosures"] = disclosures
     emit(out)
     return 0
 
@@ -606,7 +672,7 @@ def run_promote(args, params) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="指标计算（stdin 吃 query_daily JSON，stdout 吐指标 JSON）")
+        description="指标计算（stdin 吃 query_daily_qfq JSON，stdout 吐指标 JSON）")
     ap.add_argument("--indicator", required=True,
                     choices=["ma", "macd", "boll", "rsi", "diff1", "diff2",
                              "rolling_max", "rolling_min", "maxdd", "chg",
@@ -683,7 +749,7 @@ def main() -> int:
         payload = load_stdin()
         dates, cols, excl = parse_cols(payload["rows"])
     except (ValueError, TypeError, AttributeError) as e:
-        emit({"status": "error", "error": str(e)})
+        emit(_input_error(e))
         return 1
 
     stock_code = (payload.get("params") or {}).get("stock_code")
@@ -696,6 +762,7 @@ def main() -> int:
                "message": f"计算 {args.indicator} 至少需要 {need} 根日线，输入仅 {have} 根"}
         if excl:
             out["excluded_suspended"] = _excluded_field(excl)
+        _attach_qfq_disclosure(out, payload)
         emit(out)
         return 0
 
@@ -730,6 +797,7 @@ def main() -> int:
     }
     if excl:
         out["excluded_suspended"] = _excluded_field(excl)
+    _attach_qfq_disclosure(out, payload)
     emit(out)
     return 0
 

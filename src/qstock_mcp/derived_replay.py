@@ -18,9 +18,9 @@ PriceReader，不读取 raw+B/hfq/state；纯本地重放，上游请求数为 0
   失败日保留旧版本并可断点重试；台账区分完整重放(ok)/空结果(empty)/
   输入不足(error/input_incomplete)/失败(error/derived_failed)。
 - 申万：历史只读官网 trend/current 落库行，缺日只披露不转自算；成交额加权
-  自算限当日 current 缺失降级或当日交叉验证（compute_sw_fallback_rows 以 today
-  参数强制当日边界），非价格字段 change_percent/amount 与复权口径无关，
-  pending/混合隔离仅披露不阻断非价格计算。
+  自算仅供研究/诊断（compute_sw_fallback_rows 以 today 参数强制当日边界），
+  与官网指数未证明对齐，不进入正式报告。非价格字段 change_percent/amount 与
+  复权口径无关，pending/混合隔离仅披露不阻断非价格计算。
 """
 
 from __future__ import annotations
@@ -689,7 +689,7 @@ def compute_sw_fallback_rows(
     """
     trade_date, today = normalize_date(trade_date), normalize_date(today)
     if trade_date != today:
-        raise ValueError("申万自算降级仅限当日 current 缺失；历史缺失不转自算")
+        raise ValueError("申万自算仅限当日研究/诊断；历史缺失不转自算")
     if level not in (1, 2):
         raise ValueError(f"非法 level: {level!r}")
     where = "WHERE p.board_code LIKE %s" if prefix is not None else ""

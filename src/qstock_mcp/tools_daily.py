@@ -25,6 +25,7 @@ from .adapters import (
     default_qfq_event_adapters,
     fetch_failure_kind,
 )
+from .adapters._bse_codes import normalize_stock_code
 from .adjustment import adjustment_window_start
 from .adjustment_pipeline import ensure_adjustment_coverage
 from .baostock_errors import BaostockError
@@ -1095,6 +1096,20 @@ def append_daily_qfq(
     return resumed
 
 
+def _qfq_universe_exclusion(stock_code: str) -> tuple[str, str] | None:
+    try:
+        code = normalize_stock_code(stock_code)
+    except FetchError:
+        return "unsupported_stock_code", "无法识别的代码不在默认 qfq Universe；这不是普通空数据或全市场失败"
+    if code.startswith("920"):
+        return "bse_excluded", "北交所不进入默认 qfq Universe；这不是普通空数据或全市场失败"
+    if code.startswith(("200", "900")):
+        return "unsupported_stock_code", "沪深 B 股不进入默认 qfq Universe；这不是普通空数据或全市场失败"
+    if code[:1] not in ("0", "3", "6"):
+        return "unsupported_stock_code", "该代码不在默认 qfq Universe（仅沪深 A 股）；这不是普通空数据或全市场失败"
+    return None
+
+
 def _query_fixed_daily(
     stock_code: str,
     days: int | None,
@@ -1108,12 +1123,37 @@ def _query_fixed_daily(
         start_d, end_d = resolve_range(days, start, end)
     except ValueError as exc:
         return _error(tool, params, str(exc))
+    universe_exclusion = _qfq_universe_exclusion(stock_code) if basis == "qfq" else None
+    try:
+        query_code = normalize_stock_code(stock_code) if basis == "qfq" else stock_code
+    except FetchError:
+        query_code = stock_code
     conn, err = connect()
     if err:
         return _error(tool, params, err)
     try:
         if basis == "qfq":
-            mixed = select_qfq_mixed_window(conn, stock_code, start_d, end_d)
+            if universe_exclusion is not None and select_latest_qfq_trade_date(
+                conn, query_code
+            ) is None:
+                reason, note = universe_exclusion
+                return {
+                    "status": "ok",
+                    "tool": tool,
+                    "params": params,
+                    "price_basis": basis,
+                    "range": {"start": start_d, "end": end_d},
+                    "data_range": None,
+                    "count": 0,
+                    "healed": [],
+                    "rows": [],
+                    "adjustment_pending": False,
+                    "pending_event_dates": [],
+                    "empty_kind": "outside_qfq_universe",
+                    "universe": {"included": False, "reason": reason},
+                    "note": note,
+                }
+            mixed = select_qfq_mixed_window(conn, query_code, start_d, end_d)
             if mixed is not None:
                 message = (
                     "请求范围含 adjustflag=3 且缺少提交窗口元数据，"
@@ -1126,8 +1166,8 @@ def _query_fixed_daily(
                     error_kind="mixed_adjustflag", count=0, rows=[],
                     mixed_window=mixed,
                 )
-            rows = select_daily_qfq(conn, stock_code, start_d, end_d)
-            pending_rows = select_qfq_pending_rows(conn, stock_code)
+            rows = select_daily_qfq(conn, query_code, start_d, end_d)
+            pending_rows = select_qfq_pending_rows(conn, query_code)
             pending_dates = [row["event_date"] for row in pending_rows]
         else:
             rows = select_daily_raw_fixed(conn, stock_code, start_d, end_d)
