@@ -26,9 +26,10 @@ qstock-scheduler limitpool --probe
 ```
 
 - `--date` 缺省当日；非交易日执行产出 empty 台账（正常语义）。
-- **建议执行时机**：19:30 之后——strong_stocks 自算需要 stock_daily 当日行
-  （腾讯/新浪 T+0，见 README 时间线）；早于日线入口运行时 strong_stocks 按
-  no_data_for_date 跳过（非故障），补完日线重跑即可。
+- **建议执行时机**：19:30 之后——#215 起 strong_stocks 复用固定 qfq 派生核心，
+  需要 stock_daily_qfq 的 60 交易日窗口与 zt_pool 近 10 日完整台账；不读旧 hfq/state。
+  pending 与含 `3` 窗口只阻断新高分支，多次涨停分支仍只依赖 zt_pool。必需输入不完整时按
+  no_data_for_date 跳过（非故障），补齐固定口径输入后重跑即可。
 - 退出码：0 = 全部成功（含 empty 无数据）；1 = 任一段失败（如 THS 封禁
   upstream_unreachable，当日勿重试，等次日）；2 = 参数错误。
 

@@ -188,13 +188,12 @@ def query_sw_board_daily(
     level: int = 1,
     industry_code: str | None = None,
 ) -> dict:
-    """申万板块自算行情（统一查询面，纯读不补抓）：point-in-time 成分归属（字典最新生效行）× 库内个股日线，单日截面按行业聚合。
+    """申万板块查询（纯读不补抓）：当日以 point-in-time 成分 × stock_daily_qfq 非价格字段自算，current 缺失时降级、存在时仅作交叉验证。
 
-    输出成交额加权涨跌幅（停牌占位行剔除并归一）、涨/跌/平家数、成交额合计
-    （万元）、成分股数与参与计算数，每行携带 basis="sw_amount_weighted"。
-    trade_date 缺省取库内最新交易日（yyyymmdd 或 yyyy-mm-dd）；level 1=一级
-    （行业码前 2 位）/2=二级（前 4 位）；industry_code 可选过滤（2/4 位前缀或
-    6 位完整码）。空结果 count:0 非错误；非法参数走统一 error 契约。
+    输出成交额加权涨跌幅、涨/跌/平家数、成交额（万元）、成分覆盖和 pending/混合隔离披露，
+    每行携带 basis="sw_amount_weighted"。历史只披露 market_boards 官网 trend 覆盖，
+    不生成或拼接本地自算历史序列。trade_date 缺省取 qfq 最新交易日；level 1=一级 /
+    2=二级；industry_code 支持 2/4 位前缀或 6 位完整码。空结果 count:0 非错误。
     """
     return tools_sw_board.query_sw_board_daily(trade_date, level, industry_code)
 

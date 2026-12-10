@@ -1,5 +1,5 @@
 -- raw/qfq 双日线模型的响应归档与前复权读表（issue #210/#226，spec #206，ADR 0021）。
--- 承载：写 initialize_daily_qfq、append_daily_qfq（#212/#213）、人工刷新、#226 暂存导入及 #223 direct-restore；读 query_daily_qfq、close pending 汇总（#213）、#223 direct-export 与后续固定价格接缝。
+-- 承载：写 initialize_daily_qfq、append_daily_qfq（#212/#213）、人工刷新、#226 暂存导入及 #223 direct-restore；读 query_daily_qfq、close pending 汇总（#213）、#223 direct-export、#224 派生核心及 #215 强势股/申万当日自算/覆盖核验。
 -- 初始化/人工刷新写 upstream_qfq；日常与事件管线写 raw_identity/local_reanchor。含 3 窗口只归档并整窗隔离。
 CREATE TABLE IF NOT EXISTS stock_daily_qfq (
     stock_code         text NOT NULL,

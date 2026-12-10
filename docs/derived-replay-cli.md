@@ -5,11 +5,11 @@
 ## 1. 边界与完成语义
 
 - 固定入口 `qstock-scheduler derived-replay`，核心层 `derived_replay.py`；**仅允许 `qstock_test*`**，生产业务库写入为 0；纯本地重放，`upstream_requests` 恒为 0，缺事实只报告缺口，不自动转为重新采集。
-- 派生计算显式读取 `stock_daily_qfq` / `zt_pool` / `stock_list` 等冻结事实，不经过全局旧 PriceReader，不读取 raw+B/hfq/state；现有公共入口（close/limitpool 旧自算）在 #215 前保持旧行为。
+- 派生计算显式读取 `stock_daily_qfq` / `zt_pool` / `stock_list` 等冻结事实，不经过全局旧 PriceReader，不读取 raw+B/hfq/state；#215 已将 close/limitpool 公共强势股入口委托同一核心，skills 编排迁移仍归 #216。
 - 规则不变（ADR 0012）：60 交易日 qfq 收盘新高 ∪ 近 10 交易日 `zt_pool` 涨停 ≥ 2 次。窗口外 60/10 日窗前输入只作计算输入，不写作目标输出。
 - 输入完整性：每个目标日先核验 60 日 qfq 窗（窗口内每个交易日全市场有行）与 10 日 `zt_pool` 窗（每日有 ok/empty 采集台账）。`zt_pool` 缺失是输入缺口，不是零涨停；不完整日不写派生行、不判完整交付，不得只算单一分支冒充完整并集。
 - 含 `adjustflag=3` 窗口对 60 日新高分支整窗不可用（#226）：相关股票不取 `2` 行拼凑，只作隔离披露；`adjustment_status` 非空为 pending 披露，同样只影响新高分支。多次涨停分支仅依赖 `zt_pool`，两者均不受影响。窗口完整性按可用 Universe 判定，隔离/pending 清单单独披露。
-- 申万：历史只读官网 trend/current 落库行（`check_sw_window`），缺日披露不转自算、不引入当前成分历史回看；成交额加权自算仅限当日 current 缺失降级（`compute_sw_fallback_rows` 以 `today` 强制当日边界），非价格字段可计算但保留 pending 披露，不落历史序列。
+- 申万：历史只读官网 trend/current 落库行（`check_sw_window`），缺日披露不转自算、不引入当前成分历史回看；成交额加权自算限当日 current 缺失降级或当日交叉验证（`compute_sw_fallback_rows` 以 `today` 强制当日边界），非价格字段可计算但保留 pending/混合隔离披露，不落历史序列。
 - 成功日事务内整日替换 `strong_stocks`：空结果日清除旧行、修订后落选行不残留；失败日保留旧版本并可断点重试。
 - 派生交付不等于消费者迁移或生产切读完成；输入变化后必须重算受影响结果，不导入陈旧派生快照。
 
@@ -44,7 +44,7 @@ PG_DSN=postgresql://localhost/qstock_test \
 
 响应含 `window`、逐日 `days`、`summary`（ok/empty/input_incomplete/failed/skipped）、`delivery_complete` 与 `upstream_requests`。`delivery_complete=true` 当且仅当窗口内每个交易日都有 ok/empty 派生台账（含断点跳过日）；存在 input_incomplete 或 failed 时必为 false。
 
-台账 section 为 `strong_stocks_derived`，与旧自算 `strong_stocks`（source=selfcalc）区分：
+台账 section 为 `strong_stocks_derived`，与公共自算 `strong_stocks`（source=selfcalc）区分：
 
 | status | error_kind | 含义 |
 |---|---|---|

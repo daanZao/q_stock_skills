@@ -77,8 +77,8 @@
                              龙虎榜固定入口：单日实时抓取；历史仅 basic/statistic，
                              深圳同花顺主采、完整官方日保留，--force 整窗重抓；
                              staging 优先复用库内数据（ADR 0016）。
-  coverage [--start D --end D | --trading-days N]
-                             历史分析窗口覆盖核验，纯读不触发抓取。
+  coverage [--start D --end D | --trading-days N] [--adj qfq|none]
+                             历史分析窗口覆盖核验，纯读不触发抓取；缺省 qfq，none=raw。
   live-sample [--seed N] [--end D] [--throttle SEC]
                              隔离库代表股 90 日 + 板块成分全集 10 日抽样；
                              固定种子、异常每组最多补抽一次（issue #134）。
@@ -1024,6 +1024,7 @@ def cmd_coverage(
     start_arg: str | None = None,
     end_arg: str | None = None,
     trading_days: int | None = None,
+    adj: str = "qfq",
 ) -> int:
     """历史分析窗口只读覆盖核验。"""
     tool = "coverage"
@@ -1040,7 +1041,7 @@ def cmd_coverage(
     except ValueError as e:
         _emit({"status": "error", "job": tool, "error": str(e)})
         return 1
-    result = verify_history_coverage(start, end)
+    result = verify_history_coverage(start, end, adj=adj)
     _emit({"job": tool, "mode": "verify", "trading_days": trading_days, **result})
     return 0 if result.get("status") == "ok" else 1
 
@@ -1562,6 +1563,10 @@ def _main(argv: list[str] | None = None,
                             help="核验终点 yyyymmdd")
     p_coverage.add_argument("--trading-days", type=int, default=None,
                             help="最近 N 个交易日；可用 --end 指定截止日")
+    p_coverage.add_argument(
+        "--adj", choices=("qfq", "none"), default="qfq",
+        help="个股覆盖口径：qfq=固定前复权（缺省），none=raw 不复权",
+    )
     p_live = sub.add_parser(
         "live-sample", help="隔离库代表股 90 日 + 板块成分全集 10 日 live 抽样")
     p_live.add_argument("--seed", type=int, default=134,
@@ -1772,7 +1777,7 @@ def _main(argv: list[str] | None = None,
         if args.command == "coverage":
             return cmd_coverage(
                 start_arg=args.start, end_arg=args.end,
-                trading_days=args.trading_days,
+                trading_days=args.trading_days, adj=args.adj,
             )
         if args.command == "live-sample":
             return cmd_live_sample(

@@ -62,7 +62,7 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 .venv/bin/qstock-scheduler coverage --trading-days 90
 ```
 
-查看各数据面的 `missing_days` 和 `status`，再确认是否按本指南覆盖窗内数据。预检发现缺口时返回退出码 1，表示“覆盖不完整”，不是命令自身故障。空库可跳过本步。
+查看各数据面的 `missing_days` 和 `status`，再确认是否按本指南覆盖窗内数据。预检发现缺口时返回退出码 1，表示“覆盖不完整”，不是命令自身故障。空库可跳过本步。个股缺省按固定 qfq 核验；本章 `daily --all` 产生 raw 事实时，验收命令显式加 `--adj none`，不以旧 hfq/state 代替 qfq 覆盖。
 
 已有库还要保存窗外业务行与复权口径基线，供第 8 步做刷新前后对照。把 `START`/`END` 换成实际窗口：
 
@@ -143,10 +143,10 @@ stderr，最终 JSON 输出到 stdout；耗时随窗口交易日数增长，以�
 ### 8. 验收覆盖结果
 
 ```bash
-QSTOCK_PRICE_SOURCE=new .venv/bin/qstock-scheduler coverage --trading-days 90
+.venv/bin/qstock-scheduler coverage --trading-days 90 --adj none
 ```
 
-这里显式用 new reader 核验 raw 连续性、事件证据与派生状态；不代表已经执行生产切读。
+这里显式核验 raw 日期连续性，不读取旧 hfq/state，也不把 raw 覆盖冒充 qfq 覆盖；不代表已经执行生产切读。
 
 **完成标准**：返回 `status="ok"`，且 `summary.gaps=0`。逐项检查，而不是只看退出码：
 
@@ -299,7 +299,7 @@ QSTOCK_PRICE_SOURCE=new .venv/bin/qstock-scheduler coverage --trading-days 90
   .venv/bin/qstock-scheduler coverage --start 20260601 --end 20261023
   ```
 
-- **关键参数**：使用 `--trading-days`，或成对使用 `--start/--end`；可用 `--end` 配合 `--trading-days` 指定截止日。
+- **关键参数**：使用 `--trading-days`，或成对使用 `--start/--end`；可用 `--end` 配合 `--trading-days` 指定截止日。`--adj qfq` 为缺省固定前复权核验，`--adj none` 独立核验 raw；两者不共用覆盖或 pending 结论。
 - **结果判断**：`status="ok"` 且 `summary.gaps=0` 才通过；`missing_days` 和 `status="gap"` 用于定位缺口。发现缺口时退出码 1。
 - **详细说明**：核验个股、7 大指数、申万板块和龙虎榜；快速引导第 8 步给出完整使用顺序。
 

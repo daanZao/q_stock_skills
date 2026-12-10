@@ -1,10 +1,13 @@
-"""全局个股价格读取的 new 实现契约（issue #166）。"""
+"""公共消费者独立于旧全局 PriceReader（issue #166/#215）。"""
 
 import psycopg2
 import pytest
+from psycopg2.extras import execute_values
 
 from qstock_mcp.adjustment import rebuild_stock
 from qstock_mcp.db import ensure_schema
+from qstock_mcp.ledger import record_collection
+from qstock_mcp.repository import upsert_stock_list
 from qstock_mcp.tools_strong import compute_strong_rows
 
 
@@ -16,36 +19,35 @@ def _conn(pg_test):
 
 def _raw(trade_date, close, *, pct=0.0):
     return {
-        "trade_date": trade_date,
-        "open": close,
-        "high": close,
-        "low": close,
-        "close": close,
-        "preclose": close,
-        "volume": 1000,
-        "amount": 100.0,
-        "amplitude": None,
-        "change_percent": pct,
-        "change_amount": None,
-        "turnover_rate": 1.0,
-        "tradestatus": 1,
-        "source": "baostock",
+        "trade_date": trade_date, "open": close, "high": close, "low": close,
+        "close": close, "preclose": close, "volume": 1000, "amount": 100.0,
+        "amplitude": None, "change_percent": pct, "change_amount": None,
+        "turnover_rate": 1.0, "tradestatus": 1, "source": "baostock",
     }
 
 
-def test_new_reader_supports_strong_stock_window_and_cross_section(pg_test, monkeypatch):
-    conn = _conn(pg_test)
-    rebuild_stock(
-        conn,
-        "600519",
-        [_raw("20240102", 10.0), _raw("20240103", 11.0, pct=-45.4545)],
-        [{"ex_date": "20240103", "factor_cum": 2.0}],
-        baseline_factor=1.0,
+def _qfq(conn, code, trade_date, close, *, pct=0.0, amount=100.0, status=None):
+    conn.cursor().execute(
+        "INSERT INTO stock_daily_qfq (stock_code, trade_date, close, change_percent,"
+        " volume, amount, turnover_rate, source, value_origin, adjustment_status)"
+        " VALUES (%s, %s, %s, %s, 1000, %s, 1, 'fake', 'upstream_qfq', %s)",
+        (code, trade_date, close, pct, amount, status),
     )
+
+
+def test_strong_stock_window_ignores_old_global_reader(pg_test, monkeypatch):
+    conn = _conn(pg_test)
+    upsert_stock_list(conn, [{"stock_code": "600519", "stock_name": "贵州茅台"}], "fake")
+    _qfq(conn, "600519", "20240102", 10.0)
+    _qfq(conn, "600519", "20240103", 11.0, pct=-45.4545)
+    for day in ("20240102", "20240103"):
+        record_collection(
+            conn, trade_date=day, section="zt_pool", status="ok", source="ths", rows=0,
+        )
     conn.close()
     monkeypatch.setenv("QSTOCK_PRICE_SOURCE", "new")
-    monkeypatch.setattr("qstock_mcp.tools_strong.HIGH_WINDOW_DAYS", 2)
-    monkeypatch.setattr("qstock_mcp.tools_strong.MULTI_ZT_WINDOW_DAYS", 2)
+    monkeypatch.setattr("qstock_mcp.derived_replay.HIGH_WINDOW_DAYS", 2)
+    monkeypatch.setattr("qstock_mcp.derived_replay.MULTI_ZT_WINDOW_DAYS", 2)
 
     conn = _conn(pg_test)
     rows = compute_strong_rows(conn, "20240103")
@@ -60,7 +62,7 @@ def test_new_reader_supports_strong_stock_window_and_cross_section(pg_test, monk
     assert rows[0]["amount"] == pytest.approx(100.0)
 
 
-def test_new_reader_supports_sw_board_latest_date_and_aggregation(pg_test, monkeypatch):
+def test_sw_board_latest_date_and_aggregation_use_fixed_qfq(pg_test, monkeypatch):
     from qstock_mcp.tools_sw_board import query_sw_board_daily
 
     conn = _conn(pg_test)
@@ -75,13 +77,12 @@ def test_new_reader_supports_sw_board_latest_date_and_aggregation(pg_test, monke
             " VALUES ('600519', '240101', '20200101', 'sw'),"
             " ('000001', '240101', '20200101', 'sw')"
         )
-    conn.commit()
     for code, amount, pct in (("600519", 100.0, 1.0), ("000001", 300.0, 3.0)):
-        first = _raw("20240102", 10.0)
-        latest = {**_raw("20240103", 11.0, pct=pct), "amount": amount}
-        rebuild_stock(conn, code, [first, latest], [], baseline_factor=1.0)
+        _qfq(conn, code, "20240103", 11.0, pct=pct, amount=amount)
+    conn.commit()
     conn.close()
     monkeypatch.setenv("QSTOCK_PRICE_SOURCE", "new")
+    monkeypatch.setattr("qstock_mcp.tools_sw_board.today_str", lambda: "20240103")
 
     result = query_sw_board_daily()
 
@@ -96,23 +97,13 @@ def test_new_reader_supports_sw_board_latest_date_and_aggregation(pg_test, monke
     assert (row["up_count"], row["stock_count"], row["counted_count"]) == (2, 2, 2)
 
 
-def test_new_coverage_rejects_pending_even_when_raw_dates_are_complete(pg_test, monkeypatch):
-    from qstock_mcp.repository import upsert_stock_list
+def test_qfq_coverage_rejects_pending_even_when_dates_are_complete(pg_test, monkeypatch):
     from qstock_mcp.tools_coverage import verify_history_coverage
 
     conn = _conn(pg_test)
     upsert_stock_list(conn, [{"stock_code": "600519", "stock_name": "贵州茅台"}], "fake")
-    rebuild_stock(
-        conn,
-        "600519",
-        [_raw("20240102", 10.0), _raw("20240103", 11.0)],
-        [],
-        baseline_factor=1.0,
-    )
-    with conn.cursor() as cur:
-        cur.execute(
-            "UPDATE stock_factor_state SET rebuild_pending=true WHERE stock_code='600519'"
-        )
+    _qfq(conn, "600519", "20240102", 10.0)
+    _qfq(conn, "600519", "20240103", 11.0, status="reanchor_pending")
     conn.commit()
     conn.close()
     monkeypatch.setenv("QSTOCK_PRICE_SOURCE", "new")
@@ -123,31 +114,26 @@ def test_new_coverage_rejects_pending_even_when_raw_dates_are_complete(pg_test, 
     assert entry["missing_days"] == []
     assert entry["coverage"] == "partial"
     assert entry["status"] == "gap"
+    assert entry["pending_reasons"] == ["reanchor_pending"]
     assert entry["note"]
     assert result["status"] == "error"
     assert result["summary"]["gaps"] >= 1
 
 
-def test_new_strong_stock_never_falls_back_to_raw_when_hfq_is_unavailable(
-    pg_test, monkeypatch
-):
+def test_strong_stock_never_falls_back_to_old_hfq_or_raw(pg_test, monkeypatch):
     conn = _conn(pg_test)
+    upsert_stock_list(conn, [{"stock_code": "600519", "stock_name": "贵州茅台"}], "fake")
     rebuild_stock(
         conn,
         "600519",
-        [
-            _raw("20240102", 10.0),
-            {**_raw("20240103", 11.0), "change_percent": None},
-        ],
+        [_raw("20240102", 10.0), _raw("20240103", 11.0)],
         [{"ex_date": "20240103", "factor_cum": 2.0}],
     )
     conn.close()
     monkeypatch.setenv("QSTOCK_PRICE_SOURCE", "new")
-    monkeypatch.setattr("qstock_mcp.tools_strong.HIGH_WINDOW_DAYS", 2)
-    monkeypatch.setattr("qstock_mcp.tools_strong.MULTI_ZT_WINDOW_DAYS", 2)
 
     conn = _conn(pg_test)
     rows = compute_strong_rows(conn, "20240103")
     conn.close()
 
-    assert rows == []
+    assert rows is None

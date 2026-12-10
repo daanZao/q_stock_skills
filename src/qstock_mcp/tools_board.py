@@ -61,9 +61,9 @@ zt_pool/strong_stocks 承载切换（issue #120，spec #111，ADR 0012）——�
   纪律：不进入同源重试）+ 封禁探测命中按 upstream_unreachable 语义上报
   （THS IP 级封禁视同连接级故障，触发核心 section 中止线）。单池失败、
   他池成功时拿到的池照常落库并以 partial_error 报告（lhb 部分失败同构）。
-- strong_stocks → 库内自算（tools_strong）：stock_daily 60 日新高 ∪
-  zt_pool 近 10 日多次涨停；输入缺失（当日无日线）按 no_data_for_date
-  正常语义跳过，非故障不中止。
+- strong_stocks → 库内自算（tools_strong，#215）：固定 qfq 60 日新高 ∪
+  zt_pool 近 10 日多次涨停；必需输入缺失按 no_data_for_date 正常语义跳过，
+  pending/混合隔离仅阻断新高分支，非故障不中止。
 """
 
 import logging
@@ -227,22 +227,27 @@ def _zt_pool_section(conn, trade_date: str, started) -> dict:
 
 
 def _strong_stocks_section(conn, trade_date: str, started) -> dict:
-    """strong_stocks 段（issue #120）：库内自算（tools_strong）+ 落库 + 落账。
+    """strong_stocks 段：复用固定 qfq 派生核心，原子替换并披露分支状态。"""
+    from .derived_replay import replace_strong_day_rows
+    from .tools_strong import compute_strong_result
 
-    自算输入缺失（stock_daily 当日无数据）按 no_data_for_date 正常语义跳过：
-    非故障、不中止——先经 daily 入口补当日日线后重跑本段即可。
-    """
-    from .tools_strong import compute_strong_rows
-
-    rows = compute_strong_rows(conn, trade_date)
+    computed = compute_strong_result(conn, trade_date)
+    rows = computed["rows"]
+    disclosure = {
+        "pending_codes": computed["pending_codes"],
+        "quarantined_codes": computed["quarantined_codes"],
+    }
     if rows is None:
-        note = ("stock_daily 当日无数据，跳过自算"
-                "（先经 daily 入口补当日日线后重跑）")
+        gaps = {
+            key: computed[key]
+            for key in ("qfq_days_missing", "zt_pool_days_missing", "stock_list_rows")
+        }
+        note = "固定 qfq/zt_pool 输入不完整，跳过自算；不得只计算单一分支"
         record_collection(
             conn, trade_date=trade_date, section="strong_stocks",
             status="empty", source="selfcalc", rows=0,
             error_kind="no_data_for_date",
-            detail="selfcalc_skip: stock_daily 无当日行", started_at=started,
+            detail=f"selfcalc_skip: {gaps}", started_at=started,
         )
         return {
             "rows": 0,
@@ -250,15 +255,24 @@ def _strong_stocks_section(conn, trade_date: str, started) -> dict:
             "source": "selfcalc",
             "empty_kind": "no_data_for_date",
             "note": note,
+            "input_gaps": gaps,
+            **disclosure,
         }
-    n = _upsert_section(conn, "strong_stocks", rows, trade_date)
+    n = replace_strong_day_rows(conn, trade_date, rows)
     record_collection(
-        conn, trade_date=trade_date, section="strong_stocks", status="ok",
-        source="selfcalc", rows=n,
-        detail="selfcalc: stock_daily 60日新高 ∪ zt_pool 近10日多次涨停",
+        conn, trade_date=trade_date, section="strong_stocks",
+        status="empty" if not rows else "ok", source="selfcalc", rows=n,
+        detail=(
+            "selfcalc: stock_daily_qfq 60日新高 ∪ zt_pool 近10日多次涨停；"
+            f"pending={len(computed['pending_codes'])}，"
+            f"mixed_adjustflag={len(computed['quarantined_codes'])}（仅影响新高分支）"
+        ),
         started_at=started,
     )
-    res: dict = {"rows": n, "source": "selfcalc", "status": "ok"}
+    res: dict = {
+        "rows": n, "source": "selfcalc", "status": "ok",
+        "price_basis": "qfq", **disclosure,
+    }
     if not rows:
         res["empty_kind"] = "no_data_for_date"
     return res

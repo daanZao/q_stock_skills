@@ -146,8 +146,7 @@ def test_adj_switch_cli_status(pg_test, capsys):
 
 
 def test_archived_legacy_table_supports_global_legacy_reads(pg_test, monkeypatch, tmp_path):
-    from qstock_mcp.tools_strong import compute_strong_rows
-    from qstock_mcp.tools_sw_board import query_sw_board_daily
+    from qstock_mcp import price_reader
 
     conn = _conn(pg_test)
     upsert_daily(
@@ -157,37 +156,23 @@ def test_archived_legacy_table_supports_global_legacy_reads(pg_test, monkeypatch
         [_raw("20240102", 10.0), _raw("20240103", 11.0)],
         "legacy-source",
     )
-    with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO sw_industry_meta (industry_code, name, level)"
-            " VALUES ('240000', '有色金属', 1)"
-        )
-        cur.execute(
-            "INSERT INTO sw_industry_class"
-            " (stock_code, board_code, effective_date, source_system)"
-            " VALUES ('600519', '240101', '20200101', 'sw')"
-        )
-    conn.commit()
     conn.close()
     assert run_adjustment_switch(
         "cutover", report_dir=str(tmp_path / "cutover")
     )["status"] == "ok"
     monkeypatch.setenv("QSTOCK_PRICE_SOURCE", "legacy")
-    monkeypatch.setattr("qstock_mcp.tools_strong.HIGH_WINDOW_DAYS", 2)
-    monkeypatch.setattr("qstock_mcp.tools_strong.MULTI_ZT_WINDOW_DAYS", 2)
     try:
         conn = _conn(pg_test)
-        strong = compute_strong_rows(conn, "20240103")
+        rows = price_reader.select_daily(
+            conn, "600519", "qfq", "20240102", "20240103",
+        )
+        latest = price_reader.select_latest_date(conn)
         conn.close()
-        board = query_sw_board_daily()
 
-        assert strong is not None
-        assert [(row["stock_code"], row["latest_price"]) for row in strong] == [
-            ("600519", 11.0)
+        assert [(row["trade_date"], row["close"]) for row in rows] == [
+            ("20240102", 10.0), ("20240103", 11.0),
         ]
-        assert board["status"] == "ok"
-        assert board["trade_date"] == "20240103"
-        assert board["rows"][0]["change_pct"] == 0.0
+        assert latest == "20240103"
     finally:
         run_adjustment_switch("rollback", report_dir=str(tmp_path / "rollback"))
 

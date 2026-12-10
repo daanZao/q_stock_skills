@@ -394,7 +394,7 @@ def select_qfq_commit(conn, run_id: str, stock_code: str) -> dict | None:
 def select_qfq_mixed_window(
     conn, stock_code: str, start: str, end: str
 ) -> dict | None:
-    """返回与请求范围相交、当前仍含 adjustflag=3 的提交窗口。"""
+    """返回相交的混合提交窗口；无提交元数据时标 window_unverified，不伪造窗口。"""
     with conn.cursor() as cur:
         cur.execute(
             "SELECT c.window_start, c.window_end FROM qfq_backfill_commit c"
@@ -409,7 +409,16 @@ def select_qfq_mixed_window(
         )
         row = cur.fetchone()
     if row is None:
-        return None
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM stock_daily_qfq"
+                " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+                " AND adjustflag=3 LIMIT 1",
+                (stock_code, start, end),
+            )
+            if cur.fetchone() is None:
+                return None
+        return {"start": None, "end": None, "window_unverified": True}
     return {"start": row[0], "end": row[1]}
 
 

@@ -1,6 +1,7 @@
 # ADR 0012：zt_pool 迁移同花顺涨停揭秘（低频纪律）+ strong_stocks 库内自算
 
 2026-10-24，issue #120（spec #111；调研 #96，`docs/research/2026-10-20-zt-pool-alternatives.md`）。
+2026-12-10 修订：#215 将公共强势股读取迁到固定 qfq 并复用 #224 核心；本文后文 stock_daily/dominant adj 为旧实现留档，由 ADR 0021 的 pending、混合隔离和分支依赖语义取代，选股规则不变。
 
 ## Context
 

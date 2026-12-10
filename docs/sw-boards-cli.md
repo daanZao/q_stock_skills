@@ -64,6 +64,9 @@ qstock-scheduler morning --date 20261023
 - `--date`：交易日 yyyymmdd。sw-boards 为实时语义（收盘后末次快照=当日
   收盘截面），历史日期被防线拒收（`realtime_section_no_backfill`）；
   历史数据一律走 `backfill --source sw`。
+- #215 起 `query_sw_board_daily` 固定读取 `stock_daily_qfq` 的有效非价格字段：
+  当日 current 缺失时自算降级、current 存在时仅作交叉验证，输出 pending/混合隔离披露；
+  历史只披露 trend 覆盖与缺口，不生成或拼接本地自算历史序列。
 - `--trading-days N`：按 A 股交易日历选择 N 日窗口，可用 `--end` 改截止日，
   缺省截止最近已收盘交易日；与 `--start` 互斥。
 - `--force`：忽略同板块同窗口成功台账并整窗重抓，覆盖窗内同键记录、窗外不动；

@@ -166,4 +166,5 @@ pending 表示事件集尚未核验，或事件日前历史尚未完成重锚，
 - 对账、人工刷新与生产重置工件：[task #214](https://github.com/daanZao/q_stock_skills/issues/214)；生产 qfq 导入/追赶和切读分别归 #218/#219。
 - 事件因子决策：[Spec #222](https://github.com/daanZao/q_stock_skills/issues/222) 已确认 fore-only，back 不参与计算或 pending 门禁。
 - 北交所边界：[Spec #168](https://github.com/daanZao/q_stock_skills/issues/168) 待核实；本 ADR 只确定默认排除与可选入口边界。
+- 2026-12-10 #215 公共内部消费迁移：强势股、申万当日自算和 coverage 改读固定 qfq/raw；在 `qstock_test_qfq` 以 20261126–20261201 窗口做纯本地只读对账（上游请求 0、数据库写入 0），保持 #224 的 876 行及哈希 `e317f65182cf800cfa10a9433300c76f5ab47a5d1cff4302f56c060c6f537505` 不变，58 个混合窗口继续隔离，pending 为 0；申万当日一级行业 31 行可算、历史只读 trend。#216/#218/#219 未执行。
 - baostock 官方文档：[历史 A 股 K 线](https://www.baostock.com/mainContent?file=stockKData.md)、[复权因子信息](https://www.baostock.com/mainContent?file=factorInfo.md)、[本地日 K 与因子计算复权行情](https://www.baostock.com/mainContent?file=localdatafactorInfo.md)。

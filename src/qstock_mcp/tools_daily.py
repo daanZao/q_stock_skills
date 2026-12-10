@@ -772,9 +772,13 @@ def _append_daily_qfq_once(
                     conn, stock_code, "00000000", event_day
                 )
                 if mixed is not None:
+                    message = (
+                        "含 adjustflag=3 且缺少提交窗口元数据，禁止事件重锚"
+                        if mixed.get("window_unverified") else
+                        f"窗口 {mixed['start']}~{mixed['end']} 含 adjustflag=3，禁止事件重锚"
+                    )
                     return _error(
-                        "append_daily_qfq", params,
-                        f"窗口 {mixed['start']}~{mixed['end']} 含 adjustflag=3，禁止事件重锚",
+                        "append_daily_qfq", params, message,
                         error_kind="mixed_adjustflag", rows_upserted=count,
                         event_applied=False, reanchored_rows=0,
                         mixed_window=mixed,
@@ -1111,9 +1115,14 @@ def _query_fixed_daily(
         if basis == "qfq":
             mixed = select_qfq_mixed_window(conn, stock_code, start_d, end_d)
             if mixed is not None:
+                message = (
+                    "请求范围含 adjustflag=3 且缺少提交窗口元数据，"
+                    "无法证明可用 qfq 窗口，整窗不可用"
+                    if mixed.get("window_unverified") else
+                    f"窗口 {mixed['start']}~{mixed['end']} 含 adjustflag=3，整窗不可作为 qfq 使用"
+                )
                 return _error(
-                    tool, params,
-                    f"窗口 {mixed['start']}~{mixed['end']} 含 adjustflag=3，整窗不可作为 qfq 使用",
+                    tool, params, message,
                     error_kind="mixed_adjustflag", count=0, rows=[],
                     mixed_window=mixed,
                 )

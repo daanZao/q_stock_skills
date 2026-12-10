@@ -108,7 +108,7 @@ def test_first_run_90_trading_day_path(pg_test, capsys, monkeypatch):
     rc, lhb = _run(capsys, ["lhb", *window], lhb_adapters=[LhbAdapter()])
     assert rc == 0 and lhb["failed"] == 0
 
-    rc, after = _run(capsys, ["coverage", *window])
+    rc, after = _run(capsys, ["coverage", *window, "--adj", "none"])
     assert rc == 0, {"summary": after["summary"], "stocks": after["sections"]["stock_daily"]}
     assert after["status"] == "ok"
     assert after["summary"]["gaps"] == 0
@@ -140,7 +140,7 @@ def test_first_run_90_trading_day_path(pg_test, capsys, monkeypatch):
     finally:
         conn.close()
 
-    rc, incomplete = _run(capsys, ["coverage", *window])
+    rc, incomplete = _run(capsys, ["coverage", *window, "--adj", "none"])
     assert rc == 1
     lhb_day = next(
         row for row in incomplete["sections"]["lhb"]

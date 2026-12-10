@@ -368,7 +368,7 @@ def _run_live_sample(
         ],
         listed["source"],
     )
-    coverage = verify_history_coverage(board_start, last)
+    coverage = verify_history_coverage(board_start, last, adj="legacy_qfq")
     coverage_stocks = coverage.get("sections", {}).get("stock_daily", [])
     coverage_status = (
         "error"

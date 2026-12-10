@@ -369,7 +369,8 @@ def test_sw_current_fallback_amount_weighted(conn):
 
     assert result["rows"] == [{
         "industry_code": "480000", "industry_name": "一级行业",
-        "change_pct": 10.0, "amount": 100.0, "stock_count": 2, "counted_count": 1,
+        "change_pct": 10.0, "up_count": 1, "down_count": 0, "flat_count": 0,
+        "amount": 100.0, "stock_count": 2, "counted_count": 1,
         "basis": "sw_amount_weighted_fallback",
     }]
     assert result["pending_disclosure"]["stocks"] == 1

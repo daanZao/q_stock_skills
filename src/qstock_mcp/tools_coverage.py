@@ -1,12 +1,16 @@
 """历史分析窗口覆盖核验：纯读库内数据与采集台账，不触发抓取。"""
 
 from ._sw_classify import load_sw_industry_meta_seed
+from .adapters.base import is_bse_code
 from .dates import normalize_date, trading_days_between
 from .db import connect
 from .output import error as _error
-from .price_reader import get_price_reader
-from .price_reader import select_dates as select_price_dates
-from .repository import select_stock_codes
+from .price_reader import LegacyPriceReader
+from .repository import (
+    select_qfq_mixed_window,
+    select_qfq_pending_rows,
+    select_stock_codes,
+)
 from .tools_init import MAJOR_INDICES
 
 
@@ -39,7 +43,7 @@ def _entry(code: str, name: str | None, present: set[str], calendar: list[str]) 
 
 
 def verify_history_coverage(start: str, end: str, adj: str = "qfq") -> dict:
-    """按交易日历核验个股、指数、申万板块与龙虎榜窗口覆盖。"""
+    """按交易日历核验覆盖；adj=qfq/none 为固定口径，legacy_qfq 仅供 live-sample 兼容。"""
     tool = "verify_history_coverage"
     params = {"start": start, "end": end, "adj": adj}
     try:
@@ -48,6 +52,11 @@ def verify_history_coverage(start: str, end: str, adj: str = "qfq") -> dict:
         return _error(tool, params, str(e))
     if start_d > end_d:
         return _error(tool, params, f"start({start_d}) 晚于 end({end_d})")
+    if adj not in ("qfq", "none", "legacy_qfq"):
+        return _error(
+            tool, params,
+            "覆盖核验支持固定 qfq、raw（adj=none）及 live-sample 显式 legacy_qfq 兼容口径",
+        )
     calendar = trading_days_between(start_d, end_d)
     if not calendar:
         return _error(tool, params, "窗口内无交易日")
@@ -56,20 +65,50 @@ def verify_history_coverage(start: str, end: str, adj: str = "qfq") -> dict:
         return _error(tool, params, db_error)
     try:
         stocks = []
-        reader = get_price_reader()
-        coverage_method = getattr(reader, "select_coverage", None)
-        for code in select_stock_codes(conn):
-            present = select_price_dates(conn, code, adj, start_d, end_d)
+        price_table = "stock_daily_qfq" if adj == "qfq" else "stock_daily_raw"
+        stock_codes = select_stock_codes(conn)
+        excluded_bse = [code for code in stock_codes if adj == "qfq" and is_bse_code(code)]
+        for code in stock_codes:
+            if code in excluded_bse:
+                continue
+            if adj == "legacy_qfq":
+                present = LegacyPriceReader().select_dates(
+                    conn, code, "qfq", start_d, end_d,
+                )
+            else:
+                present = _dates(conn, price_table, "stock_code", code, start_d, end_d)
+            pending = select_qfq_pending_rows(conn, code) if adj == "qfq" else []
+            mixed = select_qfq_mixed_window(conn, code, start_d, end_d) if adj == "qfq" else None
+            if mixed is not None:
+                if mixed.get("window_unverified"):
+                    present = set()
+                else:
+                    present = {
+                        day for day in present
+                        if not mixed["start"] <= day <= mixed["end"]
+                    }
             entry = _entry(code, None, present, calendar)
-            if coverage_method is not None:
-                coverage = coverage_method(conn, code, adj, start_d, end_d)
-                entry["coverage"] = coverage["coverage"]
-                if coverage.get("note"):
-                    entry["note"] = coverage["note"]
-                if coverage["coverage"] != "complete":
-                    entry["status"] = "gap"
+            entry["coverage"] = "complete" if not entry["missing_days"] else "partial"
+            if pending:
+                entry["coverage"] = "partial"
+                entry["adjustment_pending"] = True
+                entry["pending_event_dates"] = [row["event_date"] for row in pending]
+                entry["pending_reasons"] = sorted({row["reason"] for row in pending})
+                entry["note"] = "qfq 存在未决 pending；当日及之后新行仍有效，不判 complete"
+            if mixed is not None:
+                entry["coverage"] = "unavailable"
+                entry["error_kind"] = "mixed_adjustflag"
+                entry["mixed_window"] = mixed
+                entry["note"] = (
+                    "请求范围含 adjustflag=3 且缺少提交窗口元数据，"
+                    "无法证明可用 qfq 窗口，整窗不可用"
+                    if mixed.get("window_unverified") else
+                    "窗口含 adjustflag=3，整窗不可作为 qfq 使用"
+                )
+            if entry["coverage"] != "complete":
+                entry["status"] = "gap"
             stocks.append(entry)
-        if not stocks:
+        if not stocks and not excluded_bse:
             stocks = [{
                 "code": "stock_list", "name": None, "rows": 0,
                 "first_date": None, "last_date": None,
@@ -155,6 +194,10 @@ def verify_history_coverage(start: str, end: str, adj: str = "qfq") -> dict:
         "params": params,
         "range": {"start": start_d, "end": end_d},
         "calendar_days": len(calendar),
+        "universe": {
+            "price_basis": adj if adj == "legacy_qfq" else ("qfq" if adj == "qfq" else "raw"),
+            "excluded_bse_codes": excluded_bse,
+        },
         "summary": {"gaps": gaps},
         "sections": sections,
     }

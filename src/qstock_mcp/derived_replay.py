@@ -1,9 +1,10 @@
 """固定口径输入的派生计算、连续窗口重放与交付核验（issue #224，spec #203，ADR 0021）。
 
-与 tools_strong 的区别：本模块显式读取 #223 冻结并恢复的直接接口事实
-（stock_daily_qfq / zt_pool / stock_list / sw_industry_class / sw_industry_meta /
-market_boards），不经过全局旧 PriceReader，不读取 raw+B/hfq/state；纯本地重放，
-上游请求数为 0，缺事实只报告缺口，不自动转为重新采集。
+本模块显式读取 #223 冻结并恢复的直接接口事实（stock_daily_qfq / zt_pool /
+stock_list / sw_industry_class / sw_industry_meta / market_boards），不经过全局旧
+PriceReader，不读取 raw+B/hfq/state；纯本地重放，上游请求数为 0，缺事实只报告缺口，
+不自动转为重新采集。#215 的 tools_strong 公共入口复用同一核心，并只在公共适配层
+补充混合窗口的价格屏蔽与有效非价格字段，不改变本模块已交付的选股结果。
 
 - 强势股规则（ADR 0012 口径不变）：60 交易日 qfq 收盘新高 ∪ 近 10 交易日
   zt_pool 涨停（pool_type='zt'）≥ 2 次；reason 规则文本与旧自算一致。
@@ -17,9 +18,9 @@ market_boards），不经过全局旧 PriceReader，不读取 raw+B/hfq/state；
   失败日保留旧版本并可断点重试；台账区分完整重放(ok)/空结果(empty)/
   输入不足(error/input_incomplete)/失败(error/derived_failed)。
 - 申万：历史只读官网 trend/current 落库行，缺日只披露不转自算；成交额加权
-  自算仅允许当日 current 缺失时的降级（compute_sw_fallback_rows 以 today
+  自算限当日 current 缺失降级或当日交叉验证（compute_sw_fallback_rows 以 today
   参数强制当日边界），非价格字段 change_percent/amount 与复权口径无关，
-  pending 仅披露不阻断计算。
+  pending/混合隔离仅披露不阻断非价格计算。
 """
 
 from __future__ import annotations
@@ -274,7 +275,7 @@ def compute_strong_rows_frozen(conn, trade_date: str, check: dict | None = None)
 # ------------------------------------------------------------------ 连续窗口重放
 
 
-def _replace_day_rows(conn, trade_date: str, rows: list[dict]) -> int:
+def replace_strong_day_rows(conn, trade_date: str, rows: list[dict]) -> int:
     """事务内整日替换：DELETE 当日旧行 + INSERT 新行，同一 commit（原子）。"""
     cols = ("trade_date",) + STRONG_FIELDS
     with conn.cursor() as cur:
@@ -320,7 +321,7 @@ def replay_strong_window(conn, start: str, end: str, *, force: bool = False) -> 
             continue
         try:
             computed = compute_strong_rows_frozen(conn, day, check)
-            n = _replace_day_rows(conn, day, computed["rows"])
+            n = replace_strong_day_rows(conn, day, computed["rows"])
         except Exception as exc:  # noqa: BLE001 - 失败日保留旧版本，可断点重试
             conn.rollback()
             log.exception("derived 重放失败: %s", day)
@@ -654,17 +655,22 @@ agg AS (
            / NULLIF(SUM(d.amount)
                FILTER (WHERE d.change_percent IS NOT NULL AND d.amount IS NOT NULL), 0)
                AS change_pct,
+           COUNT(*) FILTER (WHERE d.change_percent > 0 AND d.amount IS NOT NULL) AS up_count,
+           COUNT(*) FILTER (WHERE d.change_percent < 0 AND d.amount IS NOT NULL) AS down_count,
+           COUNT(*) FILTER (WHERE d.change_percent = 0 AND d.amount IS NOT NULL) AS flat_count,
            SUM(d.amount) AS amount,
            COUNT(*) AS stock_count,
            COUNT(*) FILTER (WHERE d.change_percent IS NOT NULL AND d.amount IS NOT NULL)
                AS counted_count
     FROM pit p
     LEFT JOIN stock_daily_qfq d ON d.stock_code = p.stock_code
-        AND d.trade_date = %s AND d.adjustflag = 2
+        AND d.trade_date = %s
+    {where}
     GROUP BY 1
     HAVING COUNT(d.stock_code) > 0
 )
 SELECT a.industry_code, m.name AS industry_name, a.change_pct,
+       a.up_count, a.down_count, a.flat_count,
        a.amount, a.stock_count, a.counted_count
 FROM agg a
 LEFT JOIN sw_industry_meta m ON m.industry_code = a.industry_code
@@ -672,40 +678,58 @@ ORDER BY a.industry_code
 """
 
 
-def compute_sw_fallback_rows(conn, trade_date: str, *, today: str, level: int = 1) -> dict:
-    """当日 current 缺失时的成交额加权降级计算；today 强制当日边界。
+def compute_sw_fallback_rows(
+    conn, trade_date: str, *, today: str, level: int = 1, prefix: str | None = None,
+) -> dict:
+    """当日成交额加权自算；today 强制当日边界，供 current 降级或交叉验证。
 
     历史日调用直接 ValueError——历史只读官网 trend，缺失不转自算。
     输入为当日 qfq 表的非价格字段（change_percent/amount，与复权无关）；
-    可计算但保留 pending 披露。只返回行，不落库。
+    可计算但保留 pending/混合隔离披露。只返回行，不落库。
     """
     trade_date, today = normalize_date(trade_date), normalize_date(today)
     if trade_date != today:
         raise ValueError("申万自算降级仅限当日 current 缺失；历史缺失不转自算")
     if level not in (1, 2):
         raise ValueError(f"非法 level: {level!r}")
+    where = "WHERE p.board_code LIKE %s" if prefix is not None else ""
+    args = [trade_date, level, trade_date]
+    if prefix is not None:
+        args.append(prefix + "%")
     with conn.cursor() as cur:
-        cur.execute(_SW_FALLBACK_AGG_SQL, (trade_date, level, trade_date))
+        cur.execute(_SW_FALLBACK_AGG_SQL.format(where=where), args)
         rows = [
             {
                 "industry_code": code, "industry_name": name,
                 "change_pct": round(float(pct), 4) if pct is not None else None,
+                "up_count": up, "down_count": down, "flat_count": flat,
                 "amount": round(float(amt), 2) if amt is not None else None,
                 "stock_count": stocks, "counted_count": counted,
                 "basis": "sw_amount_weighted_fallback",
             }
-            for code, name, pct, amt, stocks, counted in cur.fetchall()
+            for code, name, pct, up, down, flat, amt, stocks, counted in cur.fetchall()
         ]
         cur.execute(
-            "SELECT COUNT(DISTINCT stock_code) FROM stock_daily_qfq"
-            " WHERE trade_date = %s AND adjustment_status IS NOT NULL",
+            "SELECT DISTINCT stock_code FROM stock_daily_qfq"
+            " WHERE trade_date = %s AND adjustment_status IS NOT NULL ORDER BY stock_code",
             (trade_date,),
         )
-        pending = cur.fetchone()[0]
+        pending_codes = [row[0] for row in cur.fetchall()]
+        cur.execute(
+            "SELECT DISTINCT stock_code FROM stock_daily_qfq"
+            " WHERE trade_date = %s AND adjustflag = 3 ORDER BY stock_code",
+            (trade_date,),
+        )
+        quarantined_codes = [row[0] for row in cur.fetchall()]
     return {
         "trade_date": trade_date,
         "level": level,
         "rows": rows,
-        "pending_disclosure": {"stocks": pending, "note": "非价格字段可计算，pending 仅披露"},
+        "pending_disclosure": {
+            "stocks": len(pending_codes),
+            "codes": pending_codes,
+            "note": "非价格字段可计算，pending 仅披露",
+        },
+        "quarantined_codes": quarantined_codes,
         "upstream_requests": 0,
     }

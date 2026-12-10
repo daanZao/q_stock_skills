@@ -42,25 +42,29 @@ def test_default_reader_returns_legacy_values(pg_test, monkeypatch):
     conn.close()
 
 
-def test_coverage_uses_selected_price_reader(pg_test, monkeypatch):
+def test_coverage_fixed_qfq_does_not_use_selected_price_reader(pg_test, monkeypatch):
     from qstock_mcp.repository import upsert_stock_list
     from qstock_mcp.tools_coverage import verify_history_coverage
 
     conn = psycopg2.connect(pg_test)
     ensure_schema(conn)
     upsert_stock_list(conn, [{"stock_code": "600519", "stock_name": "贵州茅台"}], "fake")
+    conn.cursor().execute(
+        "INSERT INTO stock_daily_qfq (stock_code, trade_date, close, source, value_origin)"
+        " VALUES ('600519', '20240102', 10.2, 'fake', 'upstream_qfq')"
+    )
+    conn.commit()
     conn.close()
 
     class FakeReader:
         def select_dates(self, conn, stock_code, adj, start, end):
-            assert (stock_code, adj, start, end) == ("600519", "qfq", "20240102", "20240102")
-            return {"20240102"}
+            raise AssertionError("固定 qfq coverage 不得读取旧全局 PriceReader")
 
     price_reader.register_price_reader("coverage-fake", FakeReader())
     monkeypatch.setenv("QSTOCK_PRICE_SOURCE", "coverage-fake")
     result = verify_history_coverage("20240102", "20240102")
-    assert result["sections"]["stock_daily"] == [{
-        "code": "600519", "name": None, "rows": 1,
-        "first_date": "20240102", "last_date": "20240102",
-        "missing_days": [], "status": "ok",
-    }]
+    entry = result["sections"]["stock_daily"][0]
+    assert entry["rows"] == 1
+    assert entry["missing_days"] == []
+    assert entry["coverage"] == "complete"
+    assert entry["status"] == "ok"

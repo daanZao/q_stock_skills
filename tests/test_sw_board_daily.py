@@ -17,6 +17,12 @@ from psycopg2.extras import execute_values
 from qstock_mcp import tools_sw_board
 from qstock_mcp.db import ensure_schema
 
+
+@pytest.fixture(autouse=True)
+def _fixed_today(monkeypatch):
+    monkeypatch.setattr(tools_sw_board, "today_str", lambda: "20240102")
+
+
 # ------------------------------------------------- 小样本种子
 
 META = [
@@ -87,6 +93,13 @@ def _seed(pg_test):
             "INSERT INTO stock_daily"
             " (stock_code, trade_date, change_percent, amount) VALUES %s",
             DAILY,
+        )
+        execute_values(
+            cur,
+            "INSERT INTO stock_daily_qfq (stock_code, trade_date, change_percent,"
+            " amount, source, value_origin) VALUES %s",
+            [(code, day, pct, amount, "fake", "upstream_qfq")
+             for code, day, pct, amount in DAILY],
         )
     conn.commit()
     conn.close()
@@ -178,20 +191,12 @@ def test_aggregate_level1(pg_test):
 def test_point_in_time_membership(pg_test):
     _seed(pg_test)
     before = tools_sw_board.query_sw_board_daily(trade_date="20231229", level=2)
-    rows = _by_code(before)
-    # 变更日前：000006 归 240100（铜）；480300/480100/990100 当日无成分日线行，
-    # 整组不出现（空日期同理）
-    assert set(rows) == {"240100"}
-    # stock_count 为 PIT 归属成分总数：000001/000002/000006/000009/000010 共 5 只，
-    # 当日有行情参与计算的仅 000001/000006
-    assert (rows["240100"]["stock_count"], rows["240100"]["counted_count"]) == (5, 2)
-    assert rows["240100"]["change_pct"] == pytest.approx(
-        (1.0 * 100 + 1.0 * 50) / 150
-    )
+    assert before["mode"] == "trend_readonly"
+    assert before["count"] == 0  # 历史不借当前成分或本地日线自算
 
     after = tools_sw_board.query_sw_board_daily(trade_date="20240102", level=2)
     copper = _by_code(after)["240100"]
-    # 变更日后：000006 归 480300，铜组 PIT 成分 4 只
+    # 当日仍按 point-in-time 字典：000006 归 480300，铜组成分 4 只
     assert copper["stock_count"] == 4
     assert _by_code(after)["480300"]["stock_count"] == 3
 
@@ -215,9 +220,8 @@ def test_empty_date_count0(pg_test):
     assert result["rows"] == []
 
 
-# ------------------------------------------------- adj 动态选择（issue #92）
+# ------------------------------------------------- 固定 qfq，不再选择 dominant adj
 
-# adj 选择测试的最小成分字典：三只股同属一个二级行业
 _ADJ_CLASS = [
     ("000001", "240101", "2020-01-01", "sw"),
     ("000002", "240101", "2020-01-01", "sw"),
@@ -239,59 +243,17 @@ def _seed_class(pg_test, rows):
     conn.close()
 
 
-def test_adj_dominant_none(pg_test):
-    """none 行数多于 qfq 的日子选 none（morning 批场景）：聚合只用 none 行。"""
+def test_legacy_none_rows_do_not_form_fixed_qfq_cross_section(pg_test):
     _seed_class(pg_test, _ADJ_CLASS)
     _seed_daily_rows(pg_test, [
-        ("000001", "20240102", "qfq", 9.0, 999.0),
         ("000001", "20240102", "none", 1.0, 100.0),
         ("000002", "20240102", "none", 3.0, 200.0),
         ("000003", "20240102", "none", -1.0, 100.0),
     ])
     result = tools_sw_board.query_sw_board_daily(trade_date="20240102", level=2)
     assert result["status"] == "ok"
-    assert result["count"] == 1
-    assert result["adj"] == "none"  # 顶层透明标注本次口径
-    row = result["rows"][0]
-    assert row["adj"] == "none"
-    # 只聚合 none 行：(1*100 + 3*200 - 1*100) / (100+200+100)
-    assert row["change_pct"] == pytest.approx(1.5)
-    assert row["amount"] == pytest.approx(400.0)
-    assert (row["up_count"], row["down_count"], row["flat_count"]) == (2, 1, 0)
-
-
-def test_adj_dominant_qfq(pg_test):
-    """qfq 行数多于 none 的日子选 qfq：聚合只用 qfq 行。"""
-    _seed_class(pg_test, _ADJ_CLASS)
-    _seed_daily_rows(pg_test, [
-        ("000001", "20240102", "qfq", 2.0, 100.0),
-        ("000002", "20240102", "qfq", 4.0, 300.0),
-        ("000003", "20240102", "qfq", 0.0, 100.0),
-        ("000001", "20240102", "none", 9.0, 999.0),
-    ])
-    result = tools_sw_board.query_sw_board_daily(trade_date="20240102", level=2)
-    assert result["status"] == "ok"
-    row = result["rows"][0]
-    assert row["adj"] == "qfq"
-    # (2*100 + 4*300 + 0*100) / 500
-    assert row["change_pct"] == pytest.approx(2.8)
-    assert row["amount"] == pytest.approx(500.0)
-
-
-def test_adj_tie_prefers_qfq(pg_test):
-    """各 adj 行数持平（且 qfq 在列）时取 qfq。"""
-    _seed_class(pg_test, _ADJ_CLASS)
-    _seed_daily_rows(pg_test, [
-        ("000001", "20240102", "qfq", 2.0, 100.0),
-        ("000002", "20240102", "qfq", 4.0, 100.0),
-        ("000001", "20240102", "none", 9.0, 100.0),
-        ("000003", "20240102", "none", 9.0, 100.0),
-    ])
-    result = tools_sw_board.query_sw_board_daily(trade_date="20240102", level=2)
-    assert result["status"] == "ok"
-    row = result["rows"][0]
-    assert row["adj"] == "qfq"
-    assert row["change_pct"] == pytest.approx(3.0)
+    assert result["adj"] == "qfq"
+    assert result["count"] == 0
 
 
 def test_dict_as_of(pg_test):
@@ -302,9 +264,8 @@ def test_dict_as_of(pg_test):
     assert result["dict_as_of"] == "20240101"  # CLASS 最大 effective_date
 
 
-def test_default_trade_date_none_only_latest(pg_test):
-    """库内最新交易日只有 none 行时（东财故障、morning 批兜底），
-    trade_date 缺省不被跳过且选中 none。"""
+def test_default_trade_date_ignores_newer_legacy_rows(pg_test):
+    """最新日期只认固定 qfq，不借较新的 legacy none 行推进横截面。"""
     _seed(pg_test)
     _seed_daily_rows(pg_test, [
         ("000001", "20240103", "none", 1.0, 100.0),
@@ -312,10 +273,9 @@ def test_default_trade_date_none_only_latest(pg_test):
     ])
     result = tools_sw_board.query_sw_board_daily()
     assert result["status"] == "ok"
-    assert result["trade_date"] == "20240103"
-    assert result["count"] == 1
-    assert result["rows"][0]["adj"] == "none"
-    assert result["rows"][0]["change_pct"] == 1.6667  # 保留 4 位小数
+    assert result["trade_date"] == "20240102"
+    assert result["count"] == 3
+    assert {row["adj"] for row in result["rows"]} == {"qfq"}
 
 
 # ------------------------------------------------- industry_code 过滤
@@ -412,14 +372,17 @@ def _perf_seed(pg_test):
         for chunk_start in range(0, _PERF_STOCKS, 500):
             execute_values(
                 cur,
-                "INSERT INTO stock_daily"
-                " (stock_code, trade_date, change_percent, amount) VALUES %s",
+                "INSERT INTO stock_daily_qfq"
+                " (stock_code, trade_date, change_percent, amount, source, value_origin)"
+                " VALUES %s",
                 [
                     (
                         f"{i:06d}",
                         d,
                         ((i * 7 + int(d[-2:])) % 21 - 10) / 10.0,
                         100.0 + (i % 50),
+                        "fake",
+                        "upstream_qfq",
                     )
                     for i in range(chunk_start, chunk_start + 500)
                     for d in dates
@@ -431,13 +394,13 @@ def _perf_seed(pg_test):
     return dates
 
 
-def test_perf_20day_window(pg_test):
-    """3000 股 × 25 日合成数据（75,000 行 stock_daily）：连续 20 日
-    level 1/2 交替查询，校验行数正确并实测耗时（打印供报告引用）。"""
+def test_perf_20day_window(pg_test, monkeypatch):
+    """3000 股 × 25 日固定 qfq 合成数据（75,000 行）：逐日作为当日自算。"""
     dates = _perf_seed(pg_test)
     t0 = time.perf_counter()
     total_rows = 0
     for i, d in enumerate(dates[-20:]):
+        monkeypatch.setattr(tools_sw_board, "today_str", lambda d=d: d)
         result = tools_sw_board.query_sw_board_daily(
             trade_date=d, level=1 + i % 2
         )

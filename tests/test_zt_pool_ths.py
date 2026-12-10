@@ -7,19 +7,21 @@ monkeypatch 换成脚本 fake，不触网；落库断言打真实 PG 测试库�
 """
 
 import json
-from datetime import date, datetime, timedelta
+from datetime import date
 from pathlib import Path
 
 import psycopg2
 import pytest
+from psycopg2.extras import execute_values
 
 from qstock_mcp import scheduler
 from qstock_mcp.adapters import FetchError
 from qstock_mcp.adapters import ths_adapter
 from qstock_mcp.adapters.base import ZT_POOL_FIELDS
+from qstock_mcp.dates import trading_day_window, trading_days_between
 from qstock_mcp.db import ensure_schema
-from qstock_mcp.ledger import select_collection_log
-from qstock_mcp.repository import upsert_board_rows, upsert_daily
+from qstock_mcp.ledger import record_collection, select_collection_log
+from qstock_mcp.repository import upsert_board_rows
 from qstock_mcp.tools_board import fetch_board_snapshot
 from qstock_mcp.tools_strong import (
     HIGH_WINDOW_DAYS,
@@ -188,34 +190,33 @@ class TestZtPoolThsPath:
 
 
 def _recent_days(n: int) -> list[str]:
-    """最近 n 个交易日口径的自然日序列（含今日，倒序）。
-
-    TODAY 恒在列（测试不因周末漏今日）；自然日向前取足 n 个（周末跳过）。
-    """
-    base = datetime.strptime(TODAY, "%Y%m%d").date()
-    days: list[str] = []
-    i = 0
-    while len(days) < n:
-        d = (base - timedelta(days=i)).strftime("%Y%m%d")
-        if d == TODAY or datetime.strptime(d, "%Y%m%d").date().weekday() < 5:
-            days.append(d)
-        i += 1
-    return days
+    """项目交易日历中的最近 n 日（倒序）。"""
+    return list(reversed(trading_days_between(*trading_day_window(n, TODAY))))
 
 
 def _seed_daily(pg_test, code: str, closes: dict[str, float]):
-    """closes: {trade_date: close}，其余字段确定性填充。"""
-    rows = []
-    for d, close in sorted(closes.items()):
-        row = {"trade_date": d, "close": float(close)}
-        rows.append(row)
+    """固定 qfq 日线；closes: {trade_date: close}。"""
     conn = psycopg2.connect(pg_test)
-    upsert_daily(conn, code, "qfq",
-                 [{**r, "open": r["close"], "high": r["close"],
-                   "low": r["close"], "volume": 1000, "amount": 5000.0,
-                   "amplitude": 1.0, "change_percent": 1.0,
-                   "change_amount": 0.1, "turnover_rate": 2.0} for r in rows],
-                 "fake")
+    execute_values(
+        conn.cursor(),
+        "INSERT INTO stock_daily_qfq (stock_code, trade_date, close, change_percent,"
+        " volume, amount, turnover_rate, adjustflag, source, value_origin) VALUES %s",
+        [
+            (code, day, float(close), 1.0, 1000, 5000.0, 2.0, 2,
+             "fake", "upstream_qfq")
+            for day, close in sorted(closes.items())
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+
+def _seed_zt_ledger(pg_test, days: list[str]):
+    conn = psycopg2.connect(pg_test)
+    for day in days:
+        record_collection(
+            conn, trade_date=day, section="zt_pool", status="ok", source="ths", rows=0,
+        )
     conn.close()
 
 
@@ -247,7 +248,7 @@ def _seed_stock_list(pg_test, codes: list[str]):
 
 
 class TestStrongSelfCalc:
-    def _seed_inputs(self, pg_test):
+    def _seed_inputs(self, pg_test, with_ledger=True):
         """A=60日新高；B=近10日多次涨停（含今日）；C=无；D=次新股新高。
 
         days[0]=今日、days[-1]=最早（倒序）；60 日窗口 = days[:60]。
@@ -268,6 +269,8 @@ class TestStrongSelfCalc:
             ("600002", recent10[3], 1),
             ("600002", recent10[6], 1),
         ])
+        if with_ledger:
+            _seed_zt_ledger(pg_test, days)
 
     def test_selfcalc_selects_and_reasons(self, pg_test):
         _init(pg_test)
@@ -278,6 +281,7 @@ class TestStrongSelfCalc:
         section = result["sections"]["strong_stocks"]
         assert section["source"] == "selfcalc"
         assert section["status"] == "ok"
+        assert section["rows"] > 0, section.get("input_gaps")
         rows = _table_rows(pg_test, "strong_stocks", TODAY)
         by_code = {r["stock_code"]: r for r in rows}
         assert set(by_code) == {"600001", "600002", "600004"}
@@ -317,6 +321,8 @@ class TestStrongSelfCalc:
         _seed_daily(pg_test, "600009",
                     {d: 10.0 - i * 0.01 for i, d in enumerate(reversed(window))})
         _seed_zt(pg_test, [("600009", TODAY, 1)])  # 仅 1 次涨停
+        _seed_stock_list(pg_test, ["600009"])
+        _seed_zt_ledger(pg_test, days)
         conn = psycopg2.connect(pg_test)
         rows = compute_strong_rows(conn, TODAY)
         conn.close()
@@ -337,7 +343,7 @@ class TestLimitpoolCli:
     def test_limitpool_happy_path(self, pg_test, ths_factory, capsys):
         _init(pg_test)
         fake = ths_factory(FakeThsAdapter())
-        TestStrongSelfCalc()._seed_inputs(pg_test)
+        TestStrongSelfCalc()._seed_inputs(pg_test, with_ledger=False)
         rc = scheduler.main(["limitpool", "--date", TODAY])
         out = json.loads(capsys.readouterr().out)
         assert rc == 0
