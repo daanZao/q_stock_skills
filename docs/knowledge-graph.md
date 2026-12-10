@@ -9,6 +9,8 @@
 > 混合响应修订（2026-12-05）：#226 已交付独立暂存导入，对 `2/3` 任意组合原样归档并对含 `3` 窗口整窗隔离；通用 backfill 保持严格 `2`。58 份暂存已在 `qstock_test_qfq` 零上游导入，生产导入与切读未执行。
 > #217 最终结果（2026-12-08）：#227 已实现统一锚核验与恢复。干净隔离库 A/B、refresh/reset、故障矩阵和三日增量均通过，18/18 事件对账通过，raw_identity 零差异、58 只混合窗口保持隔离、pending 为 0。`verified=true`、`allow_223=true`，#223 解除阻塞；生产导入和切读仍分别验收。
 > #223 固定入口（2026-12-09）：`direct-export` / `direct-restore` 已实现按数据族结果冻结、独立哈希核验、跨测试库恢复与冲突/新鲜度门禁；实际数据族冻结状态见交付 manifest，生产导入和切读仍分别验收。
+> #224 派生交付（2026-12-10）：`derived_replay.py` + `derived-replay` 已在 `qstock_test_qfq` 完成 20261126–20261201（4 交易日）完整运行（876 行）、全量机检与独立抽样，工件 `files/derived-delivery-224_20261126_20261201/` 绑定 #229 冻结输入哈希（`files/direct-delivery-229_20120101_20261204/`，验收 `docs/research/2026-12-09-zt-pool-229.md`），`consumer_migration_allowed=true`；公共消费者未迁移，生产写入为 0。
+> 内迁基准库（2026-12-10，用户拍板）：#215/#216 唯一读取基准与 #218 生产导入源定为 **`qstock_test_qfq`**——四族冻结事实与 #224 派生结果的行数/哈希均与 #229 manifest 一致。基准库只经 `direct-restore` / `derived-replay` / #218 缺口追赶变更，禁止手工写库；输入变化后重算受影响派生并对账哈希。`qstock_test` 是 pytest 共享清库、`qstock_test_direct_223_source` 仅作 zt_pool 采集源（有漂移史）、其余 `qstock_test_*` 为一次性验收快照只读留档，均不作读取基准；旧口径对照数据只读生产业务库或按迁移票约定，不混入基准库。
 数据表的业务含义、日期轴、真实来源/使用方与重取/重算边界见 [数据库字典](database-dictionary.md)；改表或新增消费路径时同步查阅。
 
 ## 总览图
@@ -140,6 +142,8 @@ zt_pool/strong_stocks 承载切换（issue #120，ADR 0012，仅生产路径—�
 
 - **直接数据冻结交付 — `direct_delivery.py` + `qstock-scheduler direct-export/direct-restore`（issue #223）**：按 qfq、申万、zt_pool、参考事实分别冻结结果行、来源 db_identity、窗口、Universe、覆盖和内容哈希；qfq 另保留逐票业务哈希、原始响应/validation/commit 信任链、混合隔离与 pending 快照。申万官网实际发布结果与日历完整性分开，缺日以 `calendar_complete=false` 披露但不自算、不阻断来源交付；替代源/算法研究归 #228。恢复独立读取工件重算哈希，在可序列化事务内执行目标冲突、新鲜度门禁、写入和回读核验，失败整体回滚；dry-run 同门禁零写入。手册 `docs/direct-delivery-cli.md`，测试 `tests/test_direct_delivery.py`。
 
+- **派生重放交付 — `derived_replay.py` + `qstock-scheduler derived-replay`（issue #224，spec #203）**：显式固定口径输入的强势股派生核心（60 日 qfq 新高 ∪ 近 10 日 zt_pool≥2 次，不读全局旧 PriceReader/raw+B/hfq/state），逐日输入完整性核验（zt_pool 缺失=输入缺口非零涨停；含 `3` 窗口与 pending 只阻断新高分支并披露，多次涨停分支仅依赖 zt_pool）；成功日事务内整日替换 `strong_stocks`（空日清旧行、修订落选不残留）、失败日保留旧版可断点续跑；台账 section `strong_stocks_derived` 区分 ok/empty/input_incomplete/derived_failed。全量机检逐日重算比对 + 固定种子 Python 侧独立抽样，导出绑定 #223 输入哈希/规则版本/输出哈希的派生工件。申万历史只读 trend/current 缺日披露不转自算，成交额加权自算仅限当日 current 缺失降级（`today` 强制边界）。仅 `qstock_test*`，零上游，生产写入为 0；2026-12-10 完整运行与交付验证已完成（20261126–20261201，876 行，机检/抽样全过，`consumer_migration_allowed=true`）。手册 `docs/derived-replay-cli.md`，测试 `tests/test_derived_replay.py`。
+
 ### 编排与落库
 
 
@@ -218,6 +222,7 @@ zt_pool/strong_stocks 承载切换（issue #120，ADR 0012，仅生产路径—�
 - **加指标**：只动 `skills/indicator-tools/scripts/indicators.py` 与其测试，不改 MCP server（ADR 0001）；新增指标不得改变既有契约（`skills/indicator-tools/SKILL.md:95`）。
 - **加结论类型**：零 schema 变更（ADR 0003），只在对应 skill 文档约定 payload 字段并调用 `save_conclusion`。
 - **改涨停/连板分析**：编排逻辑与归因口径在 `skills/limit-up-analysis/SKILL.md`；晋级率/梯队数字只认 indicator-tools 的 `promote` 输出，改口径走"加指标"路径。数据承载：zt_pool 由 THS 涨停揭秘承载（`tools_board._zt_pool_section` + `adapters/ths_adapter.py`，低频纪律见 ADR 0012），strong_stocks 库内自算（`tools_strong.py`）。每日复盘收盘后定时执行：技能不内置调度，现成 launchd/cron 配置见 `skills/daily-review/SKILL.md` 末节；涨停池采集固定入口 `qstock-scheduler limitpool`（手册 `docs/limitpool-cli.md`）。
+- **改固定口径派生重放/强势股交付**：`derived_replay.py`（显式冻结输入、输入完整性、原子替换、机检/抽样/导出）+ `qstock-scheduler derived-replay`（手册 `docs/derived-replay-cli.md`），测试 `tests/test_derived_replay.py`；旧公共自算 `tools_strong.py` 在 #215 前保持旧行为，两路径不得混用输入口径。
 - **加 MCP 工具**：核心逻辑进 `tools_<面>.py`（可注入适配器、返回自描述 dict），`server.py` 只加薄包装；测试打核心层。
 - **改妙想接入/资讯**：边界在 ADR 0005——`tools_mx.py`（三工具与 `_mx_exchange` 骨架）→ `mx_client.py`/`mx_quota.py`（客户端与配额 ledger）→ `sql/011_news_items.sql` 与 `repository.py` 资讯段；测试 `tests/test_mx_tools.py`/`test_mx_search.py`/`test_query_news.py`/`test_mx_quota.py`（fake 注入 + 真实 PG 测试库，不触网）；消费方守则在 `skills/sepa/SKILL.md`、`skills/daily-review/SKILL.md`。
 - **改 fallback/重试策略**：`fetch_chain.py`（注意"最多 3 次"按尝试次数口径，`fetch_chain.py:24`、`fetch_chain.py:96`）+ `tests/test_fetch_chain.py`；链成员/顺序在 `adapters/__init__.py`（个股日线 `default_daily_adapters`、#167 持续采集 `default_adjustment_adapters`、快照 `default_snapshot_adapters`、指数 `default_index_*_adapters`、基本面 `default_fundamentals_adapters`、lhb `default_lhb_adapters`、boards `default_boards_adapters`、清单 `default_adapters`）；错误分类（failure_kind/三态契约）的判定标准与约束力在 ADR 0007，落地先例 `tests/test_snapshot_error_contract.py`。

@@ -241,11 +241,11 @@
 #### `strong_stocks`
 
 - **含义/键**：本地规则选股池，键 `(trade_date, stock_code)`；规则为 60 交易日新高 ∪ 近 10 交易日涨停至少 2 次。
-- **写/读**：close、limitpool 自算并写；daily-review 和 limit-up-analysis 读，无外部强势股上游。
+- **写/读**：close、limitpool 旧自算（`tools_strong`，PriceReader 接缝）并写；#224 起另有 `derived-replay` 固定口径派生重放（`derived_replay.py`，显式读 `stock_daily_qfq`/`zt_pool` 冻结事实，整日原子替换，台账 section `strong_stocks_derived`），仅 `qstock_test*`；daily-review 和 limit-up-analysis 读，无外部强势股上游。
 - **字段来源**：入选集合和 reason 为 L；行情、连板和名称复制其他事实；市值和行业无真源保持 NULL。
 - **时点证据（2026-11-19 只读核验）**：业务库现有 3,193 行、18 个有结果日期，范围 20260915–20261019；该分布不证明区间内逐日完整。
 - **重算条件**：需要目标日的完整价格事实、60 交易日价格窗口、10 交易日 `zt_pool` 窗口和 `stock_list`。`zt_pool` 无行必须结合采集台账区分空池与未采集，否则“近 10 日多次涨停”分支不能判为完整。当前写路径只 upsert、不清修订后落选旧行，因此从空表重算与旧表重跑必须分开验证。
-- **后续工作——连续窗口重放**：[Spec：strong_stocks 连续窗口重放与交付 #203](https://github.com/daanZao/q_stock_skills/issues/203) 定义整窗重放契约，[#224 派生数据完整运行、机检与抽样验证](https://github.com/daanZao/q_stock_skills/issues/224) 在 #223 证明完整的连续窗口内实施并交付，不宣称 2012 全历史。当前 `backfill --source sw` 只承载申万板块，尚无本表历史重放入口；后续应复用自算规则、保持零上游请求，在输入完整后按日原子替换并清理落选旧行。缺事实时报告缺口，不自动转为采集，也不只计算单一分支冒充完整结果。
+- **后续工作——连续窗口重放**：[Spec：strong_stocks 连续窗口重放与交付 #203](https://github.com/daanZao/q_stock_skills/issues/203) 定义整窗重放契约，[#224 派生数据完整运行、机检与抽样验证](https://github.com/daanZao/q_stock_skills/issues/224) 已交付 `derived_replay.py` + `qstock-scheduler derived-replay` 固定入口（手册 `docs/derived-replay-cli.md`）：零上游、逐日输入完整性核验、按日原子替换并清理落选旧行、断点续跑、全量机检与独立抽样；缺事实只报告缺口（`input_incomplete`），不自动转为采集，也不只计算单一分支冒充完整结果。#229 已交付 `files/direct-delivery-229_20120101_20261204/`（zt_pool 连续 13 日至 20261201）；完整运行已于 2026-12-10 在 `qstock_test_qfq` 完成（20261126–20261201 共 4 交易日、876 行，全量机检与独立抽样通过，工件 `files/derived-delivery-224_20261126_20261201/`），不宣称 2012 全历史；旧 close/limitpool 写路径在 #215 消费者迁移前保持旧行为。
 
 #### `sw_board_valuation`
 

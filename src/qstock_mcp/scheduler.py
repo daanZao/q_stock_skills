@@ -145,6 +145,7 @@ from .fetch_chain import (
 from .ledger import record_collection, summarize_attempted
 from .output import aggregate_batch_status
 from .direct_delivery import run_direct_export, run_direct_restore
+from .derived_replay import run_derived_replay
 from .qfq_acceptance import run_qfq_acceptance
 from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
 from .qfq_mixed_import import run_qfq_mixed_import
@@ -546,6 +547,21 @@ def cmd_direct_restore(*, family: str, report_dir: str, dry_run: bool, allow_par
     result = run_direct_restore(
         family=family, report_dir=report_dir, dry_run=dry_run,
         allow_partial=allow_partial,
+    )
+    _emit(result)
+    if result.get("status") == "ok":
+        return 0
+    return 2 if result.get("error_kind") == "invalid_args" else 1
+
+
+def cmd_derived_replay(
+    *, start: str, end: str, force: bool, report_dir: str | None,
+    input_manifest: str | None, export: bool,
+) -> int:
+    """固定口径派生重放、机检与工件导出（issue #224，仅 qstock_test*）。"""
+    result = run_derived_replay(
+        start=start, end=end, force=force, report_dir=report_dir,
+        input_manifest=input_manifest, export=export,
     )
     _emit(result)
     if result.get("status") == "ok":
@@ -1430,6 +1446,19 @@ def _main(argv: list[str] | None = None,
     p_direct_export.add_argument(
         "--allow-partial", action="store_true",
         help="仅记录非完整中间产物；不得标为完整交付或用于生产")
+    p_derived = sub.add_parser(
+        "derived-replay",
+        help="固定口径派生重放 + 全量机检/抽样 + 工件导出（issue #224，仅 qstock_test*）")
+    p_derived.add_argument("--start", required=True, help="目标窗口首个交易日")
+    p_derived.add_argument("--end", required=True, help="目标窗口最后交易日")
+    p_derived.add_argument("--force", action="store_true",
+                           help="忽略派生断点，整窗重算并原子替换")
+    p_derived.add_argument("--report-dir", default=None,
+                           help="派生工件目录（缺省 files/derived-delivery-224_<start>_<end>）")
+    p_derived.add_argument("--input-manifest", default=None,
+                           help="#223 冻结根 manifest.json 路径（--export 必填）")
+    p_derived.add_argument("--export", action="store_true",
+                           help="机检 + 独立抽样全过后导出派生工件并绑定输入哈希")
     p_direct_restore = sub.add_parser(
         "direct-restore", help="独立核验并跨库恢复 #223 冻结产物")
     p_direct_restore.add_argument(
@@ -1700,6 +1729,12 @@ def _main(argv: list[str] | None = None,
             return cmd_direct_restore(
                 family=args.family, report_dir=args.report_dir, dry_run=args.dry_run,
                 allow_partial=args.allow_partial,
+            )
+        if args.command == "derived-replay":
+            return cmd_derived_replay(
+                start=args.start, end=args.end, force=args.force,
+                report_dir=args.report_dir, input_manifest=args.input_manifest,
+                export=args.export,
             )
         if args.command == "adj-acceptance":
             return cmd_adj_acceptance(
