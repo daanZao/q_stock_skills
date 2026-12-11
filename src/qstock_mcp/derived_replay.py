@@ -30,7 +30,9 @@ import hashlib
 import json
 import logging
 import math
+import os
 import random
+import subprocess
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -499,7 +501,7 @@ def sample_strong_delivery(conn, start: str, end: str, *, seed: int = 20261209) 
 
 def export_derived_delivery(
     conn, start: str, end: str, report_dir: str, *, input_manifest: str,
-    seed: int = 20261209,
+    seed: int = 20261209, production_imported: bool = False,
 ) -> dict:
     """机检 + 抽样全过后导出派生工件，绑定直接输入哈希与规则/实现版本。"""
     start, end = normalize_date(start), normalize_date(end)
@@ -547,9 +549,10 @@ def export_derived_delivery(
         "sample": {"all_passed": True, "seed": seed, "sampled": sample["sampled"]},
         "delivery_complete": True,
         "consumer_migration_allowed": True,
-        "production_imported": False,
+        "production_imported": production_imported,
         "consumer_migrated": False,
-        "note": "派生交付不等于 #215/#216 消费者迁移或 #218/#219 生产导入/切读完成",
+        "cutover": False,
+        "note": "派生交付不等于 #215/#216 消费者迁移或 #219 生产切读完成",
     }
     _write_json(out / "manifest.json", manifest)
     return {"status": "ok", "stage": "exported", "manifest": manifest}
@@ -562,11 +565,12 @@ def run_derived_replay(
     *, start: str, end: str, force: bool = False, report_dir: str | None = None,
     input_manifest: str | None = None, export: bool = False,
     seed: int = 20261209, source_dsn: str | None = None,
+    allow_production: bool = False, backup_path: str | None = None,
 ) -> dict:
-    """qstock-scheduler derived-replay 的核心入口（issue #224）。
+    """qstock-scheduler derived-replay 的核心入口（issue #224/#218）。
 
-    仅允许 qstock_test*：派生重放、机检与工件导出全部在测试库完成，
-    生产业务库写入为 0；--export 必须显式绑定 #223 输入 manifest。
+    测试库可直接运行；生产仅在 CLI 显式授权且开启生产写开关时运行。
+    --export 必须显式绑定 #223 输入 manifest。
     """
     tool = "derived-replay"
 
@@ -584,17 +588,44 @@ def run_derived_replay(
     except Exception as exc:  # noqa: BLE001
         return _error(f"数据库连接失败: {exc}", "db_unavailable")
     try:
-        if not database_name(conn).startswith("qstock_test"):
-            return _error(
-                "derived-replay 仅允许 qstock_test*（生产业务库写入为 0）",
-                "test_db_required",
+        production = not database_name(conn).startswith("qstock_test")
+        if production:
+            production_enabled = (
+                allow_production
+                and os.environ.get("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION") == "true"
             )
+            if not production_enabled:
+                if not allow_production:
+                    return _error(
+                        "derived-replay 仅允许 qstock_test*（生产业务库写入为 0）",
+                        "test_db_required",
+                    )
+                return _error(
+                    "生产派生重放需要 CLI 与 QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true",
+                    "production_write_disabled",
+                )
+            if not export:
+                return _error(
+                    "生产派生重放必须 --export 执行全量机检与独立抽样",
+                    "production_export_required",
+                )
+            if not backup_path:
+                return _error("生产派生重放必须提供 --backup", "backup_required")
+            from .qfq_acceptance import _pg_tool
+            try:
+                subprocess.run(
+                    [_pg_tool("pg_restore"), "--list", backup_path],
+                    check=True, capture_output=True, text=True,
+                )
+            except (OSError, subprocess.CalledProcessError) as exc:
+                return _error(f"派生回滚备份无法列出内容: {exc}", "backup_invalid")
         result = replay_strong_window(conn, start_n, end_n, force=force)
         if export and result["status"] == "ok":
             assert input_manifest is not None  # 入口已校验 --export 必填
             out_dir = report_dir or f"files/derived-delivery-224_{start_n}_{end_n}"
             exported = export_derived_delivery(
                 conn, start_n, end_n, out_dir, input_manifest=input_manifest, seed=seed,
+                production_imported=production,
             )
             result["export"] = exported
             if exported["status"] != "ok":

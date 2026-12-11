@@ -163,7 +163,9 @@ def replace_daily_qfq_rows(
     return len(values)
 
 
-def upsert_qfq_raw_identity(cur, stock_code: str, trade_date: str) -> int:
+def upsert_qfq_raw_identity(
+    cur, stock_code: str, trade_date: str, *, allow_backfill: bool = False
+) -> int:
     """在调用方事务内把当日 raw 恒等追加到 qfq 并继承当前统一锚；不提交。"""
     cur.execute(
         "SELECT max(trade_date) FROM stock_daily_qfq WHERE stock_code=%s",
@@ -173,7 +175,14 @@ def upsert_qfq_raw_identity(cur, stock_code: str, trade_date: str) -> int:
     if latest is None:
         raise ValueError(f"{stock_code} 尚未完成 qfq 初始化")
     if trade_date < latest:
-        raise ValueError(f"qfq 追加日期 {trade_date} 早于已初始化尾日 {latest}")
+        cur.execute(
+            "SELECT 1 FROM stock_daily_qfq WHERE stock_code=%s AND trade_date=%s",
+            (stock_code, trade_date),
+        )
+        if cur.fetchone():
+            return 0
+        if not allow_backfill:
+            raise ValueError(f"qfq 追加日期 {trade_date} 早于已初始化尾日 {latest}")
     cur.execute(
         "SELECT max(qfq_anchor_date) FROM stock_daily_qfq WHERE stock_code=%s",
         (stock_code,),

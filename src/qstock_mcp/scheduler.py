@@ -143,7 +143,7 @@ from .ledger import record_collection, summarize_attempted
 from .output import aggregate_batch_status
 from .direct_delivery import run_direct_export, run_direct_restore
 from .derived_replay import run_derived_replay
-from .qfq_acceptance import run_qfq_acceptance
+from .qfq_acceptance import run_incremental_acceptance, run_qfq_acceptance
 from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
 from .qfq_mixed_import import run_qfq_mixed_import
 from .qfq_refresh import run_qfq_refresh
@@ -411,6 +411,68 @@ def cmd_qfq_acceptance(
     return 0 if result.get("verified") else 1
 
 
+def cmd_qfq_catchup(
+    *,
+    start: str,
+    end: str,
+    report_dir: str,
+    backup_path: str,
+    acceptance_report: str,
+    source_manifest: str,
+    max_runtime_seconds: int | None,
+    resume: bool = False,
+) -> int:
+    """#218 生产冻结后有界追赶，复用 #217 增量核心。"""
+    import json
+    from pathlib import Path
+
+    try:
+        acceptance_dir = Path(acceptance_report)
+        final_summary = json.loads((acceptance_dir / "final-summary.json").read_text())
+        postflight = json.loads((acceptance_dir / "postflight.json").read_text())
+        source = json.loads(Path(source_manifest).read_text())
+        source_qfq = source["families"]["qfq"]
+        prerequisites_ok = (
+            final_summary.get("verified") is True
+            and final_summary.get("allow_223") is True
+            and postflight.get("status") == "ok"
+            and postflight.get("pending_rows") == 0
+            and source.get("status") == "ok"
+            and source.get("delivery_complete") is True
+            and source_qfq.get("archive_complete") is True
+            and source_qfq.get("production_candidate") is True
+            and source_qfq["window"]["start"] == "20120101"
+            and source_qfq["window"]["end"] < start
+        )
+    except (OSError, KeyError, TypeError, ValueError) as exc:
+        _emit({
+            "status": "error", "job": "qfq-catchup",
+            "error": f"前序验收或来源 manifest 不可读: {exc}",
+            "error_kind": "prerequisites_failed",
+        })
+        return 1
+    if not prerequisites_ok:
+        _emit({
+            "status": "error", "job": "qfq-catchup",
+            "error": "#217 硬验收或 #223 完整冻结交付未通过，禁止生产追赶",
+            "error_kind": "prerequisites_failed",
+        })
+        return 1
+    result = run_incremental_acceptance(
+        start=start,
+        end=end,
+        report_dir=report_dir,
+        backup_path=backup_path,
+        prerequisites_ok=True,
+        max_runtime_seconds=max_runtime_seconds,
+        allow_production=True,
+        resume=resume,
+        source_manifest=source_manifest,
+    )
+    _emit({"job": "qfq-catchup", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
 def cmd_qfq_mixed_import(
     *, source_report: str, report_dir: str, backup_dir: str | None = None
 ) -> int:
@@ -552,12 +614,13 @@ def cmd_direct_restore(*, family: str, report_dir: str, dry_run: bool, allow_par
 
 def cmd_derived_replay(
     *, start: str, end: str, force: bool, report_dir: str | None,
-    input_manifest: str | None, export: bool,
+    input_manifest: str | None, export: bool, backup_path: str | None = None,
 ) -> int:
-    """固定口径派生重放、机检与工件导出（issue #224，仅 qstock_test*）。"""
+    """固定口径派生重放、机检与工件导出（issue #224/#218）。"""
     result = run_derived_replay(
         start=start, end=end, force=force, report_dir=report_dir,
-        input_manifest=input_manifest, export=export,
+        input_manifest=input_manifest, export=export, allow_production=True,
+        backup_path=backup_path,
     )
     _emit(result)
     if result.get("status") == "ok":
@@ -1372,6 +1435,19 @@ def _main(argv: list[str] | None = None,
     p_qfq_acceptance.add_argument("--backup", required=True, dest="backup_path")
     p_qfq_acceptance.add_argument("--incremental-start", required=True)
     p_qfq_acceptance.add_argument("--incremental-end", required=True)
+    p_qfq_catchup = sub.add_parser(
+        "qfq-catchup", help="生产冻结后 raw/qfq/事件有界追赶（issue #218）")
+    p_qfq_catchup.add_argument("--start", required=True)
+    p_qfq_catchup.add_argument("--end", required=True)
+    p_qfq_catchup.add_argument("--report-dir", required=True)
+    p_qfq_catchup.add_argument("--backup", required=True, dest="backup_path")
+    p_qfq_catchup.add_argument("--acceptance-report", required=True,
+                               help="#217 final-summary.json 与 postflight.json 所在目录")
+    p_qfq_catchup.add_argument("--source-manifest", required=True,
+                               help="#223 根 manifest.json；须为完整生产交付")
+    p_qfq_catchup.add_argument("--max-runtime-seconds", type=int, default=7200)
+    p_qfq_catchup.add_argument("--resume", action="store_true",
+                               help="同报告目录续跑；成功日跳过，失败日重试")
     p_qfq_mixed = sub.add_parser(
         "qfq-mixed-import",
         help="既有混合 adjustflag 响应的零上游暂存导入（issue #226）")
@@ -1417,7 +1493,7 @@ def _main(argv: list[str] | None = None,
         help="仅记录非完整中间产物；不得标为完整交付或用于生产")
     p_derived = sub.add_parser(
         "derived-replay",
-        help="固定口径派生重放 + 全量机检/抽样 + 工件导出（issue #224，仅 qstock_test*）")
+        help="固定口径派生重放 + 全量机检/抽样 + 工件导出（issue #224/#218）")
     p_derived.add_argument("--start", required=True, help="目标窗口首个交易日")
     p_derived.add_argument("--end", required=True, help="目标窗口最后交易日")
     p_derived.add_argument("--force", action="store_true",
@@ -1428,6 +1504,8 @@ def _main(argv: list[str] | None = None,
                            help="#223 冻结根 manifest.json 路径（--export 必填）")
     p_derived.add_argument("--export", action="store_true",
                            help="机检 + 独立抽样全过后导出派生工件并绑定输入哈希")
+    p_derived.add_argument("--backup", default=None, dest="backup_path",
+                           help="生产派生重放必填；须通过 pg_restore --list 验证")
     p_direct_restore = sub.add_parser(
         "direct-restore", help="独立核验并跨库恢复 #223 冻结产物")
     p_direct_restore.add_argument(
@@ -1668,6 +1746,17 @@ def _main(argv: list[str] | None = None,
                 incremental_start=args.incremental_start,
                 incremental_end=args.incremental_end,
             )
+        if args.command == "qfq-catchup":
+            return cmd_qfq_catchup(
+                start=args.start,
+                end=args.end,
+                report_dir=args.report_dir,
+                backup_path=args.backup_path,
+                acceptance_report=args.acceptance_report,
+                source_manifest=args.source_manifest,
+                max_runtime_seconds=args.max_runtime_seconds,
+                resume=args.resume,
+            )
         if args.command == "qfq-mixed-import":
             return cmd_qfq_mixed_import(
                 source_report=args.source_report,
@@ -1699,7 +1788,7 @@ def _main(argv: list[str] | None = None,
             return cmd_derived_replay(
                 start=args.start, end=args.end, force=args.force,
                 report_dir=args.report_dir, input_manifest=args.input_manifest,
-                export=args.export,
+                export=args.export, backup_path=args.backup_path,
             )
         if args.command == "adj-acceptance":
             return cmd_adj_acceptance(

@@ -4,7 +4,7 @@
 
 ## 1. 边界与完成语义
 
-- 固定入口 `qstock-scheduler derived-replay`，核心层 `derived_replay.py`；**仅允许 `qstock_test*`**，生产业务库写入为 0；纯本地重放，`upstream_requests` 恒为 0，缺事实只报告缺口，不自动转为重新采集。
+- 固定入口 `qstock-scheduler derived-replay`，核心层 `derived_replay.py`；默认仅允许 `qstock_test*`。#218 在生产追赶后可经 CLI 并显式设置 `QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true` 运行，且必须同时提供 `--export` 和经 `pg_restore --list` 验证的 `--backup`；核心层直接调用仍要求测试库。纯本地重放，`upstream_requests` 恒为 0，缺事实只报告缺口，不自动转为重新采集。
 - 派生计算显式读取 `stock_daily_qfq` / `zt_pool` / `stock_list` 等冻结事实，不经过全局旧 PriceReader，不读取 raw+B/hfq/state；#215 已将 close/limitpool 公共强势股入口委托同一核心，#216 已完成 skills 的 qfq 消费迁移。
 - 规则不变（ADR 0012）：60 交易日 qfq 收盘新高 ∪ 近 10 交易日 `zt_pool` 涨停 ≥ 2 次。窗口外 60/10 日窗前输入只作计算输入，不写作目标输出。
 - 输入完整性：每个目标日先核验 60 日 qfq 窗（窗口内每个交易日全市场有行）与 10 日 `zt_pool` 窗（每日有 ok/empty 采集台账）。`zt_pool` 缺失是输入缺口，不是零涨停；不完整日不写派生行、不判完整交付，不得只算单一分支冒充完整并集。
@@ -16,7 +16,7 @@
 ## 2. 前置
 
 1. #223 冻结工件经 `direct-restore` 恢复到目标 `qstock_test*` 库（qfq、zt_pool、reference、sw 四族）；#229 追加冻结后使用其新 manifest。
-2. 目标完整窗口以冻结证据为准：当前规划为 **20261126–20261201（4 个交易日）**，其中 20261113–20261125 为 zt_pool 输入期，不作目标输出。
+2. 目标完整窗口以冻结证据为准：#224 的基准窗口为 **20261126–20261201（4 个交易日）**，其中 20261113–20261125 为 zt_pool 输入期，不作目标输出；#218 以生产实际可证明连续窗口为准。
 3. 执行预检记录：目标库、窗口、当前最大日期、预计断点命中数、上游请求数（必须为 0）、写入表（`strong_stocks`、`collection_log`）、耗时上限与备份/恢复方式；预检不符即停止。
 
 ## 3. 命令
@@ -40,6 +40,16 @@ PG_DSN=postgresql://localhost/qstock_test \
 
 任一目标日计算失败 exit 1；参数错误 exit 2。`--export` 缺 `--input-manifest` 按参数错误处理；机检或抽样未过不导出。
 
+#218 生产重放必须强制导出并使用可验证备份：
+
+```bash
+QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true PG_DSN=postgresql://localhost/qstock_prod \
+.venv/bin/qstock-scheduler derived-replay --start 20261126 --end 20261211 --force \
+  --export --backup files/qfq-production-218_20261207_20261211/backup/qstock_prod_before.dump \
+  --input-manifest files/direct-delivery-229_20120101_20261204/manifest.json \
+  --report-dir files/qfq-production-218_20261207_20261211/derived
+```
+
 ## 4. 输出与台账语义
 
 响应含 `window`、逐日 `days`、`summary`（ok/empty/input_incomplete/failed/skipped）、`delivery_complete` 与 `upstream_requests`。`delivery_complete=true` 当且仅当窗口内每个交易日都有 ok/empty 派生台账（含断点跳过日）；存在 input_incomplete 或 failed 时必为 false。
@@ -57,10 +67,25 @@ PG_DSN=postgresql://localhost/qstock_test \
 
 `--export` 先执行全量机检（`verify.json`）：逐日重算输入完整性与派生结果，与库内行逐字段比对（证明覆盖、原子替换、修订落选不残留），检查窗口外无派生台账，输出整窗 `content_sha256`。随后独立抽样（`sample.json`）：固定种子（缺省 20261209）在 Python 侧重算规则复核入选理由与负例；抽样不替代全量覆盖证明，申万官网与本地加权不作逐值相等断言。
 
-全部通过后写出 `manifest.json` + `data/strong_stocks.jsonl.gz`：绑定输入 manifest 路径/文件哈希/run_id/各族内容哈希、`rule_version`、`implementation_version`、目标窗口、输出行数与内容哈希、机检与抽样结论；`consumer_migration_allowed` 给出是否允许进入 #215/#216 的明确结论，`production_imported=false`、`consumer_migrated=false`。
+全部通过后写出 `manifest.json` + `data/strong_stocks.jsonl.gz`：绑定输入 manifest 路径/文件哈希/run_id/各族内容哈希、`rule_version`、`implementation_version`、目标窗口、输出行数与内容哈希、机检与抽样结论；`consumer_migration_allowed` 给出是否允许进入 #215/#216 的明确结论。测试库导出记 `production_imported=false`，#218 在生产库直接重放记 `production_imported=true`，两者均记 `consumer_migrated=false`；生产派生完成不等于 #219 切读。
 
 ## 6. 断点续跑与回滚
 
 - 断点：非 `--force` 时已有 ok/empty 派生台账的日期跳过；input_incomplete/failed 日在输入修复或故障消除后重跑同一命令即可续跑。
 - 崩溃安全：整日替换与台账分批提交时，无 ok/empty 台账的日期会被重跑，替换幂等。
-- 回滚：派生行可按 `(trade_date)` 删除窗口内 `strong_stocks` 行及对应 `strong_stocks_derived` 台账回到重放前状态；`qstock_test*` 库也可随时 drop 重建后重新 `direct-restore`。生产业务库本入口不写入，无需生产回滚。
+- 回滚：派生行可按 `(trade_date)` 删除窗口内 `strong_stocks` 行及对应 `strong_stocks_derived` 台账回到重放前状态；`qstock_test*` 库也可随时 drop 重建后重新 `direct-restore`。生产仅在 #218 已确认窗口和生产写开关下执行，先以 `pg_restore --list "$BACKUP"` 验证备份。只回滚派生窗口时使用以下固定事务；如需回到整个追赶前版本，则保持停服并按 `docs/qfq-catchup-cli.md` 恢复完整备份：
+
+  ```bash
+  psql "$PG_DSN" --set=ON_ERROR_STOP=1 \
+    --set=start=20261126 --set=end=20261211 <<'SQL'
+  BEGIN;
+  DELETE FROM strong_stocks
+   WHERE trade_date BETWEEN :'start' AND :'end';
+  DELETE FROM collection_log
+   WHERE section IN ('strong_stocks_derived', 'strong_stocks')
+     AND trade_date BETWEEN :'start' AND :'end';
+  COMMIT;
+  SQL
+  ```
+
+  回滚后复核窗口行数和派生台账；不删除 `zt_pool` 或公共 `strong_stocks` 自算台账来掩盖差异。

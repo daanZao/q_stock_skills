@@ -204,6 +204,37 @@ def test_append_without_event_copies_raw_identity_without_factor_history(pg_test
     assert latest["adjustment_status"] is None
 
 
+def test_append_existing_past_row_is_idempotent_after_later_tail(pg_test):
+    from qstock_mcp.tools_daily import append_daily_qfq
+
+    _init(pg_test)
+    _insert_raw(pg_test)
+    _insert_raw(pg_test, trade_date="20240105")
+    adapter = FakeQfqEventAdapter()
+    assert append_daily_qfq("600519", "20240104", adapters=[adapter])["status"] == "ok"
+    assert append_daily_qfq("600519", "20240105", adapters=[adapter])["status"] == "ok"
+
+    result = append_daily_qfq("600519", "20240104", adapters=[adapter])
+
+    assert result["status"] == "ok", result
+    assert result["rows_upserted"] == 0
+    assert query_daily_qfq("600519", start="20240101", end="20240131")["count"] == 4
+
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM stock_daily_qfq WHERE stock_code='600519' AND trade_date='20240104'")
+    conn.commit()
+    conn.close()
+    rejected = append_daily_qfq("600519", "20240104", adapters=[adapter])
+    assert rejected["status"] == "error"
+    backfilled = append_daily_qfq(
+        "600519", "20240104", adapters=[adapter], allow_backfill=True,
+    )
+    assert backfilled["status"] == "ok", backfilled
+    assert backfilled["rows_upserted"] == 1
+    assert query_daily_qfq("600519", start="20240101", end="20240131")["count"] == 4
+
+
 def test_daily_event_failure_commits_new_row_and_marks_factor_unverified(pg_test):
     from qstock_mcp.tools_daily import append_daily_qfq
 
@@ -725,8 +756,18 @@ def test_candidate_event_already_in_baseline_only_advances_unified_anchor(pg_tes
     conn.close()
 
 
-def test_candidate_mismatch_refreshes_stock_and_unifies_anchor(pg_test):
+def test_candidate_mismatch_refreshes_stock_and_unifies_anchor(pg_test, monkeypatch):
+    from qstock_mcp import tools_daily
     from qstock_mcp.tools_daily import append_daily_qfq
+
+    refresh_calls = {}
+    original_refresh = tools_daily.run_qfq_refresh
+
+    def refresh_spy(**kwargs):
+        refresh_calls.update(kwargs)
+        return original_refresh(**kwargs)
+
+    monkeypatch.setattr(tools_daily, "run_qfq_refresh", refresh_spy)
 
     _init(pg_test)
     conn = psycopg2.connect(pg_test)
@@ -752,6 +793,7 @@ def test_candidate_mismatch_refreshes_stock_and_unifies_anchor(pg_test):
 
     assert result["status"] == "ok", result
     assert result["recovery"]["status"] == "refreshed"
+    assert refresh_calls["max_runtime_seconds"] == 7200
     rows = query_daily_qfq("600519", start="20240101", end="20240131")["rows"]
     assert [row["close"] for row in rows] == [
         "20.2469135882", "20.2469135882", "20.0000000000",

@@ -1,5 +1,6 @@
 import csv
 import gzip
+import hashlib
 import json
 import shutil
 import subprocess
@@ -17,7 +18,7 @@ from qstock_mcp.qfq_acceptance import (
     run_refresh_reset_acceptance,
     run_response_fidelity_acceptance,
 )
-from qstock_mcp.qfq_backfill import FIELDS, db_identity, response_sha256
+from qstock_mcp.qfq_backfill import FIELDS, codes_sha256, db_identity, response_sha256
 from qstock_mcp.qfq_mixed_import import run_qfq_mixed_import
 from qstock_mcp.repository import replace_daily_qfq, select_qfq_business_rows
 
@@ -410,6 +411,89 @@ def test_incremental_requires_green_prerequisites_before_any_request(pg_test, tm
     assert adapter.event_calls == []
 
 
+def test_incremental_production_requires_explicit_write_enable(
+    pg_test, tmp_path, monkeypatch
+):
+    adapter = _IncrementalAdapter()
+    backup = tmp_path / "backup.dump"
+    _make_backup(pg_test, backup)
+    monkeypatch.setattr(
+        "qstock_mcp.qfq_acceptance.database_name", lambda conn: "qstock_prod"
+    )
+    monkeypatch.delenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", raising=False)
+
+    result = run_incremental_acceptance(
+        start="20240104", end="20240104",
+        report_dir=str(tmp_path / "acceptance"), backup_path=str(backup),
+        prerequisites_ok=True, adapters=[adapter], allow_production=True,
+    )
+
+    assert result["status"] == "error"
+    assert result["error_kind"] == "production_write_disabled"
+    assert result["requests"] == 0
+    assert adapter.raw_calls == []
+    assert adapter.event_calls == []
+
+
+def test_incremental_production_runs_with_explicit_write_enable(
+    pg_test, tmp_path, monkeypatch
+):
+    conn = psycopg2.connect(pg_test)
+    replace_daily_qfq(conn, "600519", "20240101", "20240103", [{
+        "stock_code": "600519", "trade_date": "20240103",
+        "open": 10, "high": 11, "low": 9, "close": 10, "preclose": 9.5,
+        "volume": 100, "amount": 1000, "adjustflag": 2,
+        "turnover_rate": 1, "tradestatus": 1, "change_percent": 0.5, "isST": 0,
+    }], "baostock")
+    conn.close()
+    adapter = _IncrementalAdapter()
+    backup = tmp_path / "backup.dump"
+    _make_backup(pg_test, backup)
+    monkeypatch.setattr(
+        "qstock_mcp.qfq_acceptance.database_name", lambda conn: "qstock_prod"
+    )
+    monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
+    source = tmp_path / "source.json"
+
+    def write_source(frozen_end):
+        family = tmp_path / "families" / "qfq" / "manifest.json"
+        family.parent.mkdir(parents=True, exist_ok=True)
+        family.write_text(json.dumps({
+            "counts": {"rows": 1, "stocks": 1},
+            "universe": {"codes": ["600519"], "codes_sha256": codes_sha256(["600519"])},
+            "window": {"start": "20120101", "end": frozen_end},
+        }))
+        source.write_text(json.dumps({
+            "families": {"qfq": {
+                "manifest": "families/qfq/manifest.json",
+                "manifest_sha256": hashlib.sha256(family.read_bytes()).hexdigest(),
+                "window": {"start": "20120101", "end": frozen_end},
+            }},
+        }))
+
+    write_source("20240102")
+    mismatched = run_incremental_acceptance(
+        start="20240104", end="20240104",
+        report_dir=str(tmp_path / "mismatched"), backup_path=str(backup),
+        prerequisites_ok=True, adapters=[adapter], codes=["600519"],
+        allow_production=True, source_manifest=str(source),
+    )
+    assert mismatched["status"] == "error"
+    assert mismatched["error_kind"] == "source_frozen_mismatch"
+    assert mismatched["requests"] == 0
+
+    write_source("20240103")
+    result = run_incremental_acceptance(
+        start="20240104", end="20240104",
+        report_dir=str(tmp_path / "acceptance"), backup_path=str(backup),
+        prerequisites_ok=True, adapters=[adapter], codes=["600519"],
+        allow_production=True, source_manifest=str(source),
+    )
+
+    assert result["status"] == "ok", result
+    assert result["appended"] == 1
+
+
 def test_acceptance_summary_never_allows_223_when_prerequisites_fail(
     pg_test, tmp_path, monkeypatch
 ):
@@ -470,6 +554,59 @@ def test_acceptance_cli_maps_all_inputs(pg_test, tmp_path, monkeypatch, capsys):
     assert calls["incremental_start"] == "20240104"
     assert calls["incremental_end"] == "20240105"
     assert calls["work_dsn"] == pg_test
+
+
+def test_catchup_cli_reuses_incremental_core_with_production_gate(
+    tmp_path, monkeypatch, capsys
+):
+    from qstock_mcp import scheduler
+
+    calls = {}
+
+    def caught_up(**kwargs):
+        calls.update(kwargs)
+        return {"status": "ok", "stage": "incremental", "appended": 1}
+
+    monkeypatch.setattr(scheduler, "run_incremental_acceptance", caught_up)
+    acceptance = tmp_path / "acceptance"
+    acceptance.mkdir()
+    (acceptance / "final-summary.json").write_text(json.dumps({
+        "verified": True, "allow_223": True,
+    }))
+    (acceptance / "postflight.json").write_text(json.dumps({
+        "status": "ok", "pending_rows": 0,
+    }))
+    source = tmp_path / "source.json"
+    source.write_text(json.dumps({
+        "status": "ok", "delivery_complete": True,
+        "families": {"qfq": {
+            "archive_complete": True, "production_candidate": True,
+            "window": {"start": "20120101", "end": "20261204"},
+        }},
+    }))
+
+    rc = scheduler.main([
+        "qfq-catchup", "--start", "20261207", "--end", "20261211",
+        "--report-dir", str(tmp_path / "catchup"), "--backup", "backup",
+        "--acceptance-report", str(acceptance), "--source-manifest", str(source),
+        "--max-runtime-seconds", "3600", "--resume",
+    ])
+
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert payload["job"] == "qfq-catchup"
+    assert payload["appended"] == 1
+    assert calls == {
+        "start": "20261207",
+        "end": "20261211",
+        "report_dir": str(tmp_path / "catchup"),
+        "backup_path": "backup",
+        "prerequisites_ok": True,
+        "max_runtime_seconds": 3600,
+        "allow_production": True,
+        "resume": True,
+        "source_manifest": str(source),
+    }
 
 
 def test_incremental_stops_after_three_connection_failures(pg_test, tmp_path):
@@ -548,6 +685,101 @@ def test_failure_matrix_covers_failures_pending_and_ordered_recovery(pg_test, tm
     assert report["scenarios"]["ordered_recovery"]["applied_events"] == [
         "20240104", "20240105", "20240106",
     ]
+
+
+def test_incremental_resume_skips_successful_days_and_retries_failed_day(
+    pg_test, tmp_path
+):
+    class FailSecondDayAdapter(_IncrementalAdapter):
+        fail = True
+
+        def fetch_astock_daily(self, trade_date):
+            if trade_date == "20240105" and self.fail:
+                raise FetchError("temporary failure", kind="other")
+            return super().fetch_astock_daily(trade_date)
+
+    conn = psycopg2.connect(pg_test)
+    replace_daily_qfq(conn, "600519", "20240101", "20240103", [{
+        "stock_code": "600519", "trade_date": "20240103",
+        "open": 10, "high": 11, "low": 9, "close": 10, "preclose": 9.5,
+        "volume": 100, "amount": 1000, "adjustflag": 2,
+        "turnover_rate": 1, "tradestatus": 1, "change_percent": 0.5, "isST": 0,
+    }], "baostock")
+    conn.close()
+    adapter = FailSecondDayAdapter()
+    backup = tmp_path / "backup.dump"
+    _make_backup(pg_test, backup)
+    report_dir = str(tmp_path / "acceptance")
+
+    first = run_incremental_acceptance(
+        start="20240104", end="20240105", report_dir=report_dir,
+        backup_path=str(backup), prerequisites_ok=True,
+        adapters=[adapter], codes=["600519"],
+    )
+    assert first["status"] == "partial_error"
+
+    adapter.fail = False
+    adapter.raw_calls = []
+    resumed = run_incremental_acceptance(
+        start="20240104", end="20240105", report_dir=report_dir,
+        backup_path=str(backup), prerequisites_ok=True,
+        adapters=[adapter], codes=["600519"], resume=True,
+    )
+
+    assert resumed["status"] == "ok", resumed
+    assert adapter.raw_calls == ["20240105"]
+    summary = json.loads((tmp_path / "acceptance" / "incremental-summary.json").read_text())
+    assert summary["skipped_days"] == 1
+    assert summary["failures"] == []
+    assert [day["trade_date"] for day in summary["days"]] == ["20240104", "20240105"]
+
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM stock_daily_raw WHERE trade_date='20240104'")
+        cur.execute("DELETE FROM stock_daily_qfq WHERE trade_date='20240104'")
+    conn.commit()
+    conn.close()
+    adapter.raw_calls = []
+    rejected = run_incremental_acceptance(
+        start="20240104", end="20240105", report_dir=report_dir,
+        backup_path=str(backup), prerequisites_ok=True,
+        adapters=[adapter], codes=["600519"], resume=True,
+    )
+    assert rejected["status"] == "error"
+    assert rejected["error_kind"] == "resume_state_conflict"
+    assert rejected["requests"] == 0
+    assert adapter.raw_calls == []
+
+
+def test_incremental_runtime_limit_marks_partial_day_as_failed(
+    pg_test, tmp_path, monkeypatch
+):
+    conn = psycopg2.connect(pg_test)
+    replace_daily_qfq(conn, "600519", "20240101", "20240103", [{
+        "stock_code": "600519", "trade_date": "20240103",
+        "open": 10, "high": 11, "low": 9, "close": 10, "preclose": 9.5,
+        "volume": 100, "amount": 1000, "adjustflag": 2,
+        "turnover_rate": 1, "tradestatus": 1, "change_percent": 0.5, "isST": 0,
+    }], "baostock")
+    conn.close()
+    adapter = _IncrementalAdapter()
+    backup = tmp_path / "backup.dump"
+    _make_backup(pg_test, backup)
+    monkeypatch.setattr(
+        "qstock_mcp.qfq_acceptance.time.monotonic", iter([0, 0, 100]).__next__
+    )
+
+    result = run_incremental_acceptance(
+        start="20240104", end="20240104", report_dir=str(tmp_path / "acceptance"),
+        backup_path=str(backup), prerequisites_ok=True,
+        adapters=[adapter], codes=["600519"], max_runtime_seconds=1,
+    )
+
+    assert result["status"] == "partial_error"
+    summary = json.loads((tmp_path / "acceptance" / "incremental-summary.json").read_text())
+    assert summary["stopped"] == "runtime"
+    assert summary["days"][0]["status"] == "partial_error"
+    assert summary["days"][0]["failures"][0]["error_kind"] == "runtime"
 
 
 def test_incremental_runtime_limit_stops_before_first_request(pg_test, tmp_path):

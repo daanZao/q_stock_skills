@@ -320,6 +320,45 @@ def test_run_derived_replay_entry_and_testdb_gate(conn, pg_test, tmp_path, monke
     assert missing["error_kind"] == "invalid_args"
 
 
+def test_derived_replay_production_requires_explicit_write_enable(
+    conn, pg_test, tmp_path, monkeypatch
+):
+    from qstock_mcp.derived_replay import run_derived_replay
+    import qstock_mcp.derived_replay as dr
+
+    _seed_strong(conn)
+    monkeypatch.setattr(dr, "database_name", lambda conn: "qstock_prod")
+    monkeypatch.delenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", raising=False)
+
+    denied = run_derived_replay(
+        start=END, end=END, source_dsn=pg_test, allow_production=True,
+    )
+    assert denied["status"] == "error"
+    assert denied["error_kind"] == "production_write_disabled"
+
+    monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
+    backup = tmp_path / "backup.dump"
+    backup.write_bytes(b"backup")
+    monkeypatch.setattr(dr.subprocess, "run", lambda *args, **kwargs: None)
+    no_export = run_derived_replay(
+        start=END, end=END, source_dsn=pg_test, allow_production=True,
+        backup_path=str(backup),
+    )
+    assert no_export["error_kind"] == "production_export_required"
+
+    input_manifest = tmp_path / "input.json"
+    input_manifest.write_text(json.dumps({"run_id": "direct-fake", "families": {}}))
+    allowed = run_derived_replay(
+        start=END, end=END, source_dsn=pg_test, allow_production=True,
+        export=True, input_manifest=str(input_manifest),
+        report_dir=str(tmp_path / "out"), backup_path=str(backup),
+    )
+    assert allowed["status"] == "ok", allowed
+    assert allowed["delivery_complete"] is True
+    assert allowed["export"]["manifest"]["production_imported"] is True
+    assert allowed["export"]["manifest"]["cutover"] is False
+
+
 def test_sw_history_missing_disclosed_not_selfcalc(conn):
     _seed_strong(conn)
     conn.cursor().execute(

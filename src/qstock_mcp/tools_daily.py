@@ -480,6 +480,7 @@ def _append_daily_qfq_once(
     stock_code: str,
     trade_date: str,
     adapters: Sequence[QfqEventAdapter] | None = None,
+    allow_backfill: bool = False,
 ) -> dict:
     params = {"stock_code": stock_code, "trade_date": trade_date}
     try:
@@ -513,7 +514,9 @@ def _append_daily_qfq_once(
                 with conn.cursor() as cur:
                     lock_qfq_stock(cur, stock_code)
                     pending_rows = select_qfq_pending_rows(conn, stock_code)
-                    count = upsert_qfq_raw_identity(cur, stock_code, day)
+                    count = upsert_qfq_raw_identity(
+                        cur, stock_code, day, allow_backfill=allow_backfill
+                    )
         except Exception as exc:
             return _error(
                 "append_daily_qfq", params, f"qfq 每日追加失败: {exc}",
@@ -771,9 +774,12 @@ def append_daily_qfq(
     stock_code: str,
     trade_date: str,
     adapters: Sequence[QfqEventAdapter] | None = None,
+    allow_backfill: bool = False,
 ) -> dict:
     """追加 raw_identity 与事件；候选复验失败时先单票刷新再恢复事件处理。"""
-    result = _append_daily_qfq_once(stock_code, trade_date, adapters)
+    result = _append_daily_qfq_once(
+        stock_code, trade_date, adapters, allow_backfill=allow_backfill
+    )
     required = result.get("recovery_required")
     if required is None:
         return result
@@ -798,6 +804,7 @@ def append_daily_qfq(
         report_dir=str(report_dir),
         backup_dir=str(report_dir / "backup"),
         allow_full_history_test=True,
+        max_runtime_seconds=7200,
         adapters=cast(Sequence[QfqDailyAdapter], [adapter]),
     )
     if refreshed["status"] != "ok":
@@ -844,7 +851,9 @@ def append_daily_qfq(
         }
     conn.close()
     if refresh_end == day:
-        resumed = _append_daily_qfq_once(stock_code, trade_date, adapters)
+        resumed = _append_daily_qfq_once(
+            stock_code, trade_date, adapters, allow_backfill=allow_backfill
+        )
     else:
         resumed = {**result, "status": "ok", "event_processed": True}
     if resumed.get("recovery_required") is not None:

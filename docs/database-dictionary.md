@@ -81,8 +81,8 @@
 | `market_indices` | 原始事实（混合） | `trade_date` | 仅取当前 | 未专项验证 |
 | `market_snapshot` | 原始事实（混合） | `trade_date` | 仅取当前 | 未专项验证 |
 | `stock_daily_raw` | 原始事实（混合） | `trade_date` | 常规按日期重取、允许修订；人工生产重置后不补冻结截止日前历史，只追赶冻结后缺口并持续积累 | 未专项验证 |
-| `stock_daily_qfq` | 上游响应归档（含隔离行）+ 事件驱动派生读模型 | `trade_date` | 初始化/人工刷新按单票完整窗口重取；日常 raw_identity 与事件重锚；人工生产重置后由 #218 导入 #223 冻结产物并追赶冻结后缺口 | #210/#212/#214 fake + 测试库；#214 单票 171 天真实短窗；#211/#226 已完成 qstock_test_qfq 全市场响应归档与混合隔离验收；#227/#217 干净库三日增量与 18 事件硬验收通过，pending 为 0；无生产导入 |
-| `stock_qfq_event` | 原始事实（混合，含本地重锚判据） | `ex_date` | 每次事件按单票历史重取 fore；本地只保存前向事件；生产重置保留审计 | #212 fake + 测试库；无生产事件证据 |
+| `stock_daily_qfq` | 上游响应归档（含隔离行）+ 事件驱动派生读模型 | `trade_date` | 初始化/人工刷新按单票完整窗口重取；日常 raw_identity 与事件重锚；人工生产重置后由 #218 导入 #223 冻结产物并追赶冻结后缺口 | #210/#212/#214 fake + 测试库；#214 单票 171 天真实短窗；#211/#226 已完成 qstock_test_qfq 全市场响应归档与混合隔离验收；#227/#217 干净库三日增量与 18 事件硬验收通过；#218 已在 qstock_prod 导入并追赶至 20261211，pending 为 0，未切读 |
+| `stock_qfq_event` | 原始事实（混合，含本地重锚判据） | `ex_date` | 每次事件按单票历史重取 fore；本地只保存前向事件；生产重置保留审计 | #212 fake + 测试库；#218 已在 qstock_prod 登记 44 条冻结后事件，未切读 |
 | `qfq_backfill_commit` | 系统记录（提交台账） | 无业务日期轴；按 run_id + stock_code | 只能备份恢复；重跑不改历史台账；人工生产重置导出后清空且禁止旧 resume | 未专项验证 |
 | `stock_adjust_factor` | 原始事实 | `ex_date` | 按日期重取，允许补录/撤销 | 未专项验证 |
 | `stock_daily_hfq` | 派生结果 | `trade_date` | 本地重算 | 未做生产重放 |
@@ -154,11 +154,11 @@
 
 #### `stock_daily_qfq`
 
-- **含义/键**：#206 的初始化响应归档与固定前复权日线读模型，键 `(stock_code, trade_date)`；不是 point-in-time 价格快照。#210 交付单票 walking skeleton，#211 交付全市场 `qfq-backfill`（首轮默认 2012 起点，2005 为全历史扩展），#212 交付日常 raw_identity 与单事件重锚，#213 交付多 pending 顺序补偿与披露；尚无生产导入或消费切读。#226 已交付独立暂存导入，允许 `adjustflag=2/3` 原样归档并对含 `3` 窗口整窗隔离；通用 backfill 保持严格 `2`。
+- **含义/键**：#206 的初始化响应归档与固定前复权日线读模型，键 `(stock_code, trade_date)`；不是 point-in-time 价格快照。#210 交付单票 walking skeleton，#211 交付全市场 `qfq-backfill`（首轮默认 2012 起点，2005 为全历史扩展），#212 交付日常 raw_identity 与单事件重锚，#213 交付多 pending 顺序补偿与披露；#218 已完成 qstock_prod 生产导入与冻结后追赶，#219 生产切读尚未执行。#226 已交付独立暂存导入，允许 `adjustflag=2/3` 原样归档并对含 `3` 窗口整窗隔离；通用 backfill 保持严格 `2`。
 - **何时写/来源**：单票 `initialize_daily_qfq` 与 `qstock-scheduler qfq-backfill` 均通过 baostock `query_history_k_data_plus(adjustflag=2)` 取得完整单票响应后，按窗口单事务删除并重建；失败或响应校验失败保留旧版本。`append_daily_qfq` 以当日权威 raw 已落库为前提恒等追加 qfq；全日除权事件集失败保留新行并写 `factor_unverified`，已确认事件的因子或重锚失败写 `reanchor_pending`。历史 pending 按事件日期升序补偿，首败停止该股票后续重锚；重锚、事件登记和状态清除同事务。raw 获取失败或无 raw 行不属于本状态机。#226 的 `qfq-mixed-import` 只读既有暂存，零上游写入混合响应并整窗隔离。#214 交付事件抽样对账和单票 `qfq-refresh`，生产固定 2012 起点、测试库真实短窗不超过 183 天；另交付人工生产重置 SQL，但实现 agent 不执行生产清表。
 - **读方**：`query_daily_qfq` 纯读本表，无 adj、无上游自愈、免 baostock 租约；OHLC/preclose 在响应中以字符串保留 10 位，避免 JSON float 丢精度，并按股票披露全部未决 pending 和分原因文案。北交所、沪深 B 股及其他默认 Universe 外代码返回 `empty_kind=outside_qfq_universe` 与具体 `bse_excluded/unsupported_stock_code` 原因，不冒充普通空数据；若未来 opt-in 股票已有 qfq 行则正常查询，不被排除短路。#216 后四个 skill 与 indicator-tools 只经本工具消费日线，并传递 pending、混合隔离和 Universe 排除。close 只读汇总全市场 pending，零上游请求且不因此改变退出码。`qfq-backfill` 的提交前/后业务哈希也读本表。#223 `direct-export` 冻结结果行，`direct-restore` 在独立哈希与目标门禁后恢复本表。#220 已删除旧 `query_daily`、`LegacyPriceReader`、公共 `query_daily_raw`/`fetch_daily` 和 legacy `live-sample`；本表是唯一对外日线服务，raw 不再具有公共查询入口。#226 已交付整窗隔离：窗口内任一 `adjustflag=3` 时查询与事件重锚均明确拒绝 `mixed_adjustflag`，不返回其中的 `2` 行，不进入 pending 自动补偿。
 - **字段来源**：纯 `2` 初始化 OHLC/preclose 为上游 qfq，numeric 保留 10 位；混合响应中各价格行按 `adjustflag` 区分实际上游口径，不能统称为 qfq。日常新行从 raw 恒等复制，事件仅本地乘算未隔离窗口的事件日前 OHLC/preclose。volume/amount/turn/tradestatus/pctChg/isST 不从 back 或事件因子派生；amount 元转万元、volume 为股。source/value_origin/qfq_anchor_date/adjustment_status 为 M。初始化 value_origin=upstream_qfq 只表示来自 qfq 初始化请求；纯 `2` 响应 anchor 为该票实际最大交易日，候选事件核验通过或单票刷新成功后全股统一推进到事件日，无事件新增行继承当前锚；混合响应整窗 anchor/status 均为 NULL；正常状态为 NULL，异常状态只取 factor_unverified/reanchor_pending。
-- **获取边界**：初始化/人工刷新需完整单票响应，可重取但会重锚历史；重复执行不得产生重复键或窗口外删除。通用 backfill 保持全 `2` 校验，#226 独立暂存导入接受任意 `2/3`，refresh 只接受纯 `2` 并用于解除隔离；其他源更正不在本期范围。#210/#212 证据来自 fake 适配器 + qstock_test，不证明生产可用；#211/#226 已完成 qstock_test_qfq 全市场响应归档与混合隔离验收。全市场默认只覆盖沪深 A 股（排除北交所 4/8/9，ADR 0021 §1.1），归档覆盖也不等于可用 qfq 覆盖。人工生产重置清空本表后必须停服，零行和零 pending 不代表健康；目标路径为 #217 硬验收、#223 冻结导出、#218 导入并追赶冻结后缺口、#219 验收后才恢复服务。#217 与 #223 固定导出/恢复入口已交付；实际冻结数据处理、生产导入和切读仍分别验收。
+- **获取边界**：初始化/人工刷新需完整单票响应，可重取但会重锚历史；重复执行不得产生重复键或窗口外删除。通用 backfill 保持全 `2` 校验，#226 独立暂存导入接受任意 `2/3`，refresh 只接受纯 `2` 并用于解除隔离；其他源更正不在本期范围。#210/#212 证据来自 fake 适配器 + qstock_test，不证明生产可用；#211/#226 已完成 qstock_test_qfq 全市场响应归档与混合隔离验收。全市场默认只覆盖沪深 A 股（排除北交所 4/8/9，ADR 0021 §1.1），归档覆盖也不等于可用 qfq 覆盖。人工生产重置清空本表后必须停服，零行和零 pending 不代表健康；目标路径为 #217 硬验收、#223 冻结导出、#218 导入并追赶冻结后缺口、#219 验收后才恢复服务。#217 与 #223 固定导出/恢复入口已交付；#218 已在 qstock_prod 完成 20120101–20261204 冻结产物导入和 20261207–20261211 有界追赶，最终 13,110,852 行、5,226 股、pending 0，58 只混合窗口哈希不变；#219 切读仍待验收。
 
 #### `stock_qfq_event`
 
@@ -166,7 +166,7 @@
 - **何时写/来源**：`append_daily_qfq` 确认全日事件集包含该股票后，按需查询单票因子历史；只保存本次事件的 `fore_latest` 与 `event_factor=fore_prev/fore_cur`，不保存或消费 backAdjustFactor/adjustFacto(r)。#227 的候选事件在核验通过或单票刷新成功后登记并统一推进全股锚。
 - **读方**：`append_daily_qfq` 的幂等判据；普通 qfq 查询不读此表。
 - **字段来源**：股票代码、除权日、fore_latest 为 U；event_factor、source、created_at 为 L/M。fore=1 的事件保留证据但不改写历史价格。
-- **获取边界**：历史 fore 可随新锚点重算，因此每次事件重新查询单票历史，不把本表绝对值当永久缓存；精确已应用事件集合仍需本地保留。当前只有 fake 适配器 + qstock_test 证据，无生产事件或长期可用性结论。
+- **获取边界**：历史 fore 可随新锚点重算，因此每次事件重新查询单票历史，不把本表绝对值当永久缓存；精确已应用事件集合仍需本地保留。#217 有 18 条隔离验收事件；#218 在 qstock_prod 的 20261207–20261211 追赶上登记 44 条事件并逐票恢复，pending 为 0；长期上游可用性不据此推断。
 
 #### `qfq_backfill_commit`
 
@@ -182,7 +182,7 @@
 - **何时写/来源**：daily、morning、adj-backfill 和 init 写入；#220 已删除 new `query_daily` 自愈写入口。全市场只用 baostock；腾讯/新浪只补单票 raw，后续 baostock 可覆盖升级。
 - **读方**：内部 qfq 追加、事件重锚、NewPriceReader、审计、切换与回滚；#215 coverage 以 adj=none 独立核验 raw 日期覆盖，不继承 qfq pending 或隔离状态。#220 已删除公共 `query_daily_raw`，raw 仅为内部事实，不对 MCP、skills 或 indicator-tools 提供服务。
 - **字段来源**：baostock OHLC、preclose、量额、pctChg、tradestatus、turn 为 U；替代源部分涨跌字段为 L；source 为 M。内部 raw 读取保留库内 amplitude/change_amount；isST 尚未进入 raw 表采集，响应字段可空，不伪造。
-- **获取边界**：常规按日期重取并支持修订，替代源字段集不同。preclose 是除权参考价，不恒等于上一 raw close；请求失败不能当空日。2026-11-28 批准的人工生产重置例外由 #214 只交付 SQL/备份恢复手册、由操作者执行；2026-11-30 目标路径为 #218 导入 #223 的冻结 qfq 产物后，只追赶 `(冻结截止日, 恢复目标日]` 的权威 raw 并持续积累，不补冻结截止日前历史、不从 qfq 反推。内部 raw 覆盖不承诺冻结截止日前历史；清表至 #218/#219 完成期间停服，不以 legacy/hfq/state 提供现役服务。该导入路径尚未实施。
+- **获取边界**：常规按日期重取并支持修订，替代源字段集不同。preclose 是除权参考价，不恒等于上一 raw close；请求失败不能当空日。2026-11-28 批准的人工生产重置例外由 #214 只交付 SQL/备份恢复手册、由操作者执行；2026-11-30 目标路径为 #218 导入 #223 的冻结 qfq 产物后，只追赶 `(冻结截止日, 恢复目标日]` 的权威 raw 并持续积累，不补冻结截止日前历史、不从 qfq 反推。内部 raw 覆盖不承诺冻结截止日前历史；清表至 #218/#219 完成期间停服，不以 legacy/hfq/state 提供现役服务。#218 已在 qstock_prod 实施，当前 raw 仅覆盖 20261207–20261211 共 26,123 行，未补冻结前历史；#219 验收前继续停服。
 
 #### `stock_adjust_factor`
 

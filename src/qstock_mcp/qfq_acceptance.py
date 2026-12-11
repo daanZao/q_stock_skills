@@ -24,6 +24,7 @@ from .qfq_backfill import (
     _write_csv,
     _write_json,
     business_hash,
+    codes_sha256,
     database_name,
     insert_qfq_commit,
     run_qfq_backfill,
@@ -735,6 +736,9 @@ def run_incremental_acceptance(
     adapters: Sequence | None = None,
     codes: Sequence[str] | None = None,
     max_runtime_seconds: int | None = 7200,
+    allow_production: bool = False,
+    resume: bool = False,
+    source_manifest: str | None = None,
 ) -> dict:
     if not prerequisites_ok:
         return {
@@ -757,6 +761,30 @@ def run_incremental_acceptance(
         }
     output = Path(report_dir)
     output.mkdir(parents=True, exist_ok=True)
+    manifest_path = output / "incremental-manifest.json"
+    previous_summary = None
+    if resume:
+        if not manifest_path.exists():
+            return {
+                "status": "error", "stage": "incremental",
+                "error": "resume 需要同报告目录的 incremental-manifest.json",
+                "error_kind": "resume_manifest_required", "requests": 0,
+            }
+        manifest = json.loads(manifest_path.read_text())
+        expected_codes = list(codes) if codes else None
+        if (
+            manifest.get("start") != start or manifest.get("end") != end
+            or manifest.get("backup_path") != backup_path
+            or manifest.get("codes") != expected_codes
+        ):
+            return {
+                "status": "error", "stage": "incremental",
+                "error": "resume 的窗口、备份或 Universe 与原 manifest 不符",
+                "error_kind": "resume_manifest_mismatch", "requests": 0,
+            }
+        summary_path = output / "incremental-summary.json"
+        if summary_path.exists():
+            previous_summary = json.loads(summary_path.read_text())
     adapter: Any = (adapters if adapters is not None else default_qfq_event_adapters())[0]
     conn, err = connect()
     if err:
@@ -765,11 +793,26 @@ def run_incremental_acceptance(
         "status": "ok", "start": start, "end": end,
         "appended": 0, "new_initialized": 0, "expected_quarantined": 0,
         "applied_events": 0, "requests": 0, "requests_estimated": True,
-        "days": [], "failures": [],
+        "resumed": resume, "skipped_days": 0, "days": [], "failures": [],
+    }
+    successful_days = {
+        day["trade_date"]: day
+        for day in (previous_summary or {}).get("days", [])
+        if day.get("status") == "ok" and not day.get("failures")
     }
     try:
-        if not _is_test_database(database_name(conn)):
-            return {"status": "error", "stage": "incremental", "error": "增量仅允许 qstock_test*", "requests": 0}
+        production = not _is_test_database(database_name(conn))
+        if production:
+            production_enabled = (
+                allow_production
+                and os.environ.get("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION") == "true"
+            )
+            if not production_enabled:
+                return {
+                    "status": "error", "stage": "incremental",
+                    "error": "生产追赶需要 qfq-catchup 与 QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true",
+                    "error_kind": "production_write_disabled", "requests": 0,
+                }
         with conn.cursor() as cur:
             cur.execute("SELECT max(trade_date) FROM stock_daily_qfq")
             qfq_max = cur.fetchone()[0]
@@ -777,19 +820,72 @@ def run_incremental_acceptance(
             raw_before = cur.fetchone()[0]
             cur.execute("SELECT count(*) FROM stock_qfq_event")
             events_before = cur.fetchone()[0]
-        if raw_before != 0 or events_before != 0:
+        if production and not resume:
+            if not source_manifest:
+                return {
+                    "status": "error", "stage": "incremental",
+                    "error": "生产首轮追赶必须绑定 #223 source manifest",
+                    "error_kind": "source_manifest_required", "requests": 0,
+                }
+            source_root = Path(source_manifest)
+            source_entry = json.loads(source_root.read_text())["families"]["qfq"]
+            family_path = source_root.parent / source_entry["manifest"]
+            source_qfq = json.loads(family_path.read_text())
+            family_hash_matches = (
+                hashlib.sha256(family_path.read_bytes()).hexdigest()
+                == source_entry.get("manifest_sha256")
+            )
+            with conn.cursor() as cur:
+                cur.execute("SELECT count(*) FROM stock_daily_qfq")
+                qfq_rows = cur.fetchone()[0]
+                cur.execute("SELECT DISTINCT stock_code FROM stock_daily_qfq ORDER BY stock_code")
+                actual_codes = [row[0] for row in cur.fetchall()]
+            expected_counts = source_qfq.get("counts") or {}
+            expected_universe = source_qfq.get("universe") or {}
+            if (
+                not family_hash_matches
+                or source_entry.get("window", {}).get("end") != source_qfq["window"]["end"]
+                or source_qfq["window"]["end"] != qfq_max
+                or expected_counts.get("rows") != qfq_rows
+                or expected_counts.get("stocks") != len(actual_codes)
+                or expected_universe.get("codes") != actual_codes
+                or expected_universe.get("codes_sha256") != codes_sha256(actual_codes)
+            ):
+                return {
+                    "status": "error", "stage": "incremental",
+                    "error": "库内冻结截止日、行数或 Universe 与 #223 manifest 不符",
+                    "error_kind": "source_frozen_mismatch", "requests": 0,
+                }
+        if not resume and (raw_before != 0 or events_before != 0):
             return {
                 "status": "error", "stage": "incremental",
                 "error": "raw/event 非空，无法证明增量前基线",
                 "error_kind": "incremental_state_conflict", "requests": 0,
             }
-        if qfq_max is not None and str(qfq_max) >= start:
+        if (
+            qfq_max is not None
+            and (not resume and str(qfq_max) >= start or resume and str(qfq_max) > end)
+        ):
             return {"status": "error", "stage": "incremental", "error": f"候选库已覆盖 {start} 之后数据", "error_kind": "already_caught_up", "requests": 0}
-        _write_json(output / "incremental-manifest.json", {
-            "start": start, "end": end, "backup_path": backup_path,
-            "qfq_max_date": qfq_max, "raw_before": raw_before,
-            "events_before": events_before, "codes": list(codes) if codes else None,
-        })
+        if resume and successful_days:
+            with conn.cursor() as cur:
+                for day in sorted(successful_days):
+                    cur.execute("SELECT count(*) FROM stock_daily_raw WHERE trade_date=%s", (day,))
+                    raw_day_rows = cur.fetchone()[0]
+                    cur.execute("SELECT count(*) FROM stock_daily_qfq WHERE trade_date=%s", (day,))
+                    qfq_day_rows = cur.fetchone()[0]
+                    if not raw_day_rows or not qfq_day_rows:
+                        return {
+                            "status": "error", "stage": "incremental",
+                            "error": f"resume 成功日 {day} 的库内 raw/qfq 已缺失，禁止按旧汇总跳过",
+                            "error_kind": "resume_state_conflict", "requests": 0,
+                        }
+        if not resume:
+            _write_json(manifest_path, {
+                "start": start, "end": end, "backup_path": backup_path,
+                "qfq_max_date": qfq_max, "raw_before": raw_before,
+                "events_before": events_before, "codes": list(codes) if codes else None,
+            })
         days = []
         with conn.cursor() as cur:
             cur.execute("SELECT DISTINCT trade_date FROM (VALUES (%s), (%s)) AS d(trade_date)", (start, end))
@@ -803,6 +899,10 @@ def run_incremental_acceptance(
         def runtime_exceeded() -> bool:
             return max_runtime_seconds is not None and time.monotonic() - started >= max_runtime_seconds
         for day in days:
+            if day in successful_days:
+                summary["days"].append({**successful_days[day], "resumed_skip": True})
+                summary["skipped_days"] += 1
+                continue
             if runtime_exceeded():
                 summary["stopped"] = "runtime"
                 break
@@ -879,8 +979,15 @@ def run_incremental_acceptance(
             for code in sorted(existing - expected_absent):
                 if runtime_exceeded():
                     summary["stopped"] = "runtime"
+                    failure = {"trade_date": day, "error_kind": "runtime", "error": "逐票追加超过耗时上限"}
+                    day_result["status"] = "partial_error"
+                    day_result["failures"].append(failure)
+                    summary["failures"].append(failure)
                     break
-                result = append_daily_qfq(code, day, adapters=[_PreloadedEventAdapter(events, adapter)])
+                result = append_daily_qfq(
+                    code, day, adapters=[_PreloadedEventAdapter(events, adapter)],
+                    allow_backfill=resume,
+                )
                 if result["status"] == "ok":
                     summary["requests"] += 2 * int(bool(result.get("event_processed")))
                     summary["requests"] += 2 * int(result.get("recovery", {}).get("status") == "refreshed")
@@ -902,6 +1009,10 @@ def run_incremental_acceptance(
             for code in sorted(raw_codes - existing):
                 if runtime_exceeded():
                     summary["stopped"] = "runtime"
+                    failure = {"trade_date": day, "error_kind": "runtime", "error": "新增股票初始化超过耗时上限"}
+                    day_result["status"] = "partial_error"
+                    day_result["failures"].append(failure)
+                    summary["failures"].append(failure)
                     break
                 result = initialize_daily_qfq(
                     code, start="20120101", end=day, adapters=[adapter]
