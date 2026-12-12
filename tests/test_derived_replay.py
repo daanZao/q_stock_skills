@@ -270,6 +270,8 @@ def test_verify_export_and_tamper_detection(conn, tmp_path):
     assert manifest["output"]["content_sha256"] == verify["content_sha256"]
     assert manifest["delivery_complete"] is True
     assert manifest["production_imported"] is False
+    assert manifest["effective_inputs"]["stock_list"]["rows"] == 3
+    assert len(manifest["effective_inputs"]["stock_list"]["sha256"]) == 64
 
     conn.cursor().execute(
         "UPDATE strong_stocks SET reason = '篡改' WHERE trade_date = %s"

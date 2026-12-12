@@ -17,6 +17,8 @@
 > **2026-12-09 #223 结果冻结入口：** `direct-export` / `direct-restore` 已实现，按 qfq、申万、zt_pool、参考事实分别冻结结果行与来源/覆盖/哈希证据，替代把本文写前 backup 或弱 `qfq-restore` 当作生产提升路径的做法。固定手册见 `docs/direct-delivery-cli.md`；各数据族实际冻结完成、#218 生产导入与 #219 切读仍分别验收。
 >
 > **2026-12-11 #218 生产导入追赶完成：** 新增固定 `qfq-catchup` 复用 #217 核心，绑定 #217/#223 证据和生产备份，支持安全 resume 与显式历史缺行补写；`qstock_prod` 已完成四族导入及 20261207–20261211 追赶，pending 为 0。生产派生 `derived-replay` 强制备份和机检/抽样导出，20261126–20261211 共 3,284 行通过。固定手册见 `docs/qfq-catchup-cli.md`、`docs/derived-replay-cli.md`；#219 切读未执行。
+>
+> **2026-12-12 #219 生产切读验收：** 新增只读 `qfq-cutover-acceptance`，绑定 #223/#218 工件并在只读事务重算派生；`qstock_prod` qfq 13,110,852 行、5,226 股、5,168 只可用、58/58 混合窗口哈希不变、pending 0、raw 仅冻结后。真实 stdio MCP、indicator-tools、SEPA、daily-review、limit-up-analysis 与申万 current/trend 通过；补齐快照 5,582 行和 7 指数 39,437 行历史。派生因 `stock_list` 刷新重放为 3,284 行，新内容哈希 `49e8c7e6…`，manifest 记录 `effective_inputs.stock_list`。手册 `docs/qfq-cutover-acceptance-cli.md`，执行报告 `docs/research/2026-12-12-qfq-production-cutover-219.md`。B0/hfq/state 清理仍归 #230。
 
 ## 1. 适用场景与边界
 
@@ -376,7 +378,7 @@ qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backu
 - #224：在冻结输入上完成派生代码/测试、连续窗口完整运行、全量机检与抽样验证。
 - #215/#216：派生验证后迁移内部消费者与 skills；对外日线只用纯读 `query_daily_qfq`，raw 仅内部使用。申万当日只读 current、历史只读 trend，缺失均披露，自算仅研究/诊断并待 #228 对齐。
 - #220/#230：#220 已删除公共 `query_daily`、`query_daily_raw`、`fetch_daily` 并退役 legacy `live-sample`；#230 在 #219 后清理 B0/hfq/state 与旧状态机。
-- #218/#219：生产导入追赶、生产切读分别验收；#218 的操作者执行生产重置并导入 #223 的 2012 qfq 产物，再追赶冻结后缺口，#219 验收对外只有 qfq、内部 raw 不覆盖冻结截止日前历史且停服期间不回退 legacy。
+- #218/#219：生产导入追赶、生产切读分别验收；#218 的操作者执行生产重置并导入 #223 的 2012 qfq 产物，再追赶冻结后缺口；#219 已验收对外只有 qfq、内部 raw 不覆盖冻结截止日前历史且停服期间不回退 legacy，真实消费与数据库快照见 `docs/research/2026-12-12-qfq-production-cutover-219.md`。
 - #205：close/morning 调度职责独立澄清。本设计不迁移、新增或删除任何调度入口。
 
 ## 11. 公共契约退役清单（#220）

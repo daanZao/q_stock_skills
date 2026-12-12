@@ -46,6 +46,7 @@ from .dates import normalize_date, trading_day_window, trading_days_between
 from .db import get_dsn
 from .ledger import already_collected, record_collection
 from .qfq_backfill import database_name
+from .repository import select_stock_list_snapshot
 
 log = logging.getLogger(__name__)
 
@@ -540,6 +541,9 @@ def export_derived_delivery(
                 for name, fam in (input_doc.get("families") or {}).items()
             },
         },
+        "effective_inputs": {
+            "stock_list": select_stock_list_snapshot(conn),
+        },
         "output": {
             "rows": len(rows),
             "content_sha256": _rows_sha256(rows),
@@ -569,8 +573,8 @@ def run_derived_replay(
 ) -> dict:
     """qstock-scheduler derived-replay 的核心入口（issue #224/#218）。
 
-    测试库可直接运行；生产仅在 CLI 显式授权且开启生产写开关时运行。
-    --export 必须显式绑定 #223 输入 manifest。
+    测试库可直接运行；生产必须显式 allow_production=True 且开启生产写开关，
+    并满足导出与备份约束。--export 必须显式绑定 #223 输入 manifest。
     """
     tool = "derived-replay"
 

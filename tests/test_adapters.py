@@ -128,6 +128,7 @@ def test_stock_basic_mapping_filters_b_share_index_and_delisted():
         ["sz.300408", "三环集团", "1"],  # 创业板 A 股
         ["sz.200002", "万科B", "1"],     # 深圳 B 股 → 剔除
         ["sh.000001", "上证指数", "1"],  # 指数 → 剔除
+        ["sz.399001", "深证成指", "1"],  # 深市指数同属 sz.3 前缀 → 剔除
         ["sh.600000", "浦发银行", "0"],  # 退市（status=0）→ 剔除
     ]
     assert map_stock_basic_rows(fields, rows) == [

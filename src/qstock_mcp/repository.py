@@ -6,6 +6,8 @@ stock_daily 业务键 (stock_code, trade_date, adj)；market_snapshot 业务键
 stock_list（主键 stock_code）与 index_daily（业务键 index_code + trade_date）。
 """
 
+import hashlib
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -732,6 +734,17 @@ def select_stock_codes(conn) -> list[str]:
     with conn.cursor() as cur:
         cur.execute("SELECT stock_code FROM stock_list ORDER BY stock_code")
         return [row[0] for row in cur.fetchall()]
+
+
+def select_stock_list_snapshot(conn) -> dict:
+    """当前股票清单的行数与规范内容哈希，供派生工件和切读验收共同绑定。"""
+    with conn.cursor() as cur:
+        cur.execute("SELECT stock_code, stock_name, source FROM stock_list ORDER BY stock_code")
+        rows = [[code, name, source] for code, name, source in cur.fetchall()]
+    digest = hashlib.sha256(
+        json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return {"rows": len(rows), "sha256": digest}
 
 
 _UPSERT_INDEX_DAILY_SQL = """

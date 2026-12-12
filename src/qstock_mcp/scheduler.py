@@ -145,6 +145,7 @@ from .direct_delivery import run_direct_export, run_direct_restore
 from .derived_replay import run_derived_replay
 from .qfq_acceptance import run_incremental_acceptance, run_qfq_acceptance
 from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
+from .qfq_cutover import run_qfq_cutover_acceptance
 from .qfq_mixed_import import run_qfq_mixed_import
 from .qfq_refresh import run_qfq_refresh
 from .parity_acceptance import run_parity_acceptance
@@ -471,6 +472,34 @@ def cmd_qfq_catchup(
     )
     _emit({"job": "qfq-catchup", **result})
     return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_qfq_cutover_acceptance(
+    *, source_manifest: str, production_report: str, derived_manifest: str,
+    report_dir: str,
+) -> int:
+    """#219 生产切读数据库侧只读验收。"""
+    result = run_qfq_cutover_acceptance(
+        source_manifest=source_manifest,
+        production_report=production_report,
+        derived_manifest=derived_manifest,
+        report_dir=report_dir,
+    )
+    if "snapshot" in result:
+        from pathlib import Path
+
+        derived = result["derived"]
+        result = {
+            key: value for key, value in result.items()
+            if key not in ("snapshot", "derived")
+        }
+        result["snapshot_path"] = str(Path(report_dir) / "snapshot.json")
+        result["derived"] = {
+            "verify_passed": derived.get("verify", {}).get("all_passed"),
+            "sample_passed": derived.get("sample", {}).get("all_passed"),
+        }
+    _emit({"job": "qfq-cutover-acceptance", **result})
+    return 0 if result.get("verified") else 1
 
 
 def cmd_qfq_mixed_import(
@@ -1448,6 +1477,15 @@ def _main(argv: list[str] | None = None,
     p_qfq_catchup.add_argument("--max-runtime-seconds", type=int, default=7200)
     p_qfq_catchup.add_argument("--resume", action="store_true",
                                help="同报告目录续跑；成功日跳过，失败日重试")
+    p_qfq_cutover = sub.add_parser(
+        "qfq-cutover-acceptance", help="生产切读数据库侧只读验收（issue #219）")
+    p_qfq_cutover.add_argument("--source-manifest", required=True,
+                               help="#223 根 manifest.json")
+    p_qfq_cutover.add_argument("--production-report", required=True,
+                               help="#218 qfq-postflight.json")
+    p_qfq_cutover.add_argument("--derived-manifest", required=True,
+                               help="#218 生产派生重放 manifest.json")
+    p_qfq_cutover.add_argument("--report-dir", required=True)
     p_qfq_mixed = sub.add_parser(
         "qfq-mixed-import",
         help="既有混合 adjustflag 响应的零上游暂存导入（issue #226）")
@@ -1756,6 +1794,13 @@ def _main(argv: list[str] | None = None,
                 source_manifest=args.source_manifest,
                 max_runtime_seconds=args.max_runtime_seconds,
                 resume=args.resume,
+            )
+        if args.command == "qfq-cutover-acceptance":
+            return cmd_qfq_cutover_acceptance(
+                source_manifest=args.source_manifest,
+                production_report=args.production_report,
+                derived_manifest=args.derived_manifest,
+                report_dir=args.report_dir,
             )
         if args.command == "qfq-mixed-import":
             return cmd_qfq_mixed_import(

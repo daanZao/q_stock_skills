@@ -37,8 +37,9 @@ def to_baostock_code(stock_code: str) -> str:
 
 
 # 股票清单（issue #8）A 股个股前缀：sh.6 沪主板 / sz.0 深主板 / sz.3 创业板；
-# sz.2 为深圳 B 股（如 sz.200002），sh.000 等为指数，均排除（项目只做 A 股）
+# sz.2 为深圳 B 股（如 sz.200002），sh.000 与 sz.399 等为指数，均排除（项目只做 A 股）
 _STOCK_PREFIXES = ("sh.6", "sz.0", "sz.3")
+_SZ_INDEX_PREFIX = "sz.399"
 
 
 def map_stock_basic_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
@@ -51,7 +52,7 @@ def map_stock_basic_rows(fields: list[str], rows: list[list[str]]) -> list[dict]
     for row in rows:
         r = dict(zip(fields, row))
         code = r.get("code") or ""
-        if not code.startswith(_STOCK_PREFIXES):
+        if code.startswith(_SZ_INDEX_PREFIX) or not code.startswith(_STOCK_PREFIXES):
             continue
         if r.get("status", "1") != "1":
             continue
