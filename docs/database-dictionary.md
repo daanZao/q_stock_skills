@@ -90,7 +90,7 @@
 | `stock_adjustment_switch_state` | 系统记录 | 无业务日期轴 | 只能备份恢复/受控迁移 | 未做生产重放 |
 | `market_boards` | 原始事实（混合，含留档） | `trade_date` | trend 按日期重取；current 仅取当前 | 未专项验证 |
 | `zt_pool` | 原始事实（混合） | `trade_date` | 可按日期重取；深史待验证 | 限定样本，见明细 |
-| `strong_stocks` | 派生结果 | `trade_date` | 本地重算 | 未做生产重放 |
+| `strong_stocks` | 派生结果 | `trade_date` | 本地重算 | #215/#216 fake + 测试库；#224 测试库机检/抽样通过；#218 已在 qstock_prod 完成生产重放与机检/抽样；#219 已完成只读切读验收 |
 | `sw_board_valuation` | 原始事实（UD 为主） | `trade_date` | 按日期重取，T+1 修订口径 | 未专项验证 |
 | `sw_industry_meta` | 原始事实（参考种子） | 无业务日期轴 | 固定种子本地重放 | 未做生产重放 |
 | `sw_industry_class` | 原始事实（含 `em` 留档） | `effective_date` | 固定文件重放；在线文件仅当前版本 | 未做生产重放 |
@@ -241,9 +241,9 @@
 #### `strong_stocks`
 
 - **含义/键**：本地规则选股池，键 `(trade_date, stock_code)`；规则为 60 交易日新高 ∪ 近 10 交易日涨停至少 2 次。
-- **写/读**：#215 起 close、limitpool 公共自算复用 #224 固定口径核心，显式读 `stock_daily_qfq`/`zt_pool` 并整日原子替换，不读旧 PriceReader/hfq/state；`derived-replay` 仍用同一核心与独立台账 section `strong_stocks_derived`，仅 `qstock_test*`。pending 与混合隔离只阻断新高分支，多次涨停只依赖 zt_pool；daily-review 和 limit-up-analysis 读，无外部强势股上游。
+- **写/读**：#215 起 close、limitpool 公共自算复用 #224 固定口径核心，显式读 `stock_daily_qfq`/`zt_pool` 并整日原子替换，不读旧 PriceReader/hfq/state；`derived-replay` 仍用同一核心与独立台账 section `strong_stocks_derived`（`collection_log` 行，非独立表），默认 `qstock_test*`，#218 起经显式生产写开关、`--export` 和经 `pg_restore --list` 验证的 `--backup` 可在 `qstock_prod` 重放。pending 与混合隔离只阻断新高分支，多次涨停只依赖 zt_pool；daily-review 和 limit-up-analysis 读，无外部强势股上游。
 - **字段来源**：入选集合和 reason 为 L；行情、连板和名称复制其他事实；市值和行业无真源保持 NULL。
-- **时点证据（2026-11-19 只读核验）**：业务库现有 3,193 行、18 个有结果日期，范围 20260915–20261019；该分布不证明区间内逐日完整。
+- **时点证据**：2026-11-19 只读核验的是 #218 生产重置前的旧业务库，当时 3,193 行、18 个有结果日期，范围 20260915–20261019，该分布不证明区间内逐日完整；#218 后 `qstock_prod` 为 20261126–20261211 共 3,284 行，全量机检 12/12 交易日与独立抽样 80 项通过，工件 `files/qfq-production-218_20261207_20261211/derived/`。
 - **重算条件**：需要目标日的完整价格事实、60 交易日价格窗口、10 交易日 `zt_pool` 窗口和 `stock_list`。`zt_pool` 无行必须结合采集台账区分空池与未采集，否则“近 10 日多次涨停”分支不能判为完整。#215 公共写路径与 `derived-replay` 均为事务内整日替换，空日清旧行、修订落选不残留；输入不完整时保留旧版并披露，不以单分支结果冒充完整并集。
 - **后续工作——连续窗口重放**：[Spec：strong_stocks 连续窗口重放与交付 #203](https://github.com/daanZao/q_stock_skills/issues/203) 定义整窗重放契约，[#224 派生数据完整运行、机检与抽样验证](https://github.com/daanZao/q_stock_skills/issues/224) 已交付 `derived_replay.py` + `qstock-scheduler derived-replay` 固定入口（手册 `docs/derived-replay-cli.md`）：零上游、逐日输入完整性核验、按日原子替换并清理落选旧行、断点续跑、全量机检与独立抽样；缺事实只报告缺口（`input_incomplete`），不自动转为采集，也不只计算单一分支冒充完整结果。#229 已交付 `files/direct-delivery-229_20120101_20261204/`（zt_pool 连续 13 日至 20261201）；完整运行已于 2026-12-10 在 `qstock_test_qfq` 完成（20261126–20261201 共 4 交易日、876 行，全量机检与独立抽样通过，工件 `files/derived-delivery-224_20261126_20261201/`），不宣称 2012 全历史；#215 公共 close/limitpool 已复用该固定口径核心，并只读确认原 876 行及内容哈希不变。
 
