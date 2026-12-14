@@ -517,6 +517,34 @@ def _append_daily_qfq_once(
                     count = upsert_qfq_raw_identity(
                         cur, stock_code, day, allow_backfill=allow_backfill
                     )
+                    cur.execute(
+                        "SELECT 1 FROM stock_daily_raw"
+                        " WHERE stock_code=%s AND trade_date=%s",
+                        (stock_code, day),
+                    )
+                    raw_available = cur.fetchone() is not None
+            if not raw_available and not pending_rows:
+                record_collection(
+                    conn,
+                    trade_date=day,
+                    section="stock_daily_qfq",
+                    status="empty",
+                    source=adapter.name,
+                    rows=0,
+                    error_kind="no_data_for_date",
+                    detail=f"append skipped; raw unavailable {day}",
+                    started_at=started,
+                )
+                return {
+                    "status": "ok",
+                    "tool": "append_daily_qfq",
+                    "params": params,
+                    "rows_upserted": 0,
+                    "event_applied": False,
+                    "event_processed": False,
+                    "reanchored_rows": 0,
+                    "empty_kind": "no_data_for_date",
+                }
         except Exception as exc:
             return _error(
                 "append_daily_qfq", params, f"qfq 每日追加失败: {exc}",
@@ -530,7 +558,7 @@ def _append_daily_qfq_once(
         pending_by_date = {row["event_date"]: row["reason"] for row in pending_rows}
         current_pending = pending_by_date.get(day)
         current_event = current_pending == "reanchor_pending"
-        if current_pending != "reanchor_pending":
+        if raw_available and current_pending != "reanchor_pending":
             try:
                 events = list(adapter.fetch_qfq_daily_events(day))
             except (BaostockError, FetchError) as exc:
@@ -550,15 +578,21 @@ def _append_daily_qfq_once(
             for pending_day, reason in sorted(pending_by_date.items())
             if pending_day <= day
         ]
-        if day not in pending_by_date:
+        if raw_available and day not in pending_by_date:
             work.append((day, None))
-        current_status_after_failure = "reanchor_pending" if current_event else None
+        current_status_after_failure = (
+            "reanchor_pending" if current_event
+            else current_pending if not raw_available else None
+        )
         prepared: dict[str, dict[str, Any]] = {}
         recovery = None
         unverified = None
         for event_day, reason in work:
             failed_status = reason or current_status_after_failure or "factor_unverified"
             try:
+                if not raw_available and event_day == day and reason == "factor_unverified":
+                    prepared[event_day] = {"has_event": None}
+                    continue
                 has_event = current_event if event_day == day else True
                 if reason == "factor_unverified" and event_day != day:
                     pending_events = list(adapter.fetch_qfq_daily_events(event_day))
@@ -678,6 +712,8 @@ def _append_daily_qfq_once(
             failed_status = reason or current_status_after_failure or "factor_unverified"
             try:
                 step = prepared[event_day]
+                if step["has_event"] is None:
+                    continue
                 if not step["has_event"]:
                     _update_qfq_pending(conn, stock_code, [(event_day, None)])
                     if event_day == day:

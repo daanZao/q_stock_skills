@@ -11,7 +11,7 @@ issue #112 提供三源对拍；issue #167 将写库模式改为 **raw + 累计 
 | 单票修复历史窗口 | `daily --codes 600519 --start <起> --end <止>` |
 | 显式全市场整窗重刷 | `daily --all --trading-days 90`；`--all` 本身即强制重刷 |
 | 三源对拍 | `daily --codes ... --date <交易日> --check`（不写库） |
-| 全量回溯 | `init_database(backfill_history=True)`，复用同一逐日全市场管线 |
+| 全市场 qfq 初始化 | `qstock-scheduler qfq-backfill`；`init_database` 不再提供个股 raw/旧复权回溯 |
 
 ## 前置条件
 
@@ -67,21 +67,21 @@ qstock-scheduler daily --codes 600519 --date 20261020 --adj hfq --check
 
 因子请求失败与成功空结果严格区分：失败会落 `stock_adjust_factor/error` 台账并令
 state pending，不能据此判 complete。替代源 raw 缺少权威 pctChg 时同样保持 partial；
-无可信基线时不生成 hfq/qfq。次晨 `morning` 的 baostock raw+因子可修订这些 T+0 行，
-并重建受影响派生。
+无可信基线时不生成 hfq/qfq。#233 起 morning 不再消费或修订这些旧模型行；
+daily/adj-backfill 的旧写入与派生路径留待 #234 清理。
 
 ## 可信 B0 与重建权限
 
-`QSTOCK_ADJ_WINDOW_START` 定义的采集窗口才能建立 B0：init 全量回溯、
-`adj-backfill` 和 `daily --all` 复用该路径，但只有 `start <= QSTOCK_ADJ_WINDOW_START`
-且事件集完整时才实际建锚；窄窗回填不获得建锚权限。morning 仅新股上市首日可初始化。
+`QSTOCK_ADJ_WINDOW_START` 定义的采集窗口才能建立 B0：`adj-backfill` 和
+`daily --all` 复用该路径，但只有 `start <= QSTOCK_ADJ_WINDOW_START`
+且事件集完整时才实际建锚；窄窗回填不获得建锚权限。init 与 morning 已退出该旧模型。
 单票 daily 与 T+0 查询只消费 B0，不根据查询窗无事件记录假定 B0=1，也不从查询窗
 首事件反推。无锚时仅写 raw 与因子证据，baseline/F_latest 为 NULL 且 pending，
 不生成或改写 hfq/qfq。
 
 带锚 daily 只从 `rebuild_from` 起做 0.1% 对账，mismatch/unverified 进入
 `stock_factor_repair`。窄窗 daily 不清全量采集留下的 pending；腾讯/新浪 raw 可由后续
-baostock 覆盖升级并修订派生。morning 始终消费已有锚，只有新股首日例外初始化。
+baostock 覆盖升级并修订派生。
 
 ## 数据与审计口径
 

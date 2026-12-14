@@ -163,6 +163,7 @@ from .tools_baostock import (
 from .tools_board import fetch_board_snapshot
 from .tools_coverage import verify_history_coverage
 from .tools_daily import fetch_daily
+from .tools_init import init_database
 from .tools_lhb import compare_lhb_sources, fetch_lhb_backfill, fetch_lhb_day
 from .tools_morning import fetch_morning_batch
 from .tools_snapshot import fetch_market_snapshot
@@ -203,6 +204,17 @@ def cmd_baostock_lock(
     payload.setdefault("action", action)
     _emit(payload)
     return 0 if payload.get("status") == "ok" else 1
+
+
+def cmd_init(*, adapters=None, snapshot_adapters=None, index_adapters=None) -> int:
+    """首次安装与轻量初始化：schema、股票清单、快照和主要指数日线。"""
+    result = init_database(
+        adapters=adapters,
+        snapshot_adapters=snapshot_adapters,
+        index_adapters=index_adapters,
+    )
+    _emit({"job": "init", **result})
+    return 0 if result.get("status") == "ok" else 1
 
 
 def cmd_close(date_arg: str | None,
@@ -257,7 +269,7 @@ def cmd_close(date_arg: str | None,
 
 
 def cmd_morning(date_arg: str | None) -> int:
-    """次晨批：raw + 因子 + 派生重建及其他部分。任一部分 error 时 exit 1。"""
+    """次晨批：内部 raw + 日常 qfq 增量、指数与申万估值。失败时 exit 1。"""
     result = fetch_morning_batch(trade_date=date_arg)
     out = {"job": "morning", **result}
     _emit(out)
@@ -889,7 +901,7 @@ def cmd_daily(
             codes = codes[:limit]
         if not codes:
             _emit({"status": "error", "job": tool,
-                   "error": "股票清单为空（先运行 qstock-mcp init 或 init_database）"})
+                   "error": "股票清单为空（先运行 qstock-scheduler init）"})
             return 1
     if check:
         result = compare_daily_sources(
@@ -1393,6 +1405,8 @@ def _main(argv: list[str] | None = None,
         prog="qstock-scheduler",
         description="调度 CLI：定时批采集（直调 tools_* 核心层，不经 MCP）")
     sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser(
+        "init", help="首次安装与轻量初始化：schema、股票清单、快照和主要指数日线")
     p_close = sub.add_parser(
         "close", help="收盘后批：盘面五 section 快照采集并落台账")
     p_close.add_argument("--date", default=None,
@@ -1713,6 +1727,12 @@ def _main(argv: list[str] | None = None,
                 args.action,
                 force=args.force,
                 command="qstock-scheduler " + " ".join(raw_argv),
+            )
+        if args.command == "init":
+            return cmd_init(
+                adapters=adapters,
+                snapshot_adapters=snapshot_adapters,
+                index_adapters=index_adapters,
             )
         if args.command == "close":
             return cmd_close(args.date, adapters=adapters,

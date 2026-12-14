@@ -1,5 +1,5 @@
 -- qfq 前向事件因子与重锚判据（issue #212，spec #206，ADR 0021）。
--- 承载：append_daily_qfq 在每股锁事务内写本表并重锚 stock_daily_qfq；
+-- 承载：append_daily_qfq（含 #233 morning/qfq-catchup 公共增量）在每股锁事务内写本表并重锚 stock_daily_qfq；
 -- 读方：同一入口据此保证每个事件至多应用一次。只保存新模型运行后的事件，
 -- 初始化不补历史；fore_latest/event_factor 均由 foreAdjustFactor 派生，不保存 back。
 CREATE TABLE IF NOT EXISTS stock_qfq_event (

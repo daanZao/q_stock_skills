@@ -137,14 +137,14 @@ def test_mcp_baostock_tool_without_instance_lease_stops_before_core(
 ):
     monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path))
     monkeypatch.setattr(
-        server.tools_init,
-        "init_database",
+        server.tools_fundamentals,
+        "get_fundamentals",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("无实例租约不得进入核心工具")
         ),
     )
 
-    out = server.init_database()
+    out = server.get_fundamentals("600519")
 
     assert out["status"] == "error"
     assert out["error_kind"] == "baostock_locked"
@@ -152,13 +152,13 @@ def test_mcp_baostock_tool_without_instance_lease_stops_before_core(
 
 def test_mcp_holder_can_use_data_tool_and_then_release(tmp_path, monkeypatch):
     monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path))
-    expected = {"status": "ok", "parts": {}}
+    expected = {"status": "ok", "data": {}}
     monkeypatch.setattr(
-        server.tools_init, "init_database", lambda *args, **kwargs: expected
+        server.tools_fundamentals, "get_fundamentals", lambda *args, **kwargs: expected
     )
 
     assert server.baostock_lock("acquire")["status"] == "ok"
-    assert server.init_database() == expected
+    assert server.get_fundamentals("600519") == expected
     assert server.baostock_lock("release")["released"] is True
 
 
@@ -170,14 +170,21 @@ def test_public_daily_contract_only_exposes_qfq():
     assert names.isdisjoint({"query_daily", "query_daily_raw", "fetch_daily"})
 
 
+def test_mcp_has_no_database_init_or_raw_daily_writer():
+    tools = asyncio.run(server.mcp.list_tools())
+    names = {tool.name for tool in tools}
+
+    assert "init_database" not in names
+    assert names.isdisjoint({
+        "query_daily", "query_daily_raw", "fetch_daily", "query_daily_hfq",
+    })
+
+
 def test_baostock_data_tools_declare_instance_lease_and_user_confirmation():
     tools = asyncio.run(server.mcp.list_tools())
     by_name = {tool.name: tool for tool in tools}
 
-    for name in (
-        "init_database",
-        "get_fundamentals",
-    ):
+    for name in ("get_fundamentals",):
         description = by_name[name].description or ""
         assert "实例租约" in description
         assert "baostock_locked" in description

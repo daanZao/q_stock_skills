@@ -22,7 +22,7 @@ baostock 保留为次晨权威复核。东财口径（akshare 沪深
 
 - 已完成 editable 安装：`.venv/bin/pip install -e ".[sources,dev]"`；
 - 环境变量 `PG_DSN` 指向目标库（写库模式必需；`--verify` 也需连库读数）；
-- 数据库表已初始化（`init_database` 或此前已运行过任一写库批）。
+- 数据库表已初始化（`qstock-scheduler init` 或此前已运行过任一写库批）。
 
 ## 命令
 

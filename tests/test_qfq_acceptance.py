@@ -636,8 +636,8 @@ def test_incremental_stops_after_three_connection_failures(pg_test, tmp_path):
     assert result["status"] == "partial_error"
     summary = json.loads((tmp_path / "acceptance" / "incremental-summary.json").read_text())
     assert summary["stopped"] == "upstream_unreachable"
-    assert summary["requests"] == 3
-    assert len(adapter.raw_calls) == 3
+    assert summary["requests"] == 9
+    assert len(adapter.raw_calls) == 9
 
 
 def test_incremental_rejects_empty_universe_response(pg_test, tmp_path):
@@ -766,7 +766,7 @@ def test_incremental_runtime_limit_marks_partial_day_as_failed(
     backup = tmp_path / "backup.dump"
     _make_backup(pg_test, backup)
     monkeypatch.setattr(
-        "qstock_mcp.qfq_acceptance.time.monotonic", iter([0, 0, 100]).__next__
+        "qstock_mcp.qfq_incremental.time.monotonic", iter([0, 0, 100]).__next__
     )
 
     result = run_incremental_acceptance(

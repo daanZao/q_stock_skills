@@ -72,20 +72,6 @@ def baostock_lock(
         )
 
 
-@mcp.tool()
-def init_database(backfill_history: bool = False) -> dict:
-    """初始化数据库：幂等建表 + 轻量初始化数据（股票清单、全市场快照、主要指数日线），各部分独立成败报告；重复调用幂等（无重复行）。
-
-    backfill_history=True 追加全市场 raw + 累计 B 回溯与派生重建（重操作，显式开启，
-    绝非默认；从 QSTOCK_ADJ_WINDOW_START 起按日采集，断点、失败与产物在 parts.backfill 报告）。
-    无当前 MCP 实例租约时返回 baostock_locked；agent 须先获得用户确认再 acquire，完成后由持有实例显式 release。
-    """
-    return _run_baostock_tool(
-        "init_database",
-        {"backfill_history": backfill_history},
-        lambda: tools_init.init_database(backfill_history),
-    )
-
 
 @mcp.tool()
 def query_daily_qfq(
@@ -156,7 +142,7 @@ def query_index_daily(
 
     index_code 限 7 个主要指数：000001(上证指数)/399001(深证成指)/399006(创业板指)/
     000300(沪深300)/000016(上证50)/000905(中证500)/000688(科创50)，数据由
-    init_database 轻量初始化写入全历史。start/end 为闭区间（yyyymmdd 或
+    qstock-scheduler init 轻量初始化写入全历史。start/end 为闭区间（yyyymmdd 或
     yyyy-mm-dd），缺省不限；空结果返回 count:0（非错误）。
     """
     return tools_init.query_index_daily(index_code, start=start, end=end, limit=limit)

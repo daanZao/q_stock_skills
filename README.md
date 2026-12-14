@@ -84,13 +84,13 @@ python3 -m venv .venv
 
 ### 3. 初始化并准备历史数据
 
-在 MCP client 中调用一次 `init_database`：
+执行一次固定 CLI 初始化入口：
 
-```json
-{"backfill_history": false}
+```bash
+.venv/bin/qstock-scheduler init
 ```
 
-这一步完成建表和轻量初始化，**不等于全市场历史数据已经就绪**。
+这一步完成建表和轻量初始化，**不等于全市场历史数据已经就绪**。MCP 不提供 `init_database`，也不执行 DDL。
 
 随后按照 **[首次使用快速引导](docs/first-run.md)** 准备最近 90 个交易日的数据。指南包含空库/已有库路径、20 只冒烟、全量刷新和最终覆盖验收。
 
@@ -100,7 +100,8 @@ python3 -m venv .venv
 
 | 任务 | 命令 |
 | --- | --- |
-| 次晨全市场 raw、累计因子、hfq 重建与指数补采 | `qstock-scheduler morning` |
+| 首次安装与轻量初始化 | `qstock-scheduler init` |
+| 次晨全市场 raw、qfq 追加/事件处理、新上市初始化与指数补采 | `qstock-scheduler morning` |
 | 收盘后盘面采集 | `qstock-scheduler close` |
 | 个股日线补采 | `qstock-scheduler daily --codes 600519,000001 --date 20261023` |
 | 最近 90 日个股整窗刷新 | `QSTOCK_ADJ_WINDOW_START=<窗口首日> qstock-scheduler daily --all --trading-days 90 --throttle 1.5` |

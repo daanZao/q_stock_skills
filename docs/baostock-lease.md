@@ -77,8 +77,8 @@ agent 行为契约：
    才可经用户确认执行 force。
 5. 完成后由当前持有实例 `baostock_lock(release)`，同时关闭当前 MCP 进程的会话。
 
-MCP server 本身和非 baostock 工具不受租约限制。`init_database`、
-`get_fundamentals` 无锁时在整个工具入口拒绝，不连接 PG、不尝试其他数据源。
+MCP server 本身和非 baostock 工具不受租约限制。`get_fundamentals`
+无锁时在整个工具入口拒绝，不连接 PG、不尝试其他数据源。
 
 `query_daily_qfq` 是纯读固定口径查询，不触发上游、自愈或写库，不需要租约；四个 skill 不为日线查询 acquire。#220 已删除旧 `query_daily`、公共 `query_daily_raw` 和 `fetch_daily`；raw 只供内部核心与 CLI 使用，不形成 skill 消费入口。
 

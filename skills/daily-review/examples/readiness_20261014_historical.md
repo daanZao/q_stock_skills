@@ -6,7 +6,7 @@ spec #71/W5 验收演练（issue #85）：以 20261014 为历史场景跑数据�
 ## 场景
 
 - 复盘日 `trade_date=20261014` < 执行日 20261017 → 步骤 1 判**历史模式**：
-  `fetch_board_snapshot`/`fetch_market_snapshot`/`init_database`/`mx_search`
+  `fetch_board_snapshot`/`fetch_market_snapshot`/`qstock-scheduler init`/`mx_search`
   一律不调（服务端防线为第二道，不依赖它兜底）。
 - 20261014 是 spec 取证日：`market_boards` 当日缺失（板块节缺口案例日）。
 

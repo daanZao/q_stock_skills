@@ -111,8 +111,8 @@
 #### `stock_daily`
 
 - **含义/键**：legacy 个股日线，键 `(stock_code, trade_date, adj)`；同一股票日期可有 qfq/hfq/none 多口径。
-- **生命周期**：目标消费模型已决定废弃本表，不再作为新分析的事实源。#220 已停止其公共读取与查询自愈写入；legacy morning、rollback 和物理表仍按 #230/#221 分阶段清理，生产切读尚未由 #219 验收。
-- **当前写入/来源**：#220 已删除 legacy `query_daily` 自愈及其写表路径；legacy morning 次晨仍通过 baostock 全市场单日接口 `query_daily_history_k_AStock` 写入，rollback 可从本地旧影子模型修复三种口径，旧内部实现清理由 #230 承接。new 模式 morning 和 raw+B 持续采集不写本表。存量行还可能来自已退役来源，不能按当前链反推。
+- **生命周期**：目标消费模型已决定废弃本表，不再作为新分析的事实源。#220 已停止其公共读取与查询自愈写入；#233 已停止 morning 写入，rollback 和物理表仍按 #230/#221 分阶段清理，#219 已完成生产只读切读验收。
+- **当前写入/来源**：#220 已删除 legacy `query_daily` 自愈及其写表路径；#233 起 morning 只写内部 raw 与新 qfq，不再写本表。rollback 仍可从本地旧影子模型修复三种口径，旧内部实现清理由 #234 承接。存量行还可能来自已退役来源，不能按当前链反推。
 - **当前读方**：#220 已删除 `LegacyPriceReader`、旧 `query_daily`、公共 raw/fetch 和 `live-sample`，本表不再有任何公共读取方；旧切读/rollback 的内部表操作暂由 #230 保留。四个 skill 与 indicator-tools 只消费 `query_daily_qfq`，不直接或间接消费本表。
 - **字段来源**：行情为 U，部分源的涨跌额、涨跌幅和振幅为 L；`adj/source/timestamps` 为 M。上游 qfq/hfq 不是 raw 原子价格；腾讯缺 `qfqday` 时可回落 `day`，legacy 仍按请求 adj 落库，因此行级 `adj='qfq'` 不能单独证明统一复权口径或锚点。
 - **获取边界**：可按日期重取部分来源，但换源、复核和复权锚点会改变结果。2023 年以前 qfq 仍依赖 legacy，不能反推 raw；物理删除须待切读、历史边界和回滚依赖解除。
@@ -155,7 +155,7 @@
 #### `stock_daily_qfq`
 
 - **含义/键**：#206 的初始化响应归档与固定前复权日线读模型，键 `(stock_code, trade_date)`；不是 point-in-time 价格快照。#210 交付单票 walking skeleton，#211 交付全市场 `qfq-backfill`（首轮默认 2012 起点，2005 为全历史扩展），#212 交付日常 raw_identity 与单事件重锚，#213 交付多 pending 顺序补偿与披露；#218 已完成 qstock_prod 生产导入与冻结后追赶，#219 已完成只读切读验收。#226 已交付独立暂存导入，允许 `adjustflag=2/3` 原样归档并对含 `3` 窗口整窗隔离；通用 backfill 保持严格 `2`。
-- **何时写/来源**：单票 `initialize_daily_qfq` 与 `qstock-scheduler qfq-backfill` 均通过 baostock `query_history_k_data_plus(adjustflag=2)` 取得完整单票响应后，按窗口单事务删除并重建；失败或响应校验失败保留旧版本。`append_daily_qfq` 以当日权威 raw 已落库为前提恒等追加 qfq；全日除权事件集失败保留新行并写 `factor_unverified`，已确认事件的因子或重锚失败写 `reanchor_pending`。历史 pending 按事件日期升序补偿，首败停止该股票后续重锚；重锚、事件登记和状态清除同事务。raw 获取失败或无 raw 行不属于本状态机。#226 的 `qfq-mixed-import` 只读既有暂存，零上游写入混合响应并整窗隔离。#214 交付事件抽样对账和单票 `qfq-refresh`，生产固定 2012 起点、测试库真实短窗不超过 183 天；另交付人工生产重置 SQL，但实现 agent 不执行生产清表。
+- **何时写/来源**：单票 `initialize_daily_qfq` 与 `qstock-scheduler qfq-backfill` 均通过 baostock `query_history_k_data_plus(adjustflag=2)` 取得完整单票响应后，按窗口单事务删除并重建；失败或响应校验失败保留旧版本。#233 起 morning 与 `qfq-catchup` 复用 `qfq_incremental.run_daily_qfq_increment`，为已初始化股票调用 `append_daily_qfq`，新增上市股票走显式初始化。`append_daily_qfq` 以当日权威 raw 已落库为前提恒等追加 qfq；全日除权事件集失败保留新行并写 `factor_unverified`，已确认事件的因子或重锚失败写 `reanchor_pending`。历史 pending 按事件日期升序补偿，首败停止该股票后续重锚；重锚、事件登记和状态清除同事务。raw 获取失败或无 raw 行不伪造新 qfq/pending，既有 qfq 查询不受影响。无 raw 且无既有 pending 时返回 `rows_upserted=0`、不请求事件；有历史 pending 时仍按事件日补偿，但不重查或清除当日未经核验的 `factor_unverified`，也不新增当日状态。#226 的 `qfq-mixed-import` 只读既有暂存，零上游写入混合响应并整窗隔离。#214 交付事件抽样对账和单票 `qfq-refresh`，生产固定 2012 起点、测试库真实短窗不超过 183 天；另交付人工生产重置 SQL，但实现 agent 不执行生产清表。
 - **读方**：`query_daily_qfq` 纯读本表，无 adj、无上游自愈、免 baostock 租约；OHLC/preclose 在响应中以字符串保留 10 位，避免 JSON float 丢精度，并按股票披露全部未决 pending 和分原因文案。北交所、沪深 B 股及其他默认 Universe 外代码返回 `empty_kind=outside_qfq_universe` 与具体 `bse_excluded/unsupported_stock_code` 原因，不冒充普通空数据；若未来 opt-in 股票已有 qfq 行则正常查询，不被排除短路。#216 后四个 skill 与 indicator-tools 只经本工具消费日线，并传递 pending、混合隔离和 Universe 排除。close 只读汇总全市场 pending，零上游请求且不因此改变退出码。`qfq-backfill` 的提交前/后业务哈希也读本表。#223 `direct-export` 冻结结果行，`direct-restore` 在独立哈希与目标门禁后恢复本表。#220 已删除旧 `query_daily`、`LegacyPriceReader`、公共 `query_daily_raw`/`fetch_daily` 和 legacy `live-sample`；本表是唯一对外日线服务，raw 不再具有公共查询入口。#226 已交付整窗隔离：窗口内任一 `adjustflag=3` 时查询与事件重锚均明确拒绝 `mixed_adjustflag`，不返回其中的 `2` 行，不进入 pending 自动补偿。
 - **字段来源**：纯 `2` 初始化 OHLC/preclose 为上游 qfq，numeric 保留 10 位；混合响应中各价格行按 `adjustflag` 区分实际上游口径，不能统称为 qfq。日常新行从 raw 恒等复制，事件仅本地乘算未隔离窗口的事件日前 OHLC/preclose。volume/amount/turn/tradestatus/pctChg/isST 不从 back 或事件因子派生；amount 元转万元、volume 为股。source/value_origin/qfq_anchor_date/adjustment_status 为 M。初始化 value_origin=upstream_qfq 只表示来自 qfq 初始化请求；纯 `2` 响应 anchor 为该票实际最大交易日，候选事件核验通过或单票刷新成功后全股统一推进到事件日，无事件新增行继承当前锚；混合响应整窗 anchor/status 均为 NULL；正常状态为 NULL，异常状态只取 factor_unverified/reanchor_pending。
 - **获取边界**：初始化/人工刷新需完整单票响应，可重取但会重锚历史；重复执行不得产生重复键或窗口外删除。通用 backfill 保持全 `2` 校验，#226 独立暂存导入接受任意 `2/3`，refresh 只接受纯 `2` 并用于解除隔离；其他源更正不在本期范围。#210/#212 证据来自 fake 适配器 + qstock_test，不证明生产可用；#211/#226 已完成 qstock_test_qfq 全市场响应归档与混合隔离验收。全市场默认只覆盖沪深 A 股（排除北交所 4/8/9，ADR 0021 §1.1），归档覆盖也不等于可用 qfq 覆盖。人工生产重置清空本表后必须停服，零行和零 pending 不代表健康；目标路径为 #217 硬验收、#223 冻结导出、#218 导入并追赶冻结后缺口、#219 验收后才恢复服务。#217 与 #223 固定导出/恢复入口已交付；#218 已在 qstock_prod 完成 20120101–20261204 冻结产物导入和 20261207–20261211 有界追赶，最终 13,110,852 行、5,226 股、pending 0，58 只混合窗口哈希不变；#219 已完成只读切读验收，真实 stdio MCP 与四个 skill 消费通过。
@@ -179,7 +179,7 @@
 #### `stock_daily_raw`
 
 - **含义/键**：新模型个股不复权日线输入事实，键 `(stock_code, trade_date)`；D-1 可仅作基线计算输入。
-- **何时写/来源**：daily、morning、adj-backfill 和 init 写入；#220 已删除 new `query_daily` 自愈写入口。全市场只用 baostock；腾讯/新浪只补单票 raw，后续 baostock 可覆盖升级。
+- **何时写/来源**：#233 起 morning 与 `qfq-catchup` 经 `qfq_incremental` 整日替换权威 raw；daily 与 adj-backfill 的旧内部写入暂保留至 #234；init 已退出本表写入。#220 已删除 new `query_daily` 自愈写入口。全市场只用 baostock；腾讯/新浪只补单票 raw，后续 baostock 可覆盖升级。raw 与 qfq 服务解耦，缺少当日 raw 只表示没有新的 `raw_identity` 可追加，不影响既有 qfq 纯读。
 - **读方**：内部 qfq 追加、事件重锚、NewPriceReader、审计、切换与回滚；#215 coverage 以 adj=none 独立核验 raw 日期覆盖，不继承 qfq pending 或隔离状态。#220 已删除公共 `query_daily_raw`，raw 仅为内部事实，不对 MCP、skills 或 indicator-tools 提供服务。
 - **字段来源**：baostock OHLC、preclose、量额、pctChg、tradestatus、turn 为 U；替代源部分涨跌字段为 L；source 为 M。内部 raw 读取保留库内 amplitude/change_amount；isST 尚未进入 raw 表采集，响应字段可空，不伪造。
 - **获取边界**：常规按日期重取并支持修订，替代源字段集不同。preclose 是除权参考价，不恒等于上一 raw close；请求失败不能当空日。2026-11-28 批准的人工生产重置例外由 #214 只交付 SQL/备份恢复手册、由操作者执行；2026-11-30 目标路径为 #218 导入 #223 的冻结 qfq 产物后，只追赶 `(冻结截止日, 恢复目标日]` 的权威 raw 并持续积累，不补冻结截止日前历史、不从 qfq 反推。内部 raw 覆盖不承诺冻结截止日前历史；清表至 #218/#219 完成期间停服，不以 legacy/hfq/state 提供现役服务。#218 已在 qstock_prod 实施，当前 raw 仅覆盖 20261207–20261211 共 26,123 行，未补冻结前历史；#219 已完成只读切读验收，raw 边界保持不变。
@@ -187,7 +187,7 @@
 #### `stock_adjust_factor`
 
 - **含义/键**：每股除权日累计 B 事件证据，键 `(stock_code, ex_date)`。
-- **何时写/来源**：daily、morning、adj-backfill 和 init 从 baostock 逐日因子接口写入；#220 已删除 new `query_daily` 自愈路径。成功重查可整日替换事件集。
+- **何时写/来源**：daily 与 adj-backfill 从 baostock 逐日因子接口写入；#233 起 morning 与 init 均不再写本表，#220 已删除 new `query_daily` 自愈路径。成功重查可整日替换事件集。
 - **读方**：rebuild_stock、NewPriceReader、审计和切换。
 - **字段来源**：`factor_cum` 只取 baostock `backAdjustFactor`，`adjustFacto(r)` 不参与派生；kind/detail/reg_date 可空。
 - **获取边界**：可按日期重取，但补录、改期和撤销会修订下游。事件表本身不能证明“无事件”，还需全窗口逐日成功/空日台账。
@@ -344,7 +344,7 @@
 
 | 逻辑事实 | 当前实现 | 目标消费 |
 | --- | --- | --- |
-| legacy 个股日线 | #220 已删除公共旧查询、`LegacyPriceReader` 与 `live-sample`；legacy morning 与 rollback 仍写入，旧内部状态机保留 | 新分析只使用 `stock_daily_qfq`；#230 清理旧内部实现，#221 再物理删除旧表 |
+| legacy 个股日线 | #220 已删除公共旧查询、`LegacyPriceReader` 与 `live-sample`；#233 已停止 morning 写入，rollback 与旧内部状态机暂留 | 新分析只使用 `stock_daily_qfq`；#234 清理旧内部实现，#221 再物理删除旧表 |
 | 指数收盘与历史 | 当日读 `market_indices`，历史读 `index_daily`，因此快照缺失会被误判为指数未就绪 | close 统一以 `index_daily` 为指数事实；就绪检查查当日行及所需历史窗口，`market_indices` 0 行不参与判定；量比另定派生或删除 |
 | 市场广度与成交额 | `market_snapshot` 聚合，快照缺失会阻断 close | 从全市场个股日线事实本地聚合；`market_snapshot` 0 行不参与判定 |
 | 成交额前 75 | `market_snapshot` 排序 | 从个股日线事实排序，`stock_list` 补名称，不依赖快照表 |

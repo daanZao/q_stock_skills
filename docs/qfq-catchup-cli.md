@@ -7,7 +7,7 @@
 - 操作者已独立确认目标库、窗口和停服安排；生产写入必须显式设置 `QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true`。
 - #217 硬验收、#223 冻结交付及四族 `direct-restore` 已完成。CLI 核验 `verified/allow_223`、pending 和完整生产交付；首轮另将库内 qfq 截止日、行数和 Universe 绑定 #223 manifest，并要求 raw 和 `stock_qfq_event` 为空、qfq 最大日期早于追赶起点。
 - 运行前停止 daily/morning/close、qfq 追加/刷新及其他写入方。CLI 首次实际抓取自动 acquire baostock 租约，整个命令复用并 finally release；锁冲突即失败，不换源。
-- 记录目标库、Universe、冻结截止日、恢复目标日、预计缺口/事件/新增股票、请求上限、写入表、耗时上限和恢复方式。上游保持串行及默认随机 50–888ms 节流，连续 3 个逻辑查询连接失败即停止。
+- 记录目标库、Universe、冻结截止日、恢复目标日、预计缺口/事件/新增股票、请求上限、写入表、耗时上限和恢复方式。上游保持串行及默认随机 50–888ms 节流；raw、全日事件和缺行探测每个逻辑查询最多 3 次尝试，异常退避 0.5/1.0 秒，连续 3 个逻辑查询连接失败即停止。
 - 备份必须存在且能通过 `pg_restore --list`。追赶失败可恢复备份，或使用同一报告目录 `--resume`。
 
 ## 2. 执行
@@ -24,6 +24,8 @@ export QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true
   --source-manifest files/direct-delivery-229_20120101_20261204/manifest.json \
   --max-runtime-seconds 7200
 ```
+
+#233 起，本命令与 `morning` 复用 `qfq_incremental.run_daily_qfq_increment`；本手册中的备份、证据、生产授权、manifest 和 resume 门禁仍由 `run_incremental_acceptance` 外层执行。#232 独立跟踪的 resume 历史缺行边界不在 #233 中宣称修复。
 
 逐日处理顺序：
 
@@ -67,6 +69,6 @@ pg_restore --dbname="$PG_DSN" --clean --if-exists \
 ## 5. 验证
 
 ```bash
-.venv/bin/pytest -q tests/test_qfq_acceptance.py
-.venv/bin/mypy src/qstock_mcp/qfq_acceptance.py src/qstock_mcp/scheduler.py
+.venv/bin/pytest -q tests/test_qfq_incremental.py tests/test_qfq_acceptance.py tests/test_morning_batch.py
+.venv/bin/mypy src/qstock_mcp/qfq_incremental.py src/qstock_mcp/qfq_acceptance.py src/qstock_mcp/tools_morning.py src/qstock_mcp/scheduler.py
 ```

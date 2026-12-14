@@ -45,11 +45,11 @@ _Avoid_: 落库
 ### init 能力面词汇
 
 **轻量初始化**:
-`init_database` 默认执行的初始化路径：幂等建表 + 股票清单 + 全市场快照 + 主要指数日线，各部分独立成败报告，重复调用幂等。
+`qstock-scheduler init` 执行的初始化路径：幂等建表 + 股票清单 + 全市场快照 + 主要指数日线，各部分独立成败报告，重复调用幂等。MCP 不提供初始化或 DDL 入口。
 _Avoid_: 全量初始化
 
 **全量回溯**:
-由 `backfill_history=True` 显式开启的全市场个股历史补全：以股票清单为标的来源，复用逐日全市场 raw + 累计 B 回填管线，从 `QSTOCK_ADJ_WINDOW_START`（缺省 20230101）起采集并重建 hfq/state，不再直接写 qfq；断点、失败隔离与审计产物在 `parts.backfill` 报告，绝不默认执行。
+全市场 qfq 历史初始化统一经 `qstock-scheduler qfq-backfill` 显式执行；`qstock-scheduler init` 只做轻量初始化。原 `init_database(backfill_history=True)` 的 raw + 累计 B + hfq/state 旧入口已退役，MCP 不提供个股 raw 采集、保存或查询路径。
 _Avoid_: 回填、补数据（不加限定时）
 
 ### 数据口径
@@ -150,7 +150,7 @@ _Avoid_: 强制整窗重抓、逐席位 upsert、详情缺失即采集失败
 _Avoid_: 定时任务（不加限定时）
 
 **次晨批**:
-`qstock-scheduler morning` 执行的开盘前采集（目标日恒为前一交易日）：baostock 一把抓全市场 raw（含 tradestatus 权威停牌列、turn 换手率，volume 股 / amount 万元口径）+ 逐日累计 B，并重建受影响 hfq/state；另补 7 大指数与申万估值，逐部分独立成败并落采集台账。baostock 当日 bar 晚间才就绪，次晨批不用于当日。
+`qstock-scheduler morning` 执行的开盘前采集（目标日恒为前一交易日）：baostock 一把抓全市场内部 raw（含 tradestatus 权威停牌列、turn 换手率，volume 股 / amount 万元口径），为已初始化股票追加 qfq 并处理前向事件，新增上市股票走显式初始化；另补 7 大指数与申万估值，逐部分独立成败并落采集台账。morning 不写 legacy、累计 B、hfq 或旧 state；close 保持盘面任务与只读 pending 披露。baostock 当日 bar 晚间才就绪，次晨批不用于当日。
 _Avoid_: 早盘补抓
 
 **板块回补**:

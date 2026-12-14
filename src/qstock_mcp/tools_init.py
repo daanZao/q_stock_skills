@@ -2,9 +2,7 @@
 
 轻量初始化（issue #8）= 幂等建表 + 股票清单 + 全市场快照 + 主要指数日线，
 各部分独立 fallback 重试、独立成败报告（单部分失败不拖垮其他，仅全部数据
-部分失败才整体 error）；backfill_history=True 时追加全市场 raw+B 回溯与派生重建
-（重操作，显式开启，复用逐日全市场回填，断点/失败/产物在 parts.backfill 报告）。
-输出自描述 JSON（dict）：status / tool / params /
+部分失败才整体 error）。输出自描述 JSON（dict）：status / tool / params /
 schema_files / tables / parts / failed_parts。
 
 query_index_daily（issue #33/T1）：index_daily 已沉淀数据的纯读查询，不触发
@@ -32,13 +30,11 @@ from ._sw_classify import (
 )
 from .baostock_errors import BaostockError
 from .adapters import (
-    DailyAdapter,
     DataAdapter,
     FetchError,
     IndexDailyAdapter,
     SnapshotAdapter,
     default_adapters,
-    default_adjustment_adapters,
     default_snapshot_adapters,
 )
 from .dates import is_trading_time, normalize_date, today_str
@@ -55,7 +51,6 @@ from .output import error as _error
 from .repository import (
     replace_board_classification,
     select_index_daily,
-    select_stock_codes,
     upsert_index_daily,
     upsert_snapshot,
     upsert_stock_list,
@@ -192,93 +187,24 @@ def _init_index_daily(
     }
 
 
-def _init_backfill(conn, adapters: Sequence[DailyAdapter], now=None) -> dict:
-    from .adjustment_backfill import run_adjustment_backfill
-
-    codes = select_stock_codes(conn)
-    if not codes:
-        return {
-            "status": "error",
-            "error": "股票清单为空，无可回溯标的",
-            "total": 0,
-            "succeeded": 0,
-            "rows_upserted": 0,
-            "failed": [],
-        }
-    adapter = next(
-        (
-            item for item in adapters
-            if hasattr(item, "fetch_astock_daily")
-            and hasattr(item, "fetch_daily_adjust_factor")
-        ),
-        None,
-    )
-    if adapter is None:
-        return {
-            "status": "error",
-            "error": "全量回溯需要 baostock 全市场 raw 与逐日因子源",
-            "total": len(codes),
-            "succeeded": 0,
-            "rows_upserted": 0,
-            "failed": [],
-        }
-    result = run_adjustment_backfill(adapter=adapter, now=now)
-    summary = result.get("summary", {})
-    status = result.get("status", "error")
-    event = summary.get("event_stock_processing", {})
-    no_event = summary.get("no_event_stock_processing", {})
-    succeeded = (
-        event.get("verified", 0)
-        + no_event.get("verified", 0)
-        + summary.get("retracted_processing", {}).get("verified", 0)
-    )
-    raw_days = summary.get("raw_day_processing", {})
-    if (raw_days.get("error") and not raw_days.get("ok")) or not summary:
-        status = "error"
-        succeeded = 0
-    failed_by_code = {
-        item["stock_code"]: {"stock_code": item["stock_code"], "error": item["reason"]}
-        for item in result.get("repairs", [])
-        if item.get("stock_code") and item.get("reason")
-    }
-    return {
-        "status": status,
-        "total": len(codes),
-        "succeeded": succeeded,
-        "rows_upserted": summary.get("raw", {}).get("rows", 0),
-        "failed": list(failed_by_code.values()),
-        "stage": result.get("stage", "ingested"),
-        "messages": result.get("messages", []),
-        "summary": summary,
-        "artifacts": result.get("artifacts"),
-        **({"error": result["error"]} if result.get("error") else {}),
-    }
-
 
 def init_database(
-    backfill_history: bool = False,
     adapters: Sequence[DataAdapter] | None = None,
-    daily_adapters: Sequence[DailyAdapter] | None = None,
     snapshot_adapters: Sequence[SnapshotAdapter] | None = None,
     index_adapters: Sequence[IndexDailyAdapter] | None = None,
     now=None,
 ) -> dict:
-    """建表 + 轻量初始化数据；backfill_history=True 追加全市场历史日线回溯。
+    """建表 + 轻量初始化数据，不采集或写入个股 raw/旧复权数据。
 
-    个股日线回溯使用 baostock 逐日全市场 raw+因子管线（#167），由
-    daily_adapters 注入；全市场快照走独立链（issue #116：腾讯批量报价→腾讯
-    rank→新浪直连），由 snapshot_adapters 注入；指数日线走独立链
-    （issue #117：腾讯→baostock），由 index_adapters 注入；未显式注入时
-    生产默认分别用 default_adjustment_adapters / default_snapshot_adapters /
-    default_index_daily_adapters，测试注入 adapters 时沿用同一组 fake（保持
-    既有接缝）。now 为测试注入的时钟（盘中禁写防线，issue #78：交易时段内
+    全市场快照走独立链（issue #116：腾讯批量报价→腾讯 rank→新浪直连），由
+    snapshot_adapters 注入；指数日线走独立链（issue #117：腾讯→baostock），由
+    index_adapters 注入；未显式注入时使用各自生产默认链，测试注入 adapters 时
+    沿用同一组 fake。now 为测试注入的时钟（盘中禁写防线，issue #78：交易时段内
     index_daily 当日行不落库）。"""
     tool = "init_database"
-    params = {"backfill_history": backfill_history}
+    params: dict = {}
     if adapters is None:
         adapters = default_adapters()
-        if daily_adapters is None:
-            daily_adapters = default_adjustment_adapters()
         if snapshot_adapters is None:
             snapshot_adapters = default_snapshot_adapters()
         if index_adapters is None:
@@ -286,8 +212,6 @@ def init_database(
 
             index_adapters = default_index_daily_adapters()
     else:
-        if daily_adapters is None:
-            daily_adapters = adapters
         if snapshot_adapters is None:
             snapshot_adapters = adapters
         if index_adapters is None:
@@ -312,8 +236,6 @@ def init_database(
             "market_snapshot": _init_market_snapshot(conn, snapshot_adapters),
             "index_daily": _init_index_daily(conn, index_adapters, now),
         }
-        if backfill_history:
-            parts["backfill"] = _init_backfill(conn, daily_adapters, now)
     except BaostockError as exc:
         return baostock_error(tool, params, exc)
     finally:

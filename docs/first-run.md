@@ -42,15 +42,13 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 
 ### 2. 初始化数据表
 
-按 [README 的 MCP 配置示例](../README.md#安装与接入) 配置并重启 MCP client。client 配置的 `env` 中也要设置同一个 `PG_DSN`，不能只依赖 shell 中的 `export`。
+执行固定 CLI 初始化入口：
 
-在 MCP client 中调用一次 `init_database`，参数为：
-
-```json
-{"backfill_history": false}
+```bash
+.venv/bin/qstock-scheduler init
 ```
 
-不要开启 `backfill_history`：它会从 `QSTOCK_ADJ_WINDOW_START`（缺省 20230101）触发全市场 raw+B 回溯与派生重建，不是本指南的 90 个交易日刷新。
+该命令完成建表和轻量初始化，不采集或写入个股 raw/旧复权数据。MCP 不提供 `init_database`，也不执行 DDL；全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
 
 **成功标志**：返回 `status="ok"`，且 `parts.stock_list.status="ok"`。如果返回 `partial_error`，查看 `failed_parts` 和各 part 的错误，修正后重试；不要继续跑全量任务。
 

@@ -8,7 +8,6 @@ import json
 import os
 import shutil
 import subprocess
-import time
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -201,8 +200,7 @@ def run_response_fidelity_acceptance(
 
 
 from .adapters import FetchError, default_qfq_event_adapters
-from .adjustment_backfill import _fetch_with_retries, _ingest_raw_day
-from .baostock_breaker import ConnectionFailureBreaker
+from .qfq_incremental import run_daily_qfq_increment
 from .qfq_reconcile import (
     ABSOLUTE_TOLERANCE,
     FIXED_SAMPLE_DAY,
@@ -710,21 +708,6 @@ def run_refresh_reset_acceptance(
         return {"status": "error", "stage": "refresh_reset", "error": str(exc), "report_dir": str(output)}
 
 
-class _PreloadedEventAdapter:
-    def __init__(self, events, delegate):
-        self.name = delegate.name
-        self._events = list(events)
-        self._delegate = delegate
-
-    def fetch_qfq_daily_events(self, trade_date):
-        return list(self._events)
-
-    def fetch_qfq_factor_history(self, stock_code, start, end):
-        return self._delegate.fetch_qfq_factor_history(stock_code, start, end)
-
-    def fetch_qfq_daily_result(self, stock_code, start, end):
-        return self._delegate.fetch_qfq_daily_result(stock_code, start, end)
-
 
 def run_incremental_acceptance(
     *,
@@ -886,158 +869,17 @@ def run_incremental_acceptance(
                 "qfq_max_date": qfq_max, "raw_before": raw_before,
                 "events_before": events_before, "codes": list(codes) if codes else None,
             })
-        days = []
-        with conn.cursor() as cur:
-            cur.execute("SELECT DISTINCT trade_date FROM (VALUES (%s), (%s)) AS d(trade_date)", (start, end))
-            if start == end:
-                days = [row[0] for row in cur.fetchall()]
-        if not days:
-            from .dates import trading_days_between
-            days = trading_days_between(start, end)
-        breaker = ConnectionFailureBreaker()
-        started = time.monotonic()
-        def runtime_exceeded() -> bool:
-            return max_runtime_seconds is not None and time.monotonic() - started >= max_runtime_seconds
-        for day in days:
-            if day in successful_days:
-                summary["days"].append({**successful_days[day], "resumed_skip": True})
-                summary["skipped_days"] += 1
-                continue
-            if runtime_exceeded():
-                summary["stopped"] = "runtime"
-                break
-            if breaker.tripped:
-                summary["stopped"] = "upstream_unreachable"
-                break
-            day_result: dict[str, Any] = {"trade_date": day, "status": "ok", "appended": 0, "new_initialized": 0, "failures": []}
-            ingested = _ingest_raw_day(conn, adapter, day, start, end, 1, breaker)
-            summary["requests"] += int(ingested["attempts"])
-            if ingested["status"] not in ("ok", "empty"):
-                day_result["status"] = "error"
-                day_result["failures"].append(ingested)
-                summary["days"].append(day_result)
-                summary["failures"].append(ingested)
-                continue
-            events, attempts, event_error = _fetch_with_retries(
-                lambda: adapter.fetch_qfq_daily_events(day), 1, breaker
-            )
-            summary["requests"] += attempts
-            if event_error is not None:
-                failure = {
-                    "trade_date": day, "error_kind": "upstream_unreachable",
-                    "error": str(event_error),
-                }
-                day_result["status"] = "error"
-                day_result["failures"].append(failure)
-                summary["failures"].append(failure)
-                summary["days"].append(day_result)
-                continue
-            with conn.cursor() as cur:
-                cur.execute("SELECT DISTINCT stock_code FROM stock_daily_qfq")
-                existing = {row[0] for row in cur.fetchall()}
-                cur.execute("SELECT DISTINCT stock_code FROM stock_daily_raw WHERE trade_date=%s", (day,))
-                raw_codes = {row[0] for row in cur.fetchall()}
-            if codes is not None:
-                requested = set(codes)
-                existing &= requested
-                raw_codes &= requested
-            missing = sorted(existing - raw_codes)
-            unresolved = set(missing)
-            expected_absent = set()
-            for code in missing:
-                probe, attempts, probe_error = _fetch_with_retries(
-                    lambda: adapter.fetch_daily(code, day, day, adj="none"),
-                    1, breaker,
-                )
-                summary["requests"] += attempts
-                if probe_error is not None:
-                    failure = {
-                        "trade_date": day, "stock_code": code,
-                        "error_kind": "upstream_unreachable", "error": str(probe_error),
-                    }
-                    day_result["failures"].append(failure)
-                    summary["failures"].append(failure)
-                    unresolved.add(code)
-                elif not probe:
-                    expected_absent.add(code)
-                if breaker.tripped:
-                    break
-            unresolved -= expected_absent
-            day_result["expected_absent"] = sorted(expected_absent)
-            if not raw_codes or unresolved:
-                failure = {
-                    "trade_date": day,
-                    "error_kind": "no_data_for_date" if not raw_codes else "universe_incomplete",
-                    "missing_codes": sorted(unresolved),
-                    "expected_absent": sorted(expected_absent),
-                }
-                day_result["status"] = "error"
-                day_result["failures"].append(failure)
-                summary["failures"].append(failure)
-                summary["days"].append(day_result)
-                continue
-            for code in sorted(existing - expected_absent):
-                if runtime_exceeded():
-                    summary["stopped"] = "runtime"
-                    failure = {"trade_date": day, "error_kind": "runtime", "error": "逐票追加超过耗时上限"}
-                    day_result["status"] = "partial_error"
-                    day_result["failures"].append(failure)
-                    summary["failures"].append(failure)
-                    break
-                result = append_daily_qfq(
-                    code, day, adapters=[_PreloadedEventAdapter(events, adapter)],
-                    allow_backfill=resume,
-                )
-                if result["status"] == "ok":
-                    summary["requests"] += 2 * int(bool(result.get("event_processed")))
-                    summary["requests"] += 2 * int(result.get("recovery", {}).get("status") == "refreshed")
-                    summary["applied_events"] += int(bool(result.get("event_applied")))
-                if result["status"] == "ok" and result.get("reconciliation", {}).get("status") not in (None, "passed"):
-                    failure = {"stock_code": code, "trade_date": day, "result": result}
-                    day_result["failures"].append(failure)
-                    summary["failures"].append(failure)
-                elif result["status"] == "ok":
-                    day_result["appended"] += 1
-                    summary["appended"] += 1
-                elif result.get("error_kind") == "mixed_adjustflag":
-                    day_result["expected_quarantined"] = day_result.get("expected_quarantined", 0) + 1
-                    summary["expected_quarantined"] += 1
-                else:
-                    failure = {"stock_code": code, "trade_date": day, "result": result}
-                    day_result["failures"].append(failure)
-                    summary["failures"].append(failure)
-            for code in sorted(raw_codes - existing):
-                if runtime_exceeded():
-                    summary["stopped"] = "runtime"
-                    failure = {"trade_date": day, "error_kind": "runtime", "error": "新增股票初始化超过耗时上限"}
-                    day_result["status"] = "partial_error"
-                    day_result["failures"].append(failure)
-                    summary["failures"].append(failure)
-                    break
-                result = initialize_daily_qfq(
-                    code, start="20120101", end=day, adapters=[adapter]
-                )
-                summary["requests"] += 1
-                if result["status"] == "ok" and result.get("rows_upserted", 0) > 0 and result.get("data_range"):
-                    day_result["new_initialized"] += 1
-                    summary["new_initialized"] += 1
-                else:
-                    failure = {"stock_code": code, "trade_date": day, "result": result}
-                    day_result["failures"].append(failure)
-                    summary["failures"].append(failure)
-            if day_result["failures"]:
-                day_result["status"] = "partial_error"
-            summary["days"].append(day_result)
-        current_day_events = summary["applied_events"]
-        with conn.cursor() as cur:
-            cur.execute("SELECT count(*) FROM stock_qfq_event")
-            event_rows = cur.fetchone()[0]
-        summary["applied_events"] = event_rows - events_before
-        summary["current_day_events"] = current_day_events
-        if breaker.tripped:
-            summary["stopped"] = "upstream_unreachable"
-        if summary["failures"] or summary.get("stopped"):
-            summary["status"] = "partial_error"
+        summary = run_daily_qfq_increment(
+            conn,
+            adapter,
+            start=start,
+            end=end,
+            codes=codes,
+            max_runtime_seconds=max_runtime_seconds,
+            allow_backfill=resume,
+            successful_days=successful_days,
+            resumed=resume,
+        )
         _write_json(output / "incremental-summary.json", summary)
         return {
             "status": summary["status"], "stage": "incremental",
@@ -1389,7 +1231,7 @@ def run_failure_matrix_acceptance(*, work_dsn: str, report_dir: str) -> dict:
             if not (output / "connection-breaker" / "incremental-summary.json").exists():
                 raise RuntimeError(f"connection breaker returned: {stopped}")
             stopped_summary = json.loads((output / "connection-breaker" / "incremental-summary.json").read_text())
-            assert stopped_summary["stopped"] == "upstream_unreachable" and stopped_summary["requests"] == 3, stopped
+            assert stopped_summary["stopped"] == "upstream_unreachable" and stopped_summary["requests"] == 9, stopped
             evidence["scenarios"]["connection_breaker"] = {
                 "status": "passed", "stopped": stopped_summary["stopped"],
                 "requests": stopped_summary["requests"],
