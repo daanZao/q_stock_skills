@@ -7,8 +7,12 @@
 ### 项目定位
 
 **MCP 数据服务**:
-本项目的核心交付物：一个 MCP server，作为旧 B/S 分析系统 Server 端的替代品，直接向 AI agent 提供数据与分析结论持久化能力。由五个能力面组成（见下）。
+本项目的核心交付物：一个 MCP server，作为旧 B/S 分析系统 Server 端的替代品，直接向 AI agent 提供市场数据查询、透传、资讯与分析结论持久化能力。市场数据与 schema 的生产写方统一为 CLI，MCP 不执行市场数据写入或 DDL；资讯与业务产物是指定的可写例外。
 _Avoid_: 后端、B/S 服务
+
+**CLI 写库 / MCP 消费**:
+市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。MCP 使用独立受限 `MCP_PG_DSN`，CLI 使用 `PG_DSN`。
+_Avoid_: MCP 市场数据写入、MCP 初始化、MCP DDL、MCP 与 CLI 共用写账号
 
 ### MCP 数据服务的五个能力面
 
