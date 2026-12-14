@@ -12,6 +12,7 @@
 2026-12-09 九次修订：#223 交付 `direct-export` / `direct-restore` 固定入口，按数据族冻结结果行、来源库身份、Universe、窗口、覆盖与证据哈希；恢复独立重算并执行跨库冲突、新鲜度和事务回滚门禁。代码交付与各数据族实际数据处理分别验收，生产执行仍归 #218。
 2026-12-10 十次修订：用户确认 `stock_daily_qfq` 是唯一对外日线服务，`stock_daily_raw` 仅作内部事实。公共 `query_daily`、`query_daily_raw`、`fetch_daily` 由 #220 在 #216 后、#219 前删除；原 #220 的旧内部复权实现清理拆至 #230。申万自算对齐未证明，正式报告不消费，研究门禁归 #228。
 2026-12-11 十一次修订：#218 通过固定 `qfq-catchup` 复用 #217 有界追赶核心，生产显式授权并绑定 #217/#223 证据、备份、冻结行数和 Universe；resume 校验库内成功日覆盖，显式允许补历史缺行且保持日常追加默认禁止。生产派生复用 #224 `derived-replay`，强制备份、全量机检和独立抽样。`qstock_prod` 已导入并追赶至 20261211，pending 为 0；#219 切读未执行。
+2026-12-14 十二次修订：#230 经整体重检拆为 #233/#234/#235，目标依次是迁移 morning 到新日常管线、退出旧实现和退役一次性迁移工具。raw/qfq 分表且服务解耦，缺少当日 raw 不影响既有 qfq 查询；daily 将只保留 raw-only 对拍，init 将删除旧 backfill 分支，active schema 将停建旧表。
 
 ## Context
 
@@ -108,8 +109,8 @@ pending 表示事件集尚未核验，或事件日前历史尚未完成重锚，
 - `query_daily_qfq` 遇到窗口内任一 `adjustflag=3` 时整窗拒绝，明确报告 `mixed_adjustflag`/不可用，不返回其中的 `2` 行，也不伪装成普通空数据。事件重锚入口使用同一隔离判据。当前不新增混合响应公共查询入口。
 - #224 的派生核心和结果验证完成后，现役 skills、indicator-tools、强势股和覆盖核验才由 #215/#216 迁到固定 qfq 读取接缝。#216 后由 #220 删除公共 `query_daily`、`query_daily_raw` 和 `fetch_daily`，不保留隐藏转发、none/hfq 兼容或对外采集入口；#220 是 #219 的前置。
 - 申万正式报告当日只读官网 current、历史只读官网 trend，缺失均披露，不消费自算。`query_sw_board_daily` 暂留研究/诊断，恢复正式消费须 #228 对齐研究和新的明确决策，具体见 ADR 0020。
-- close 是否承接 morning 的内部采集职责由 #205 独立澄清；本 ADR 只确定第 4 节的 close 只读 pending 披露，不预设调度迁移结论，也不恢复公共 `fetch_daily`。
-- #219 生产切读后由 #230 清理 B0/hfq/state、旧 PriceReader 影子模型、旧切读状态机及对应写入/验收路径。全部退出证据完成后，#221 才以可重复、可还原的数据库工件物理删除 legacy 日线、hfq 和旧状态表。代码完成、数据处理、硬验收、派生验证、公共契约收口、生产导入和切读分别验收。
+- close 与 morning 的既有分工保留：morning 由 #233 迁移到内部 raw、qfq 追加与前向事件管线；close 继续原盘面任务和只读 pending 披露。#205 由 #233 验收关闭，不恢复公共 `fetch_daily`。
+- #219 生产切读后由 #230 拆成三个顺序子票：#233 提取共享 raw/qfq 日常增量并迁移 morning；#234 删除 B0/hfq/state、旧 PriceReader、旧切读状态机、`daily` 写库与 `--all`、init 旧 backfill 分支及 active schema 旧表定义，同时保留 `daily --check` 的 raw-only 对拍；#235 删除已完成使命的 mixed-import 与 cutover-acceptance 并完成文档/issue 收尾。#221 直接阻塞于 #234，以可重复、可还原的数据库工件物理删除 legacy 日线、hfq 和旧状态表。代码完成、数据处理、硬验收、派生验证、公共契约收口、生产导入和切读分别验收。
 - #158 及下辖旧模型任务保留审计记录并标为废弃，链接 #206；不得继续沿用旧 B0 验收公式或把旧开发演练当作新模型生产证据。
 
 ## Considered Options
@@ -159,6 +160,7 @@ pending 表示事件集尚未核验，或事件日前历史尚未完成重锚，
 ## Evidence
 
 - 决策与验收：[spec #206](https://github.com/daanZao/q_stock_skills/issues/206)。
+- 2026-12-14 旧实现退出跟踪：[#230](https://github.com/daanZao/q_stock_skills/issues/230)；顺序实施票为 [#233 日常管线承接](https://github.com/daanZao/q_stock_skills/issues/233)、[#234 旧实现与 active schema 退出](https://github.com/daanZao/q_stock_skills/issues/234)、[#235 一次性迁移工具退出](https://github.com/daanZao/q_stock_skills/issues/235)。#205 归 #233 验收关闭，#221 直接阻塞于 #234。
 - 2026-11-30 数据交付任务：[#223 直接数据冻结导出](https://github.com/daanZao/q_stock_skills/issues/223)、[#224 派生数据验证](https://github.com/daanZao/q_stock_skills/issues/224)；强势股重放契约归 [#203](https://github.com/daanZao/q_stock_skills/issues/203)。
 - 2026-12-03 节流与当前运行迁移：[#225 baostock 统一协议级随机节流与连接失败熔断](https://github.com/daanZao/q_stock_skills/issues/225)；全局节流和熔断定义以 ADR 0019 为准。
 - 2026-12-05 混合响应与整窗隔离实施：[task #226](https://github.com/daanZao/q_stock_skills/issues/226)。一手证据为 #211 原运行 58 份完整暂存（均为 `3` 前缀后转 `2`，共 6,759 行 `3`）及 retry9 的 9/9 成功提交；`688845` 截止日后上市单独排除。当前样本形状不限制本次暂存导入已确认的任意 `2/3` 归档契约，不扩展为通用 backfill 校验变更。

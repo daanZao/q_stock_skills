@@ -1,5 +1,7 @@
 # ADR 0010：个股日线 fallback 链改为 腾讯 → 新浪 → baostock（东财退出）
 
+2026-12-14 修订：#230 决策退役旧 raw+B 写入、`daily --all` 和 qfq/hfq 多口径对拍。#233 负责迁移 `morning` 并停止其 legacy/hfq/state 写入，#234 负责删除 `daily` 写库、`--all` 和其余旧入口。目标是将 `daily` 收窄为 raw-only `--check`，有界追赶由 `qfq-catchup`、全市场 qfq 初始化由 `qfq-backfill` 承接；实施前，现有写入口仅作待退役旧路径。下文中 #167 的 raw+B 写入与复权回落仅保留为历史决策。
+
 2026-10-21，issue #112（spec #111；调研 #100/#104）。
 
 ## Context

@@ -5,6 +5,8 @@
 2026-12-09 修订：用户确认 #223 的申万直接数据交付以官网 current/trend 实际发布结果为准。已验证 Universe 的官网数据采集完成与逐交易日完整是两个判据；缺日写入 `coverage.missing_days` 并令 `calendar_complete=false`，但不阻止 `archive_complete` / 生产候选交付。历史缺口仍不得自算或插值，替代源与官方算法复现研究归 #228，不阻塞下游。
 2026-12-10 修订：用户确认 `sw_amount_weighted` 与官网指数的对齐尚未证明，正式报告和四个 skill 在任何日期都不得消费自算。原“当日 current 缺失降级”决定暂停；自算工具仅保留研究/诊断，#228 是恢复正式消费的研究前置，恢复仍须另作明确 spec/ADR 决策。
 
+2026-12-14 修订：#230 决策退役旧 `price_reader.py`，实施归 #234；自算仍固定消费 qfq，本 ADR 的官网-only 正式消费与研究门禁不变。
+
 ## Context
 
 东财链路退役时，boards 行业维度选择了申万一级/二级官网发布指数作为主口径，同时保留更早实现的库内成分股自算作降级与交叉验证。此后出现了三类歧义：
@@ -73,5 +75,5 @@
 - 2026-11-30 交付顺序与当日边界：[#223 直接数据](https://github.com/daanZao/q_stock_skills/issues/223)、[#224 派生验证](https://github.com/daanZao/q_stock_skills/issues/224)、[#215 内部消费者](https://github.com/daanZao/q_stock_skills/issues/215)、[#216 skills](https://github.com/daanZao/q_stock_skills/issues/216)。
 - 2026-12-10 消费门禁：[#216 官网-only 正式编排](https://github.com/daanZao/q_stock_skills/issues/216)、[#228 自算对齐研究](https://github.com/daanZao/q_stock_skills/issues/228)。既有三方位对拍只把自算用于方向/量级参考，不构成与官网指数的等价证据。
 - 自算：[query_sw_board_daily #75](https://github.com/daanZao/q_stock_skills/issues/75)、[横截面 adj 修正 #92](https://github.com/daanZao/q_stock_skills/issues/92)。
-- 代码：`src/qstock_mcp/adapters/sw_adapter.py`、`_sw_board.py`，`src/qstock_mcp/tools_board.py`、`repository.py`、`tools_sw_board.py`、`price_reader.py`。
+- 代码：`src/qstock_mcp/adapters/sw_adapter.py`、`_sw_board.py`，`src/qstock_mcp/tools_board.py`、`repository.py`、`tools_sw_board.py`、`price_reader.py`。自算当前固定读取 `stock_daily_qfq`；旧 `price_reader.py` 由 #234 退役。
 - 调研：`research/sw-boards-mapping` 分支的 `docs/research/2026-10-20-sw-boards-mapping.md`；操作手册 `docs/sw-boards-cli.md`。
