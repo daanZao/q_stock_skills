@@ -17,6 +17,7 @@ from typing import Any, Sequence
 from .adapters.baostock_adapter import map_qfq_rows
 from .db import connect, ensure_schema
 from .ledger import record_collection
+from .pg_tools import pg_tool, validate_backup
 from .qfq_backfill import (
     FIELDS,
     _is_test_database,
@@ -32,6 +33,7 @@ from .qfq_backup import backup_qfq, restore_qfq
 from .qfq_refresh import run_qfq_refresh
 from .testdb import reset_schema
 from .repository import replace_daily_qfq_rows, select_daily_raw_fixed, select_qfq_business_rows, select_qfq_mixed_window, select_qfq_pending_rows
+from .runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS, is_production_enabled
 from .tools_daily import append_daily_qfq, initialize_daily_qfq, query_daily_qfq
 
 DEFAULT_SAMPLES = (
@@ -506,16 +508,6 @@ def _work_dsn(dsn: str):
             os.environ["PG_DSN"] = previous
 
 
-def _pg_tool(name: str) -> str:
-    path = shutil.which(name)
-    if path:
-        return path
-    candidate = Path("/Applications/Postgres.app/Contents/Versions/18/bin") / name
-    if candidate.exists():
-        return str(candidate)
-    raise RuntimeError(f"找不到 {name}")
-
-
 def _json_sha256(payload) -> str:
     return hashlib.sha256(
         json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")
@@ -610,7 +602,7 @@ def run_refresh_reset_acceptance(
             backup_qfq(conn, output / "reset-qfq-backup.json.gz")
             dump_path = output / "reset-raw-and-commit.dump"
             subprocess.run([
-                _pg_tool("pg_dump"), work_dsn, "--format=custom", "--data-only",
+                pg_tool("pg_dump"), work_dsn, "--format=custom", "--data-only",
                 "--table=public.stock_daily_raw", "--table=public.qfq_backfill_commit",
                 f"--file={dump_path}",
             ], check=True, capture_output=True, text=True)
@@ -638,7 +630,7 @@ def run_refresh_reset_acceptance(
             if cleared != (0, 0, 0, 1):
                 raise RuntimeError(f"生产重置清表范围不符: {cleared}")
             subprocess.run([
-                _pg_tool("pg_restore"), f"--dbname={work_dsn}", "--data-only", str(dump_path),
+                pg_tool("pg_restore"), f"--dbname={work_dsn}", "--data-only", str(dump_path),
             ], check=True, capture_output=True, text=True)
             restored = restore_qfq(conn, output / "reset-qfq-backup.json.gz")
             with conn.cursor() as cur:
@@ -718,7 +710,7 @@ def run_incremental_acceptance(
     prerequisites_ok: bool,
     adapters: Sequence | None = None,
     codes: Sequence[str] | None = None,
-    max_runtime_seconds: int | None = 7200,
+    max_runtime_seconds: int | None = DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS,
     allow_production: bool = False,
     resume: bool = False,
     source_manifest: str | None = None,
@@ -732,10 +724,7 @@ def run_incremental_acceptance(
     if not Path(backup_path).exists():
         return {"status": "error", "stage": "incremental", "error": "增量回滚备份不存在", "error_kind": "backup_required", "requests": 0}
     try:
-        subprocess.run(
-            [_pg_tool("pg_restore"), "--list", backup_path],
-            check=True, capture_output=True, text=True,
-        )
+        validate_backup(backup_path)
     except (OSError, subprocess.CalledProcessError) as exc:
         return {
             "status": "error", "stage": "incremental",
@@ -786,14 +775,16 @@ def run_incremental_acceptance(
     try:
         production = not _is_test_database(database_name(conn))
         if production:
-            production_enabled = (
-                allow_production
-                and os.environ.get("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION") == "true"
-            )
-            if not production_enabled:
+            if not allow_production:
                 return {
                     "status": "error", "stage": "incremental",
-                    "error": "生产追赶需要 qfq-catchup 与 QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true",
+                    "error": "生产追赶必须经 qstock-scheduler qfq-catchup 显式授权",
+                    "error_kind": "production_entry_required", "requests": 0,
+                }
+            if not is_production_enabled():
+                return {
+                    "status": "error", "stage": "incremental",
+                    "error": "生产追赶需要 QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true",
                     "error_kind": "production_write_disabled", "requests": 0,
                 }
         with conn.cursor() as cur:
@@ -1219,7 +1210,7 @@ def run_failure_matrix_acceptance(*, work_dsn: str, report_dir: str) -> dict:
             conn.commit()
             backup_path = output / "connection-backup.dump"
             subprocess.run([
-                _pg_tool("pg_dump"), work_dsn, "--format=custom",
+                pg_tool("pg_dump"), work_dsn, "--format=custom",
                 "--table=public.stock_daily_qfq", f"--file={backup_path}",
             ], check=True, capture_output=True, text=True)
             stopped = run_incremental_acceptance(

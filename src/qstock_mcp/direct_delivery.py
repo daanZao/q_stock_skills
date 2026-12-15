@@ -20,6 +20,7 @@ from psycopg2.extras import execute_values  # type: ignore[import-untyped]
 from .db import get_dsn
 from .adapters.base import BOARD_FIELDS, ZT_POOL_FIELDS
 from .dates import normalize_date, trading_days_between
+from .runtime_policy import is_production_enabled
 from .qfq_backfill import (
     HASH_FIELDS,
     business_hash,
@@ -1067,7 +1068,7 @@ def _target_guard(conn, root: dict) -> None:
     name = database_name(conn)
     if name.startswith("qstock_test"):
         return
-    if os.environ.get("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION") != "true":
+    if not is_production_enabled():
         raise DeliveryError("production_guard", f"目标库 {name} 不是 qstock_test*，且未设置生产写开关")
     if not root.get("delivery_complete"):
         raise DeliveryError("partial_archive", "生产恢复要求四个数据族全部完成冻结")

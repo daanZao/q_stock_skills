@@ -317,6 +317,7 @@ def test_run_derived_replay_entry_and_testdb_gate(conn, pg_test, tmp_path, monke
     denied = run_derived_replay(start=END, end=END, source_dsn=pg_test)
     assert denied["status"] == "error"
     assert denied["error_kind"] == "test_db_required"
+    assert denied["error"] == "derived-replay 生产调用必须经固定 CLI 并显式授权"
 
     missing = run_derived_replay(start=END, end=END, export=True, source_dsn=pg_test)
     assert missing["error_kind"] == "invalid_args"
@@ -341,7 +342,7 @@ def test_derived_replay_production_requires_explicit_write_enable(
     monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
     backup = tmp_path / "backup.dump"
     backup.write_bytes(b"backup")
-    monkeypatch.setattr(dr.subprocess, "run", lambda *args, **kwargs: None)
+    monkeypatch.setattr("qstock_mcp.pg_tools.subprocess.run", lambda *args, **kwargs: None)
     no_export = run_derived_replay(
         start=END, end=END, source_dsn=pg_test, allow_production=True,
         backup_path=str(backup),

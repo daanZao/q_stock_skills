@@ -17,6 +17,7 @@ from .adapters.base import FetchError, fetch_failure_kind
 from .baostock_breaker import ConnectionFailureBreaker
 from .ledger import record_collection
 from .qfq_backfill import DEFAULT_START
+from .runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
 from .tools_daily import append_daily_qfq, initialize_daily_qfq
 
 _RAW_SECTION = "stock_daily_raw"
@@ -207,7 +208,7 @@ def run_daily_qfq_increment(
     start: str,
     end: str,
     codes: Sequence[str] | None = None,
-    max_runtime_seconds: int | None = 7200,
+    max_runtime_seconds: int | None = DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS,
     allow_backfill: bool = False,
     successful_days: Mapping[str, dict] | None = None,
     resumed: bool = False,

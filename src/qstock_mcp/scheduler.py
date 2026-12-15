@@ -150,6 +150,7 @@ from .qfq_mixed_import import run_qfq_mixed_import
 from .qfq_refresh import run_qfq_refresh
 from .parity_acceptance import run_parity_acceptance
 from .repository import select_all_qfq_pending, select_stock_codes, upsert_stock_list
+from .runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
 from .snapshot_parity import compare_snapshot_sources
 from .stock_list_parity import compare_stock_list_sources
 from .sw_board_parity import compare_sw_board_sources
@@ -577,12 +578,9 @@ def cmd_qfq_restore(*, backup: str, dry_run: bool = False) -> int:
     from pathlib import Path
 
     from .db import connect
-    from .qfq_backfill import (
-        _is_production_enabled,
-        _is_test_database,
-        database_name,
-    )
+    from .qfq_backfill import _is_test_database, database_name
     from .qfq_backup import restore_qfq
+    from .runtime_policy import is_production_enabled
 
     tool = "qfq-restore"
     path = Path(backup)
@@ -601,7 +599,7 @@ def cmd_qfq_restore(*, backup: str, dry_run: bool = False) -> int:
         return 1
     try:
         db = database_name(conn)
-        if not _is_test_database(db) and not _is_production_enabled():
+        if not _is_test_database(db) and not is_production_enabled():
             _emit({
                 "status": "error", "job": tool,
                 "error": f"目标库 {db} 不是 qstock_test*，且未设置 "
@@ -1488,7 +1486,10 @@ def _main(argv: list[str] | None = None,
                                help="#217 final-summary.json 与 postflight.json 所在目录")
     p_qfq_catchup.add_argument("--source-manifest", required=True,
                                help="#223 根 manifest.json；须为完整生产交付")
-    p_qfq_catchup.add_argument("--max-runtime-seconds", type=int, default=7200)
+    p_qfq_catchup.add_argument(
+        "--max-runtime-seconds", type=int,
+        default=DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS,
+    )
     p_qfq_catchup.add_argument("--resume", action="store_true",
                                help="同报告目录续跑；成功日跳过，失败日重试")
     p_qfq_cutover = sub.add_parser(

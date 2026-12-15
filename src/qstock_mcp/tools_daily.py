@@ -53,6 +53,7 @@ from .repository import (
     set_qfq_adjustment_status,
     upsert_qfq_raw_identity,
 )
+from .runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
 from .tools_baostock import baostock_error
 
 log = logging.getLogger(__name__)
@@ -848,7 +849,7 @@ def append_daily_qfq(
         report_dir=str(report_dir),
         backup_dir=str(report_dir / "backup"),
         allow_full_history_test=True,
-        max_runtime_seconds=7200,
+        max_runtime_seconds=DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS,
         adapters=cast(Sequence[QfqDailyAdapter], [adapter]),
     )
     if refreshed["status"] != "ok":

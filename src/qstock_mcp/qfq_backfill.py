@@ -46,6 +46,7 @@ from .db import connect, ensure_schema
 from .dates import is_trading_day, normalize_date, today_str
 from .ledger import record_collection
 from .output import aggregate_batch_status
+from .runtime_policy import PRODUCTION_ENV, is_production_enabled
 from .repository import (
     clear_qfq_pending,
     insert_qfq_commit,
@@ -67,7 +68,6 @@ FULL_HISTORY_START = "20050101"
 PRODUCTION_STARTS = (DEFAULT_START, FULL_HISTORY_START)
 # 2026-12-03 用户接受 #225 默认随机 50–888ms 并直接启用；长期 TPS、
 # 并发上限和全市场工期仍未验证。旧固定 1.5 秒由 min=max 策略表达。
-PRODUCTION_ENV = "QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION"
 FIELDS = (
     "date", "code", "open", "high", "low", "close", "preclose", "volume",
     "amount", "adjustflag", "turn", "tradestatus", "pctChg", "isST",
@@ -159,10 +159,6 @@ def database_name(conn) -> str:
 
 def _is_test_database(name: str) -> bool:
     return name.startswith("qstock_test")
-
-
-def _is_production_enabled() -> bool:
-    return os.environ.get(PRODUCTION_ENV) == "true"
 
 
 # ------------------------------------------------------------------ 业务哈希
@@ -440,7 +436,7 @@ def validate_manifest_for_resume(
         raise ValueError("manifest hash_algorithm 不兼容")
     if manifest.get("codes_sha256") != codes_sha256(manifest.get("codes") or []):
         raise ValueError("manifest codes 哈希不自洽")
-    if bool(manifest.get("production_enabled")) != _is_production_enabled():
+    if bool(manifest.get("production_enabled")) != is_production_enabled():
         raise ValueError("生产开关状态与 manifest 不一致；零上游、零写入退出")
 
 
@@ -1181,7 +1177,7 @@ def _run_qfq_operation(
     try:
         # 先判定目标库与生产开关，再执行任何 DDL；未授权时严格零写入退出。
         db_id = db_identity(conn)
-        production_enabled = _is_production_enabled()
+        production_enabled = is_production_enabled()
         db = database_name(conn)
         test_db = _is_test_database(db)
         if not test_db and not production_enabled:

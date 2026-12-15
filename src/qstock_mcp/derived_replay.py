@@ -30,12 +30,11 @@ import hashlib
 import json
 import logging
 import math
-import os
 import random
-import subprocess
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
+from subprocess import CalledProcessError
 from typing import Any
 
 import psycopg2  # type: ignore[import-untyped]
@@ -45,8 +44,10 @@ from .adapters.base import STRONG_FIELDS
 from .dates import normalize_date, trading_day_window, trading_days_between
 from .db import get_dsn
 from .ledger import already_collected, record_collection
+from .pg_tools import validate_backup
 from .qfq_backfill import database_name
 from .repository import select_stock_list_snapshot
+from .runtime_policy import is_production_enabled
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ DERIVED_SOURCE = "derived_replay"
 HIGH_WINDOW_DAYS = 60
 MULTI_ZT_WINDOW_DAYS = 10
 MULTI_ZT_MIN_COUNT = 2
+DEFAULT_SAMPLE_SEED = 20261209
 
 _UTC = timezone.utc
 
@@ -439,7 +441,7 @@ def verify_strong_delivery(conn, start: str, end: str) -> dict:
     }
 
 
-def sample_strong_delivery(conn, start: str, end: str, *, seed: int = 20261209) -> dict:
+def sample_strong_delivery(conn, start: str, end: str, *, seed: int = DEFAULT_SAMPLE_SEED) -> dict:
     """独立抽样：Python 侧重算规则（不经 SQL 聚合路径），复核入选理由与负例。"""
     start, end = normalize_date(start), normalize_date(end)
     rng = random.Random(seed)
@@ -502,7 +504,7 @@ def sample_strong_delivery(conn, start: str, end: str, *, seed: int = 20261209) 
 
 def export_derived_delivery(
     conn, start: str, end: str, report_dir: str, *, input_manifest: str,
-    seed: int = 20261209, production_imported: bool = False,
+    seed: int = DEFAULT_SAMPLE_SEED, production_imported: bool = False,
 ) -> dict:
     """机检 + 抽样全过后导出派生工件，绑定直接输入哈希与规则/实现版本。"""
     start, end = normalize_date(start), normalize_date(end)
@@ -568,7 +570,7 @@ def export_derived_delivery(
 def run_derived_replay(
     *, start: str, end: str, force: bool = False, report_dir: str | None = None,
     input_manifest: str | None = None, export: bool = False,
-    seed: int = 20261209, source_dsn: str | None = None,
+    seed: int = DEFAULT_SAMPLE_SEED, source_dsn: str | None = None,
     allow_production: bool = False, backup_path: str | None = None,
 ) -> dict:
     """qstock-scheduler derived-replay 的核心入口（issue #224/#218）。
@@ -594,18 +596,14 @@ def run_derived_replay(
     try:
         production = not database_name(conn).startswith("qstock_test")
         if production:
-            production_enabled = (
-                allow_production
-                and os.environ.get("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION") == "true"
-            )
-            if not production_enabled:
-                if not allow_production:
-                    return _error(
-                        "derived-replay 仅允许 qstock_test*（生产业务库写入为 0）",
-                        "test_db_required",
-                    )
+            if not allow_production:
                 return _error(
-                    "生产派生重放需要 CLI 与 QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true",
+                    "derived-replay 生产调用必须经固定 CLI 并显式授权",
+                    "test_db_required",
+                )
+            if not is_production_enabled():
+                return _error(
+                    "生产派生重放需要 QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true",
                     "production_write_disabled",
                 )
             if not export:
@@ -615,13 +613,9 @@ def run_derived_replay(
                 )
             if not backup_path:
                 return _error("生产派生重放必须提供 --backup", "backup_required")
-            from .qfq_acceptance import _pg_tool
             try:
-                subprocess.run(
-                    [_pg_tool("pg_restore"), "--list", backup_path],
-                    check=True, capture_output=True, text=True,
-                )
-            except (OSError, subprocess.CalledProcessError) as exc:
+                validate_backup(backup_path)
+            except (OSError, CalledProcessError) as exc:
                 return _error(f"派生回滚备份无法列出内容: {exc}", "backup_invalid")
         result = replay_strong_window(conn, start_n, end_n, force=force)
         if export and result["status"] == "ok":

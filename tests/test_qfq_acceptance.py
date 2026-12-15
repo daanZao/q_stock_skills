@@ -435,6 +435,27 @@ def test_incremental_production_requires_explicit_write_enable(
     assert adapter.event_calls == []
 
 
+def test_incremental_production_requires_fixed_catchup_entry(pg_test, tmp_path, monkeypatch):
+    adapter = _IncrementalAdapter()
+    backup = tmp_path / "backup.dump"
+    _make_backup(pg_test, backup)
+    monkeypatch.setattr(
+        "qstock_mcp.qfq_acceptance.database_name", lambda conn: "qstock_prod"
+    )
+    monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
+
+    result = run_incremental_acceptance(
+        start="20240104", end="20240104",
+        report_dir=str(tmp_path / "acceptance"), backup_path=str(backup),
+        prerequisites_ok=True, adapters=[adapter],
+    )
+
+    assert result["status"] == "error"
+    assert result["error_kind"] == "production_entry_required"
+    assert result["error"] == "生产追赶必须经 qstock-scheduler qfq-catchup 显式授权"
+    assert result["requests"] == 0
+
+
 def test_incremental_production_runs_with_explicit_write_enable(
     pg_test, tmp_path, monkeypatch
 ):
