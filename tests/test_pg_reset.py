@@ -109,4 +109,5 @@ def test_shared_runner_lock_rejects_second_pytest(pg_test):
     )
     output = result.stdout + result.stderr
     assert result.returncode == 3, output
-    assert "另一个 pytest/live 进程" in output
+    assert "另一个测试 runner" in output
+    assert "共享库不可并发" in output

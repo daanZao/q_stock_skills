@@ -812,7 +812,8 @@ def select_index_daily(
     limit 取区间内最近 N 行（先倒序限量再翻转回升序），None 不限；
     start/end 缺省不对该端限界。内部列（id/created_at/updated_at）不返回。
     """
-    where, args = ["index_code = %s"], [index_code]
+    where = ["index_code = %s"]
+    args: list[str | int] = [index_code]
     if start is not None:
         where.append("trade_date >= %s")
         args.append(start)
