@@ -5,10 +5,10 @@
 - 基本面透传：新浪财务摘要（financial_abstract，幸存非东财）+ 百度股市通
   估值日序列（valuation，issue #115）。
 
-东财承载面全部退役：本适配器曾覆盖的盘面五 section / 全市场快照 / 个股日线 /
+东财承载面全部退役：本适配器曾覆盖的盘面五 section / 全市场快照 /
 指数日线 / 板块历史（spot_em、*_em 系列、push2his）均为东财接口，随
-issue #121 从运行时代码摘除——相关方法保留为显式 `unsupported` 拒绝桩
-（先例：个股日线 #112 退役桩），避免误接线后静默走回东财。
+issue #121 从运行时代码摘除——相关方法保留为显式 `unsupported` 拒绝桩，
+避免误接线后静默走回东财；个股日线退役桩已随 #234 删除。
 """
 
 import logging
@@ -25,20 +25,6 @@ class AkshareAdapter:
     # ---------------------------------------------------------------- 东财退役桩（issue #121）
 
     _RETIRED = "akshare 东财承载已退役（issue #121，spec #111 剔东财收口）"
-
-    def fetch_daily(
-        self, stock_code: str, start: str, end: str, adj: str = "qfq"
-    ) -> NoReturn:
-        """东财个股日线已退役（spec #111 / issue #112）。
-
-        个股日线链路为 腾讯 → 新浪 → baostock；`stock_zh_a_hist`（东财 push2his）
-        不再被调用。保留方法并显式拒绝，避免误接线后静默走回东财。
-        """
-        raise FetchError(
-            f"{self._RETIRED}：stock_zh_a_hist（东财 push2his）不调用；"
-            "个股日线链 腾讯→新浪→baostock（issue #112）",
-            kind="unsupported",
-        )
 
     def fetch_market_snapshot(self) -> NoReturn:
         raise FetchError(

@@ -34,14 +34,14 @@ class TestLeaseFiles:
         lease = BaostockLease(tmp_path, now=_now())
         state = lease.acquire(
             owner="qstock-agent",
-            reason="adj-backfill 20230101-20261104",
-            command="qstock-scheduler adj-backfill",
+            reason="qfq-backfill 20120101-20261104",
+            command="qstock-scheduler qfq-backfill",
         )
 
         assert state["leased"] is True
         assert state["lock"]["owner"] == "qstock-agent"
-        assert state["lock"]["command"] == "qstock-scheduler adj-backfill"
-        assert state["lock"]["reason"] == "adj-backfill 20230101-20261104"
+        assert state["lock"]["command"] == "qstock-scheduler qfq-backfill"
+        assert state["lock"]["reason"] == "qfq-backfill 20120101-20261104"
         assert state["lock"]["acquired_at"] == "2026-11-05T09:00:00+08:00"
         assert state["lock"]["pid"] > 0
         assert state["token_present"] is True
@@ -118,7 +118,7 @@ class TestLeaseFiles:
 
     def test_status_has_no_ttl_and_reports_age_across_processes(self, tmp_path):
         lease = BaostockLease(tmp_path, now=_now(hour=9))
-        lease.acquire(owner="qstock-agent", command="qstock-scheduler adj-backfill")
+        lease.acquire(owner="qstock-agent", command="qstock-scheduler qfq-backfill")
 
         # 另一个“进程”/入口只读同一组文件，10 小时后仍然有效（无 TTL）
         later = BaostockLease(tmp_path, now=_now(hour=19))

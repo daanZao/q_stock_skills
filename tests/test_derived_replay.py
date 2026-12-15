@@ -107,11 +107,7 @@ def _day_rows(conn, day):
     return cur.fetchall()
 
 
-def test_replay_complete_window_and_legacy_reader_untouched(conn, monkeypatch):
-    def _boom(*args, **kwargs):
-        raise AssertionError("derived 不得读取旧影子 PriceReader")
-
-    monkeypatch.setattr("qstock_mcp.price_reader.NewPriceReader.query_daily", _boom)
+def test_replay_complete_window(conn):
     days = _seed_strong(conn)
     _insert_old_strong(conn, days[0])  # 窗口外旧行不受影响
 

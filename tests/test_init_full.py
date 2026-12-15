@@ -21,8 +21,8 @@ def _counts(pg_test) -> dict:
     with conn.cursor() as cur:
         out = {}
         for table in (
-            "stock_list", "market_snapshot", "index_daily", "stock_daily",
-            "stock_daily_raw", "stock_daily_hfq", "stock_factor_state",
+            "stock_list", "market_snapshot", "index_daily",
+            "stock_daily_raw", "stock_daily_qfq", "stock_qfq_event",
         ):
             cur.execute(f"SELECT count(*) FROM {table}")
             out[table] = cur.fetchone()[0]
@@ -79,10 +79,14 @@ def test_default_init_reports_three_parts(pg_test):
     assert counts["stock_list"] == len(LIST_ROWS)
     assert counts["market_snapshot"] == len(SNAPSHOT_ROWS)
     assert counts["index_daily"] > 0
-    assert counts["stock_daily"] == 0
     assert counts["stock_daily_raw"] == 0
-    assert counts["stock_daily_hfq"] == 0
-    assert counts["stock_factor_state"] == 0
+    assert counts["stock_daily_qfq"] == 0
+    assert counts["stock_qfq_event"] == 0
+    legacy = {
+        "stock_daily", "stock_adjust_factor", "stock_daily_hfq",
+        "stock_factor_state", "stock_adjustment_switch_state",
+    }
+    assert legacy.isdisjoint(result["tables"])
 
 
 def test_snapshot_failure_isolated(pg_test):

@@ -10,11 +10,11 @@ tools_* 核心层、不经 MCP 协议层）。本文件给出 macOS launchd 的�
 | --- | --- | --- |
 | `init` | 首次安装与轻量初始化：幂等建表、股票清单、全市场快照和 7 大指数历史日线；MCP 不执行 DDL 或初始化写入 | 首次安装与 schema 迁移时手动执行 |
 | `close [--date YYYYMMDD]` | 收盘后批：盘面五 section（boards/zt_pool/strong_stocks/lhb/indices）快照采集，逐 section 落采集台账；另只读汇总 qfq pending 的数量、代码、事件日期和状态原因（`adjustment_pending`，零上游请求，不因此改变退出码）；boards 行业段走申万官网单源链（issue #118，三字段 planned_absent_fields 声明）；概念成分积累已随概念维度退役摘除（issue #119，准入闸未过） | 交易日 15:30 之后（收盘数据就绪后） |
-| `morning [--date YYYYMMDD]` | 次晨批：baostock 一把抓前一交易日全市场内部 raw（volume 股、amount 万元），为已初始化股票追加 qfq、处理前向事件并初始化新增股票；不写 legacy、累计 B、hfq 或旧 state。另含 7 大指数尾行补采与申万板块分析报表估值维度（issue #118，sw_board_valuation part，T+1），逐部分落采集台账 | 交易日开盘前（如 08:30）；baostock 当日 bar 发布较晚，不要用于当日 |
+| `morning [--date YYYYMMDD]` | 次晨批：baostock 一把抓前一交易日全市场内部 raw（volume 股、amount 万元），为已初始化股票追加 qfq、处理前向事件并初始化新增股票。另含 7 大指数尾行补采与申万板块分析报表估值维度（issue #118，sw_board_valuation part，T+1），逐部分落采集台账 | 交易日开盘前（如 08:30）；baostock 当日 bar 发布较晚，不要用于当日 |
 | `backfill [--start D] [--end D] [--source sw]` | 板块历史回补（issue #121 定稿申万单源）：申万官网 trend 全历史回补申万双级口径行（issue #118，默认 19990101 起、深至 1999，回补行 source='swsresearch'）；东财 push2his 回补已随 issue #121 摘除 | 手动/灾难恢复；非定时任务。手册见 [`sw-boards-cli.md`](sw-boards-cli.md) |
 | `sw-boards [--date D] [--check] [--level 1\|2\|all] [--limit N]` | 申万板块固定入口（issue #118）：双级实时快照落库（收盘后=当日收盘截面）；`--check` 官网 vs 库内 vs 自算三方位对拍（不落库） | 收盘后；对拍按需。手册见 [`sw-boards-cli.md`](sw-boards-cli.md) |
 | `sw-dict [--url U]` | 申万成分字典在线刷新（issue #118）：官网分类 xls 清空重载 'sw' 体系（含北交所归属），幂等 | 每周一次（如周末）。手册见 [`sw-boards-cli.md`](sw-boards-cli.md) |
-| `daily [--codes A,B \| --all] [--date D] [--adj qfq\|hfq\|none] [--check]` | 个股日线固定入口（#112/#167）：写库为 baostock 优先的 raw+B+派生重建；`--all` 固定逐日全市场整窗重刷，失败不切替代源；`--check` 保留三源对拍（不落库） | 单票收盘后自愈；`--all` 仅显式手动重刷，不挂日常全市场 T+0 任务。手册见 [`daily-source-cli.md`](daily-source-cli.md) |
+| `daily --check --codes A,B [--date D]` | 个股 raw 单日三源对拍：固定 `adj=none`，逐源直取腾讯/新浪/baostock，不读写数据库业务表 | 按需数据质量检查，不挂写库或补数任务。手册见 [`daily-source-cli.md`](daily-source-cli.md) |
 | `snapshot [--date D] [--check] [--limit N]` | 全市场快照固定入口（issue #116）：腾讯批量报价 → 腾讯 rank → 新浪三层链抓取落库；`--check` 三源直取对拍（不落库） | 收盘后（如 15:30 后、close 批前后）；盘中勿挂高频轮询。手册见 [`snapshot-source-cli.md`](snapshot-source-cli.md) |
 
 退出码：0 = 全部 section/part 成功（empty 无数据非故障）；1 = 任一

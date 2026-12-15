@@ -44,17 +44,12 @@ def _install_api(monkeypatch, tmp_path, api):
     )
 
 
-def test_fetch_daily_adjust_factor_delegates_to_api(monkeypatch, tmp_path):
-    api = FakeApi()
-    _install_api(monkeypatch, tmp_path, api)
+def test_adapter_surface_drops_legacy_factor_method_upstream_kept():
+    """#234：适配器不再暴露旧 factor 方法；BaostockApi 上游同名方法保留。"""
+    from qstock_mcp.baostock_api import BaostockApi
 
-    events = module.BaostockAdapter().fetch_daily_adjust_factor("20261016")
-
-    assert api.factor_dates == ["20261016"]
-    assert api.min_intervals == [None]
-    assert events == [
-        {"stock_code": "688300", "ex_date": "20261016", "factor_cum": 3.855379}
-    ]
+    assert not hasattr(module.BaostockAdapter, "fetch_daily_adjust_factor")
+    assert hasattr(BaostockApi, "fetch_daily_adjust_factor")
 
 
 def test_qfq_daily_events_use_central_throttle_policy(monkeypatch, tmp_path):
@@ -220,9 +215,19 @@ def test_api_timeout_is_connection_fetch_error(monkeypatch, tmp_path):
 
 
 def test_missing_lease_interrupts_fallback_without_retry(monkeypatch, tmp_path):
-    from fakes import FakeAdapter
+    from qstock_mcp.adapters.base import FetchError
     from qstock_mcp.baostock_errors import BaostockLocked
-    from qstock_mcp.fetch_chain import fetch_with_fallback
+    from qstock_mcp.fetch_chain import fetch_stock_list_with_fallback
+
+    class Primary:
+        name = "primary"
+
+        def __init__(self):
+            self.calls = 0
+
+        def fetch_stock_list(self):
+            self.calls += 1
+            raise FetchError("primary boom")
 
     api = FakeApi()
     monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path))
@@ -235,17 +240,12 @@ def test_missing_lease_interrupts_fallback_without_retry(monkeypatch, tmp_path):
         lambda: pytest.fail("旧 _login 路径不得执行"),
         raising=False,
     )
-    primary = FakeAdapter("primary", fail_times=3)
+    primary = Primary()
 
     with pytest.raises(BaostockLocked):
-        fetch_with_fallback(
-            [primary, module.BaostockAdapter()],
-            "600519",
-            "20261016",
-            "20261016",
-        )
+        fetch_stock_list_with_fallback([primary, module.BaostockAdapter()])
 
-    assert len(primary.calls) == 3
+    assert primary.calls == 3
 
 
 def test_proxy_failure_is_not_retried_again_by_fallback(monkeypatch, tmp_path):

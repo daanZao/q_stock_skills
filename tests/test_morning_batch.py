@@ -159,7 +159,7 @@ def test_baostock_locked_returns_structured_error(pg_ready):
     assert adapter.calls == [TARGET]
 
 
-def test_morning_appends_qfq_without_legacy_shadow_writes(pg_ready):
+def test_morning_appends_qfq_and_preserves_raw_fields(pg_ready):
     previous = {**_morning_rows("20261015")[0], "adjustflag": 2, "isST": 0}
     _seed_qfq(pg_ready, [previous])
 
@@ -174,10 +174,15 @@ def test_morning_appends_qfq_without_legacy_shadow_writes(pg_ready):
         "status": "ok", "rows": 1, "source": "baostock",
     }
     assert out["parts"]["stock_daily_qfq"]["appended"] == 1
-    assert "stock_adjust_factor" not in out["parts"]
+    assert set(out["parts"]) == {
+        "stock_daily", "stock_daily_qfq", "index_daily", "sw_board_valuation",
+    }
     qfq = query_daily_qfq("600519", start="20261015", end=TARGET)
     assert qfq["count"] == 2
-    assert qfq["rows"][-1]["value_origin"] == "raw_identity"
+    assert [row["value_origin"] for row in qfq["rows"]] == [
+        "upstream_qfq", "raw_identity",
+    ]
+    assert qfq["rows"][-1]["close"] == "1710.0000000000"
     conn = psycopg2.connect(pg_ready)
     with conn.cursor() as cur:
         cur.execute(
@@ -186,11 +191,10 @@ def test_morning_appends_qfq_without_legacy_shadow_writes(pg_ready):
             (TARGET,),
         )
         assert cur.fetchone() == (1710.0, 3000000, 513000.0, 0.24, 1, "baostock")
-        for table in (
-            "stock_daily", "stock_adjust_factor", "stock_daily_hfq", "stock_factor_state",
-        ):
-            cur.execute(f"SELECT count(*) FROM {table}")
-            assert cur.fetchone()[0] == 0
+        cur.execute("SELECT count(*) FROM stock_daily_raw")
+        assert cur.fetchone()[0] == 1
+        cur.execute("SELECT count(*) FROM stock_qfq_event")
+        assert cur.fetchone()[0] == 0
     conn.close()
 
 
@@ -264,8 +268,14 @@ def test_morning_applies_fore_only_event_reanchor(pg_ready):
         event_factor, fore_latest = cur.fetchone()
         assert float(event_factor) == 0.5
         assert float(fore_latest) == 1
-        cur.execute("SELECT count(*) FROM stock_adjust_factor")
-        assert cur.fetchone()[0] == 0
+        cur.execute("SELECT count(*) FROM stock_qfq_event")
+        assert cur.fetchone()[0] == 1
+        cur.execute(
+            "SELECT count(*) FROM stock_daily_raw"
+            " WHERE stock_code='600519' AND trade_date=%s",
+            (TARGET,),
+        )
+        assert cur.fetchone()[0] == 1
     conn.close()
 
 

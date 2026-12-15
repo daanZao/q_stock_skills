@@ -1,8 +1,8 @@
 # baostock 实例租约与请求预算
 
-状态：**#173/#172 已按进程实例租约契约验收关闭；#163 正在执行正式回填**。历史验收证据保留在
+状态：**#173/#172 已按进程实例租约契约验收关闭**。历史验收证据保留在
 [2026-11-06 验收报告](research/2026-11-06-baostock-lease-acceptance.md)，其中被新契约取代的
-结论不得继续引用。决策原因见 [ADR 0019](adr/0019-baostock-explicit-lease-and-quota.md)。
+结论不得继续引用。决策原因见 [ADR 0019](adr/0019-baostock-explicit-lease-and-quota.md)；qfq 初始化与每日事件的数据边界见 ADR 0021。
 
 > **2026-12-03 #225 实施**：正常协议动作统一使用随机 50–888ms，固定策略以 min=max 表达，连续 3 个逻辑查询连接失败熔断已实现。真实短窗证据见 `research/2026-12-03-baostock-throttle-smoke-225.md`；长期安全性仍待验证。
 
@@ -40,7 +40,7 @@ acquire、正常 release 和 force 在同一租约操作临界区内核对代际
 
 ```bash
 # 直接运行；首次实际需要 baostock 时自动申请，整个命令结束自动释放
-qstock-scheduler adj-backfill --start 20230101 --end 20261104
+qstock-scheduler morning --date 20261214
 
 # 任何进程均可只读查看
 qstock-scheduler baostock-lock status
@@ -104,17 +104,18 @@ MCP server 本身和非 baostock 工具不受租约限制。`get_fundamentals`
 4. 重新运行 CLI 数据命令，或由用户在 MCP 中确认后重新 acquire。
 5. 若出现 `10001011`，先看官方统计页；解除前不得继续发 baostock 请求。
 
-## 7. #172/#163 验收与回填状态
+## 7. 验收与现役命令边界
 
 #172 已完成新契约验收：真实双进程互斥、同入口实例隔离、CLI finally 自动释放、
 MCP 工具入口门禁与用户确认、正常 release 归属、stale force、代际保护和 cleanup 错误。原报告中的
 共享租约结论只代表旧实现，不是新契约的通过证据。
 
-#163 正式回填直接运行：
+现役 qfq 初始化、人工恢复和日常增量直接运行各自固定命令：
 
 ```bash
-qstock-scheduler adj-backfill --start 20230101 --end 20261104
+qstock-scheduler qfq-backfill --all --end 20261214
+qstock-scheduler qfq-refresh --code 600519 --end 20261214 --reason "人工复核后恢复"
+qstock-scheduler morning --date 20261214
 ```
 
-不再执行独立 acquire/release。期间不得与 morning/close/daily 并发；真实小样本和历史回归证据不得
-外推为长期容量或全市场性能结论。
+这些命令不执行独立 acquire/release。大回填不得与 morning/close/daily 或其他 baostock 数据进程并发；真实小样本和历史回归证据不得外推为长期容量或全市场性能结论。`query_daily_qfq` 纯读库内 qfq，不需要租约。

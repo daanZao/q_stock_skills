@@ -35,7 +35,7 @@ git diff --check
 | `tools_lhb.py`、`tools_board.py`、LHB CLI | `test_lhb_tools.py`、`test_fetch_board.py`、`test_collection_log.py` |
 | LHB 适配器或解析器 | `test_lhb_exchange_adapter.py`、`test_lhb_parsers.py`、`test_lhb_ths_adapter.py` |
 | `fetch_chain.py` | `test_fetch_chain.py` 及受影响数据源的核心测试 |
-| `daily` 链 | `test_daily_chain.py`、`test_fetch_daily.py` 及对应适配器测试 |
+| `daily` 链 | `test_daily_chain.py`、`test_scheduler.py`、`test_qfq_incremental.py` 及对应适配器测试 |
 | `index` 链 | `test_index_chain.py` 及对应指数适配器测试 |
 | 申万板块或自算 | `test_sw_boards.py`、`test_sw_backfill.py`、`test_sw_board_daily.py` |
 | schema / repository | 对应 repository 测试和所有受影响写入面的核心测试 |
@@ -48,6 +48,7 @@ git diff --check
 ```bash
 .venv/bin/pytest -q tests/
 .venv/bin/pytest -q skills/indicator-tools/tests/
+.venv/bin/pytest -q skills/daily-review/tests/
 ```
 
 `full` 使用 fake 数据源，不访问真实上游。它用于 nightly、阶段性集成或高风险变更，不是每个小编辑的机械步骤。#133 负责降低 PG fixture 成本；性能未达标时公开最慢用例，不靠减少测试覆盖达标。

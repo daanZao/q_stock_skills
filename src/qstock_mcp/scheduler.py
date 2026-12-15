@@ -16,7 +16,7 @@
                              lhb section 走专用链（交易所官方单源，issue #114/
                              #121；新浪互补校验走 lhb --check 对拍）。
   morning [--date YYYYMMDD]  次晨批：baostock 一把抓前一交易日全市场 raw
-                             + 逐日累计因子与 hfq/anchor 重建（issue #161）
+                             + 已初始化股票追加 qfq 与前向事件处理（#161/#233）
                              + 7 大指数尾行补漏 + 申万板块分析报表估值维度。
                              默认目标日为前一交易日；仅全部校验通过才 verified。
   backfill [--start D] [--end D] [--source sw]
@@ -26,22 +26,6 @@
                              回补行 source='swsresearch'。东财 push2his 回补
                              已随 issue #121 摘除。CLI 专用路径，不经历史
                              日期防线。
-  adj-backfill [--start D] [--end D | --trading-days N] [--limit N] [--force]
-                             复权回填（issue #163，spec #158 §6.1/§6.2）：
-                             逐日全市场累计因子事件 + 全市场 baostock raw，
-                             本地反推事件票 B0、无事件票 B0=1 并重建 hfq/state。
-                             断点续跑读采集台账；--force 整窗重抓；--limit 仅
-                             限制事件票本地重建，供小样本冒烟。
-                             官方手册见 docs/adj-backfill-cli.md。
-  adj-acceptance --migration-dir DIR [--smoke-days 3|4|5]
-                             复权迁移八项硬验收（issue #165，spec #158 §7）：
-                             本地全量结构/事件 + Golden/样本 + 四表哈希；默认
-                             零上游只读，显式 smoke 才请求 3–5 个连续交易日。
-                             官方手册见 docs/adj-acceptance-cli.md。
-  adj-switch status|cutover|rollback|roll-forward [--report-dir DIR]
-                             复权全局切读、立即/修复回滚与 roll-forward（#166）；
-                             开发演练仅限 qstock_test，生产执行归 #184。零上游请求，
-                             手册见 docs/adj-switch-cli.md。
   sw-boards [--date D] [--check] [--level 1|2|all] [--limit N]
                              申万板块固定入口（issue #118）：默认抓申万
                              双级实时快照落 market_boards（收盘后调用即当日
@@ -53,12 +37,11 @@
                              xls 直链下载 → 解析 → 清空重载 'sw' 体系
                              （含北交所归属），复用 import_board_classification
                              事务语义，幂等可重复。
-  daily [--codes A,B] [--all] [--limit N] [--date D | --start D --end D]
-        [--adj qfq|hfq|none] [--check] [--throttle SEC]
-                             个股日线固定入口（issue #112，spec #111）：
-                             默认走 腾讯→新浪→baostock fallback 链抓取落库；
-                             --check 三源直取对拍（不落库）。--all 从
-                             stock_list 取全市场（建议配 --throttle 1 避风控）。
+  daily --check --codes A,B [--date D]
+                             个股 raw 日线单日对拍（issue #234）：逐源直取
+                             腾讯→新浪→baostock 不复权行情做字段级比较，固定
+                             adj=none，不读写数据库业务表；--check 与 --codes
+                             必填，--date 缺省当日。
   fundamentals --codes A,B   基本面透传固定入口（issue #115，spec #111）：
                              逐 code 走 get_fundamentals 链（akshare→baostock，
                              估值走百度股市通、base_info planned_absent）出
@@ -117,19 +100,14 @@ section/part 失败或输入非法（失败明细在 stdout JSON）；2 = 参数
 import argparse
 import logging
 import sys
-import time
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Sequence
 
 from .adapters import BoardAdapter, SnapshotAdapter
 from .baostock_api import BaostockApi
-from .baostock_breaker import ConnectionFailureBreaker
 from .baostock_errors import BaostockError
 from .baostock_lease import BaostockLease, LeaseContext, use_lease_context
-from .adjustment_acceptance import run_adjustment_acceptance
-from .adjustment_backfill import run_adjustment_backfill
-from .adjustment_switch import run_adjustment_switch
 from .cli_output import CliOutput
 from .daily_parity import compare_daily_sources
 from .dates import normalize_date, today_str, trading_day_window
@@ -149,7 +127,7 @@ from .qfq_cutover import run_qfq_cutover_acceptance
 from .qfq_mixed_import import run_qfq_mixed_import
 from .qfq_refresh import run_qfq_refresh
 from .parity_acceptance import run_parity_acceptance
-from .repository import select_all_qfq_pending, select_stock_codes, upsert_stock_list
+from .repository import select_all_qfq_pending, upsert_stock_list
 from .runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
 from .snapshot_parity import compare_snapshot_sources
 from .stock_list_parity import compare_stock_list_sources
@@ -163,7 +141,6 @@ from .tools_baostock import (
 )
 from .tools_board import fetch_board_snapshot
 from .tools_coverage import verify_history_coverage
-from .tools_daily import fetch_daily
 from .tools_init import init_database
 from .tools_lhb import compare_lhb_sources, fetch_lhb_backfill, fetch_lhb_day
 from .tools_morning import fetch_morning_batch
@@ -304,36 +281,6 @@ def cmd_backfill(
         "job": "backfill", "source": source,
         "trading_days": trading_days, **result,
     }
-    _emit(out)
-    return 0 if result.get("status") == "ok" else 1
-
-
-def cmd_adj_backfill(
-    start: str | None = None,
-    end: str | None = None,
-    trading_days: int | None = None,
-    limit: int | None = None,
-    force: bool = False,
-    report_dir: str | None = None,
-    throttle: float | None = None,
-) -> int:
-    """复权回填（issue #163）：N 交易日窗口与显式起止日二选一。"""
-    tool = "adj-backfill"
-    if trading_days is not None:
-        if start:
-            _emit({"status": "error", "job": tool,
-                   "error": "--trading-days 与 --start 互斥；可用 --end 指定截止日"})
-            return 1
-        try:
-            start, end = trading_day_window(trading_days, end)
-        except ValueError as e:
-            _emit({"status": "error", "job": tool, "error": str(e)})
-            return 1
-    result = run_adjustment_backfill(
-        start=start, end=end, limit=limit, force=force,
-        report_dir=report_dir, throttle=throttle,
-    )
-    out = {"job": tool, "trading_days": trading_days, **result}
     _emit(out)
     return 0 if result.get("status") == "ok" else 1
 
@@ -667,27 +614,6 @@ def cmd_derived_replay(
     return 2 if result.get("error_kind") == "invalid_args" else 1
 
 
-def cmd_adj_acceptance(
-    migration_dir: str,
-    smoke_days: int | None = None,
-    smoke_end: str | None = None,
-    report_dir: str | None = None,
-    throttle: float | None = None,
-) -> int:
-    result = run_adjustment_acceptance(
-        migration_dir=migration_dir, smoke_days=smoke_days, smoke_end=smoke_end,
-        report_dir=report_dir, throttle=throttle,
-    )
-    _emit({"job": "adj-acceptance", **result})
-    return 0 if result.get("status") == "ok" else 1
-
-
-def cmd_adj_switch(action: str, report_dir: str | None = None) -> int:
-    result = run_adjustment_switch(action, report_dir=report_dir)
-    _emit({"job": "adj-switch", **result})
-    return 0 if result.get("status") == "ok" else 1
-
-
 def cmd_lhb(
     date_arg: str | None = None,
     start_arg: str | None = None,
@@ -854,173 +780,27 @@ def _daily_range(
 
 def cmd_daily(
     codes_arg: str | None = None,
-    all_codes: bool = False,
-    limit: int | None = None,
     date_arg: str | None = None,
-    start_arg: str | None = None,
-    end_arg: str | None = None,
-    adj: str = "qfq",
     check: bool = False,
-    throttle: float | None = None,
-    trading_days: int | None = None,
-    force: bool = False,
     daily_adapters: Sequence | None = None,
 ) -> int:
-    """个股日线固定入口：单票 raw+B 采集 / 全市场逐日重刷 / 三源对拍。
-
-    单票 baostock 优先；--all 复用逐日全市场回填且禁止替代源；--check 不写库。
-    """
+    """个股 raw 日线单日对拍：固定 adj=none，不读写数据库业务表。"""
     tool = "daily"
-    rng, err = _daily_range(date_arg, start_arg, end_arg, trading_days)
-    if err:
-        _emit({"status": "error", "job": tool, "error": err})
+    if not check:
+        _emit({"status": "error", "job": tool,
+               "error": "--check 为必填参数"})
         return 1
-    assert rng is not None
-    start, end = rng
     codes = _parse_codes(codes_arg)
-    if codes and all_codes:
+    if not codes:
         _emit({"status": "error", "job": tool,
-               "error": "--codes 与 --all 互斥"})
+               "error": "需要 --codes 指定标的（逗号分隔）"})
         return 1
-    if not codes and not all_codes:
-        _emit({"status": "error", "job": tool,
-               "error": "需要 --codes 或 --all 指定标的"})
-        return 1
-    if all_codes:
-        conn, db_err = connect()
-        if db_err:
-            _emit({"status": "error", "job": tool, "error": db_err})
-            return 1
-        try:
-            codes = select_stock_codes(conn)
-        finally:
-            conn.close()
-        if limit is not None:
-            codes = codes[:limit]
-        if not codes:
-            _emit({"status": "error", "job": tool,
-                   "error": "股票清单为空（先运行 qstock-scheduler init）"})
-            return 1
-    if check:
-        result = compare_daily_sources(
-            codes, end, adj=adj, adapters=daily_adapters
-        )
-        _emit({"job": tool, "mode": "check", **result})
-        return 0 if result.get("status") == "ok" else 1
-    if all_codes:
-        if daily_adapters is None:
-            from .adapters import default_adjustment_adapters
-
-            daily_adapters = default_adjustment_adapters()
-            adapter = daily_adapters[0]
-        else:
-            adapter = daily_adapters[0]
-        result = run_adjustment_backfill(
-            start=start,
-            end=end,
-            adapter=adapter,
-            limit=limit,
-            force=True,
-            throttle=throttle,
-        )
-        summary = result.get("summary", {})
-        raw_days = summary.get("raw_day_processing", {})
-        status = result.get("status", "error")
-        if raw_days.get("error") and not raw_days.get("ok"):
-            status = "error"
-        out = {
-            "status": status,
-            "job": tool,
-            "mode": "fetch",
-            "range": {"start": start, "end": end},
-            "adj": adj,
-            "trading_days": trading_days,
-            "force": True,
-            "failed": 0 if status == "ok" else 1,
-            "stage": result.get("stage"),
-            "summary": summary,
-            "artifacts": result.get("artifacts"),
-            "error": result.get("error"),
-        }
-        for key in BAOSTOCK_ERROR_FIELDS:
-            if key in result:
-                out[key] = result[key]
-        _emit(out)
-        return 0 if status == "ok" else 1
-    if daily_adapters is None:
-        from .adapters import default_adjustment_adapters
-
-        daily_adapters = default_adjustment_adapters()
-    if throttle is not None and throttle > 0:
-        from .baostock_throttle import ThrottlePolicy
-
-        BaostockApi.get(throttle_policy=ThrottlePolicy.fixed(throttle))
-    results: list[dict] = []
-    fatal_error = None
-    stopped = None
-    breaker = ConnectionFailureBreaker()
-    for i, code in enumerate(codes):
-        raw = fetch_daily(
-            code, start=start, end=end, adj=adj, adapters=daily_adapters,
-            force=force, breaker=breaker,
-        )
-        if raw.get("stopped") == "upstream_unreachable":
-            stopped = "upstream_unreachable"
-        entry: dict = {"stock_code": code, "status": raw.get("status")}
-        if raw.get("status") == "ok":
-            segments = raw.get("segments", [])
-            entry["source"] = (
-                ",".join(sorted({s["source"] for s in segments}))
-                if segments
-                else None
-            )
-            entry["rows_upserted"] = raw.get("rows_upserted", 0)
-            entry["data_range"] = raw.get("data_range")
-            if not segments:
-                entry["note"] = "区间内无缺口，零抓取"
-            elif raw.get("note"):
-                entry["note"] = raw["note"]
-        else:
-            entry["error"] = raw.get("error")
-            for key in BAOSTOCK_ERROR_FIELDS:
-                if key in raw:
-                    entry[key] = raw[key]
-            if raw.get("attempted_sources"):
-                entry["attempted_sources"] = raw["attempted_sources"]
-        results.append(entry)
-        if stopped or breaker.tripped:
-            stopped = "upstream_unreachable"
-            fatal_error = raw
-            break
-        if raw.get("error_kind") in BAOSTOCK_BATCH_STOP_ERRORS:
-            fatal_error = raw
-            break
-    succeeded = sum(1 for r in results if r["status"] == "ok")
-    failed = len(results) - succeeded
-    status = aggregate_batch_status(len(results), failed)
-    out = {
-        "status": status,
-        "job": tool,
-        "mode": "fetch",
-        "range": {"start": start, "end": end},
-        "adj": adj,
-        "trading_days": trading_days,
-        "force": force,
-        "total": len(results),
-        "succeeded": succeeded,
-        "failed": failed,
-        "results": results,
-        "stopped": stopped,
-        "connection_failures": breaker.failures,
-    }
-    if stopped == "upstream_unreachable":
-        out["status"] = "partial_error"
-    if fatal_error is not None:
-        for key in BAOSTOCK_ERROR_FIELDS:
-            if key in fatal_error:
-                out[key] = fatal_error[key]
-    _emit(out)
-    return 0 if status == "ok" else 1
+    trade_date = date_arg or today_str()
+    result = compare_daily_sources(
+        codes, trade_date, adapters=daily_adapters
+    )
+    _emit({"job": tool, "mode": "check", **result})
+    return 0 if result.get("status") == "ok" else 1
 
 
 def cmd_fundamentals(
@@ -1425,23 +1205,6 @@ def _main(argv: list[str] | None = None,
                             help="最近 N 个交易日；可用 --end 指定截止日")
     p_backfill.add_argument("--force", action="store_true",
                             help="忽略同窗口成功台账，整窗重抓并覆盖同键记录")
-    p_adj = sub.add_parser(
-        "adj-backfill",
-        help="复权回填（issue #163）：逐日事件集 + 全市场 raw + 本地重建")
-    p_adj.add_argument("--start", default=None,
-                       help="回填起点 yyyymmdd；缺省 QSTOCK_ADJ_WINDOW_START 或 20230101")
-    p_adj.add_argument("--end", default=None,
-                       help="回填终点 yyyymmdd，缺省最近已收盘交易日")
-    p_adj.add_argument("--trading-days", type=int, default=None,
-                       help="最近 N 个交易日；与 --start 互斥，可用 --end 指定截止日")
-    p_adj.add_argument("--limit", type=int, default=None,
-                       help="只重建前 N 只事件票（不减少按日 raw 请求；结果标记 limited）")
-    p_adj.add_argument("--force", action="store_true",
-                       help="忽略台账断点，整窗重抓事件与 raw")
-    p_adj.add_argument("--report-dir", default=None,
-                       help="审计产物目录，缺省 files/adj-backfill_<start>_<end>")
-    p_adj.add_argument("--throttle", type=float, default=None,
-                       help="显式固定协议间隔秒；缺省使用 #225 随机 50–888ms")
     p_qfq = sub.add_parser(
         "qfq-backfill",
         help="qfq 全市场初始化/断点续跑（issue #211，ADR 0021）")
@@ -1569,24 +1332,6 @@ def _main(argv: list[str] | None = None,
     p_direct_restore.add_argument(
         "--allow-partial", action="store_true",
         help="仅 qstock_test* 的申万/zt_pool 中间合并；禁止 qfq 与生产目标")
-    p_adj_acceptance = sub.add_parser(
-        "adj-acceptance", help="复权迁移八项硬验收（issue #165）：本地全检 + 可选上游 smoke")
-    p_adj_acceptance.add_argument("--migration-dir", required=True,
-                                  help="adj-backfill 审计产物目录（读取 summary/事件/哈希/样本）")
-    p_adj_acceptance.add_argument("--smoke-days", type=int, choices=(3, 4, 5), default=None,
-                                  help="启用 3–5 个连续交易日真实上游只读 smoke；缺省不触网")
-    p_adj_acceptance.add_argument("--smoke-end", default=None,
-                                  help="smoke 截止交易日 yyyymmdd；缺省最近已收盘交易日")
-    p_adj_acceptance.add_argument("--report-dir", default=None,
-                                  help="验收报告目录；缺省 <migration-dir>/acceptance")
-    p_adj_acceptance.add_argument("--throttle", type=float, default=None,
-                                  help="显式固定协议间隔秒；缺省随机 50–888ms")
-    p_adj_switch = sub.add_parser(
-        "adj-switch", help="复权全局切读、修复回滚与 roll-forward（issue #166）")
-    p_adj_switch.add_argument(
-        "action", choices=("status", "cutover", "rollback", "roll-forward"))
-    p_adj_switch.add_argument("--report-dir", default=None,
-                              help="执行工件目录；status 不生成工件")
     p_sw_boards = sub.add_parser(
         "sw-boards", help="申万板块：双级实时快照落库 / 三方位对拍（--check）")
     p_sw_boards.add_argument("--date", default=None,
@@ -1602,29 +1347,13 @@ def _main(argv: list[str] | None = None,
     p_sw_dict.add_argument("--url", default=None,
                            help="分类 xls 直链，缺省申万官网 SwClass2021 文件")
     p_daily = sub.add_parser(
-        "daily", help="个股日线：raw+B 持续采集 / 全市场逐日重刷 / 三源对拍")
-    p_daily.add_argument("--codes", default=None,
-                         help="逗号分隔股票代码（支持北交所旧码 43x/83x/87x）")
-    p_daily.add_argument("--all", action="store_true",
-                         help="显式全市场整窗重刷；baostock 失败不切替代源")
-    p_daily.add_argument("--limit", type=int, default=None,
-                         help="--all 时只限制事件票本地重建，不减少按日请求")
+        "daily", help="个股 raw 日线：单日三源对拍（--check，固定 adj=none）")
+    p_daily.add_argument("--check", action="store_true", required=True,
+                         help="必填：只读对拍模式，不读写数据库业务表")
+    p_daily.add_argument("--codes", required=True,
+                         help="逗号分隔股票代码（必填）")
     p_daily.add_argument("--date", default=None,
-                         help="单日 yyyymmdd，缺省当日")
-    p_daily.add_argument("--start", default=None,
-                         help="区间起点 yyyymmdd（与 --end 配对）")
-    p_daily.add_argument("--end", default=None,
-                         help="区间终点 yyyymmdd（与 --start 配对）")
-    p_daily.add_argument("--trading-days", type=int, default=None,
-                         help="最近 N 个交易日；可用 --end 指定截止日")
-    p_daily.add_argument("--force", action="store_true",
-                         help="单票整窗重抓；--all 本就强制重刷")
-    p_daily.add_argument("--adj", default="qfq", choices=("qfq", "hfq", "none"),
-                         help="写库时仅兼容回显；--check 时选择对拍口径")
-    p_daily.add_argument("--check", action="store_true",
-                         help="对拍模式：逐源直取结束日 bar 比对，不落库")
-    p_daily.add_argument("--throttle", type=float, default=None,
-                         help="显式固定协议间隔秒；缺省随机 50–888ms")
+                         help="交易日 yyyymmdd 或 YYYY-MM-DD，缺省当日")
     p_fund = sub.add_parser(
         "fundamentals",
         help="基本面透传：逐 code 走 get_fundamentals 链出状态报告（不落库）")
@@ -1743,16 +1472,8 @@ def _main(argv: list[str] | None = None,
         if args.command == "daily":
             return cmd_daily(
                 codes_arg=args.codes,
-                all_codes=args.all,
-                limit=args.limit,
                 date_arg=args.date,
-                start_arg=args.start,
-                end_arg=args.end,
-                adj=args.adj,
                 check=args.check,
-                throttle=args.throttle,
-                trading_days=args.trading_days,
-                force=args.force,
                 daily_adapters=daily_adapters,
             )
         if args.command == "snapshot":
@@ -1777,13 +1498,6 @@ def _main(argv: list[str] | None = None,
             return cmd_backfill(
                 args.start, args.end, source=args.source,
                 trading_days=args.trading_days, force=args.force,
-            )
-        if args.command == "adj-backfill":
-            return cmd_adj_backfill(
-                start=args.start, end=args.end,
-                trading_days=args.trading_days, limit=args.limit,
-                force=args.force, report_dir=args.report_dir,
-                throttle=args.throttle,
             )
         if args.command == "qfq-backfill":
             return cmd_qfq_backfill(
@@ -1856,14 +1570,6 @@ def _main(argv: list[str] | None = None,
                 report_dir=args.report_dir, input_manifest=args.input_manifest,
                 export=args.export, backup_path=args.backup_path,
             )
-        if args.command == "adj-acceptance":
-            return cmd_adj_acceptance(
-                migration_dir=args.migration_dir, smoke_days=args.smoke_days,
-                smoke_end=args.smoke_end, report_dir=args.report_dir,
-                throttle=args.throttle,
-            )
-        if args.command == "adj-switch":
-            return cmd_adj_switch(args.action, report_dir=args.report_dir)
         if args.command == "sw-boards":
             return cmd_sw_boards(
                 date_arg=args.date,

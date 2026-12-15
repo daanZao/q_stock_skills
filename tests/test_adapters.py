@@ -203,21 +203,41 @@ def test_baostock_mapping_turnover_rate_from_turn():
     assert bar["tradestatus"] == 1
 
 
-def test_baostock_adjust_factor_uses_back_not_event_factor():
-    """issue #160：第五列与 back 不一致时，累计 B 只取 backAdjustFactor。"""
-    from qstock_mcp.adapters.baostock_adapter import map_adjust_factor_rows
+def test_legacy_adjustment_adapter_surface_removed():
+    """#234：旧 B 适配器链与旧因子映射退出，raw/qfq 现役入口保留。"""
+    from qstock_mcp import adapters
+    from qstock_mcp.adapters import baostock_adapter, base
+    from qstock_mcp.adapters.akshare_adapter import AkshareAdapter
+
+    assert not hasattr(adapters, "default_adjustment_adapters")
+    assert "default_adjustment_adapters" not in adapters.__all__
+    assert not hasattr(base.AStockDailyAdapter, "fetch_daily_adjust_factor")
+    assert not hasattr(baostock_adapter, "map_adjust_factor_rows")
+    assert not hasattr(BaostockAdapter, "fetch_daily_adjust_factor")
+    assert not hasattr(AkshareAdapter, "fetch_daily")
+    assert hasattr(adapters, "default_daily_adapters")
+    assert hasattr(adapters, "default_qfq_adapters")
+    assert hasattr(adapters, "default_qfq_event_adapters")
+    assert hasattr(BaostockAdapter, "fetch_astock_daily")
+    assert hasattr(BaostockAdapter, "fetch_qfq_daily_events")
+    assert hasattr(BaostockAdapter, "fetch_qfq_factor_history")
+
+
+def test_qfq_factor_mapping_uses_fore_only():
+    """#212/#234：单票 qfq 因子历史只映射 fore，不读取 back/adjustFacto(r)。"""
+    from decimal import Decimal
+
+    from qstock_mcp.adapters.baostock_adapter import map_qfq_factor_rows
 
     fields = "code,dividOperateDate,foreAdjustFactor,backAdjustFactor,adjustFacto".split(",")
-    rows = [
-        ["sh.600519", "2023-06-30", "0.898366", "6.889798", "0.988591"],
-        ["sh.603786", "2024-06-04", "0.975430", "1.039163", "1.008751"],
-        ["sh.603336", "2025-11-25", "0.998739", "4.298803", "1.000000"],
+    rows = [["sh.600519", "2023-06-30", "0.898366", "6.889798", "0.988591"]]
+    assert map_qfq_factor_rows(fields, rows) == [
+        {
+            "stock_code": "600519",
+            "ex_date": "20230630",
+            "foreAdjustFactor": Decimal("0.898366"),
+        }
     ]
-    events = map_adjust_factor_rows(fields, rows)
-    assert [event["factor_cum"] for event in events] == [6.889798, 1.039163, 4.298803]
-    assert [event["stock_code"] for event in events] == ["600519", "603786", "603336"]
-    assert [event["ex_date"] for event in events] == ["20230630", "20240604", "20251125"]
-    assert all("adjustFactor" not in event for event in events)
 
 
 def test_baostock_raw_mapping_preserves_preclose_and_wan_amount():

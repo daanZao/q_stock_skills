@@ -65,7 +65,7 @@ _Avoid_: 落库
 _Avoid_: 全量初始化
 
 **全量回溯**:
-全市场 qfq 历史初始化统一经 `qstock-scheduler qfq-backfill` 显式执行；`qstock-scheduler init` 只做轻量初始化。原 `init_database(backfill_history=True)` 的 raw + 累计 B + hfq/state 旧入口已退役，MCP 不提供个股 raw 采集、保存或查询路径。
+全市场 qfq 历史初始化统一经 `qstock-scheduler qfq-backfill` 显式执行；`qstock-scheduler init` 只做轻量初始化。MCP 不提供个股 raw 采集、保存或查询路径。
 _Avoid_: 回填、补数据（不加限定时）
 
 ### 数据口径
@@ -87,11 +87,11 @@ _Avoid_: 板块映射表
 _Avoid_: 官网指数替代、正式降级口径、板块回补数据、当前成分历史回看、历史自算补缺
 
 **自算强势股**:
-strong_stocks 的库内派生产出口径（issue #120/#215，ADR 0012/0021）：固定 qfq 的 60 日新高 ∪ zt_pool 近 10 日涨停 ≥2 次，并集入选，`reason` 列为规则文本（"60日新高"/"多次涨停（近10日 N 次）"）。公共入口复用 #224 派生核心，不读旧 hfq/state；pending 与混合隔离只阻断新高分支，多次涨停分支仅依赖 zt_pool。无外部强势股池源，台账来源记 `selfcalc`。必需输入缺失按 no_data_for_date 正常语义跳过，非故障；缺一个分支不得把另一部分结果标成完整并集。
+strong_stocks 的库内派生产出口径（issue #120/#215，ADR 0012/0021）：固定 qfq 的 60 日新高 ∪ zt_pool 近 10 日涨停 ≥2 次，并集入选，`reason` 列为规则文本（"60日新高"/"多次涨停（近10日 N 次）"）。公共入口复用 #224 派生核心，输入为 `stock_daily_qfq` 与 `zt_pool`；pending 与混合隔离只阻断新高分支，多次涨停分支仅依赖 zt_pool。无外部强势股池源，台账来源记 `selfcalc`。必需输入缺失按 no_data_for_date 正常语义跳过，非故障；缺一个分支不得把另一部分结果标成完整并集。
 _Avoid_: 强势股抓取、单分支冒充完整结果
 
 **采集台账**:
-一切写库动作（fetch/init/调度/手动补抓）的 append-only 审计表 `collection_log`：每次采集动作落一行（交易日/section/status/来源/行数/error_kind/起止时间），全历史保留。status 词表 = 采集结果三态 ok/empty/error + 编排第四态 planned_absent（计划缺席）。就绪检查先读台账：无行=未采集、empty=上游确认无数据、error=采集失败、planned_absent=计划缺席（迁移占位，非故障非未采集），表述不得混用。低频纪律的"每日一次"守卫也读台账（当日已 ok/empty 即跳过上游，issue #120）。复权采集另用 section `stock_adjust_factor`（逐日权威因子）/`stock_daily_raw`（raw 写入：回填为逐日全市场，daily/T+0 为单票区间）/`stock_factor_repair`（待修复原因）/`stock_factor_retracted`（事件撤销事实标记）承载审计；repair 的 error_kind 是复权审计原因词表，不复用抓取三态（ADR 0007 补记、issue #163）。
+一切写库动作（fetch/init/调度/手动补抓）的 append-only 审计表 `collection_log`：每次采集动作落一行（交易日/section/status/来源/行数/error_kind/起止时间），全历史保留。status 词表 = 采集结果三态 ok/empty/error + 编排第四态 planned_absent（计划缺席）。就绪检查先读台账：无行=未采集、empty=上游确认无数据、error=采集失败、planned_absent=计划缺席（迁移占位，非故障非未采集），表述不得混用。低频纪律的"每日一次"守卫也读台账（当日已 ok/empty 即跳过上游，issue #120）。内部日线以 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 采集和 qfq 初始化/追加；事件防重、提交断点和 pending 以业务表及运行工件为判据，不用台账代替事务状态。
 _Avoid_: 采集日志、抓取记录
 
 **计划缺席（planned_absent）**:
@@ -166,40 +166,24 @@ _Avoid_: 强制整窗重抓、逐席位 upsert、详情缺失即采集失败
 _Avoid_: 定时任务（不加限定时）
 
 **次晨批**:
-`qstock-scheduler morning` 执行的开盘前采集（目标日恒为前一交易日）：baostock 一把抓全市场内部 raw（含 tradestatus 权威停牌列、turn 换手率，volume 股 / amount 万元口径），为已初始化股票追加 qfq 并处理前向事件，新增上市股票走显式初始化；另补 7 大指数与申万估值，逐部分独立成败并落采集台账。morning 不写 legacy、累计 B、hfq 或旧 state；close 保持盘面任务与只读 pending 披露。baostock 当日 bar 晚间才就绪，次晨批不用于当日。
+`qstock-scheduler morning` 执行的开盘前采集（目标日恒为前一交易日）：baostock 一把抓全市场内部 raw（含 tradestatus 权威停牌列、turn 换手率，volume 股 / amount 万元口径），为已初始化股票追加 qfq 并处理前向事件，新增上市股票走显式初始化；另补 7 大指数与申万估值，逐部分独立成败并落采集台账。close 保持盘面任务与只读 pending 披露。baostock 当日 bar 晚间才就绪，次晨批不用于当日。
 _Avoid_: 早盘补抓
 
 **板块回补**:
 `qstock-scheduler backfill` 执行的板块历史补数入 `market_boards`，申万官网 trend 指数全历史回补申万双级口径行（issue #118，spec #111；issue #121 定稿单源——东财 push2his 回补与概念板块回补已整体摘除，BoardHistoryAdapter 协议随之退役）：默认窗口 = 19990101 起、历史深至 1999，解除 5/10 日涨跌"自落库日起积累"限制。回补行带 source 标注（'swsresearch'）与实时采集行（NULL）区分，业务键幂等可重跑；CLI 专用路径，不经 fetch 工具的历史日期防线。存量 'push2his' 回补行为东财退役前产物，保留只读。概念维度已永久退役（issue #119：THS 概念成分端点准入闸未过，#106 弃用方案）——收盘后批的概念成分积累（'em' 体系）已摘除，存量 'em' 行保留只读，无任何采集路径再写概念板块。
 
-**复权事件回填**:
-`qstock-scheduler adj-backfill` 执行的复权回填（issue #163，spec #158 §6.1/§6.2）：窗口内逐日全市场累计因子事件集（成功空日/失败日可审计，失败不当作无事件）+ D-1 与窗口内逐日全市场不复权 raw；随后本地按票重建，事件票反推窗口基线 B0、无事件票 B0=1，并重建 hfq/state。断点续跑按因子日/raw 日读采集台账，失败重试，未决项落 `stock_factor_repair` 待修复台账，事件撤销落 `stock_factor_retracted` 标记（与整日替换同事务并标记受影响 state 为 pending）；同 B 非阶跃行不写事件表。`--end` 必须覆盖库内最新复权事实，历史窗口不回退窗口外派生。#164 复用本入口的无事件票 raw 并验收分类/隔离；北交所与替代源全市场回填不在本入口。
-_Avoid_: 板块回补
-
-**复权迁移硬验收**:
-`qstock-scheduler adj-acceptance` 执行的切换前验收（issue #165，spec #158 §7）：复用迁移产物和库内快照，以全量结构/事件 SQL、小样本逐值定值、100+100 分层样本和每股四表摘要哈希覆盖八项判据；Golden 边界票不占普通样本名额。默认零上游、只读业务表；真实上游 smoke 仅限显式 3–5 个连续交易日。八项全绿才可判 verified，pending、未解释显著差异或未运行 smoke 均不得宣称可切换。
-_Avoid_: 全市场新旧逐值对拍、为验收重抓全历史
-
 **个股日线入口**:
-`qstock-scheduler daily` 执行的个股日线固定入口：写库时以 baostock 为首选采集 raw，并逐日确认累计 B；仅在可信 B0 已存在时重建 hfq/state，无锚只写事实。单票 raw 可由腾讯/新浪补缺但保持 partial，后续 baostock 可覆盖升级并修订派生；`--all` 固定走 baostock 逐日全市场整窗重刷，不在全市场失败后切换替代源。写库模式的 `adj` 仅兼容回显，`--check` 才按所选口径做三源对拍且不写库。手册见 `docs/daily-source-cli.md`。
-_Avoid_: 日线脚本、补数脚本
+`qstock-scheduler daily --check --codes A,B [--date D]` 执行的 raw-only 单日日线上游对拍：逐源直取腾讯、新浪、baostock 的不复权行情并比较字段，固定 `adj=none`，不读写数据库业务表。全市场 qfq 初始化走 `qfq-backfill`，日常 raw/qfq 走 `morning` / `qfq-catchup`，单票人工恢复走 `qfq-refresh`。手册见 `docs/daily-source-cli.md`。
+_Avoid_: 日线写库入口、全市场对拍、区间对拍
 
 **指数日线入口**:
 `qstock-scheduler index` 执行的指数日线固定入口：默认经腾讯 → baostock 的 fallback 链抓取区间并按业务键幂等写入 `index_daily`，逐指数独立成败；用于断档回填（如科创50 自 2026-10-13 起缺口，腾讯 K 线为首个覆盖 000688 的日线源）与收盘后当晚 T+0 当日行补采；`--verify` 纯读覆盖核验（对照交易日历列缺口），不写库。缺省代码 = 7 大指数白名单。盘中（交易时段）当日行 defer 不落库（issue #78）。手册见 `docs/index-source-cli.md`。
 _Avoid_: 指数脚本、回填脚本
 
 **对拍**:
-换源/迁移后的数据质量验证动作：逐源直取同一交易日数据并做字段级比较，不落库；总验收入口 `qstock-scheduler parity`（issue #122：五核心面逐面对拍 + 库内历史连续性，复用各面 parity 工具），逐面入口 `daily`/`snapshot`/`sw-boards`/`lhb` 的 `--check` 与 `index --verify`。后复权（hfq）基准因源而异，只比成交量/成交额/换手率。
+数据质量验证动作：逐源直取同一交易日数据并做字段级比较，不落库；总验收入口 `qstock-scheduler parity`（issue #122：五核心面逐面对拍 + 库内历史连续性，复用各面 parity 工具），逐面入口 `daily`/`snapshot`/`sw-boards`/`lhb` 的 `--check` 与 `index --verify`。`daily` 固定 raw-only；对拍结果不代替库内覆盖核验或 qfq 事件验收。
 _Avoid_: 校验、比对（不加限定时）
 _Avoid_: 回填、补数据（不加限定时）
-
-**复权回落**:
-腾讯 K 线请求 qfq/hfq 但上游只给 `day` 键时按"无复权事件"返回 day 数据的语义（ADR 0010）；响应无法区分"无复权事件"与"上游不提供调整序列"，故回落必须可见：适配器 `adjust_fallback` 标记 + WARNING 日志 + 内部采集响应 note + 采集台账 detail「复权回落=day」+ 对拍源条目 note 五处同步标注，不静默落库。
-_Avoid_: 复权降级、静默回落
-
-**累计因子 B**:
-baostock `backAdjustFactor` 的累计复权因子口径，属于旧 raw+B/hfq 模型和原始审计词汇；全局前复权读模型不消费 B，也不以其变化触发 pending。
-_Avoid_: 把 B 当作前复权段乘数、以 back 异常阻塞 qfq
 
 **前复权事件版本**:
 一份上游 qfq 响应实际纳入的除权事件集合；它不同于行情截止日和响应抓取时间，不能由本地事件表是否为空反推。
@@ -209,21 +193,9 @@ _Avoid_: 数据截止日即事件版本、本地未登记即上游未应用
 baostock `foreAdjustFactor` 的分段前复权乘数；直接价格为 `qfq=raw×fore`，事件重锚只使用相邻 fore 比值，back/adjustFacto(r) 不参与。
 _Avoid_: 用 back 或 adjustFactor 代替 fore、永久缓存随新事件重锚的 fore 绝对值
 
-**窗口基线 B0**:
-ADR 0018 旧影子模型的窗口归一锚，已随 #206 被 ADR 0021 淘汰；新模型不建立、不消费 B0，也不以窗口外基线决定 qfq 可用性。
-_Avoid_: 默认基线、provisional 基线、查询窗基线、新模型建锚
-
-**窗口基线 D-1 输入**:
-ADR 0018 旧模型反推 B0 时读取的窗口外前一交易日 raw 输入；新模型不使用该概念。
-_Avoid_: 窗口内 D-1、legacy 价格输入、新模型基线输入
-
-**归一累计因子 F**:
-ADR 0018 旧模型的 `F=B/B0` 及 hfq 派生因子，已随 B0/hfq 一并淘汰；新模型不存在 F。
-_Avoid_: 把事件表 B 与 hfq 表 F 混为同一 factor_cum、新模型归一因子
-
 **前复权读模型**:
 以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。
-_Avoid_: qfq 读时 hfq 派生、point-in-time qfq、固定历史前复权价、归档响应即 qfq 可用、对外 raw 日线
+_Avoid_: point-in-time qfq、固定历史前复权价、归档响应即 qfq 可用、对外 raw 日线
 
 **全市场 qfq（qfq 全市场初始化）**:
 `qstock-scheduler qfq-backfill` 的默认 Universe：`stock_list` 中的沪深 A 股，北交所 4/8/9 显式排除并在 manifest/summary 记 excluded，不计 failed；首轮默认起点 2012，2005 为经批准的全历史扩展；截止日后上市股票经证据核实后排除。北交所数据路径与 opt-in 归 #168（ADR 0021 §1.1）。归档完成只表示完整响应入库，含 `3` 的隔离窗口不计为可用 qfq 覆盖。
@@ -243,7 +215,7 @@ _Avoid_: 写前备份即交付、归档完成即纯 qfq 完整、冻结即生产
 
 **前复权生产重置**:
 经人工确认、停服和备份后废弃既有 raw/qfq 覆盖并重新建立读模型的受控运维过程；qfq 默认导入已在隔离环境验收的批准窗口产物，再追赶冻结后的有界缺口，不在生产重新全量回填。raw 不补冻结截止日前历史，只追赶冻结后缺口并持续积累。它不同于常规初始化、整窗刷新和单票人工恢复（ADR 0021）。
-_Avoid_: 默认清表、自动清库、空表即健康、清表期间回退 legacy、生产默认重新全量回填
+_Avoid_: 默认清表、自动清库、空表即健康、以第二套价格服务冒充恢复、生产默认重新全量回填
 
 **提交台账（qfq_backfill_commit）**:
 `qfq-backfill` 按 `(run_id, stock_code)` 记录的提交判据（target/pre 哈希、行数、首末日期、锚日期），与 `stock_daily_qfq` 窗口替换同事务写入；`collection_log` 只是 append-only 审计，不是断点判据。人工生产重置导出并清空活台账后，旧运行不得续跑。
@@ -274,20 +246,8 @@ _Avoid_: 只过滤 3 行后使用 2 行、混合窗口逐行重锚、有行即 q
 _Avoid_: 当日数据错误、raw 获取失败即 qfq pending、成功空日即失败、最多一个 pending、越过旧 pending 重锚新事件、mixed_adjustflag 即 reanchor_pending
 
 **复权覆盖（coverage）**:
-新价格模型按 raw/qfq 各自日期覆盖和未决 pending 判定可用性；有行不等于完整，`factor_unverified`、`reanchor_pending` 或已知缺口不得判 complete，不再以 B0/hfq/state 为前提。含 `3` 的混合响应整窗为 qfq 不可用，不按其中 `2` 行计算可用覆盖。
-_Avoid_: 有行即完整、采集成功即 complete、以旧因子状态代替 qfq 覆盖、混合响应按 2 行凑 qfq 覆盖
-
-**复权切读**:
-全局个股价格读取从 legacy/旧影子模型切到“内部 raw、对外 qfq”模型，覆盖区间序列、横截面、窗口极值、最新日期、coverage、强势股和四个 skill，不只切换单个查询工具；公共 query/raw/fetch 旧入口已由 #220 在生产切读前退出，raw 仅保留内部事实与覆盖核验。回填、硬验收、消费迁移、公共契约收口和生产切读分别完成。混合响应隔离窗口必须保持不可用，不得以归档行数通过切读验收。
-_Avoid_: 只切 query_daily、对外 raw/qfq 双服务、以开发完成代替生产完成、沿用旧 B0 八项验收、隔离窗口随切读泄漏
-
-**修复回滚**:
-ADR 0018 旧影子模型恢复 legacy 读取的历史术语；ADR 0021 不采用该回滚链，新模型异常通过 pending 补偿或人工单票全量刷新处理。
-_Avoid_: 只切 flag、恢复 B0/hfq/state、自动重抓全历史
-
-**roll-forward**:
-ADR 0018 旧影子模型修复回滚后重新切读的历史术语；ADR 0021 不再使用该状态机。
-_Avoid_: 新模型回滚状态、重新启用旧切读状态机
+按 raw/qfq 各自日期覆盖、未决 pending 和混合响应隔离判定可用性；有行不等于完整，`factor_unverified`、`reanchor_pending` 或已知缺口不得判 complete。含 `3` 的混合响应整窗为 qfq 不可用，不按其中 `2` 行计算可用覆盖。
+_Avoid_: 有行即完整、采集成功即 complete、空 pending 即健康、混合响应按 2 行凑 qfq 覆盖
 
 **baostock 实例租约**:
 单个 CLI 命令或 MCP 进程实例持有的本地 baostock 互斥许可；其他进程即使属于同一入口也不能共享。正常释放归持有实例，崩溃残留经人工确认 stale 后 force 清理（ADR 0019）。

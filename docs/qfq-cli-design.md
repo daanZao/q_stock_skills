@@ -1,6 +1,6 @@
 # qfq 初始化、续跑与人工刷新 CLI 设计（#209）
 
-> **状态：设计定稿；`qfq-backfill` 与 `qfq-refresh` 均已实现、验收中。** 两者分别由 #211、#214 落地；#211 的全市场演练尚未完成，#214 验收完成前 refresh 不得生产执行。代码或测试库样本均不代表生产数据已回填或已切读。父 spec：#206；决策：ADR 0021、#222；实测依据：#208 及其研究报告。
+> **状态：设计定稿；`qfq-backfill` 与 `qfq-refresh` 均已实现。** 两者分别由 #211、#214 落地；#218/#219 已完成生产导入、追赶和纯读 qfq 切读验收。对外服务、初始化/每日来源与前向事件以 ADR 0021 为统一口径；历史状态只作审计。父 spec：#206；决策：ADR 0021、#222；实测依据：#208 及其研究报告。
 >
 > **2026-11-22 决策更新：** 全市场 Universe = `stock_list` 中的沪深 A 股，北交所默认排除（ADR 0021 §1.1）；北交所 opt-in 归 #168，不在 #211 实现。`qfq-backfill` 的全市场演练与 #214 解耦；committing 台账改用 `qfq_backfill_commit`；`--end` 当日只在收盘后允许；默认起点从 2005 调整为 2012（2005 保留为全历史扩展）。以下正文已按此更新。
 >
@@ -18,7 +18,7 @@
 >
 > **2026-12-11 #218 生产导入追赶完成：** 新增固定 `qfq-catchup` 复用 #217 核心，绑定 #217/#223 证据和生产备份，支持安全 resume 与显式历史缺行补写；`qstock_prod` 已完成四族导入及 20261207–20261211 追赶，pending 为 0。生产派生 `derived-replay` 强制备份和机检/抽样导出，20261126–20261211 共 3,284 行通过。固定手册见 `docs/qfq-catchup-cli.md`、`docs/derived-replay-cli.md`；#219 切读未执行。
 >
-> **2026-12-12 #219 生产切读验收：** 新增只读 `qfq-cutover-acceptance`，绑定 #223/#218 工件并在只读事务重算派生；`qstock_prod` qfq 13,110,852 行、5,226 股、5,168 只可用、58/58 混合窗口哈希不变、pending 0、raw 仅冻结后。真实 stdio MCP、indicator-tools、SEPA、daily-review、limit-up-analysis 与申万 current/trend 通过；补齐快照 5,582 行和 7 指数 39,437 行历史。派生因 `stock_list` 刷新重放为 3,284 行，新内容哈希 `49e8c7e6…`，manifest 记录 `effective_inputs.stock_list`。手册 `docs/qfq-cutover-acceptance-cli.md`，执行报告 `docs/research/2026-12-12-qfq-production-cutover-219.md`。B0/hfq/state 清理仍归 #230。
+> **2026-12-12 #219 生产切读验收：** 新增只读 `qfq-cutover-acceptance`，绑定 #223/#218 工件并在只读事务重算派生；`qstock_prod` qfq 13,110,852 行、5,226 股、5,168 只可用、58/58 混合窗口哈希不变、pending 0、raw 仅冻结后。真实 stdio MCP、indicator-tools、SEPA、daily-review、limit-up-analysis 与申万 current/trend 通过；补齐快照 5,582 行和 7 指数 39,437 行历史。派生因 `stock_list` 刷新重放为 3,284 行，新内容哈希 `49e8c7e6…`，manifest 记录 `effective_inputs.stock_list`。手册 `docs/qfq-cutover-acceptance-cli.md`，执行报告 `docs/research/2026-12-12-qfq-production-cutover-219.md`。#234 进一步收口为：active schema 只保留现役 raw/qfq/event/commit 表，`daily` 只做 raw-only 对拍。
 
 ## 1. 适用场景与边界
 
@@ -33,7 +33,7 @@
 
 不用于：
 
-- 扩大 raw 历史范围，写 hfq/B0/F/state，或恢复 legacy；
+- 扩大 raw 历史范围或恢复第二套价格服务；
 - 扩大既定 Universe、自动纳入退市股票；
 - 北交所数据；默认 Universe 排除 4/8/9，BSE opt-in 归 #168，本票不实现；
 - 每日事件重锚、抽样对账或 pending 补偿；
@@ -61,7 +61,7 @@
 - 库内 date 使用 `yyyymmdd`，amount 由元转万元，volume 为股；价格使用 Decimal/numeric，保留上游 qfq 的 10 位精度，不经二进制 float 中转。
 - 空字符串按上游空值保存，不以 0 填充 volume、amount、turn、pctChg 或其他字段。
 - 业务键为 `(stock_code, trade_date)`。初始化响应行均为 `source='baostock'`、`value_origin='upstream_qfq'`、`adjustment_status=NULL`；这里的 `upstream_qfq` 只表示来自 qfq 初始化请求。纯 `2` 响应的 `qfq_anchor_date` 取实际最大交易日，而不是命令运行日或统一请求的 end；候选事件核验通过或单票刷新成功后，全股统一推进到事件日，无事件新增行继承当前锚。混合响应整窗所有行的 `qfq_anchor_date=NULL`。
-- raw、legacy、hfq 和旧 state 不被这两条命令修改。
+- 这两条命令只修改 `stock_daily_qfq`、`qfq_backfill_commit` 及必要的采集台账；内部 raw 与前向事件审计不被初始化或刷新改写。
 - 默认 Universe 为 `stock_list` 中的沪深 A 股；北交所 4/8/9 默认排除并在 manifest/summary 记 excluded，不计 failed（ADR 0021 §1.1）。
 
 ## 2. 命令与参数
@@ -243,7 +243,7 @@ resume 只允许 manifest 完全匹配。Universe 变化不影响旧运行；新
 
 ### 5.2 事件抽样对账（#214）
 
-- 对账嵌入事件处理，不新增独立对账 CLI，不修改 raw/legacy/hfq/state，也不自动调用 `qfq-refresh`。
+- 对账嵌入事件处理，不新增独立对账 CLI，不修改 raw 或前向事件审计，也不自动调用 `qfq-refresh`。
 - 每个事件股票抽取最早存储日、事件前一交易日和固定历史日 `20150105`，与上游最新 qfq 比较 OHLC/preclose；样本重合去重。固定日早于上市日、非交易日等无适用样本时记 `not_applicable`，不漂移到邻近日；上游失败记 `unverified`，不得当作通过。
 - 直接 `raw×foreAdjustFactor` 使用 Decimal 精确等值；本地逐事件重锚结果与上游 qfq 使用 2026-11-28 用户批准的双容差：绝对误差不超过 `1E-9` 元且相对误差不超过 `1E-9`。超差记 `mismatch`；代码和测试引用 #208 报告与本次批准，不借用旧 #158/#165 验收阈值。
 - 每个事件运行写 `files/qfq-reconcile_<event_date>/<code>.json`，至少包含 stock_code、event_date、samples（sample_date/sample_kind/local/upstream/abs_error/relative_error）、status、error、样本报告与容差版本。工件原子写入；`unverified` 和 `mismatch` 不得汇总成 passed，`not_applicable` 不得计入已通过样本数。
@@ -315,7 +315,7 @@ backup/                 # 生产写前的备份及恢复工件
 | 当前水位 | stock_daily_qfq 当前最大日期；refresh 还须逐票最大日期和 pending 数 |
 | 断点 | pending/fetched_valid/committing/committed/failed 的数量与代码，`qfq_backfill_commit` 的 run_id/code，是否存在 checkpoint_conflict |
 | 上游请求 | 剩余逻辑查询数、login/logout 下界、按 #208 样本估算的页数区间、当日剩余预算；估算不得冒充实测保证 |
-| 写入表 | 仅 stock_daily_qfq、qfq_backfill_commit 及必要 collection_log；raw/hfq/legacy/state 不写 |
+| 写入表 | 仅 stock_daily_qfq、qfq_backfill_commit 及必要 collection_log；stock_daily_raw 和 stock_qfq_event 不写 |
 | 耗时上限 | max-runtime-seconds、预计单轮股票数、超时后的停止和续跑方式 |
 | 备份恢复 | stock_daily_qfq 写前备份、refresh 逐票备份、恢复工件路径和恢复核验方法 |
 | 并发与租约 | morning/close/daily/其他 baostock 作业已停止或错开；当前无活动租约冲突 |
@@ -334,7 +334,7 @@ backup/                 # 生产写前的备份及恢复工件
 ## 9. 备份与回滚
 
 - 生产 backfill 在第一次写入前用逻辑备份（gzip JSON：列名 + 行值 + 每票业务哈希 + 计数）保存 `stock_daily_qfq`；环境有 `pg_dump` 时可另存物理备份，但恢复核验仍以行数/首末日期/每票业务哈希为准。refresh 另保存每只股票写前完整业务行和哈希。测试演练在 `qstock_test_qfq` 用小样本验证备份/恢复，不跑整表、不碰生产。collection_log 保留为审计，不因业务回滚而删除历史日志。
-- 回滚只恢复本命令写入的 qfq 业务版本，不触碰 raw、legacy、hfq/state，也不通过重抓上游“回滚”。
+- 回滚只恢复本命令写入的 qfq 业务版本，不触碰 raw 或前向事件审计，也不通过重抓上游“回滚”。
 - 单票事务提交前失败由数据库自动回滚；已提交股票需要回滚时，停止相关 qfq 写入方，核对 manifest/run_id/业务哈希后使用该运行生成的恢复工件。
 - 恢复后逐票比较行数、首末日期、业务哈希、来源、anchor 和 pending 快照；不一致则保持停止并报告，不能继续 backfill/refresh。
 - 若数据库已提交而工件失败，先按实际数据库状态补记，再决定恢复；禁止以“本地没有 committed 文件”为理由重复删除或重抓。
@@ -353,16 +353,16 @@ qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backu
 `--backup` 可以是备份目录（目录内必须恰好一个 `qfq_backup_*.json.gz`）或该
 `.json.gz` 文件。恢复按备份的股票整体替换 `stock_daily_qfq`，并核验行数、
 首末日期和每票业务哈希；核验失败整体回滚。`--dry-run` 只做同一套校验。
-恢复只动 qfq 表，不触碰 raw/legacy/hfq/state，也不重抓上游。
+恢复只动 qfq 表，不触碰 raw 或前向事件审计，也不重抓上游。
 
 ### 9.2 人工生产重置 SQL（#214，仅交付工件）
 
 完整手册：`docs/qfq-production-reset.md`。
 
 - #214 交付固定 SQL、适用场景、预检、备份恢复和清后核验手册；实现 agent 不执行生产清表。SQL 只在 `qstock_test*` 做清空与恢复演练，生产执行由操作者在 #218 前独立确认。
-- 执行前停止相关服务和写入方，记录两表行数/首末日期、qfq pending、提交台账数量、switch mode 和备份路径。raw 使用 `pg_dump` 形成可恢复工件；qfq 复用 `backup_qfq()` 的逻辑备份与 `qfq-restore` 核验；提交台账先单独导出。
-- SQL 在单事务中显式 `TRUNCATE stock_daily_raw, stock_daily_qfq, qfq_backfill_commit`，不使用 `CASCADE`。保留 `stock_qfq_event`、`collection_log`、legacy/hfq/state；旧 manifest/resume 不得复用，生产导入必须使用 #223 新冻结的交付工件和独立审计。
-- 清表后 `stock_daily_qfq` 无数据即不提供服务，停服持续到 #218 导入/追赶和 #219 切读验收完成，不回退 legacy/hfq。这是操作规约，不实现全局空表检测。
+- 执行前停止相关服务和写入方，记录两表行数/首末日期、qfq pending、提交台账数量和备份路径。raw 使用 `pg_dump` 形成可恢复工件；qfq 复用 `backup_qfq()` 的逻辑备份与 `qfq-restore` 核验；提交台账先单独导出。
+- SQL 在单事务中显式 `TRUNCATE stock_daily_raw, stock_daily_qfq, qfq_backfill_commit`，不使用 `CASCADE`。保留 `stock_qfq_event`、`collection_log` 等现役审计；旧 manifest/resume 不得复用，生产导入必须使用 #223 新冻结的交付工件和独立审计。
+- 清表后 `stock_daily_qfq` 无数据即不提供服务，停服持续到 #218 导入/追赶和 #219 切读验收完成，不启用第二套价格服务。这是操作规约，不实现全局空表检测。
 - 重置后不补冻结截止日前 raw，也不从 qfq 反推。#218 导入 #223 的默认 2012 qfq 产物后，只追赶 `(冻结截止日, 恢复目标日]` 的权威 raw 与事件并持续积累；无事件行用 `raw_identity` 并继承当前统一锚，有事件股票保留现有逻辑并按 #227 筛选候选、双日核验，通过统一推进全股锚，失败则单票完整刷新。清表造成的零 pending 在导入和追赶验收前不代表健康；#227/#217 的干净库重跑已通过；生产追赶仍由 #218 独立预检、人工确认和执行，不随本次验收自动授权。
 - 清后核验目标表为零、schema 保留、未授权表计数不变；恢复演练要求 raw/qfq/提交台账的行数、日期、哈希及 qfq pending 快照与备份一致。生产重置不是 backfill/refresh 的默认前置步骤，常规逐票事务替换保持不变。
 
@@ -377,7 +377,7 @@ qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backu
 - #223：冻结并导出直接接口数据交付产物；回填后的结果导出不同于本设计现有的写前 backup。
 - #224：在冻结输入上完成派生代码/测试、连续窗口完整运行、全量机检与抽样验证。
 - #215/#216：派生验证后迁移内部消费者与 skills；对外日线只用纯读 `query_daily_qfq`，raw 仅内部使用。申万当日只读 current、历史只读 trend，缺失均披露，自算仅研究/诊断并待 #228 对齐。
-- #220/#230：#220 已删除公共 `query_daily`、`query_daily_raw`、`fetch_daily` 并退役 legacy `live-sample`；#230 在 #219 后清理 B0/hfq/state 与旧状态机。
+- #220/#230：对外日线只保留 `query_daily_qfq`；#234 将内部实现和 active schema 收口到 raw/qfq/event/commit，`daily` 只做 raw-only 对拍；#235 退役一次性迁移入口。
 - #218/#219：生产导入追赶、生产切读分别验收；#218 的操作者执行生产重置并导入 #223 的 2012 qfq 产物，再追赶冻结后缺口；#219 已验收对外只有 qfq、内部 raw 不覆盖冻结截止日前历史且停服期间不回退 legacy，真实消费与数据库快照见 `docs/research/2026-12-12-qfq-production-cutover-219.md`。
 - #205：close/morning 调度职责独立澄清。本设计不迁移、新增或删除任何调度入口。
 
@@ -385,8 +385,8 @@ qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backu
 
 这是 breaking change：外部 agent 的个股日线读取必须改用纯读 `query_daily_qfq`，不得再传 `adj`、依赖查询自愈或经 MCP 补数。缺口、pending 和混合隔离按响应披露处理；采集、追赶和修复只走内部 CLI/运维入口。
 
-- 删除 MCP `query_daily`、`query_daily_raw`、`fetch_daily` 及其旧 adj 兼容、legacy 自愈和旧查询专用读取委托；内部 CLI `daily` 仍复用核心采集实现，不属于公共 MCP 契约。
-- 退役 CLI `live-sample`、其实现、测试和手册；coverage 只保留 `qfq` 与内部 raw（`adj=none`），不再接受 `legacy_qfq`。
-- 保留内部 `stock_daily_raw` 读取、qfq 追加/重锚、coverage 和 CLI 运维路径。B0/hfq/state、旧切读状态机及物理表分别仍归 #230/#221，不因公共契约删除而提前清理。
+- 对外个股日线只有 MCP `query_daily_qfq`，不接受 `adj`，不触发查询自愈或 MCP 补数；内部 CLI `daily --check` 只做 raw-only 对拍。
+- coverage 只保留 `qfq` 与内部 raw（`adj=none`）两种独立覆盖口径，不共享 pending 或隔离结论。
+- 保留内部 `stock_daily_raw` 读取、qfq 追加/重锚、coverage 和 CLI 运维路径；active schema 只创建现役 raw/qfq/event/commit 表，生产备份/恢复归 #221。
 - 本仓库四个 skill 与 indicator-tools 已由 #216 改用 `query_daily_qfq`。可见的 `q_stock_analysis` 仓库未发现这三个 MCP 工具的调用；其中 `SKILLProject/skills/stock-data/scripts/fetch_daily.py` 等是独立同名脚本，不经过本 MCP server，不属于本次退役或迁移范围。
 - 未发现的其他外部调用方应按上述 breaking-change 口径自行排查；本票不修改独立仓库的同名本地脚本。

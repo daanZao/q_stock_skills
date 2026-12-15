@@ -12,8 +12,19 @@ from qstock_mcp.tools_init import init_database
 from conftest import reset_test_schema
 from fakes import FakeInitAdapter
 
-EXPECTED_TABLES = {
+LEGACY_TABLES = {
     "stock_daily",
+    "stock_adjust_factor",
+    "stock_daily_hfq",
+    "stock_factor_state",
+    "stock_adjustment_switch_state",
+}
+
+EXPECTED_TABLES = {
+    "stock_daily_raw",
+    "stock_daily_qfq",
+    "stock_qfq_event",
+    "qfq_backfill_commit",
     "market_snapshot",
     "market_indices",
     "market_boards",
@@ -64,6 +75,41 @@ def test_init_creates_all_tables(pg_test):
         actual = {row[0] for row in cur.fetchall()}
     conn.close()
     assert EXPECTED_TABLES <= actual
+    assert actual.isdisjoint(LEGACY_TABLES)
+
+
+def test_new_schema_active_tables_usable_and_legacy_absent(pg_test):
+    reset_test_schema(pg_test)
+    result = init_database(adapters=[FakeInitAdapter("fake")])
+    assert result["status"] == "ok"
+    assert LEGACY_TABLES.isdisjoint(result["tables"])
+
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO stock_daily_raw"
+            " (stock_code, trade_date, close, source)"
+            " VALUES ('600519', '20261013', 10.0, 'baostock')"
+        )
+        cur.execute(
+            "INSERT INTO stock_daily_qfq"
+            " (stock_code, trade_date, close, source, value_origin)"
+            " VALUES ('600519', '20261013', 10.0, 'baostock', 'upstream_qfq')"
+        )
+        cur.execute(
+            "INSERT INTO stock_qfq_event"
+            " (stock_code, ex_date, fore_latest, event_factor, source)"
+            " VALUES ('600519', '20261013', 1.0, 1.0, 'baostock')"
+        )
+        cur.execute(
+            "INSERT INTO qfq_backfill_commit"
+            " (run_id, stock_code, target_hash, rows, first_date, last_date)"
+            " VALUES ('run-1', '600519', 'abc', 1, '20261013', '20261013')"
+        )
+        cur.execute("SELECT close FROM stock_daily_raw WHERE stock_code='600519'")
+        assert cur.fetchone()[0] == 10.0
+    conn.rollback()
+    conn.close()
 
 
 def test_init_is_idempotent(pg_test):
@@ -78,3 +124,4 @@ def test_init_output_is_self_describing(pg_test):
     assert result["status"] == "ok"
     assert result["tool"] == "init_database"
     assert EXPECTED_TABLES <= set(result["tables"])
+    assert LEGACY_TABLES.isdisjoint(result["tables"])

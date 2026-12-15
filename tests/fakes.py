@@ -49,44 +49,6 @@ def trading_rows(start: str, end: str, close: float = 10.0) -> list[dict]:
     return _rows_between(start, end, close, lambda d: is_trading_day(d.strftime("%Y%m%d")))
 
 
-class FakeAdjustmentAdapter:
-    def __init__(
-        self, name="baostock", *, rows=None, factor_events=None, fail_times=0, exc=None
-    ):
-        self.name = name
-        self._rows = rows
-        self._factor_events = factor_events or []
-        self._fail_times = fail_times
-        self._exc = exc
-        self.calls = []
-        self.factor_calls = []
-
-    def fetch_daily(self, stock_code, start, end, adj="qfq"):
-        self.calls.append({"stock_code": stock_code, "start": start, "end": end, "adj": adj})
-        if len(self.calls) <= self._fail_times:
-            if self._exc is not None:
-                raise self._exc
-            raise FetchError(f"{self.name} boom")
-        return self._rows if self._rows is not None else trading_rows(start, end)
-
-    def fetch_daily_adjust_factor(self, trade_date):
-        self.factor_calls.append(trade_date)
-        return [row for row in self._factor_events if row["ex_date"] == trade_date]
-
-    def fetch_astock_daily(self, trade_date):
-        self.calls.append({"trade_date": trade_date})
-        if len(self.calls) <= self._fail_times:
-            if self._exc is not None:
-                raise self._exc
-            raise FetchError(f"{self.name} boom")
-        rows = self._rows if self._rows is not None else trading_rows(trade_date, trade_date)
-        return [
-            {**row, "stock_code": code, "adj": "none"}
-            for code in ("600519", "000001")
-            for row in rows
-        ]
-
-
 class FakeAdapter:
     """记录调用分段、按脚本成败的 fake 数据源。
 
@@ -419,10 +381,10 @@ LIST_ROWS = [
 
 
 class FakeInitAdapter:
-    """init 轻量初始化（issue #8）的 fake 源：清单/快照/指数日线/个股日线四能力。
+    """init 轻量初始化（issue #8）的 fake 源：清单/快照/指数日线三能力。
 
-    fail: 永远失败的能力名集合（list/snapshot/index/daily）；fail_stocks: 指定
-    个股代码的 fetch_daily 永远失败；其余参数覆盖默认返回（None 时用内置默认行）。
+    fail: 永远失败的能力名集合（list/snapshot/index）；其余参数覆盖默认返回
+    （None 时用内置默认行）。
     """
 
     def __init__(
@@ -434,8 +396,6 @@ class FakeInitAdapter:
         snapshot_rows=None,
         snapshot_trade_date=None,
         index_rows=None,
-        daily_rows=None,
-        fail_stocks=(),
     ):
         self.name = name
         self._fail = set(fail)
@@ -443,10 +403,7 @@ class FakeInitAdapter:
         self._snapshot_rows = snapshot_rows
         self._snapshot_trade_date = snapshot_trade_date
         self._index_rows = index_rows
-        self._daily_rows = daily_rows
-        self._fail_stocks = set(fail_stocks)
         self.calls = []
-        self.factor_calls = []
 
     def _check(self, capability):
         self.calls.append(capability)
@@ -473,37 +430,6 @@ class FakeInitAdapter:
             if self._index_rows is not None
             else weekday_rows(start, end)
         )
-
-    def fetch_daily(self, stock_code, start, end, adj="qfq"):
-        self._check("daily")
-        if stock_code in self._fail_stocks:
-            raise FetchError(f"{self.name} {stock_code} boom")
-        return (
-            self._daily_rows
-            if self._daily_rows is not None
-            else weekday_rows(start, end)
-        )
-
-    def fetch_astock_daily(self, trade_date):
-        self._check("daily")
-        template = (self._daily_rows or trading_rows(trade_date, trade_date))[0]
-        row = {**template, "trade_date": trade_date}
-        return [
-            {
-                **row,
-                "stock_code": item["stock_code"],
-                "close": 0.0 if item["stock_code"] in self._fail_stocks else row["close"],
-                "preclose": row.get("close"),
-                "tradestatus": 1,
-                "adj": "none",
-            }
-            for item in LIST_ROWS
-        ]
-
-    def fetch_daily_adjust_factor(self, trade_date):
-        self._check("factor")
-        self.factor_calls.append(trade_date)
-        return []
 
 
 # ---------------------------------------------------------------- 申万官网板块（issue #118）

@@ -5,7 +5,7 @@
 ## 1. 边界与完成语义
 
 - 固定入口 `qstock-scheduler derived-replay`，核心层 `derived_replay.py`；默认仅允许 `qstock_test*`。#218 在生产追赶后可经 CLI 并显式设置 `QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true` 运行，且必须同时提供 `--export` 和经 `pg_restore --list` 验证的 `--backup`。核心层直接调用默认 `allow_production=False`，同样只允许测试库；生产直接调用必须显式传入 `allow_production=True`，并满足同一生产写开关、导出和备份约束。纯本地重放，`upstream_requests` 恒为 0，缺事实只报告缺口，不自动转为重新采集。
-- 派生计算显式读取 `stock_daily_qfq` / `zt_pool` / `stock_list` 等冻结事实，不经过全局旧 PriceReader，不读取 raw+B/hfq/state；#215 已将 close/limitpool 公共强势股入口委托同一核心，#216 已完成 skills 的 qfq 消费迁移。
+- 派生计算显式读取 `stock_daily_qfq` / `zt_pool` / `stock_list` 等冻结事实；qfq 初始化、每日来源与事件版本以 ADR 0021 为准。#215 已将 close/limitpool 公共强势股入口委托同一核心，#216 已完成 skills 的 qfq 消费迁移。
 - 规则不变（ADR 0012）：60 交易日 qfq 收盘新高 ∪ 近 10 交易日 `zt_pool` 涨停 ≥ 2 次。窗口外 60/10 日窗前输入只作计算输入，不写作目标输出。
 - 输入完整性：每个目标日先核验 60 日 qfq 窗（窗口内每个交易日全市场有行）与 10 日 `zt_pool` 窗（每日有 ok/empty 采集台账）。`zt_pool` 缺失是输入缺口，不是零涨停；不完整日不写派生行、不判完整交付，不得只算单一分支冒充完整并集。
 - 含 `adjustflag=3` 窗口对 60 日新高分支整窗不可用（#226）：相关股票不取 `2` 行拼凑，只作隔离披露；`adjustment_status` 非空为 pending 披露，同样只影响新高分支。多次涨停分支仅依赖 `zt_pool`，两者均不受影响。窗口完整性按可用 Universe 判定，隔离/pending 清单单独披露。

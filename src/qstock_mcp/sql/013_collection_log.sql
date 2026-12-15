@@ -5,17 +5,15 @@
 -- 占位缺席，非抓取结果非故障；现库三值约束经 016 幂等迁移为四值）。
 -- 复盘就绪检查先读本表："无台账行"= 未采集，"empty"= 上游确认无数据，
 -- "error"= 采集失败，"planned_absent"= 计划缺席（迁移占位，非故障）。
--- 复权回填审计（issue #163）：section 扩出 stock_adjust_factor（逐日权威因子）/
--- stock_daily_raw（逐日全市场 raw）/stock_factor_repair（待修复原因）/
--- stock_factor_retracted（事件撤销事实标记，status=ok）。repair 的 error_kind
--- 是复权审计原因词表，不复用 ADR 0007 的抓取三态；抓取失败行仍严格三态。
--- 承载：写一切写库路径（ledger.record_collection；复权回填另有同事务直插
--- stock_factor_retracted）及 #223 direct-restore；读 query_collection_log（就绪检查归因）、
--- 断点续跑、复权完备性、THS 低频守卫与 #223 direct-export
+-- 内部日线以 stock_daily_raw 与 stock_daily_qfq sections 分别记录全市场 raw
+-- 和 qfq 初始化/追加；提交断点与事件防重分别由 qfq_backfill_commit、
+-- stock_qfq_event 承载，不用本表代替事务状态。
+-- 承载：写一切写库路径（ledger.record_collection）及 #223 direct-restore；
+-- 读 query_collection_log（就绪检查归因）、断点续跑、THS 低频守卫与 #223 direct-export
 CREATE TABLE IF NOT EXISTS collection_log (
     id          bigserial PRIMARY KEY,
     trade_date  char(8) NOT NULL,   -- 采集目标交易日 yyyymmdd（区间采集记区间尾日，区间见 detail）
-    section     text NOT NULL,      -- 采集对象：盘面 section 名（indices/boards/...）或表名（stock_daily/market_snapshot/...）
+    section     text NOT NULL,      -- 采集对象：盘面 section 名（indices/boards/...）或表名（stock_daily_raw/market_snapshot/...）
     status      text NOT NULL CHECK (status IN ('ok', 'empty', 'error', 'planned_absent')),
     source      text,               -- 实际数据源（tencent/sina/baostock/akshare/ths/exchange/selfcalc/file 等）；失败为 NULL
     rows        integer,            -- 本次写库行数

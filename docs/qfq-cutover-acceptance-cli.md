@@ -1,8 +1,7 @@
 # 生产 qfq 切读验收固定入口（`qstock-scheduler qfq-cutover-acceptance`）
 
 issue #219。数据库侧只读验收：绑定 #223 冻结交付、#218 生产导入/追赶和派生交付，
-重算生产库快照、混合隔离与派生全量机检/抽样。命令不写业务表、不请求上游、不切换
-legacy/hfq 状态机，也不把“验收通过”写成“服务已启动”。
+重算生产库快照、混合隔离与派生全量机检/抽样。命令不写业务表、不请求上游、不切换读取状态或服务，也不把“验收通过”写成“服务已启动”。
 
 ## 适用场景
 
@@ -20,7 +19,7 @@ legacy/hfq 状态机，也不把“验收通过”写成“服务已启动”。
 4. 派生 manifest 已由 #224 `derived-replay --export` 生成，schema 2 的
    `effective_inputs.stock_list` 与生产当前 `stock_list` 行数和内容哈希一致，且 qfq、zt_pool、
    zt_pool 台账快照覆盖实际计算窗口；验收会重算三组快照，缺失或任一哈希/行数/窗口不符即失败。
-5. 停服规约仍生效：操作者确认旧读取服务未提供现役数据，且不以 legacy/hfq 回退。
+5. 停服规约仍生效：操作者确认第二套价格服务未提供现役数据，恢复只使用 `query_daily_qfq`。
 
 ## 命令
 
@@ -103,6 +102,5 @@ files/qfq-cutover-219_20120101_20261211/backup/stock_list_before_index_cleanup.d
 
 - 本命令只做数据库侧只读验收。真实 stdio MCP、indicator-tools、SEPA、daily-review、
   limit-up-analysis 和申万官网 current/trend 需独立执行并保留工件。
-- 生产当日 `market_indices`、龙虎榜部分市场等独立采集缺口按实际台账披露；不得用
-  legacy、hfq 或申万自算补齐，也不得把部分覆盖写成完整。
-- 旧内部 B0/hfq/state 与旧状态机清理归 #230；物理表删除归 #221。
+- 生产当日 `market_indices`、龙虎榜部分市场等独立采集缺口按实际台账披露；不得用其他价格口径或申万自算补齐，也不得把部分覆盖写成完整。
+- active schema 只保留现役 raw/qfq/event/commit 表；生产备份/恢复一致性归 #221，本命令不执行生产表处置。

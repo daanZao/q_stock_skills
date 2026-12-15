@@ -1,4 +1,6 @@
-# Reconcile checkpoint — 2026-11-16
+# 【已作废】Reconcile checkpoint — 2026-11-16
+
+> 本文只保留 #158/#167 当时任务与不变量的审计快照，不再作为现役检查清单。现役代码入口与数据契约见 [项目知识图](../knowledge-graph.md)，qfq 算法与恢复边界见 [ADR 0021](../adr/0021-raw-qfq-event-reanchor.md)。
 
 - checkpoint commit：`5fcb09265ebd2b0ec3164a7ebb4cc3987b401f2a`
 - spec：#158，最近修订 `2026-11-14T04:40:44Z`

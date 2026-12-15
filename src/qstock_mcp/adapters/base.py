@@ -385,10 +385,6 @@ class AStockDailyAdapter(Protocol):
 
     def fetch_astock_daily(self, trade_date: str) -> list[dict]: ...
 
-    def fetch_daily_adjust_factor(self, trade_date: str) -> list[dict]:
-        """逐日全市场累计 B 事件；成功空结果表示当日无事件。"""
-        ...
-
 
 class SwBoardsAdapter(Protocol):
     """申万官网板块能力（issue #118，spec #111）协议。

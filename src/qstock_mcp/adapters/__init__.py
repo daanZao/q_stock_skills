@@ -52,7 +52,6 @@ __all__ = [
     "json_safe",
     "default_adapters",
     "default_daily_adapters",
-    "default_adjustment_adapters",
     "default_qfq_adapters",
     "default_qfq_event_adapters",
     "default_snapshot_adapters",
@@ -64,7 +63,7 @@ __all__ = [
 ]
 
 
-def default_adapters() -> list[DataAdapter]:
+def default_adapters() -> list[ListAdapter]:
     """股票清单 fallback 链（issue #121 定稿）：akshare → baostock（懒加载真实库）。
 
     efinance 随东财链路整体退役（issue #121，spec #111 收口）：本链此前承载
@@ -96,27 +95,16 @@ def default_snapshot_adapters() -> list[SnapshotAdapter]:
 
 
 def default_daily_adapters() -> list[DailyAdapter]:
-    """个股日线 fallback 链（issue #112，spec #111）：腾讯 → 新浪 → baostock。
+    """raw 对拍源顺序（ADR 0010）：腾讯 → 新浪 → baostock，逐源直取。
 
-    顺序依据 #104 收盘后实测：腾讯/新浪当晚均含当日行（T+0）；腾讯原生换手率、
-    amount 万元口径、北交所 920xxx 可取，故列首；新浪作备选（全历史下载慢、
-    上游明示易封 IP）；baostock 兜底保留 tradestatus 权威停牌列与 turn 换手率。
-    东财链路（akshare *_em 系列）退出个股日线。
+    腾讯/新浪提供单票 raw 对拍；baostock 保留 tradestatus 权威停牌列与 turn
+    换手率。对拍不按首个成功源停止，东财链路退出个股日线。
     """
     from .baostock_adapter import BaostockAdapter
     from .sina_adapter import SinaAdapter
     from .tencent_adapter import TencentAdapter
 
     return [TencentAdapter(), SinaAdapter(), BaostockAdapter()]
-
-
-def default_adjustment_adapters() -> list[DailyAdapter]:
-    """raw+B 持续采集链：baostock 优先，替代源只补单票 raw。"""
-    from .baostock_adapter import BaostockAdapter
-    from .sina_adapter import SinaAdapter
-    from .tencent_adapter import TencentAdapter
-
-    return [BaostockAdapter(), TencentAdapter(), SinaAdapter()]
 
 
 def default_qfq_adapters() -> list[QfqDailyAdapter]:

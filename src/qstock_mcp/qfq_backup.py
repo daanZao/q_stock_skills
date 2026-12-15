@@ -2,7 +2,7 @@
 
 环境没有 `pg_dump`，因此备份是可重复的业务行快照：gzip JSON（列名 + 行值 +
 每票业务哈希 + 计数），恢复时按股票整体替换并核验行数与哈希。它只服务
-`stock_daily_qfq`，不触碰 raw/legacy/hfq/state。
+`stock_daily_qfq`，不修改其他表。
 
 生产写入前由 `qfq-backfill --backup-dir` 调用；测试演练只在小样本上验证。
 """

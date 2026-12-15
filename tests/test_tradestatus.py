@@ -1,7 +1,7 @@
-"""stock_daily tradestatus 列与 baostock 权威停牌状态（issue #80）。
+"""tradestatus 停牌语义：baostock 权威停牌状态与 qfq 查询标注（issue #80）。
 
-- stock_daily 加 tradestatus 列（DDL 迁移幂等、现库不丢数据）；
-- baostock 路径写入权威停牌状态（0 停牌/1 正常），其他路径为 null。
+旧 stock_daily 的 tradestatus 迁移已随 #234 退出；停牌语义保留在
+baostock 映射与对外 qfq 读模型（stock_daily_qfq.tradestatus）。
 """
 
 import psycopg2
@@ -60,61 +60,18 @@ def _seed_qfq_rows(pg_test, rows):
     conn.close()
 
 
-# ---------------------------------------------------------------- DDL 迁移
+# ---------------------------------------------------------------- active schema
 
 
-def test_schema_has_tradestatus_column(pg_test):
+def test_new_schema_has_no_legacy_stock_daily_table(pg_test):
+    """#234：active schema 停建旧 stock_daily，tradestatus 语义只走 qfq/baostock。"""
+    reset_test_schema(pg_test)
     _init(pg_test)
     conn = psycopg2.connect(pg_test)
     with conn.cursor() as cur:
-        cur.execute(
-            "SELECT data_type FROM information_schema.columns"
-            " WHERE table_name = 'stock_daily' AND column_name = 'tradestatus'"
-        )
-        assert cur.fetchone()[0] == "integer"
+        cur.execute("SELECT to_regclass('public.stock_daily')")
+        assert cur.fetchone()[0] is None
     conn.close()
-
-
-def test_existing_db_migration_keeps_data(pg_test):
-    """现库迁移：旧形态表（无 tradestatus 列）加列不丢数据，幂等重跑。"""
-    reset_test_schema(pg_test)
-    conn = psycopg2.connect(pg_test)
-    with conn.cursor() as cur:
-        cur.execute(
-            """
-            CREATE TABLE stock_daily (
-                id bigserial PRIMARY KEY,
-                stock_code text NOT NULL,
-                trade_date text NOT NULL,
-                open real, high real, low real, close real,
-                volume bigint, amount double precision,
-                amplitude real, change_percent real, change_amount real,
-                turnover_rate real,
-                adj text NOT NULL DEFAULT 'qfq',
-                source text,
-                created_at timestamp DEFAULT CURRENT_TIMESTAMP,
-                updated_at timestamp DEFAULT CURRENT_TIMESTAMP,
-                CONSTRAINT stock_daily_code_date_adj_key
-                    UNIQUE (stock_code, trade_date, adj)
-            )
-            """
-        )
-        cur.execute(
-            "INSERT INTO stock_daily (stock_code, trade_date, close, adj, source)"
-            " VALUES ('600519', '20261013', 1700.0, 'qfq', 'akshare')"
-        )
-    conn.commit()
-    ensure_schema(conn)
-    ensure_schema(conn)
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT close, tradestatus FROM stock_daily"
-            " WHERE stock_code = '600519' AND trade_date = '20261013'"
-        )
-        close, tradestatus = cur.fetchone()
-    conn.close()
-    assert close == 1700.0
-    assert tradestatus is None
 
 
 # ---------------------------------------------------------------- baostock 权威停牌状态

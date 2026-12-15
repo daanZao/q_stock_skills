@@ -130,7 +130,7 @@ fetch/backfill 模式 JSON 示例：
   携带 `day_amount` 元数据键仅供对拍（非落库列，repository 忽略）。
 - **close_price / change_percent**：交易所官方汇总不提供（披露文本中的
   "偏离值"是偏离基准的数值，≠ 个股涨跌幅，**不伪造**置 null）。需要时可与
-  `stock_daily` 按 (stock_code, trade_date) join 补齐。
+  `stock_daily_qfq` 按 (stock_code, trade_date) join 补齐。
 - **turnover_rate**：仅披露原因为"日/当日换手率达到X%"时可从文本提取实际
   值；其余情形（振幅/偏离值等）置 null。
 - **lhb_stock_statistic**：**库内自算**（issue #114 定稿，spec 冲突修正）——

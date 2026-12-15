@@ -1,9 +1,8 @@
-"""stock_daily / market_snapshot 落库与读取：按业务键 upsert。
+"""业务数据落库与读取：按业务键 upsert。
 
-stock_daily 业务键 (stock_code, trade_date, adj)；market_snapshot 业务键
-(trade_date, stock_code)。每行记录实际来源 source；重复 upsert 幂等
-（不产生重复行，更新为最新值）。init 轻量初始化（issue #8）新增
-stock_list（主键 stock_code）与 index_daily（业务键 index_code + trade_date）。
+market_snapshot 业务键 (trade_date, stock_code)；stock_list 主键 stock_code；
+index_daily 业务键 (index_code, trade_date)；raw/qfq、盘面、资讯等表见各段
+注释。每行记录实际来源 source；重复 upsert 幂等（不产生重复行，更新为最新值）。
 """
 
 import hashlib
@@ -32,69 +31,6 @@ from .adapters.base import (
 from .dates import add_days
 
 log = logging.getLogger(__name__)
-
-_UPSERT_SQL = """
-INSERT INTO stock_daily (stock_code, trade_date, {cols}, adj, source, tradestatus, updated_at)
-VALUES %s
-ON CONFLICT (stock_code, trade_date, adj) DO UPDATE SET
-    {updates},
-    source = EXCLUDED.source,
-    tradestatus = EXCLUDED.tradestatus,
-    updated_at = CURRENT_TIMESTAMP
-""".format(
-    cols=", ".join(BAR_FIELDS[1:]),
-    updates=", ".join(f"{c} = EXCLUDED.{c}" for c in BAR_FIELDS[1:]),
-)
-
-
-def upsert_daily(conn, stock_code: str, adj: str, rows: list[dict], source: str) -> int:
-    """按业务键 upsert，返回写入行数。
-
-    tradestatus（权威停牌状态，issue #80）：仅 baostock 路径带值，其余源为 None。
-    """
-    values = [
-        [stock_code, row["trade_date"]]
-        + [row.get(f) for f in BAR_FIELDS[1:]]
-        + [adj, source, row.get("tradestatus")]
-        for row in rows
-    ]
-    if not values:
-        return 0
-    with conn.cursor() as cur:
-        execute_values(
-            cur,
-            _UPSERT_SQL,
-            values,
-            # 占位符数 = stock_code + trade_date + 数据列 + adj + source + tradestatus
-            template="(" + ", ".join(["%s"] * (len(BAR_FIELDS) + 4)) + ", CURRENT_TIMESTAMP)",
-        )
-    conn.commit()
-    return len(values)
-
-
-def upsert_daily_rows(conn, rows: list[dict], source: str) -> int:
-    """全市场批量 upsert（次晨批，issue #83）：行自带 stock_code 与 adj。
-
-    与 upsert_daily 同业务键（stock_code, trade_date, adj），重复执行幂等覆盖。
-    """
-    values = [
-        [row["stock_code"], row["trade_date"]]
-        + [row.get(f) for f in BAR_FIELDS[1:]]
-        + [row["adj"], source, row.get("tradestatus")]
-        for row in rows
-    ]
-    if not values:
-        return 0
-    with conn.cursor() as cur:
-        execute_values(
-            cur,
-            _UPSERT_SQL,
-            values,
-            template="(" + ", ".join(["%s"] * (len(BAR_FIELDS) + 4)) + ", CURRENT_TIMESTAMP)",
-        )
-    conn.commit()
-    return len(values)
-
 
 def replace_daily_qfq(
     conn, stock_code: str, start: str, end: str, rows: list[dict], source: str

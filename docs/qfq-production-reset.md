@@ -7,9 +7,9 @@
 ## 1. 角色与硬边界
 
 - #214 只交付 SQL 和手册；实现 agent 不执行生产清表或生产 refresh。
-- 生产执行归 #218，必须由操作者独立确认。清表前停止相关服务及 daily/morning/close 等写入方。
-- 从清表开始，到 #218 导入/追赶和 #219 切读验收完成前保持停服；`stock_daily_qfq` 无数据即不提供服务，不回退 legacy/hfq，不增加程序空表检测。
-- 固定 SQL：`scripts/qfq_production_reset.sql`。它只清 `stock_daily_raw`、`stock_daily_qfq`、`qfq_backfill_commit`，不使用 `CASCADE`；保留 `stock_qfq_event`、`collection_log` 和 legacy/hfq/state。
+- 生产执行归 #218，必须由操作者独立确认。清表前停止相关服务及 morning/close/qfq-catchup 等写入方。
+- 从清表开始，到 #218 导入/追赶和 #219 切读验收完成前保持停服；`stock_daily_qfq` 无数据即不提供服务，不启用第二套价格服务，不增加程序空表检测。
+- 固定 SQL：`scripts/qfq_production_reset.sql`。它只清 `stock_daily_raw`、`stock_daily_qfq`、`qfq_backfill_commit`，不使用 `CASCADE`；保留 `stock_qfq_event`、`collection_log` 等现役审计。active schema 只创建现役表。
 - 清空 qfq 造成的零 pending 不是健康证据。清表后禁止旧 manifest/resume；生产导入必须使用 #223 新冻结的交付工件和独立审计，不得续跑旧回填。
 
 ## 2. 预检
@@ -29,8 +29,6 @@ psql "$PG_DSN" --set=ON_ERROR_STOP=1 -c \
   "SELECT count(*) FILTER (WHERE adjustment_status IS NOT NULL) AS pending, count(*) AS rows FROM stock_daily_qfq"
 psql "$PG_DSN" --set=ON_ERROR_STOP=1 -c \
   "SELECT count(*) AS commit_rows FROM qfq_backfill_commit"
-psql "$PG_DSN" --set=ON_ERROR_STOP=1 -c \
-  "SELECT id, mode, updated_at FROM stock_adjustment_switch_state"
 ```
 
 核对目标库、当前最大日期、pending、提交台账、并发停止状态和工件目录。任何不符即停止。
@@ -96,7 +94,7 @@ SQL 会拒绝数据库名不符或确认令牌缺失的执行，并在事务内�
 1. 保持停服，由 #218 使用 #223 的 `direct-restore` 固定工件导入已验收响应归档与可用 qfq。导入前执行 dry-run，核对来源 manifest/db_identity、Universe、冻结截止日、内容哈希、目标库、新鲜度和冲突；混合响应必须保留 `adjustflag` 与整窗隔离，不能把归档覆盖宣称为纯 qfq 完整。不得用现有 `qfq-restore` 或写前 backup 替代结果冻结产物。操作契约见 `docs/direct-delivery-cli.md`。
 2. 不补冻结截止日之前的 raw。导入后逐日追赶 `(冻结截止日, 恢复目标日]` 的权威 raw 和事件集：无事件行以 `raw_identity` 追加并继承当前统一锚；有事件股票保留现有逻辑，按 #227 以 `qfq_anchor_date + MAX(created_at)` 筛选候选并核验原锚定日与当前最后一日，通过统一推进全股锚，失败则单票完整刷新；新增上市股票走显式单票初始化；含 `3` 的混合响应窗口不得重锚或借追赶解除隔离；不得从 qfq 反推 raw。固定入口、生产开关、备份与 `--resume` 契约见 `docs/qfq-catchup-cli.md`。#227/#217 的干净库重跑已通过；生产追赶仍由 #218 独立预检、人工确认和执行，不随本次验收自动授权。
 3. 追赶后核验 qfq/raw 实际覆盖、混合响应隔离清单和全部未决 pending。隔离不属于 pending，不进入自动补偿；派生输入发生变化时，用 #224 已验证代码重算受影响结果，不导入陈旧派生快照。
-4. #219 完成查询、消费者、混合响应隔离、pending 和真实场景验收后才恢复服务；含 `3` 窗口必须继续整窗不可用。清表期间不得回退 legacy/hfq。
+4. #219 完成查询、消费者、混合响应隔离、pending 和真实场景验收后才恢复服务；含 `3` 窗口必须继续整窗不可用。清表期间不得启用第二套价格服务。
 
 ## 6. 回滚
 

@@ -2,7 +2,7 @@
 
 规则与输入完整性统一委托 #224 已验证的固定口径核心：60 交易日 qfq 收盘新高
 ∪ 近 10 交易日 zt_pool 至少 2 次涨停。窗口、当日截面、pending 和混合响应隔离
-均直接读取 stock_daily_qfq / zt_pool，不再经过旧 PriceReader 或 hfq/state。
+均直接读取 stock_daily_qfq / zt_pool。
 """
 
 from .derived_replay import (

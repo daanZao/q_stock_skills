@@ -90,30 +90,10 @@ def _seed(pg_test):
         )
         execute_values(
             cur,
-            "INSERT INTO stock_daily"
-            " (stock_code, trade_date, change_percent, amount) VALUES %s",
-            DAILY,
-        )
-        execute_values(
-            cur,
             "INSERT INTO stock_daily_qfq (stock_code, trade_date, change_percent,"
             " amount, source, value_origin) VALUES %s",
             [(code, day, pct, amount, "fake", "upstream_qfq")
              for code, day, pct, amount in DAILY],
-        )
-    conn.commit()
-    conn.close()
-
-
-def _seed_daily_rows(pg_test, rows):
-    """追加显式 adj 的日线行：(stock_code, trade_date, adj, change_percent, amount)。"""
-    conn = psycopg2.connect(pg_test)
-    with conn.cursor() as cur:
-        execute_values(
-            cur,
-            "INSERT INTO stock_daily"
-            " (stock_code, trade_date, adj, change_percent, amount) VALUES %s",
-            rows,
         )
     conn.commit()
     conn.close()
@@ -132,6 +112,9 @@ def test_aggregate_level2(pg_test):
     assert result["status"] == "ok"
     assert result["tool"] == "query_sw_board_daily"
     assert result["trade_date"] == "20240102"
+    assert result["adj"] == "qfq"
+    assert result["mode"] == "current_fallback"
+    assert result["upstream_requests"] == 0
     rows = _by_code(result)
     assert result["count"] == len(result["rows"]) == 4  # 240100/480100/480300/990100
 
@@ -220,40 +203,7 @@ def test_empty_date_count0(pg_test):
     assert result["rows"] == []
 
 
-# ------------------------------------------------- 固定 qfq，不再选择 dominant adj
-
-_ADJ_CLASS = [
-    ("000001", "240101", "2020-01-01", "sw"),
-    ("000002", "240101", "2020-01-01", "sw"),
-    ("000003", "240101", "2020-01-01", "sw"),
-]
-
-
-def _seed_class(pg_test, rows):
-    conn = psycopg2.connect(pg_test)
-    ensure_schema(conn)
-    with conn.cursor() as cur:
-        execute_values(
-            cur,
-            "INSERT INTO sw_industry_class"
-            " (stock_code, board_code, effective_date, source_system) VALUES %s",
-            rows,
-        )
-    conn.commit()
-    conn.close()
-
-
-def test_legacy_none_rows_do_not_form_fixed_qfq_cross_section(pg_test):
-    _seed_class(pg_test, _ADJ_CLASS)
-    _seed_daily_rows(pg_test, [
-        ("000001", "20240102", "none", 1.0, 100.0),
-        ("000002", "20240102", "none", 3.0, 200.0),
-        ("000003", "20240102", "none", -1.0, 100.0),
-    ])
-    result = tools_sw_board.query_sw_board_daily(trade_date="20240102", level=2)
-    assert result["status"] == "ok"
-    assert result["adj"] == "qfq"
-    assert result["count"] == 0
+# ------------------------------------------------- 固定 qfq 口径
 
 
 def test_dict_as_of(pg_test):
@@ -262,20 +212,6 @@ def test_dict_as_of(pg_test):
     result = tools_sw_board.query_sw_board_daily(trade_date="20240102")
     assert result["status"] == "ok"
     assert result["dict_as_of"] == "20240101"  # CLASS 最大 effective_date
-
-
-def test_default_trade_date_ignores_newer_legacy_rows(pg_test):
-    """最新日期只认固定 qfq，不借较新的 legacy none 行推进横截面。"""
-    _seed(pg_test)
-    _seed_daily_rows(pg_test, [
-        ("000001", "20240103", "none", 1.0, 100.0),
-        ("000002", "20240103", "none", 2.0, 200.0),
-    ])
-    result = tools_sw_board.query_sw_board_daily()
-    assert result["status"] == "ok"
-    assert result["trade_date"] == "20240102"
-    assert result["count"] == 3
-    assert {row["adj"] for row in result["rows"]} == {"qfq"}
 
 
 # ------------------------------------------------- industry_code 过滤

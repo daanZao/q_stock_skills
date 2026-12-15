@@ -1,68 +1,49 @@
-# ADR 0010：个股日线 fallback 链改为 腾讯 → 新浪 → baostock（东财退出）
-
-2026-12-14 修订：#230 决策退役旧 raw+B 写入、`daily --all` 和 qfq/hfq 多口径对拍。#233 负责迁移 `morning` 并停止其 legacy/hfq/state 写入，#234 负责删除 `daily` 写库、`--all` 和其余旧入口。目标是将 `daily` 收窄为 raw-only `--check`，有界追赶由 `qfq-catchup`、全市场 qfq 初始化由 `qfq-backfill` 承接；实施前，现有写入口仅作待退役旧路径。下文中 #167 的 raw+B 写入与复权回落仅保留为历史决策。
+# ADR 0010：个股 raw 日线对拍链为腾讯 → 新浪 → baostock
 
 2026-10-21，issue #112（spec #111；调研 #100/#104）。
+2026-12-15 修订：#234 将 `daily` 收窄为 raw-only 单日对拍。个股 qfq 的写入、来源和每日事件处理统一由 ADR 0021 规定；本 ADR 只保留三源 raw 获取与对拍决策，原多口径写库决策不再有效。
 
 ## Context
 
-- 2026-10-19 东财 push2 行情接口对本机连接级不可达，个股日线原链
-  efinance → akshare → baostock 的前两源都是东财，只剩 baostock（T+1、北交所
-  by-design 拒绝、无换手率列）可用。
-- #104 收盘后实测（15:37）：腾讯 K 线（qfq）与新浪日线当晚均返回当日行
-  （T+0），沪/深/北三只代表股 OHLC 逐值一致；baostock 仍为 T+1。
-- 北交所：baostock 不支持；腾讯 `bj920xxx` 三复权口径实测可取。旧码
-  43x/83x/87x 在腾讯侧冻结在迁码前（430047 停 2020、833171 停 2022），必须按
-  北交所官方新旧代码对照表归一化到 920 新码。
-- akshare 封装 `stock_zh_a_hist_tx` / `stock_zh_index_daily_tx` 实测把第 6 列
-  成交量误命名为 amount、丢弃真实成交额列，且符号归一化不含 920xxx——不满足
-  ADR 0006/0008 的金额/成交量口径。
+2026-10-19 东财 push2 行情接口对本机连接级不可达，原有个股日线链的前两源都依赖东财。限定样本实测表明，腾讯 K 线与新浪日线可提供当日 raw 行情，baostock 提供权威交易状态、换手率和次晨复核能力。腾讯与新浪可承担单票 raw 对拍，但不能替代 baostock 的全市场权威 raw 与复权事件输入。
+
+腾讯的 akshare 封装存在列位和单位问题，因此腾讯、新浪与 baostock 的 raw 获取都在适配层显式处理字段、代码和单位，不依赖公共 MCP 查询补数。
 
 ## Decision
 
-- **新增 `TencentAdapter`（首源）**：自研 stdlib urllib 薄封装直调
-  `proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get`，按原始列位解析
-  `[date, open, close, high, low, volume, {}, turnover%, amount万元]`。单请求
-  上游上限 640 根且忽略 start，适配器按 end 逐段向前回溯、本地裁剪区间。
-  单位换算：科创板 sh688/sh689 的 volume 实测已是股，其余（沪深主板/创业板/
-  北交所）为手 ×100 入库；amount 原生万元；turnover 原生百分数。
-- **新增 `SinaAdapter`（次源）**：复用 akshare `stock_zh_a_daily`（新浪源，
-  非东财；JS 解密与复权因子合并不重复实现）。amount 元→万元、turnover
-  fraction→百分数、volume 原生股。全历史下载慢且上游明示易封 IP，故列第二。
-- **baostock 第三（兜底）**：保留 `tradestatus` 权威停牌列；`_FIELDS` 补 `turn`
-  恢复 `turnover_rate`（个股与指数接口共用字段，`index_daily.turnover_rate`
-  同步恢复为 baostock 实测值）。
-- **链成员切换**：`default_daily_adapters()` = 腾讯 → 新浪 → baostock，继续服务
-  legacy 查询与三源对拍。#167 新增 `default_adjustment_adapters()` =
-  baostock → 腾讯 → 新浪，服务 raw+B 的单票 daily/T+0 写入；init 与 `daily --all`
-  则复用 baostock 逐日全市场管线。新写入不再直接落 qfq；`AkshareAdapter.fetch_daily`
-  （东财 `stock_zh_a_hist`）显式抛 `FetchError(kind="unsupported")` 退役。
-  其他能力面（盘面/快照/清单）仍用 `default_adapters()`，由 #111 后续 ticket
-  逐个迁移——本 ADR 只约束个股日线。
-- **北交所归一化**：`adapters/_bse_codes.py` + `data/bse_code_map.csv`（北交所
-  官方新旧代码对照表 248 条，2025-10-09 全面切换完成）。请求前把旧码归一化到
-  920 新码；对照表未覆盖的旧码原样请求（保留冻结历史可取）。归一化只作用于
-  请求，`stock_daily.stock_code` 仍记录调用方传入的代码。
-- **复权键缺失的语义**：legacy 或显式对拍请求 qfq/hfq 但上游只给 `day` 时，
-  按"无复权事件"处理并返回 day 数据（实测 920047 三口径数值一致）；不臆造调整序列。
-  回落经适配器标记、WARNING、legacy 响应/台账与 `daily --check` 源条目 note 留痕。
-  #167 新写入口固定取 raw，不再把 day 回落标成 qfq 写入。
-- **三源对拍**：`daily_parity.compare_daily_sources` 逐源直取同一交易日 bar 做
-  字段级比较、不落库。`qfq`/`none` 全字段；`hfq` 只比成交量/成交额/换手率——
-  各源后复权基准不同，价格类字段直接比会误报。固定入口
-  `qstock-scheduler daily --check`。
-- **限速**：腾讯多段回溯段间 0.3s（实测连发 5–6 个请求触发 TLS 断连）；
-  #167 全市场管线固定 baostock 串行、相邻请求至少 1.5 秒，不沿用逐股 1 秒口径。
+### 1. 固定 raw 对拍链
+
+`default_daily_adapters()` 的顺序为 **腾讯 → 新浪 → baostock**，只服务 `daily_parity.compare_daily_sources` 的逐源直取对拍：
+
+```bash
+qstock-scheduler daily --check --codes 600519,000001 --date 20261023
+```
+
+- `--check` 与 `--codes` 必填，`--date` 缺省为当日。
+- 固定 `adj=none`，不提供复权口径参数，不读取或写入数据库业务表。
+- 不提供全市场、区间、强制刷新或写库参数；全市场 qfq 初始化走 `qfq-backfill`，日常 raw/qfq 走 `morning` / `qfq-catchup`。
+- 对拍逐源直接请求同一个交易日并做字段级比较，差异、空数据和源故障按各自语义披露。
+
+### 2. 适配器职责
+
+- **腾讯**：自研 stdlib urllib 薄封装调用 K 线接口，按原始列位解析。单请求最多 640 根，区间获取按结束日向前分段并本地裁剪；amount 原生万元，成交量按市场从手换算为股。
+- **新浪**：经 akshare 的新浪日线接口取得 raw；amount 元转万元、turnover fraction 转百分数、volume 保持股。全历史下载慢且上游有封禁风险，只用于单票对拍，不用于全市场回填。
+- **baostock**：提供 raw、权威 `tradestatus`、`turn` 和前复权事件输入。它在日常管线中的写入职责由 ADR 0021 规定，不由本对拍命令触发。
+- 东财个股日线保持退役，不得重新接入 raw 对拍链。
+
+### 3. 北交所代码归一化
+
+`adapters/_bse_codes.py` 与 `data/bse_code_map.csv` 使用北交所官方新旧代码对照表。请求前将旧码归一化到 920 新码；对照表未覆盖的旧码保留原样请求。归一化只影响上游请求，响应仍保留调用方代码。
+
+`base.is_bse_code` 是 baostock 的拒绝守卫，不是全市场路由规则；新增北交所数据源时使用 `_bse_codes.market_of`，不得复用拒绝守卫推断市场。
+
+### 4. 请求节奏
+
+腾讯多段请求段间等待 0.3 秒。baostock 的 login/query/page/logout 统一执行 ADR 0019 的协议级节流、会话、预算和连续连接失败熔断；对拍命令不叠加第二层 baostock 节流。
 
 ## Consequences
 
-- 收盘后当晚可通过单票替代源落 T+0 raw；个股日线不再依赖东财。
-- init 与 `daily --all` 已改为逐日全市场 raw+因子，不再执行“腾讯逐股全历史约
-  19 次请求”的旧回溯；日常权威修订仍优先 `morning`。
-- 新浪走全历史下载（老股 6.5–15.4s）且封 IP 风险有官方文档背书，只作单票 raw
-  备选，不作全市场回填源。
-- 腾讯/新浪无权威 `tradestatus` 与 pctChg：其 raw 可返回但保持 partial，不能用
-  推算 change_percent 反推 B0；停牌与权威修订仍靠 baostock。对拍容差规则不变。
-- 北交所旧码/新码若混用会形成两条 `stock_daily` 序列；统一代码口径需单独的
-  数据迁移动作。
-- `default_adapters()` 仍含东财，其他能力面的退役不在本 ADR 范围内。
+- `daily` 是只读上游的数据质量工具，不再是行情生产入口；对拍成功不表示库内 raw/qfq 覆盖完整。
+- 腾讯/新浪缺少权威交易状态和部分权威修订字段，其结果只用于字段对拍，不能据此生成 qfq 或推断复权事件。
+- 日常权威 raw 由 `morning` / `qfq-catchup` 写入；qfq 初始化来自 baostock `adjustflag=2` 完整响应，每日新增和事件重锚分别使用 `raw_identity` 与 `local_reanchor`。
+- 北交所可以被单票 raw 对拍源支持，但这不把它纳入默认 qfq Universe；qfq Universe 仍按 ADR 0021 §1.1 判定。

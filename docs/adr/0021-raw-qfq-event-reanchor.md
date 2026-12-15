@@ -15,6 +15,7 @@
 2026-12-14 十二次修订：#230 经整体重检拆为 #233/#234/#235，目标依次是迁移 morning 到新日常管线、退出旧实现和退役一次性迁移工具。raw/qfq 分表且服务解耦，缺少当日 raw 不影响既有 qfq 查询；daily 将只保留 raw-only 对拍，init 将删除旧 backfill 分支，active schema 将停建旧表。
 2026-12-14 十三次修订：用户在 #233 验收中再次明确 MCP 服务侧只提供 qfq，禁止保存或使用 raw；`init_database(backfill_history=)`、`daily_adapters` 与 `_init_backfill` 随即从 MCP 及 tools_init 核心删除，不再留待 #234；MCP 的 `init_database` 同步退出，轻量初始化迁至 `qstock-scheduler init`，MCP 不执行 DDL。
 2026-12-15 十四次修订：#236 RC 决策要求完成 #232/#234/#235，#149 作为新的 skill 侧需求不纳入当前 RC。#221 从旧库原地物理删表改为备份/恢复一致性工件：备份与恢复不报错、现役表定义一致、固定种子抽样行哈希一致，MCP 数据库查询典型调用不报错。后续生产重建使用既有备份/恢复，不重新全量抓取；用户指定后续以 `stock_prod` 为当前生产库，既有 `qstock_prod` 工件保留为历史证据。
+2026-12-15 十五次修订：#234 经 Q1–Q11 确认 CLI 旧写入退出、共享核心与 active schema 清理边界。`daily` 只保留 raw-only 单日对拍；MCP `query_daily_qfq` 契约不变。现役文档统一说明对外 qfq 服务、初始化与每日来源、每日前向事件处理；旧模型文档失配按价格派生、公共读取、迁移状态机和 CLI/MCP 职责四条根因链清理。本修订先确立文档目标，代码删除与测试验收由 #234 完成。
 
 ## Context
 
@@ -22,7 +23,16 @@ ADR 0018 以 raw、窗口基线 B0、累计因子、物化 hfq 和每股状态�
 
 新设计比较了三条路线：继续 raw+B 读时派生、每次事件重抓单票全历史 qfq、初始化上游 qfq 后只做事件驱动重锚。第一条仍依赖完整因子与基线语义，第二条把每次事件的成本交给上游分页和日预算。第三条利用“最新锚下当日 qfq=raw”和“新事件只需缩放事件日前历史”的性质，取消 B0/hfq 中间链，同时把全历史上游请求主要限制在初始化和人工恢复。
 
-本 ADR 记录已经接受的目标架构，不代表新表已建、消费方已迁移或生产已切读。现行实现仍按既有代码运行，直到 #206 的下游任务分别完成。
+### 旧设计失配的根因链
+
+#234 的文档与代码清理沿四条根因链核对，避免只改命令名称而保留旧前提：
+
+1. **价格派生根因**：旧模型从窗口外基线和完整累计因子证明价格可用，因而派生出 B0、F、hfq、每股 state 及配套回填验收。新模型改为初始化上游 qfq、最新锚下 raw 恒等追加和 fore-only 前向事件重锚，这些中间事实与状态不再存在。
+2. **公共读取根因**：多口径 legacy 与读时派生需要统一 PriceReader 和读取切换。新模型只有 `stock_daily_qfq` 一个对外读模型，`server.py` 经 `tools_daily.query_daily_qfq` 和 `repository.select_daily_qfq` 纯读，不再需要公共读取委托。
+3. **迁移状态机根因**：双模型并存产生切读、修复回滚和 roll-forward。新模型通过 pending 顺序补偿、双日核验和人工单票完整刷新恢复，不恢复第二套价格服务。
+4. **职责混合根因**：CLI 与 MCP 都能写市场数据，使操作手册、DDL 所有权和消费边界相互漂移。新职责是 CLI 生产市场数据并拥有 schema，MCP 纯读市场数据；资讯和业务产物例外由 ADR 0022 单独规定。
+
+本 ADR 记录已经接受的目标架构。#218/#219 已完成生产导入、追赶和纯读 qfq 切读验收；#233 已完成日常管线迁移。#234 的旧实现与 active schema 退出仍按其实际代码和测试证据验收，文档目标不得提前读作删除已完成。
 
 ## Decision
 
@@ -46,7 +56,7 @@ ADR 0018 以 raw、窗口基线 B0、累计因子、物化 hfq 和每股状态�
 ### 1.2 人工生产重置与停服边界
 
 - #214 交付生产重置 SQL、备份恢复工件和操作手册，但实现 agent 不执行生产清表；SQL 只在 `qstock_test*` 做清空与恢复演练。生产执行必须由操作者另行确认。
-- 操作者执行重置前必须停止相关服务与写入方并完成备份。SQL 显式清理 `stock_daily_raw`、`stock_daily_qfq` 和导出审计后的 `qfq_backfill_commit`，单事务执行且不使用 `CASCADE`；保留 `stock_qfq_event`、`collection_log`、legacy/hfq/state，旧 manifest/resume 不得复用。
+- 操作者执行重置前必须停止相关服务与写入方并完成备份。SQL 显式清理 `stock_daily_raw`、`stock_daily_qfq` 和导出审计后的 `qfq_backfill_commit`，单事务执行且不使用 `CASCADE`；保留 `stock_qfq_event`、`collection_log` 等现役审计，旧 manifest/resume 不得复用。active schema 只创建现役表，重置与恢复不得重新引入第二套价格模型。
 - 重置后不补冻结产物截止日之前的历史 raw，也不得从 qfq 反推 raw。生产导入后只追赶 `(冻结截止日, 恢复目标日]` 的权威 raw 并持续向前积累；内部 raw 读取和覆盖核验不承诺冻结截止日前的覆盖，也不因此形成对外 raw 查询。
 - qfq 由 #211 在隔离环境完成默认 2012 窗口回填，经 #217 硬验收后由 #223 冻结并导出。#218 只导入已验收产物，不再默认在生产重新执行全量 `qfq-backfill`。清表后 `stock_daily_qfq` 无数据即不提供服务；停服持续到生产导入、缺口追赶与 #219 切读验收完成，不回退 legacy/hfq 冒充可用。这是运维规约，不增加全局空表检测代码。
 - 冻结后的缺口复用每日追加与事件管线：无事件行以 `raw_identity` 追加，有事件股票保留现有重锚逻辑，并按 #227 以 `qfq_anchor_date + MAX(created_at)` 筛选需要核验的候选事件；核验原锚定日与当前最后一日，通过则统一推进全股锚，失败则单票完整刷新。新增上市股票走显式单票初始化。失败保留 pending 并按既有顺序补偿，不能为追赶伪造连续覆盖。冻结产物中的混合响应必须保留整窗隔离，不得在生产导入或追赶时重锚、放行或冒充纯 qfq 覆盖。#227/#217 的干净库重跑已通过；生产追赶仍由 #218 独立预检、人工确认和执行，不随本次验收自动授权。
@@ -122,6 +132,30 @@ pending 表示事件集尚未核验，或事件日前历史尚未完成重锚，
 - close 与 morning 的既有分工保留：morning 由 #233 迁移到内部 raw、qfq 追加与前向事件管线；close 继续原盘面任务和只读 pending 披露。#205 由 #233 验收关闭，不恢复公共 `fetch_daily`。
 - #219 生产切读后由 #230 拆成三个顺序子票：#233 提取共享 raw/qfq 日常增量并迁移 morning；#234 删除 B0/hfq/state、旧 PriceReader、旧切读状态机、`daily` 写库与 `--all` 及 active schema 旧表定义，同时保留 `daily --check` 的 raw-only 对拍；init 旧 backfill 分支已由 #233 按用户验收要求提前删除；#235 删除已完成使命的 mixed-import 与 cutover-acceptance 并完成文档/issue 收尾。#221 在 #234/#235 后以可重复备份/恢复工件核验现役表定义和固定种子抽样行哈希，不再以旧库原地物理删除作为 RC 验收方式。代码完成、数据处理、硬验收、派生验证、公共契约收口、生产导入和切读分别验收。
 - #158 及下辖旧模型任务保留审计记录并标为废弃，链接 #206；不得继续沿用旧 B0 验收公式或把旧开发演练当作新模型生产证据。
+
+### 7. 现役代码的三条说明链
+
+现役代码文档必须能分别回答“对外提供什么、数据从哪里来、每日事件怎样处理”，并把三层说明链接到实际代码。
+
+#### 7.1 对外纯读 qfq
+
+`server.py:query_daily_qfq` → `tools_daily.query_daily_qfq` → `repository.select_daily_qfq` → `stock_daily_qfq`。工具固定前复权，不接受 `adj`，不触发上游、自愈或写库；返回 OHLC/preclose 的 10 位字符串、行级 `value_origin` / `qfq_anchor_date` 和股票级全部 pending。raw 只供内部核心与 CLI 使用；混合响应窗口在查询前整窗拒绝，北交所等默认 Universe 外代码按明确原因披露。
+
+#### 7.2 初始化与每日价格来源
+
+- `qfq-backfill` / `qfq-refresh` → `initialize_daily_qfq`：从 baostock 取得完整 `adjustflag=2` 单票响应，经校验后按窗口事务替换，初始化价格记 `value_origin='upstream_qfq'`。该标记说明请求通道，单行实际口径仍以 `adjustflag` 为准。
+- `morning` / `qfq-catchup` → `run_daily_qfq_increment`：先写入当日权威 raw；无事件新增行在最新锚下满足 `qfq=raw`，由 `append_daily_qfq` 恒等复制并记 `raw_identity`。无当日 raw 时不伪造新行或 pending，既有 qfq 查询不受影响。
+- 前向事件导致的历史价格变化记 `local_reanchor`。只有 OHLC/preclose 由本地事件乘算；volume/amount/turn/tradestatus/pctChg/isST 保持各自上游来源和单位。`source`、`value_origin`、`qfq_anchor_date`、`adjustment_status` 是本地元数据。
+
+#### 7.3 每日前向事件
+
+`morning` / `qfq-catchup` → `run_daily_qfq_increment` → `append_daily_qfq` → `stock_qfq_event` / `stock_daily_qfq`。
+
+1. 获取全市场事件集；只有成功空结果表示无事件。事件集失败时当日 raw/qfq 新行仍提交，并记录 `factor_unverified`。
+2. 对当前锚所属行取 `MAX(created_at)`，按 `qfq_anchor_date < event_date <= MAX(created_at)` 筛选候选，按事件日升序处理。已处理事件由 `stock_qfq_event` 防重。
+3. 按需查询单票因子历史，只取相邻 `foreAdjustFactor`，计算 `f_T=fore_prev/fore_cur`。本地重锚只更新 `date<T` 的 OHLC/preclose；T 日及之后行与全部非价格字段不变。
+4. 处理后以当前事件点的 qfq/raw 核验原锚定日和当前最后一日。两日满足双容差时不再改价，统一推进全股锚；任一日不符时执行单票完整 `qfq-refresh`。
+5. 刷新失败保留旧版本并记录 `reanchor_pending`，停止该股票后续事件。多个 pending 按事件日升序补偿，当日新行持续有效；混合窗口不属于 pending，只能由可信纯 `2` 响应整窗替换。
 
 ## Considered Options
 

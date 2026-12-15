@@ -79,20 +79,25 @@ def test_daily_increment_appends_existing_and_initializes_new_listing(pg_test):
     assert result["status"] == "ok", result
     assert result["appended"] == 1
     assert result["new_initialized"] == 1
-    assert query_daily_qfq(
-        "600519", start="20240101", end="20240104"
-    )["count"] == 2
-    assert query_daily_qfq(
-        "000603", start="20240101", end="20240104"
-    )["count"] == 1
+    existing = query_daily_qfq("600519", start="20240101", end="20240104")
+    assert existing["count"] == 2
+    assert [row["value_origin"] for row in existing["rows"]] == [
+        "upstream_qfq", "raw_identity",
+    ]
+    initialized = query_daily_qfq("000603", start="20240101", end="20240104")
+    assert initialized["count"] == 1
+    assert initialized["rows"][0]["value_origin"] == "upstream_qfq"
+    assert initialized["rows"][0]["close"] == "20.0000000000"
     with conn.cursor() as cur:
-        cur.execute("SELECT count(*) FROM stock_daily")
-        assert cur.fetchone()[0] == 0
-        cur.execute("SELECT count(*) FROM stock_adjust_factor")
-        assert cur.fetchone()[0] == 0
-        cur.execute("SELECT count(*) FROM stock_daily_hfq")
-        assert cur.fetchone()[0] == 0
-        cur.execute("SELECT count(*) FROM stock_factor_state")
+        cur.execute(
+            "SELECT stock_code, close, volume, amount, source"
+            " FROM stock_daily_raw ORDER BY stock_code"
+        )
+        assert cur.fetchall() == [
+            ("000603", 20, 1000, 2000, "baostock"),
+            ("600519", 20, 1000, 2000, "baostock"),
+        ]
+        cur.execute("SELECT count(*) FROM stock_qfq_event")
         assert cur.fetchone()[0] == 0
     conn.close()
 
@@ -138,6 +143,14 @@ def test_daily_increment_event_failure_still_appends_raw_identity(pg_test):
     assert qfq["rows"][-1]["value_origin"] == "raw_identity"
     assert qfq["pending_event_dates"] == ["20240104"]
     assert qfq["rows"][-1]["adjustment_status"] == "factor_unverified"
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT trade_date, close, volume, amount, source"
+            " FROM stock_daily_raw WHERE stock_code='600519'"
+        )
+        assert cur.fetchall() == [("20240104", 20, 1000, 2000, "baostock")]
+        cur.execute("SELECT count(*) FROM stock_qfq_event")
+        assert cur.fetchone()[0] == 0
     conn.close()
 
 

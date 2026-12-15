@@ -26,7 +26,7 @@
 
 实时语义 section（`fetch_board_snapshot` 的 `boards`/`indices`、`fetch_market_snapshot`）的上游接口只有当日实时口径，**历史日期回补 by-design 不支持**，归 `unsupported`：对历史日期（trade_date < 当日）调用返回 section 级/工具级 `status:"error"` + `error_kind:"unsupported"` + `detail:"realtime_section_no_backfill"`，**零落库**（含台账——未发生采集动作）。请求的 section 全部被防线拒收时工具整体 `error_kind:"unsupported"`。这与适配器层 `FetchError(kind="unsupported")` 同词汇：by-design 不支持，不算抓取故障、不参与 `upstream_unreachable` 判定、不触发核心 section fail-fast。
 
-关联防线（同属 #78，细节不在本 ADR 展开）：`indices` 段落库前校验行级日期==请求日期（不符即 `detail:"date_mismatch"` 零落库）；`fetch_market_snapshot` 传入日期与 API 生效日期不符（含 API 未报告）即 `status:"error"` + `detail:"date_mismatch"` 零落库；交易时段内（交易日 09:30–15:00 东八区）`stock_daily`/`index_daily` 写路径跳过当日行落库（盘中禁写，响应带 `note`，盘中 fetch/query 正常返回数据）。当日正常路径行为不变。
+关联防线（同属 #78，细节不在本 ADR 展开）：`indices` 段落库前校验行级日期==请求日期（不符即 `detail:"date_mismatch"` 零落库）；`fetch_market_snapshot` 传入日期与 API 生效日期不符（含 API 未报告）即 `status:"error"` + `detail:"date_mismatch"` 零落库；交易时段内（交易日 09:30–15:00 东八区）`stock_daily_raw`/`stock_daily_qfq`/`index_daily` 写路径跳过当日行落库（盘中禁写，响应带 `note`，盘中 fetch/query 正常返回数据）。当日正常路径行为不变。
 
 ## 补记（2026-10-21，issue #112，spec #111）：北交所不再整体 unsupported；日线源代码归一化
 
@@ -66,9 +66,9 @@ ok/empty/error 三态，会被判成"每天永久 error"——复盘每天走中
 - **消费方（daily-review）**：`planned_absent` 不触发中止线、不进异常报告
   失败清单；按"计划缺席"降级出报并在 `data_gaps`/就绪台账标注原因。
 
-## 2026-12-14 修订（#230）：旧复权审计 section 的退役决策
+## 2026-12-15 修订（#234）：现役日线台账
 
-`stock_daily`、`stock_adjust_factor`、`stock_factor_repair`、`stock_factor_retracted` 属于 legacy 或 ADR 0018 旧 raw+B/hfq/state 管线。目标是 #233 让 `morning` 停止 legacy 写入，#234 删除其余旧写入、实现与入口，#221 再以备份/恢复工件核验现役表定义和固定种子抽样行哈希；完成后，内部日线采集使用 `stock_daily_raw`，qfq 追加与事件处理使用 `stock_daily_qfq`。旧 section 的既有 append-only 行始终保留供审计；在对应子票完成前，现有写入与判据仍按实际代码评价，不提前视为已退役。以下补记保留原始决策供追溯。
+内部日线以 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 和 qfq 初始化/追加的成功、确认空日和失败；提交断点、前向事件和 pending 以 `qfq_backfill_commit`、`stock_qfq_event`、qfq 业务行及运行工件为判据，不用采集台账代替事务状态。历史 `collection_log` 行保持 append-only，只用于审计其发生时的动作；现役写入和覆盖判断不使用已退出模型的 section。
 
 ## 历史补记（2026-11-05，issue #163）：collection_log 扩出复权审计 section/error_kind
 

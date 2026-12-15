@@ -2,10 +2,10 @@
 
 本文分两部分：
 
-- **第一章：快速引导**——从空库开始，准备最近 90 个交易日的历史分析数据。
+- **第一章：快速引导**——从空库开始，初始化全市场 qfq，并准备最近 90 个交易日的其他历史分析数据。
 - **第二章：调度 CLI 命令手册**——按任务查找全部 `qstock-scheduler` 子命令。
 
-完成快速引导后，库内应有最近 90 个交易日的全市场个股日线、7 大指数日线、申万一级/二级板块，以及龙虎榜 basic 与滚动统计。这里的目标是**历史分析就绪**，不表示过去 90 个交易日的每日复盘都能完整重做：全市场快照、实时板块快照和营业部累计榜等数据无法全部事后恢复。
+完成快速引导后，库内应有默认 2012 年以来的全市场 qfq，以及最近 90 个交易日的 7 大指数日线、申万一级/二级板块、龙虎榜 basic 与滚动统计。这里的目标是**历史分析就绪**，不表示过去 90 个交易日的每日复盘都能完整重做：全市场快照、实时板块快照和营业部累计榜等数据无法全部事后恢复。
 
 > 显式 `--force` 才要求整窗重抓并覆盖窗口内同业务键数据，窗口外业务数据不动。龙虎榜非强制模式保留已确认的完整官方日（含确认空日）；已有库执行强制刷新前请备份，各写库命令的还原方法见对应专项手册。
 
@@ -13,8 +13,9 @@
 
 | 数据 | 形态 | 可补范围与前置依赖 | 一致性策略 |
 | --- | --- | --- | --- |
-| 股票清单 | 当前原始清单 | 全市场个股日线的前置；不代表历史 Universe | 先刷新清单，再执行 `daily --all` |
-| 个股、指数日线 | 个股 raw+累计 B 与派生；指数原始行情 | 可按 90 日窗口或更深历史回补；个股 qfq 在读取时派生 | 个股按日全市场采集并重建；指数按业务键补采与覆盖核验 |
+| 股票清单 | 当前原始清单 | 全市场 qfq 初始化的前置；不代表历史 Universe | 先刷新清单，再由 `qfq-backfill` 固定 Universe/窗口并写 manifest |
+| 个股 qfq | 上游初始化响应 + 每日事件驱动读模型 | 初始化/恢复按单票完整窗口获取；首轮默认 2012 年 | 纯 `2` 响应记 upstream_qfq；每日新增记 raw_identity；事件历史调整记 local_reanchor |
+| 指数日线 | 原始指数行情 | 可按 90 日窗口或更深历史回补 | 按业务键补采与覆盖核验 |
 | 申万板块历史 | 原始板块行情 | 申万官网趋势数据可回溯至 1999 年；限当前一级/二级口径 | `--force` 整窗重抓，默认逐板断点续跑；旧口径只读 |
 | 龙虎榜 basic | 原始披露 | 交易所官方源实测沪深可回溯至 2015 年、北交所至 2021 年开市；同花顺主采深度待验证；深圳失败才由官方补缺 | 同花顺校验通过即完整；完整官方日默认保留，`--force` 才替换；实际重抓日原子替换 |
 | 龙虎榜滚动统计 | 物化派生数据 | 由 basic 与窗前 60 日历日输入派生 | 按当前公式 DELETE+INSERT 重算；staging 复用完整输入且窗外零写入 |
@@ -48,7 +49,7 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 .venv/bin/qstock-scheduler init
 ```
 
-该命令完成建表和轻量初始化，不采集或写入个股 raw/旧复权数据。MCP 不提供 `init_database`，也不执行 DDL；全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
+该命令完成建表和轻量初始化，不采集或写入个股 raw/qfq。MCP 不提供 `init_database`，也不执行 DDL；全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
 
 **成功标志**：返回 `status="ok"`，且 `parts.stock_list.status="ok"`。如果返回 `partial_error`，查看 `failed_parts` 和各 part 的错误，修正后重试；不要继续跑全量任务。
 
@@ -60,18 +61,18 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 .venv/bin/qstock-scheduler coverage --trading-days 90
 ```
 
-查看各数据面的 `missing_days` 和 `status`，再确认是否按本指南覆盖窗内数据。预检发现缺口时返回退出码 1，表示“覆盖不完整”，不是命令自身故障。空库可跳过本步。个股缺省按固定 qfq 核验；本章 `daily --all` 产生 raw 事实时，验收命令显式加 `--adj none`，不以旧 hfq/state 代替 qfq 覆盖。
+查看各数据面的 `missing_days` 和 `status`，再确认是否按本指南覆盖窗内数据。预检发现缺口时返回退出码 1，表示“覆盖不完整”，不是命令自身故障。空库可跳过本步。个股缺省按固定 qfq 核验；如需单独检查内部 raw，再显式执行一次 `--adj none`，两者覆盖与 pending 结论不能混用。
 
-已有库还要保存窗外业务行与复权口径基线，供第 8 步做刷新前后对照。把 `START`/`END` 换成实际窗口：
+已有库还要保存窗外业务行，供第 8 步做刷新前后对照。把 `START`/`END` 换成实际窗口：
 
 ```bash
 psql "$PG_DSN" -c "
-SELECT 'stock_daily_raw' AS section, md5(string_agg(md5(stock_daily_raw::text), '' ORDER BY md5(stock_daily_raw::text))) FROM stock_daily_raw WHERE trade_date NOT BETWEEN 'START' AND 'END'
+SELECT 'stock_daily_qfq' AS section, md5(string_agg(md5(stock_daily_qfq::text), '' ORDER BY md5(stock_daily_qfq::text))) FROM stock_daily_qfq WHERE trade_date NOT BETWEEN 'START' AND 'END'
+UNION ALL SELECT 'stock_daily_raw', md5(string_agg(md5(stock_daily_raw::text), '' ORDER BY md5(stock_daily_raw::text))) FROM stock_daily_raw WHERE trade_date NOT BETWEEN 'START' AND 'END'
 UNION ALL SELECT 'index_daily', md5(string_agg(md5(index_daily::text), '' ORDER BY md5(index_daily::text))) FROM index_daily WHERE trade_date NOT BETWEEN 'START' AND 'END'
 UNION ALL SELECT 'market_boards', md5(string_agg(md5(market_boards::text), '' ORDER BY md5(market_boards::text))) FROM market_boards WHERE trade_date NOT BETWEEN 'START' AND 'END'
 UNION ALL SELECT 'lhb_basic', md5(string_agg(md5(lhb_basic::text), '' ORDER BY md5(lhb_basic::text))) FROM lhb_basic WHERE trade_date NOT BETWEEN 'START' AND 'END'
 UNION ALL SELECT 'lhb_stock_statistic', md5(string_agg(md5(lhb_stock_statistic::text), '' ORDER BY md5(lhb_stock_statistic::text))) FROM lhb_stock_statistic WHERE trade_date NOT BETWEEN 'START' AND 'END';
-SELECT rebuild_pending, COUNT(*) FROM stock_factor_state GROUP BY rebuild_pending ORDER BY rebuild_pending;
 " > /tmp/qstock_before.txt
 ```
 
@@ -87,35 +88,35 @@ SELECT rebuild_pending, COUNT(*) FROM stock_factor_state GROUP BY rebuild_pendin
 
 **成功标志**：`status="ok"`，`rows_upserted` 大于 0。若为 `empty` 或 `error`，不要继续；根据输出中的 `attempted_sources` 排查数据源后重跑。
 
-### 5. 用有限重建样本做日线冒烟
+### 5. 在隔离测试库做 qfq 初始化冒烟
 
-先验证数据源、raw+B 写库与派生链路：
-
-```bash
-QSTOCK_ADJ_WINDOW_START=<90交易日窗口首日> \
-  .venv/bin/qstock-scheduler daily --all --limit 20 --trading-days 90
-```
-
-`--limit` 只限制事件票本地重建，不减少逐日全市场请求，因此结果会带 `limited` 并按
-`partial_error` 报告。检查 `summary` 中无失败日、无未解释修复项，并保存 `artifacts`；
-不要把有限样本当作全市场验收。
-
-### 6. 刷新全市场个股日线
+`--codes` 只允许 `qstock_test*`。使用独立测试库和固定截止日，验证完整响应、分页、字段、价格精度和提交工件：
 
 ```bash
-QSTOCK_ADJ_WINDOW_START=<90交易日窗口首日> \
-  .venv/bin/qstock-scheduler daily --all --trading-days 90 --throttle 1.5
+PG_DSN=postgresql://localhost/qstock_test_qfq \
+  .venv/bin/qstock-scheduler qfq-backfill \
+  --codes 600519,000001 --start 20120101 --end <固定截止日> \
+  --report-dir files/qfq-backfill-smoke
 ```
 
-需要建立 B0 时，变量必须设为实际窗口首日；只有覆盖该起点的完整事件集才可建锚。
-已有可信 B0 的窄窗只消费锚，不要把 90 日窗口误当成建锚权限。
+检查纯 `adjustflag=2` 响应、`value_origin=upstream_qfq`、实际 `qfq_anchor_date`、10 位价格、amount 万元、volume 股，以及 `manifest.json`、响应哈希和 `qfq_backfill_commit`。混合响应整窗隔离，不计入可用 qfq 覆盖。小样本只证明当次窗口和代码，不外推全市场工期或长期上游容量。
 
-`--all` 本身是显式整窗重刷，逐日获取全市场 raw 与因子，不再逐股请求。进度日志输出到
-stderr，最终 JSON 输出到 stdout；耗时随窗口交易日数增长，以本次 `summary` 的实际请求数
-和耗时为准，不沿用旧逐股耗时估算。
+### 6. 初始化全市场 qfq
 
-**成功标志**：`status="ok"`、`failed=0`，无失败日或未决修复项。失败时根据 `summary`
-和 `artifacts` 定位问题，修正后重跑同一命令。
+目标库全量运行必须显式选择 `--all`，固定窗口、Universe、备份和报告目录。生产写操作还须操作者独立确认并显式设置生产开关：
+
+```bash
+QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
+  .venv/bin/qstock-scheduler qfq-backfill --all \
+  --start 20120101 --end <固定截止日> \
+  --max-runtime-seconds 7200 \
+  --backup-dir files/qfq-backfill-backup \
+  --report-dir files/qfq-backfill-full
+```
+
+运行前按 `docs/qfq-cli-design.md` 完成目标库、当前水位、预计断点、上游请求、写入表、耗时上限、备份恢复和并发预检。`init` 与 `daily` 都不承担这一步；当前生产库的备份/恢复重建归 #221，不默认重新全量抓取。
+
+**成功标志**：`status="ok"` 且提交清单符合本次 Universe；含 `3` 的隔离窗口单独披露，不能把响应归档数量当作可用 qfq 覆盖。中断或 `partial_error` 时按同一 manifest 和恢复矩阵续跑，不删除报告目录重新开始。
 
 ### 7. 刷新指数、申万板块和龙虎榜
 
@@ -132,28 +133,28 @@ stderr，最终 JSON 输出到 stdout；耗时随窗口交易日数增长，以�
 .venv/bin/qstock-scheduler lhb --trading-days 90 --force
 ```
 
-每条命令成功后再执行下一条。`status="ok"` 表示执行成功；龙虎榜正常无数据的日期会记入 `empty_days`，不属于失败。申万 `--force` 会忽略同窗口成功台账并重抓；个股与申万不加 `--force` 时仍保留各自的默认补缺口/断点续跑行为。龙虎榜不加 `--force` 时会保留完整官方日并优先复用 staging 输入，本指南的整窗刷新应显式带 force。
+每条命令成功后再执行下一条。`status="ok"` 表示执行成功；龙虎榜正常无数据的日期会记入 `empty_days`，不属于失败。申万 `--force` 会忽略同窗口成功台账并重抓；qfq 初始化没有 `--force`，新运行使用新报告目录，续跑只认同一 manifest。龙虎榜不加 `--force` 时会保留完整官方日并优先复用 staging 输入，本指南的整窗刷新应显式带 force。
 
-执行龙虎榜命令时保留 stdout JSON，核对 `source`、`source_detail`、`preserved` 与采集台账：主采、后备和官方保留应如实标注，不得把同花顺或混合来源记成纯官方。个股、指数和申万也要检查各自命令的 `failed`、逐标的失败结果及部分失败明细，不能只凭最终退出码继续。
+执行龙虎榜命令时保留 stdout JSON，核对 `source`、`source_detail`、`preserved` 与采集台账：主采、后备和官方保留应如实标注，不得把同花顺或混合来源记成纯官方。qfq、指数和申万也要检查各自命令的失败清单、逐标的结果及部分失败明细，不能只凭最终退出码继续。
 
-上述命令省略 `--end` 时，都截止最近一个已收盘交易日。若要回补到指定截止日，给快速引导中的 `daily`、`index`、`backfill`、`lhb` 以及下一步的 `coverage` **全部添加同一个** `--end YYYYMMDD`，不要混用窗口。
+上述指数、申万和龙虎榜命令省略 `--end` 时，都截止最近一个已收盘交易日。若要回补到指定截止日，给 `qfq-backfill`、`index`、`backfill`、`lhb` 以及下一步的 `coverage` **全部使用同一个** `--end YYYYMMDD`，不要混用窗口。
 
 ### 8. 验收覆盖结果
 
 ```bash
-.venv/bin/qstock-scheduler coverage --trading-days 90 --adj none
+.venv/bin/qstock-scheduler coverage --trading-days 90 --adj qfq
 ```
 
-这里显式核验 raw 日期连续性，不读取旧 hfq/state，也不把 raw 覆盖冒充 qfq 覆盖；不代表已经执行生产切读。
+这里显式核验 qfq 日期连续性，并披露 pending 与混合响应隔离。若还要检查内部 raw，另跑一次 `--adj none`；raw 覆盖不能代替 qfq 覆盖。
 
 **完成标准**：返回 `status="ok"`，且 `summary.gaps=0`。逐项检查，而不是只看退出码：
 
 - 顶层 `range` 与 `calendar_days` 是预期的 90 个交易日窗口；
-- `stock_daily` 节在 new 模式下读取 raw，与 `index_daily`、`market_boards` 各标的的 `first_date`、`last_date`、`rows` 和 `missing_days` 覆盖完整，`status="ok"`；
+- qfq、`index_daily`、`market_boards` 各标的的 `first_date`、`last_date`、`rows` 和 `missing_days` 覆盖完整，`status="ok"`；qfq pending 与混合窗口没有未披露项；
 - `lhb` 逐日的 `basic_rows`、`statistic_rows` 与 `ledger_status` 相互印证：有 basic 的日期必须有滚动统计，确认空日应有 `empty` 台账，不应残留 `error`；
-- 个股、指数和申万的刷新结果及相应采集台账也要无未处理的 `error`/`partial_error`，不能只检查龙虎榜台账。
+- qfq、指数和申万的结果及相应采集台账也要无未处理的 `error`/`partial_error`，不能只检查龙虎榜台账。
 
-已有库将第 3 步的两条 SQL 再执行一次，保存为 `/tmp/qstock_after.txt`，然后运行 `diff -u /tmp/qstock_before.txt /tmp/qstock_after.txt`：无输出才证明窗外业务行未变，各复权口径行数也未被意外合并；如有差异，先停止验收并定位原因，不能用 `summary.gaps=0` 掩盖窗外改动。
+已有库将第 3 步的 SQL 再执行一次，保存为 `/tmp/qstock_after.txt`，然后运行 `diff -u /tmp/qstock_before.txt /tmp/qstock_after.txt`：无输出才证明窗外业务行未变；如有差异，先停止验收并定位原因，不能用 `summary.gaps=0` 掩盖窗外改动。
 
 如果有缺口，`coverage` 返回 `status="error"`、退出码 1。查看 `sections` 中对应标的或日期的 `missing_days`、`status` 和采集台账状态，重跑对应刷新命令后再次验收。`coverage` 只读数据库，不会自动补数；其他命令退出码 0 也不能替代这一步。
 
@@ -185,23 +186,34 @@ stderr，最终 JSON 输出到 stdout；耗时随窗口交易日数增长，以�
   ```
 
 - **关键参数**：`--check` 逐源比较清单行数、代码集合和北交所覆盖，不落库。
-- **结果判断**：默认模式关注 `status`、`rows_upserted`、`bse_rows`；用于 `daily --all` 前，清单不能为空。
+- **结果判断**：默认模式关注 `status`、`rows_upserted`、`bse_rows`；用于 `qfq-backfill --all` 前，清单不能为空。
 - **详细手册**：[股票清单 CLI](stock-list-cli.md)。
 
-#### `daily`：个股日线抓取、区间刷新与三源对拍
+#### `qfq-backfill` / `qfq-refresh`：qfq 初始化与单票恢复
 
-- **写库**：抓取模式写 raw、累计 B、hfq/state 并落台账，不写 legacy qfq；`--check` 不写库。
+- **写库**：从 baostock 获取完整 `adjustflag=2` 单票响应，经校验后事务替换 `stock_daily_qfq`，并写提交与运行工件；混合响应整窗隔离。
 - **常用命令**：
 
   ```bash
-  .venv/bin/qstock-scheduler daily --codes 600519,000001 --date 20261023
-  .venv/bin/qstock-scheduler daily --all --trading-days 90 --throttle 1.5
-  .venv/bin/qstock-scheduler daily --codes 600519 --date 20261023 --check
+  .venv/bin/qstock-scheduler qfq-backfill --all --start 20120101 --end 20261023
+  .venv/bin/qstock-scheduler qfq-refresh --code 600519 --end 20261023 --reason "人工复核后恢复"
   ```
 
-- **关键参数**：`--codes` 与 `--all` 二选一；`--all` 固定逐日全市场整窗重刷；`--limit` 只限制事件票本地重建；单票 `--force` 整窗重抓；写库时 `--adj` 仅兼容回显，`--check` 时选择对拍口径；`--throttle` 控制请求间隔。
-- **结果判断**：完整抓取应为 `status="ok"`、`failed=0`；单票看 `results`，全市场看 `summary` 与 `artifacts`。对拍差异见 `diffs`。
-- **详细手册**：[个股日线 CLI](daily-source-cli.md)。
+- **结果判断**：核对 manifest、响应/业务哈希、`qfq_backfill_commit`、实际锚日期与 pending；归档完成不等于可用 qfq 覆盖完整。
+- **详细手册**：[qfq 初始化、续跑与人工刷新](qfq-cli-design.md)。
+
+#### `daily`：个股 raw 单日三源对拍
+
+- **写库**：否；逐源直取上游 raw，不读写数据库业务表。
+- **常用命令**：
+
+  ```bash
+  .venv/bin/qstock-scheduler daily --check --codes 600519,000001 --date 20261023
+  ```
+
+- **关键参数**：`--check` 与 `--codes` 必填；`--date` 缺省当日；固定 `adj=none`。不提供全市场、区间或写库模式。
+- **结果判断**：逐源检查 `sources` 和 `diffs`；命令完成不代表字段完全一致，也不证明库内覆盖完整。
+- **详细手册**：[个股 raw 对拍 CLI](daily-source-cli.md)。
 
 #### `index`：指数日线回补、当日补采与覆盖核验
 
@@ -231,46 +243,6 @@ stderr，最终 JSON 输出到 stdout；耗时随窗口交易日数增长，以�
 - **关键参数**：`--source sw` 为申万官网历史源；缺省从 1999 年起回补；`--trading-days` 限定交易日窗口；`--force` 忽略同窗口成功台账并整窗重抓，默认按板块断点续跑。
 - **结果判断**：关注 `status`、逐板块结果和是否出现熔断；完成后用 `coverage` 验收窗口。
 - **详细手册**：[申万板块 CLI](sw-boards-cli.md)。
-
-#### `adj-backfill`：复权回填（逐日事件集 + 全市场 raw）
-
-- **写库**：写 `stock_adjust_factor`、`stock_daily_raw`、`stock_daily_hfq`、
-  `stock_factor_state`，并落 `stock_adjust_factor`/`stock_daily_raw`/
-  `stock_factor_repair` 三类审计台账。raw 按日全市场采集，随后本地按票重建。
-- **常用命令**：
-
-  ```bash
-  .venv/bin/qstock-scheduler adj-backfill --trading-days 3 --limit 20
-  .venv/bin/qstock-scheduler adj-backfill --start 20230101 --end 20261104
-  ```
-
-- **关键参数**：`--start` 缺省 `QSTOCK_ADJ_WINDOW_START`/`20230101`；
-  `--trading-days` 与 `--start` 互斥；`--end` 必须覆盖库内最新复权事实
-  （否则 `window_behind_data` 拒绝，历史窗口请用隔离库）；`--limit` 只限制事件票
-  本地重建，不减少按日 raw 请求，并标记 `limited`；`--force` 忽略台账断点整窗重抓；
-  `--report-dir` 指定 CSV/summary 产物目录。
-- **结果判断**：只有 `status="ok"` 且无 `stock_factor_repair` 未决项才输出
-  「数据可以使用」；`partial_error` 时先看 `summary.failed_days`、
-  `summary.raw_day_processing.failed_days`、`summary.repair_counts` 与 `repairs.csv`。
-  断点续跑看 `summary.upstream_requests.total`（全部命中时应为 0）。
-- **租约**：直接运行 `adj-backfill`，首次实际抓取自动 acquire，命令结束 finally release；
-  不要并发 morning/close/daily。锁冲突返回 `baostock_locked`；确认持有进程终止后才用
-  `release --force` 清理 stale。详见 [baostock 实例租约](baostock-lease.md)。
-- **详细手册**：[复权回填 CLI](adj-backfill-cli.md)。
-
-#### `adj-acceptance`：复权迁移八项硬验收
-
-- **写库**：不写业务表；读取迁移产物与库内快照，仅写本地验收报告。
-- **常用命令**：
-
-  ```bash
-  .venv/bin/qstock-scheduler adj-acceptance --migration-dir files/adj-backfill_20230101_20261104
-  .venv/bin/qstock-scheduler adj-acceptance --migration-dir files/adj-backfill_20230101_20261104 --smoke-days 3
-  ```
-
-- **结果判断**：八项全部 `ok` 才是 `verified`；默认 smoke 为 `not_run`，不能判成功。
-  显式 `--smoke-days 3|4|5` 才进行真实上游小窗口只读 smoke，并由 CLI 自动管理实例租约。
-- **详细手册**：[复权迁移硬验收 CLI](adj-acceptance-cli.md)。
 
 #### `lhb`：龙虎榜单日抓取、历史回溯与对拍
 

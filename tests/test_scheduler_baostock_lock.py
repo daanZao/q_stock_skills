@@ -71,8 +71,8 @@ def test_cli_status_and_stale_force_sees_instance_metadata(tmp_path, monkeypatch
     )
     holder.acquire(
         owner="qstock-agent",
-        reason="adj-backfill 20230101-20261104",
-        command="qstock-scheduler adj-backfill",
+        reason="qfq-backfill 20120101-20261104",
+        command="qstock-scheduler qfq-backfill",
     )
 
     rc, status = _status(capsys)
@@ -82,7 +82,7 @@ def test_cli_status_and_stale_force_sees_instance_metadata(tmp_path, monkeypatch
     assert status["lock"]["entry"] == "cli"
     assert status["lock"]["pid"] == 999
     assert status["lock"]["instance_id"] == "cli-holder"
-    assert status["lock"]["reason"] == "adj-backfill 20230101-20261104"
+    assert status["lock"]["reason"] == "qfq-backfill 20120101-20261104"
 
     rc, released = _run(capsys, ["baostock-lock", "release", "--force"])
     assert rc == 0

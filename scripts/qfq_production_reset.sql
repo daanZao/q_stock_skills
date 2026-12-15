@@ -1,7 +1,7 @@
 -- #214 人工生产重置：只由操作者在停服、备份和独立确认后执行。
 -- 必须先设置 qstock.expected_database=当前预期库名及
 -- qstock.reset_confirmation=RESET_RAW_QFQ；实现 agent 不执行本脚本。
--- 保留 stock_qfq_event、collection_log、legacy/hfq/state；禁止旧 manifest/resume。
+-- 保留 stock_qfq_event、collection_log 等现役审计；禁止旧 manifest/resume。
 BEGIN;
 
 DO $$

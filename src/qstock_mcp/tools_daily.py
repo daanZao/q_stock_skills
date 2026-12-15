@@ -1,10 +1,11 @@
-"""内部日线采集与固定 qfq 查询。
+"""内部 qfq 初始化/追加与固定 qfq 查询。
 
-#167 的写入口由 `adjustment_pipeline` 承载：baostock 优先取 raw，逐日确认累计 B，
-再重建 hfq/state；因子未知与替代源权威字段缺失均不得判 complete。该写入口仅供
-内部 CLI 使用。公共日线查询只读 `stock_daily_qfq`，不接受 adj、不触发上游自愈。
+`initialize_daily_qfq` 与 `append_daily_qfq` 服务全市场 qfq 初始化、日常 raw_identity
+追加和前向事件处理；公共日线查询 `query_daily_qfq` 只读 `stock_daily_qfq`，
+不接受 adj、不触发上游自愈。
 
-三源对拍在 `daily_parity.py`，固定 CLI 为 `qstock-scheduler daily --check`。
+raw 单日对拍在 `daily_parity.py`，固定 CLI 为
+`qstock-scheduler daily --check --codes A,B [--date D]`。
 """
 
 import logging
@@ -12,28 +13,22 @@ import os
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, NamedTuple, Sequence, cast
+from typing import Any, Sequence, cast
 
 from .adapters import (
-    DailyAdapter,
     FetchError,
     QfqDailyAdapter,
     QfqEventAdapter,
-    default_adjustment_adapters,
     default_qfq_adapters,
     default_qfq_event_adapters,
     fetch_failure_kind,
 )
 from .adapters._bse_codes import normalize_stock_code
-from .adjustment import adjustment_window_start
-from .adjustment_pipeline import ensure_adjustment_coverage
 from .baostock_errors import BaostockError
-from .dates import is_trading_time, resolve_range, today_str
+from .dates import resolve_range
 from .db import connect
-from .fetch_chain import aggregate_error_kind
-from .ledger import record_collection, summarize_attempted
+from .ledger import record_collection
 from .output import error as _error
-from .price_reader import NewPriceReader
 from .qfq_backfill import (
     lock_qfq_stock,
     lock_qfq_stock_session,
@@ -57,34 +52,6 @@ from .runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
 from .tools_baostock import baostock_error
 
 log = logging.getLogger(__name__)
-
-
-def _ledger_daily(
-    conn, start: str, end: str, segments: list[dict], started: datetime,
-    section: str,
-) -> None:
-    """日线采集落账（issue #77）：一次区间补抓一行，trade_date 记区间尾日。"""
-    rows = sum(s["rows"] for s in segments)
-    deferred = sum(s.get("deferred", 0) for s in segments)
-    sources = ",".join(sorted({s["source"] for s in segments}))
-    seg_detail = "; ".join(
-        f"{s['start']}~{s['end']}:{s['source']}:{s['rows']}" for s in segments
-    )
-    if deferred:
-        seg_detail += f"; deferred(盘中禁写)={deferred}"
-    if any(s.get("adjust_fallback") for s in segments):
-        seg_detail += "; 复权回落=day（上游缺复权键）"
-    record_collection(
-        conn,
-        trade_date=end,
-        section=section,
-        status="ok" if rows > 0 else "empty",
-        source=sources,
-        rows=rows,
-        error_kind=None if rows > 0 else "no_data_for_date",
-        detail=f"range {start}~{end}; {seg_detail}",
-        started_at=started,
-    )
 
 
 def _data_range(rows: list[dict]) -> dict | None:
@@ -117,160 +84,6 @@ def _mark_suspension(row: dict) -> dict:
         row["suspended"] = False
         row["suspended_basis"] = None
     return row
-
-
-class _Ctx(NamedTuple):
-    params: dict
-    start: str
-    end: str
-    segments: list[dict]
-    rows: list[dict]
-    deferred_rows: list[dict]
-    snapshot: dict | None
-    factor_errors: list[dict]
-    coverage: str | None
-
-
-_INTRADAY_NOTE = (
-    "盘中时段：当日未收盘数据不落库（盘中禁写防线，issue #78），收盘后可正常补采"
-)
-
-_ADJUST_FALLBACK_NOTE = (
-    "上游缺复权键，已按不复权（day）数据落库——响应无法区分"
-    "“无复权事件”与“上游不提供调整序列”（ADR 0010）"
-)
-
-
-def _run(
-    stock_code: str, days, start, end, adj, adapters, now=None,
-    force: bool = False, breaker=None,
-):
-    tool = "fetch_daily"
-    params = {
-        "stock_code": stock_code,
-        "adj": adj,
-        "days": days,
-        "start": start,
-        "end": end,
-    }
-    if force:
-        params["force"] = True
-    try:
-        start_d, end_d = resolve_range(days, start, end)
-    except ValueError as e:
-        return None, _error(tool, params, str(e))
-    if start_d < adjustment_window_start():
-        return None, _error(
-            tool,
-            params,
-            "raw+B 写入口仅支持 QSTOCK_ADJ_WINDOW_START 起的窗口，不从 legacy qfq 反推",
-            error_kind="invalid_range",
-        )
-    if adapters is None:
-        adapters = default_adjustment_adapters()
-    conn, err = connect()
-    if err:
-        return None, _error(tool, params, err)
-    try:
-        started = datetime.now(timezone.utc)
-        defer = frozenset({today_str(now)}) if is_trading_time(now) else frozenset()
-        cover = ensure_adjustment_coverage(
-            conn, adapters, stock_code, start_d, end_d,
-            defer_dates=defer, force=force, breaker=breaker,
-        )
-        if cover.get("stopped"):
-            return None, _error(
-                tool,
-                params,
-                "连续 3 个逻辑查询连接失败，停止本轮",
-                error_kind=cover["stopped"],
-                stopped=cover["stopped"],
-                factor_errors=cover.get("factor_errors", []),
-            )
-        if cover["ok"] and cover["segments"]:
-            _ledger_daily(
-                conn, start_d, end_d, cover["segments"], started,
-                section="stock_daily_raw",
-            )
-        if not cover["ok"]:
-            record_collection(
-                conn,
-                trade_date=end_d,
-                section="stock_daily_raw",
-                status="error",
-                error_kind=aggregate_error_kind(cover["attempted_sources"]),
-                detail=f"range {start_d}~{end_d}; "
-                + (summarize_attempted(cover["attempted_sources"]) or ""),
-                started_at=started,
-            )
-            return None, _error(
-                tool,
-                params,
-                "分段补抓失败（各数据源错误见 attempted_sources）",
-                failed_segment=cover["failed_segment"],
-                attempted_sources=cover["attempted_sources"],
-                healed=cover["segments"],
-            )
-        read_result = NewPriceReader().query_daily(
-            conn, stock_code, "none", start_d, end_d
-        )
-        rows = read_result["rows"]
-        coverage = read_result["adjust"]["coverage"]
-    except BaostockError as exc:
-        return None, baostock_error(tool, params, exc)
-    finally:
-        conn.close()
-    return _Ctx(
-        params, start_d, end_d, cover["segments"], rows, cover["deferred_rows"],
-        cover.get("snapshot"), cover.get("factor_errors", []), coverage,
-    ), None
-
-
-def fetch_daily(
-    stock_code: str,
-    days: int | None = None,
-    start: str | None = None,
-    end: str | None = None,
-    adj: str = "qfq",
-    adapters: Sequence[DailyAdapter] | None = None,
-    now=None,
-    force: bool = False,
-    breaker=None,
-) -> dict:
-    """抓取 raw 与累计 B 并重建派生；adj 仅为兼容保留，不选择写入口径。"""
-    ctx, err = _run(
-        stock_code, days, start, end, adj, adapters, now,
-        force=force, breaker=breaker,
-    )
-    if err:
-        return err
-    partial = bool(ctx.factor_errors) or (
-        ctx.snapshot is not None and ctx.snapshot["coverage"] == "partial"
-    )
-    out = {
-        "status": "partial_error" if partial else "ok",
-        "tool": "fetch_daily",
-        "params": ctx.params,
-        "range": {"start": ctx.start, "end": ctx.end},
-        "data_range": _data_range(ctx.rows),
-        "segments": ctx.segments,
-        "rows_upserted": sum(s["rows"] for s in ctx.segments),
-        "adjust": {
-            "coverage": ctx.coverage or ("partial" if partial else "unknown")
-        },
-    }
-    if ctx.deferred_rows:
-        out["note"] = _INTRADAY_NOTE
-        out["deferred_rows"] = len(ctx.deferred_rows)
-    if any(s.get("adjust_fallback") for s in ctx.segments):
-        out["note"] = (
-            f"{out['note']}；{_ADJUST_FALLBACK_NOTE}"
-            if out.get("note")
-            else _ADJUST_FALLBACK_NOTE
-        )
-    if ctx.factor_errors:
-        out["factor_errors"] = ctx.factor_errors
-    return out
 
 
 def initialize_daily_qfq(

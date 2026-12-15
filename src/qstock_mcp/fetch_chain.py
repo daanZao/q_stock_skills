@@ -1,6 +1,6 @@
 """抓取 fallback 编排：按给定适配器顺序尝试，每源最多重试 2 次（最多 3 次尝试）。
 
-只依赖适配器协议（name + fetch_daily / fetch_market_snapshot / fetch_<section> /
+只依赖适配器协议（name + fetch_market_snapshot / fetch_<section> /
 fetch_fundamentals / fetch_index_daily），不感知具体数据库/第三方库，
 测试注入 fake 适配器即可覆盖 fallback 顺序、重试次数、全失败报错。
 
@@ -20,7 +20,6 @@ from typing import Callable, Sequence
 from .baostock_errors import BaostockError
 from .adapters.base import (
     BoardAdapter,
-    DailyAdapter,
     FundamentalsAdapter,
     IndexDailyAdapter,
     ListAdapter,
@@ -138,35 +137,6 @@ def _with_fallback(adapters, call: Callable, max_retries: int) -> dict:
         if source_meta is not None:
             attempted[-1]["source_meta"] = source_meta
     raise AllSourcesFailed(attempted)
-
-
-def fetch_with_fallback(
-    adapters: Sequence[DailyAdapter],
-    stock_code: str,
-    start: str,
-    end: str,
-    adj: str = "qfq",
-    max_retries: int = DEFAULT_MAX_RETRIES,
-) -> dict:
-    """按顺序尝试各数据源，成功返回 {rows, source, attempted_sources}。
-
-    获胜适配器带 adjust_fallback 标记（腾讯复权键缺失回落 day，issue #112）
-    时结果带 "adjust_fallback": True，由工具层落 segment 并出 note。
-    """
-    r = _with_fallback(
-        adapters,
-        lambda a: a.fetch_daily(stock_code, start, end, adj),
-        max_retries,
-    )
-    out = {
-        "rows": r["result"],
-        "source": r["source"],
-        "attempted_sources": r["attempted_sources"],
-    }
-    winner = next((a for a in adapters if a.name == r["source"]), None)
-    if winner is not None and getattr(winner, "adjust_fallback", False):
-        out["adjust_fallback"] = True
-    return out
 
 
 def fetch_snapshot_with_fallback(

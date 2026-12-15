@@ -1,8 +1,8 @@
 """固定口径输入的派生计算、连续窗口重放与交付核验（issue #224，spec #203，ADR 0021）。
 
 本模块显式读取 #223 冻结并恢复的直接接口事实（stock_daily_qfq / zt_pool /
-stock_list / sw_industry_class / sw_industry_meta / market_boards），不经过全局旧
-PriceReader，不读取 raw+B/hfq/state；纯本地重放，上游请求数为 0，缺事实只报告缺口，
+stock_list / sw_industry_class / sw_industry_meta / market_boards）；纯本地重放，
+上游请求数为 0，缺事实只报告缺口，
 不自动转为重新采集。#215 的 tools_strong 公共入口复用同一核心，并只在公共适配层
 补充混合窗口的价格屏蔽与有效非价格字段，不改变本模块已交付的选股结果。
 

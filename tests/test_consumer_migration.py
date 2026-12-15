@@ -66,7 +66,7 @@ def _seed_strong_input(conn, code="600001", **today_overrides):
     return days
 
 
-def test_strong_public_entry_uses_reanchored_qfq_with_legacy_coexistence(pg_test):
+def test_strong_public_entry_uses_reanchored_qfq(pg_test):
     conn = _conn(pg_test)
     _seed_strong_input(
         conn,
@@ -76,14 +76,6 @@ def test_strong_public_entry_uses_reanchored_qfq_with_legacy_coexistence(pg_test
         turnover_rate=3.25,
         value_origin="raw_identity",
     )
-    conn.cursor().execute(
-        "INSERT INTO stock_daily (stock_code, trade_date, adj, close, change_percent,"
-        " volume, amount, turnover_rate) VALUES"
-        " ('600001', %s, 'qfq', 9999, -99, 1, 1, 1)",
-        (END,),
-    )
-    conn.commit()
-
     rows = compute_strong_rows(conn, END)
     conn.close()
 
@@ -188,13 +180,6 @@ def test_sw_current_fallback_uses_qfq_non_price_fields_and_discloses_pending(pg_
     _seed_qfq(
         conn, "600002", [TODAY], [20], change_percent=-5.0, amount=300.0,
         adjustment_status="reanchor_pending",
-    )
-    execute_values(
-        conn.cursor(),
-        "INSERT INTO stock_daily (stock_code, trade_date, adj, change_percent, amount)"
-        " VALUES %s",
-        [("600001", TODAY, "qfq", 99.0, 9999.0),
-         ("600002", TODAY, "qfq", 99.0, 9999.0)],
     )
     conn.commit()
     conn.close()
@@ -390,7 +375,7 @@ def test_qfq_coverage_rejects_orphan_mixed_row_without_commit_metadata(pg_test):
     assert queried["mixed_window"] == entry["mixed_window"]
 
 
-def test_coverage_rejects_retired_legacy_qfq():
+def test_coverage_rejects_unsupported_adj():
     result = verify_history_coverage("20240102", "20240102", adj="legacy_qfq")
 
     assert result["status"] == "error"

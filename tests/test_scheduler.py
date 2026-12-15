@@ -14,8 +14,7 @@ import pytest
 from qstock_mcp import scheduler, tools_daily
 from qstock_mcp.db import ensure_schema
 from fakes import (
-    FakeAdjustmentAdapter, FakeAdapter, FakeBoardAdapter, FakeSnapshotAdapter,
-    SNAPSHOT_ROWS, trading_rows,
+    FakeAdapter, FakeBoardAdapter, FakeSnapshotAdapter, SNAPSHOT_ROWS,
 )
 
 TODAY = date.today().strftime("%Y%m%d")
@@ -31,18 +30,6 @@ def _init(pg_test):
 def pg_ready(pg_test):
     _init(pg_test)
     return pg_test
-
-
-def _seed_baseline(dsn, code="600519"):
-    conn = psycopg2.connect(dsn)
-    with conn.cursor() as cur:
-        cur.execute(
-            "INSERT INTO stock_factor_state (stock_code, baseline_factor, factor_latest,"
-            " latest_trade_date, rebuild_pending) VALUES (%s, 1.0, 1.0, '20231229', false)",
-            (code,),
-        )
-    conn.commit()
-    conn.close()
 
 
 def _run(capsys, argv, adapters=None):
@@ -279,7 +266,7 @@ class TestCloseContract:
         assert e.value.code == 2
 
 
-# ---------------------------------------------------------------- 个股日线固定入口（issue #112）
+# ---------------------------------------------------------------- 个股 raw 日线对拍（issue #234）
 
 BAR = {
     "trade_date": "20261020",
@@ -296,63 +283,66 @@ BAR = {
 }
 
 
-def _daily_run(capsys, argv, adapters):
+def _daily_run(capsys, argv, adapters=None):
     rc = scheduler.main(argv, daily_adapters=adapters)
     return rc, json.loads(capsys.readouterr().out)
 
 
-def test_daily_check_ok(capsys):
-    bar = dict(BAR)
+def _raw_adapters(bar=None, **overrides):
+    values = bar or BAR
+    adapters = []
+    for name in ("tencent", "sina", "baostock"):
+        rows = [dict(overrides.get(name, values))]
+        adapters.append(FakeAdapter(name, rows=rows))
+    return adapters
+
+
+def test_daily_check_exposes_fixed_raw_only_adj(capsys):
+    adapters = _raw_adapters()
     rc, out = _daily_run(
         capsys,
-        ["daily", "--codes", "600519", "--date", "20261020", "--check"],
-        [FakeAdapter("tencent", rows=[bar]),
-         FakeAdapter("sina", rows=[bar]),
-         FakeAdapter("baostock", rows=[bar])],
+        ["daily", "--check", "--codes", "600519", "--date", "20261020"],
+        adapters,
     )
     assert rc == 0
     assert out["job"] == "daily" and out["mode"] == "check"
     assert out["status"] == "ok"
+    assert out["params"]["adj"] == "none"
     assert out["results"][0]["stock_code"] == "600519"
+    assert all(
+        call["adj"] == "none"
+        for adapter in adapters
+        for call in adapter.calls
+    )
+
+
+def test_daily_check_defaults_to_today(capsys):
+    today = date.today().strftime("%Y%m%d")
+    adapters = _raw_adapters(dict(BAR, trade_date=today))
+    rc, out = _daily_run(
+        capsys, ["daily", "--check", "--codes", "600519"], adapters
+    )
+    assert rc == 0
+    assert out["params"] == {
+        "codes": ["600519"],
+        "trade_date": today,
+        "adj": "none",
+    }
 
 
 def test_daily_check_mismatch_exit_1(capsys):
+    adapters = _raw_adapters(sina=dict(BAR, close=1340.0))
     rc, out = _daily_run(
         capsys,
-        ["daily", "--codes", "600519", "--date", "20261020", "--check"],
-        [FakeAdapter("tencent", rows=[dict(BAR)]),
-         FakeAdapter("sina", rows=[dict(BAR, close=1340.0)])],
+        ["daily", "--check", "--codes", "600519", "--date", "20261020"],
+        adapters,
     )
     assert rc == 1
     assert out["status"] == "mismatch"
     assert out["mismatch_count"] == 1
 
 
-def test_daily_fetch_writes_rows_and_reports_source(pg_ready, capsys):
-    _seed_baseline(pg_ready)
-    rc, out = _daily_run(
-        capsys,
-        ["daily", "--codes", "600519", "--date", "20261020"],
-        [FakeAdjustmentAdapter()],
-    )
-    assert rc == 0
-    assert out["mode"] == "fetch"
-    assert out["results"][0]["source"] == "baostock"
-    assert out["results"][0]["rows_upserted"] == 1
-
-    conn = psycopg2.connect(pg_ready)
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT stock_code, trade_date, source FROM stock_daily_raw"
-            " WHERE stock_code = '600519' AND trade_date = '20261020'"
-        )
-        assert cur.fetchone() == ("600519", "20261020", "baostock")
-        cur.execute("SELECT count(*) FROM stock_daily")
-        assert cur.fetchone()[0] == 0
-    conn.close()
-
-
-def test_daily_baostock_locked_stops_batch(pg_ready, capsys):
+def test_daily_check_baostock_locked_returns_structured_error(capsys):
     from qstock_mcp.baostock_errors import BaostockLocked
 
     locked = FakeAdapter(
@@ -362,56 +352,88 @@ def test_daily_baostock_locked_stops_batch(pg_ready, capsys):
     )
     rc, out = _daily_run(
         capsys,
-        ["daily", "--codes", "600519,000001", "--date", "20261020"],
-        [locked],
+        ["daily", "--check", "--codes", "600519", "--date", "20261020"],
+        [FakeAdapter("tencent", rows=[dict(BAR)]), locked],
     )
-
     assert rc == 1
     assert out["status"] == "error"
     assert out["error_kind"] == "baostock_locked"
-    assert out["total"] == 1
-    assert out["results"][0]["error_kind"] == "baostock_locked"
-    assert len(locked.calls) == 1
 
 
-def test_daily_input_conflicts_exit_1(capsys):
-    rc, out = _daily_run(capsys, ["daily", "--codes", "600519", "--all"], [])
-    assert rc == 1 and "互斥" in out["error"]
+def test_daily_check_never_connects_database(capsys, monkeypatch):
+    def _forbidden():
+        raise AssertionError("daily --check 不得访问数据库")
+
+    monkeypatch.setattr(scheduler, "connect", _forbidden)
     rc, out = _daily_run(
         capsys,
-        ["daily", "--codes", "600519", "--date", "20261020", "--start", "20261001"],
-        [],
-    )
-    assert rc == 1 and "互斥" in out["error"]
-    rc, out = _daily_run(capsys, ["daily"], [])
-    assert rc == 1 and "--codes" in out["error"]
-
-
-def test_daily_fetch_rerun_reports_zero_gap(pg_ready, capsys):
-    """已补过的区间重跑零抓取：source 为 null 并带 zero-gap note（幂等）。"""
-    _seed_baseline(pg_ready)
-    argv = ["daily", "--codes", "600519", "--date", "20261020"]
-    _daily_run(capsys, argv, [FakeAdjustmentAdapter()])
-    rc, out = _daily_run(capsys, argv, [FakeAdjustmentAdapter()])
-    assert rc == 0
-    assert out["results"][0]["source"] is None
-    assert out["results"][0]["rows_upserted"] == 0
-    assert "零抓取" in out["results"][0]["note"]
-
-
-def test_daily_trading_day_window_uses_calendar_not_calendar_days(pg_ready, capsys):
-    _seed_baseline(pg_ready)
-    adapter = FakeAdjustmentAdapter()
-    rc, out = _daily_run(
-        capsys,
-        ["daily", "--codes", "600519", "--trading-days", "3", "--end", "20261023", "--force"],
-        [adapter],
+        ["daily", "--check", "--codes", "600519", "--date", "20261020"],
+        _raw_adapters(),
     )
     assert rc == 0
-    assert out["range"] == {"start": "20261021", "end": "20261023"}
-    assert out["trading_days"] == 3
-    assert out["force"] is True
-    assert [(c["start"], c["end"]) for c in adapter.calls] == [("20261021", "20261023")]
+    assert out["status"] == "ok"
+
+
+def test_cmd_daily_public_seam_emits_fixed_raw_result(capsys):
+    adapters = _raw_adapters()
+    rc = scheduler.cmd_daily(
+        codes_arg="600519,000001",
+        date_arg="20261020",
+        check=True,
+        daily_adapters=adapters,
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert out["params"]["codes"] == ["600519", "000001"]
+    assert out["params"]["adj"] == "none"
+
+
+@pytest.mark.parametrize("argv", [
+    ["daily"],
+    ["daily", "--codes", "600519"],
+    ["daily", "--check"],
+])
+def test_daily_requires_check_and_codes(argv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        scheduler.main(argv)
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("extra", [
+    ["--all"],
+    ["--limit", "1"],
+    ["--force"],
+    ["--throttle", "0"],
+    ["--adj", "none"],
+    ["--start", "20261001"],
+    ["--end", "20261020"],
+    ["--trading-days", "3"],
+])
+def test_daily_removed_options_are_parser_errors(extra, capsys):
+    with pytest.raises(SystemExit) as exc:
+        scheduler.main(["daily", "--check", "--codes", "600519", *extra])
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("argv", [
+    ["adj-backfill"],
+    ["adj-backfill", "--help"],
+    ["adj-acceptance", "--migration-dir", "files/migration"],
+    ["adj-switch", "status"],
+])
+def test_removed_adjustment_subcommands_are_parser_errors(argv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        scheduler.main(argv)
+    assert exc.value.code == 2
+
+
+def test_help_omits_retired_adjustment_subcommands(capsys):
+    with pytest.raises(SystemExit) as exc:
+        scheduler.main(["--help"])
+    assert exc.value.code == 0
+    help_text = capsys.readouterr().out
+    for name in ("adj-backfill", "adj-acceptance", "adj-switch"):
+        assert name not in help_text
 
 
 # ---------------------------------------------------------------- 基本面透传固定入口（issue #115）
@@ -615,151 +637,3 @@ def test_snapshot_check_bad_limit_exit_1(capsys):
     assert rc == 1
     assert out["status"] == "error"
     assert "codes_limit" in out["error"]
-
-
-def test_daily_all_baostock_failure_never_falls_back_to_market_sources(pg_ready, capsys):
-    from fakes import FakeAdjustmentAdapter, LIST_ROWS
-    from qstock_mcp.repository import upsert_stock_list
-
-    conn = psycopg2.connect(pg_ready)
-    upsert_stock_list(conn, LIST_ROWS, "test")
-    conn.close()
-    baostock = FakeAdjustmentAdapter(fail_times=99)
-    tencent = FakeAdapter("tencent")
-
-    rc, out = _daily_run(
-        capsys,
-        ["daily", "--all", "--date", "20261020"],
-        [baostock, tencent],
-    )
-
-    assert rc == 1
-    assert out["status"] == "error"
-    assert tencent.calls == []
-    rows = _ledger_rows(pg_ready, section="stock_daily_raw")
-    assert any(row[2] == "error" for row in rows)
-
-
-def test_daily_all_uses_daily_market_raw_and_factor_pipeline(pg_ready, capsys, monkeypatch):
-    from fakes import LIST_ROWS
-    from qstock_mcp.repository import upsert_stock_list
-
-    monkeypatch.setenv("QSTOCK_ADJ_WINDOW_START", "20261020")
-    conn = psycopg2.connect(pg_ready)
-    upsert_stock_list(conn, LIST_ROWS, "test")
-    conn.close()
-    adapter = FakeAdjustmentAdapter()
-    calls = {}
-    original = scheduler.run_adjustment_backfill
-    def capture(**kwargs):
-        calls.update(kwargs)
-        return original(**kwargs)
-    monkeypatch.setattr(scheduler, "run_adjustment_backfill", capture)
-
-    rc, out = _daily_run(
-        capsys,
-        ["daily", "--all", "--date", "20261020", "--throttle", "0"],
-        [adapter],
-    )
-
-    assert rc == 0
-    assert calls["throttle"] == 0
-    assert out["failed"] == 0
-    assert out["force"] is True
-    assert out["summary"]["raw"]["rows"] == 2
-    assert adapter.factor_calls == ["20261020"]
-    assert [call["trade_date"] for call in adapter.calls] == ["20261019", "20261020"]
-    conn = psycopg2.connect(pg_ready)
-    with conn.cursor() as cur:
-        cur.execute("SELECT count(*) FROM stock_daily")
-        assert cur.fetchone()[0] == 0
-        cur.execute("SELECT count(*) FROM stock_daily_raw")
-        assert cur.fetchone()[0] == 4
-        cur.execute("SELECT count(*) FROM stock_daily_hfq")
-        assert cur.fetchone()[0] == 2
-    conn.close()
-
-
-def test_daily_all_preserves_baostock_lock_error(pg_ready, capsys):
-    from qstock_mcp.baostock_errors import BaostockLocked
-    from qstock_mcp.repository import upsert_stock_list
-    from fakes import LIST_ROWS
-
-    conn = psycopg2.connect(pg_ready)
-    upsert_stock_list(conn, LIST_ROWS, "test")
-    conn.close()
-    locked = FakeAdjustmentAdapter(
-        fail_times=99, exc=BaostockLocked("未持有有效的 baostock 租约")
-    )
-
-    rc, out = _daily_run(
-        capsys, ["daily", "--all", "--date", "20261020"], [locked]
-    )
-
-    assert rc == 1
-    assert out["status"] == "error"
-    assert out["error_kind"] == "baostock_locked"
-    assert out["error"]
-
-
-def test_daily_stops_after_three_connection_failures(pg_ready, capsys, monkeypatch):
-    monkeypatch.setattr(
-        scheduler, "select_stock_codes",
-        lambda conn: ["000001", "000002", "000003", "000004"],
-    )
-    calls = []
-
-    def fail_daily(code, **kwargs):
-        calls.append(code)
-        breaker = kwargs["breaker"]
-        breaker.fail()
-        return {
-            "status": "error",
-            "error_kind": "upstream_unreachable",
-            "stopped": "upstream_unreachable" if breaker.tripped else None,
-        }
-
-    monkeypatch.setattr(scheduler, "fetch_daily", fail_daily)
-
-    rc, out = _daily_run(
-        capsys,
-        ["daily", "--codes", "000001,000002,000003,000004", "--date", "20261020"],
-        [],
-    )
-
-    assert rc == 1
-    assert out["status"] == "partial_error"
-    assert out["stopped"] == "upstream_unreachable"
-    assert out["connection_failures"] == 3
-    assert calls == ["000001", "000002", "000003"]
-
-
-def test_daily_counts_factor_connection_errors(pg_ready, capsys, monkeypatch):
-    calls = []
-
-    def fail_daily(code, **kwargs):
-        calls.append(code)
-        breaker = kwargs["breaker"]
-        breaker.fail()
-        return {
-            "status": "partial_error",
-            "stopped": "upstream_unreachable" if breaker.tripped else None,
-            "factor_errors": [{
-                "trade_date": "20261020",
-                "error_kind": "upstream_unreachable",
-            }],
-        }
-
-    monkeypatch.setattr(scheduler, "fetch_daily", fail_daily)
-
-    rc, out = _daily_run(
-        capsys,
-        ["daily", "--codes", "000001,000002,000003,000004", "--date", "20261020"],
-        [],
-    )
-
-    assert rc == 1
-    assert out["status"] == "partial_error"
-    assert out["stopped"] == "upstream_unreachable"
-    assert out["connection_failures"] == 3
-    assert calls == ["000001", "000002", "000003"]

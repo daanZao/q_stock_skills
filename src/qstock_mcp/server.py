@@ -225,7 +225,7 @@ def query_collection_log(
     spec #71/W4）：status 三态 ok/empty/error 与 error_kind 同 ADR 0007 词汇；
     无台账行 = 未采集，empty = 上游确认无数据，error = 采集失败（detail 含逐源
     明细摘要）。trade_date: yyyymmdd 或 yyyy-mm-dd；section 如 boards/zt_pool/
-    stock_daily/market_snapshot；limit 缺省 100、上限 500。空结果 count:0 非错误。
+    stock_daily_raw/market_snapshot；limit 缺省 100、上限 500。空结果 count:0 非错误。
     """
     return tools_ledger.query_collection_log(trade_date, section, status, limit)
 

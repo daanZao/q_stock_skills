@@ -86,9 +86,9 @@ def test_query_lhb_yyb_uses_fetch_date(pg_test):
 
 def test_query_unknown_table_is_param_error(pg_test):
     _init(pg_test)
-    result = query_board_data(table="stock_daily")
+    result = query_board_data(table="not_a_table")
     assert result["status"] == "error"
-    assert "stock_daily" in result["error"]
+    assert "not_a_table" in result["error"]
     assert "zt_pool" in result["error"]  # 错误信息列出可选表
 
 

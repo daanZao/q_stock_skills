@@ -151,22 +151,6 @@ def map_astock_daily_rows(fields: list[str], rows: list[list[str]]) -> list[dict
     return bars
 
 
-def map_adjust_factor_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
-    """逐日因子响应 → 累计 B；第五列 adjustFacto 不参与业务派生（issue #160）。"""
-    events = []
-    for row in rows:
-        r = dict(zip(fields, row))
-        code = r.get("code") or ""
-        if not code.startswith(_STOCK_PREFIXES):
-            continue
-        events.append({
-            "stock_code": code.split(".", 1)[1],
-            "ex_date": str(r["dividOperateDate"]).replace("-", ""),
-            "factor_cum": _num(r.get("backAdjustFactor")),
-        })
-    return events
-
-
 def map_qfq_daily_event_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
     """qfq 全日事件只保留代码与除权日，不解析任何因子值。"""
     events = []
@@ -268,15 +252,6 @@ class BaostockAdapter:
         """
         result = self._call_api("fetch_astock_daily", trade_date)
         return map_astock_daily_rows(result.fields, result.rows)
-
-    def fetch_daily_adjust_factor(self, trade_date: str) -> list[dict]:
-        """逐日全市场事件；B 只取 backAdjustFactor（issue #160）。
-
-        请求节奏、60s 超时、`10001001` 重登一次与瞬时错误一次退避均由
-        `BaostockApi` 统一承载（ADR 0019）；长期 TPS/并发上限仍待验证。
-        """
-        result = self._call_api("fetch_daily_adjust_factor", trade_date)
-        return map_adjust_factor_rows(result.fields, result.rows)
 
     def fetch_qfq_daily_events(self, trade_date: str) -> list[dict]:
         result = self._call_api("fetch_daily_adjust_factor", trade_date)

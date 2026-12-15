@@ -9,7 +9,7 @@ lhb_basic 金额口径：buy/sell/net 由席位明细自算（买前五合计/�
 东财同口径），total_amount = buy + sell（与存量行口径一致）；全日成交金额
 （万元）随行携带 day_amount 元数据键供对拍使用（repository 落库忽略非列键）。
 close_price/change_percent 官方汇总不提供（偏离值≠涨跌幅，不伪造置 null；
-可与 stock_daily join 补齐）；换手率仅在披露原因为"换手率达到X%"时从文本提取。
+可与 stock_daily_qfq join 补齐）；换手率仅在披露原因为"换手率达到X%"时从文本提取。
 lhb_stock_statistic 不在本适配器承载（issue #114 code-review 修正，spec 冲突
 修正）：由库内 lhb_basic 近 60 日历日窗口滚动自算（repository.
 recompute_lhb_statistic，库内 basic 派生），新浪 ggtj 回归 `lhb --check`
