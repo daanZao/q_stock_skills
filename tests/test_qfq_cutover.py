@@ -184,6 +184,36 @@ def test_cutover_acceptance_snapshots_new_model_and_reverifies_derived(pg_test, 
     assert (tmp_path / "cutover" / "summary.json").is_file()
 
 
+def test_cutover_acceptance_rejects_missing_derived_input_snapshots(pg_test, tmp_path):
+    conn = psycopg2.connect(pg_test)
+    _insert_qfq(conn)
+    source, production, derived = _artifacts(tmp_path, conn, "qstock_test")
+    conn.close()
+    manifest = json.loads(derived.read_text())
+    qfq_snapshot = manifest["effective_inputs"].pop("qfq")
+    derived.write_text(json.dumps(manifest))
+
+    result = run_qfq_cutover_acceptance(
+        source_manifest=str(source), production_report=str(production),
+        derived_manifest=str(derived), report_dir=str(tmp_path / "cutover"),
+    )
+
+    assert result["status"] == "error"
+    assert result["verified"] is False
+    assert result["gates"]["derived_effective_inputs"] is False
+
+    manifest["effective_inputs"]["qfq"] = {
+        **qfq_snapshot, "content_sha256": "0" * 64,
+    }
+    derived.write_text(json.dumps(manifest))
+    drifted = run_qfq_cutover_acceptance(
+        source_manifest=str(source), production_report=str(production),
+        derived_manifest=str(derived), report_dir=str(tmp_path / "drifted"),
+    )
+    assert drifted["status"] == "error"
+    assert drifted["gates"]["derived_effective_inputs"] is False
+
+
 def test_cutover_acceptance_rejects_raw_at_or_before_freeze_end(pg_test, tmp_path):
     conn = psycopg2.connect(pg_test)
     _insert_qfq(conn)
@@ -248,7 +278,7 @@ def test_cutover_acceptance_rejects_stale_derived_rows(pg_test, tmp_path):
     assert result["derived"]["verify"]["all_passed"] is False
 
 
-def test_cutover_acceptance_discloses_current_pending_without_calling_it_empty(pg_test, tmp_path):
+def test_cutover_acceptance_discloses_pending_while_rejecting_stale_inputs(pg_test, tmp_path):
     conn = psycopg2.connect(pg_test)
     _insert_qfq(conn)
     source, production, derived = _artifacts(tmp_path, conn, "qstock_test")
@@ -273,7 +303,8 @@ def test_cutover_acceptance_discloses_current_pending_without_calling_it_empty(p
         derived_manifest=str(derived), report_dir=str(tmp_path / "cutover"),
     )
 
-    assert result["status"] == "ok", result
+    assert result["status"] == "error", result
+    assert result["gates"]["derived_effective_inputs"] is False
     assert result["snapshot"]["qfq"]["pending_rows"] == 1
     assert result["snapshot"]["pending"] == [{
         "stock_code": "000002", "event_date": END, "reason": "reanchor_pending",

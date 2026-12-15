@@ -17,7 +17,9 @@ from pathlib import Path
 from typing import Any
 
 from .db import connect
-from .derived_replay import sample_strong_delivery, verify_strong_delivery
+from .derived_replay import (
+    sample_strong_delivery, strong_input_snapshots, verify_strong_delivery,
+)
 from .qfq_backfill import HASH_FIELDS, business_hash, database_name
 from .repository import select_stock_list_snapshot
 
@@ -308,6 +310,9 @@ def run_qfq_cutover_acceptance(
                 conn, window["start"], window["end"],
                 seed=evidence["derived"]["sample"]["seed"],
             )
+            effective_inputs = strong_input_snapshots(
+                conn, window["start"], window["end"]
+            )
         finally:
             conn.close()
     except Exception as exc:  # noqa: BLE001 - CLI 统一收敛为结构化结果并保留日志栈
@@ -322,6 +327,7 @@ def run_qfq_cutover_acceptance(
 
     mismatches = _matches_report(qfq, raw, evidence["production"])
     derived_output = evidence["derived"]["output"]
+    expected_inputs = evidence["derived"].get("effective_inputs", {})
     gates = {
         "qfq_nonempty": qfq["rows"] > 0 and qfq["usable_qfq_stocks"] > 0,
         "production_report_matches": not mismatches,
@@ -339,8 +345,10 @@ def run_qfq_cutover_acceptance(
             and verify["content_sha256"] == derived_output["content_sha256"]
         ),
         "derived_independent_sample": sample["all_passed"] is True,
-        "derived_effective_reference": (
-            evidence["derived"].get("effective_inputs", {}).get("stock_list") == stock_list
+        "derived_effective_reference": expected_inputs.get("stock_list") == stock_list,
+        "derived_effective_inputs": all(
+            expected_inputs.get(name) == actual
+            for name, actual in effective_inputs.items()
         ),
         "derived_reaches_production_end": window["end"] == qfq["last_date"],
     }
@@ -354,6 +362,7 @@ def run_qfq_cutover_acceptance(
         },
         "frozen_artifact": evidence["artifacts"]["source_manifest"],
         "reference": {"stock_list": stock_list},
+        "derived_effective_inputs": effective_inputs,
         "catchup_window": {
             "start": raw["first_date"], "end": raw["last_date"], "freeze_end": freeze_end,
         },

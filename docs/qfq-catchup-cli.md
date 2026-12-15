@@ -68,9 +68,14 @@ PG_DSN=... QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 - CLI 最终 JSON：本轮状态、追加数、新增初始化数、事件数、请求估算和报告目录。
 - baostock 实际协议消耗以命令结束后的租约/budget 状态为准。
 
-需要回到追赶前版本时保持停服，用固定备份恢复，不能用重新抓取代替回滚：
+需要回到追赶前版本时保持停服，用固定备份恢复，不能用重新抓取代替回滚。以下示例只恢复历史 #218 的 `qstock_prod`；其他目标必须同时修改 DSN、期望库名和专属确认令牌。任一断言不符即退出，不进入 `pg_restore`：
 
 ```bash
+export EXPECTED_DB=qstock_prod
+read -r -p '输入 RESTORE_QSTOCK_PROD 确认恢复 qstock_prod: ' QSTOCK_RESTORE_CONFIRM
+actual_db="$(psql "$PG_DSN" -Atqc 'SELECT current_database()')"
+[ "$actual_db" = "$EXPECTED_DB" ] || { echo "目标库不符: $actual_db"; exit 1; }
+[ "$QSTOCK_RESTORE_CONFIRM" = "RESTORE_QSTOCK_PROD" ] || { echo "缺少恢复确认"; exit 1; }
 pg_restore --dbname="$PG_DSN" --clean --if-exists \
   files/qfq-production-218_20261207_20261211/backup/qstock_prod_before.dump
 ```

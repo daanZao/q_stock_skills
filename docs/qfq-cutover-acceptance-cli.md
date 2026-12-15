@@ -17,8 +17,9 @@ legacy/hfq 状态机，也不把“验收通过”写成“服务已启动”。
    `archive_complete=true`、`production_candidate=true`，默认窗口从 `20120101` 起。
 3. #218 postflight 为 `status=ok`、`production_imported=true`、`cutover=false`，
    raw 明确未补冻结截止日前历史。
-4. 派生 manifest 已由 #224 `derived-replay --export` 生成，包含
-   `effective_inputs.stock_list`，且与生产当前 `stock_list` 行数和内容哈希一致。
+4. 派生 manifest 已由 #224 `derived-replay --export` 生成，schema 2 的
+   `effective_inputs.stock_list` 与生产当前 `stock_list` 行数和内容哈希一致，且 qfq、zt_pool、
+   zt_pool 台账快照覆盖实际计算窗口；验收会重算三组快照，缺失或任一哈希/行数/窗口不符即失败。
 5. 停服规约仍生效：操作者确认旧读取服务未提供现役数据，且不以 legacy/hfq 回退。
 
 ## 命令
@@ -28,8 +29,8 @@ PG_DSN=postgresql://localhost/qstock_prod \
 .venv/bin/qstock-scheduler qfq-cutover-acceptance \
   --source-manifest files/direct-delivery-229_20120101_20261204/manifest.json \
   --production-report files/qfq-production-218_20261207_20261211/qfq-postflight.json \
-  --derived-manifest files/qfq-cutover-219_20120101_20261211/derived-final/manifest.json \
-  --report-dir files/qfq-cutover-219_20120101_20261211
+  --derived-manifest files/derived-delivery-247_20261126_20261211/manifest.json \
+  --report-dir files/qfq-cutover-247_20120101_20261211
 ```
 
 退出码：0 = 全部硬门禁通过；1 = 证据、库状态或派生复核失败；2 = 参数错误。
@@ -47,6 +48,7 @@ CLI stdout 只输出摘要和 `snapshot_path`，逐股快照写入报告目录�
 | 纯 qfq 锚 | 未隔离股票的 `adjustflag=2` 行不得缺 `qfq_anchor_date` |
 | 派生全量机检 | 逐日重算输入完整性和派生结果，行数/内容哈希与交付 manifest 一致 |
 | 派生独立抽样 | 固定种子 Python 侧规则复核通过 |
+| 有效事实输入 | manifest 的 `effective_inputs.qfq/zt_pool/zt_pool_ledger` 与当前库实际 60/10 日窗逐快照一致；缺失、窗口、列集、行数或内容哈希漂移均拒绝 |
 | 有效引用输入 | manifest 的 `effective_inputs.stock_list` 与当前 `stock_list` 一致 |
 | 派生窗口 | 派生目标末日等于当前 qfq 最大日期 |
 
@@ -72,7 +74,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true PG_DSN=postgresql://localhost/qstock_pro
   --report-dir files/qfq-cutover-219_20120101_20261211/derived-final
 ```
 
-新 manifest 的 `effective_inputs.stock_list` 记录实际参与计算的清单快照。重放仍需
+新 manifest 的 `effective_inputs` 记录实际参与计算的 qfq、zt_pool、zt_pool 台账与 stock_list 快照。根 manifest 仅是冻结基线，不能代替追加后的有效输入证明。重放仍需
 `pg_restore --list` 可验证备份，且不修改 qfq/raw 历史。
 
 ## stock_list 指数清理

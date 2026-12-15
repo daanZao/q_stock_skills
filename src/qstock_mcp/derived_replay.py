@@ -110,6 +110,72 @@ def _file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _input_snapshot(conn, columns, query, params, window) -> dict:
+    digest = hashlib.sha256()
+    rows = 0
+    with conn.cursor() as cur:
+        cur.execute(query, params)
+        for values in cur:
+            row = dict(zip(columns, values, strict=True))
+            encoded = json.dumps(
+                {key: _canon(value) for key, value in row.items()},
+                ensure_ascii=False, sort_keys=True, default=_canon,
+            )
+            digest.update(encoded.encode("utf-8"))
+            digest.update(b"\n")
+            rows += 1
+    return {
+        "window": window,
+        "columns": list(columns),
+        "rows": rows,
+        "content_sha256": digest.hexdigest(),
+    }
+
+
+def strong_input_snapshots(conn, start: str, end: str) -> dict:
+    days = trading_days_between(start, end)
+    if not days:
+        raise ValueError("派生导出窗口没有交易日")
+    first_day = days[0]
+    high_start = trading_day_window(HIGH_WINDOW_DAYS, first_day)[0]
+    zt_start = trading_day_window(MULTI_ZT_WINDOW_DAYS, first_day)[0]
+    qfq_columns = (
+        "stock_code", "trade_date", "close", "change_percent", "volume", "amount",
+        "turnover_rate", "adjustflag", "adjustment_status",
+    )
+    zt_columns = (
+        "trade_date", "pool_type", "stock_code", "stock_name", "consecutive_boards",
+    )
+    ledger_columns = (
+        "id", "trade_date", "started_at", "finished_at", "section", "status", "source",
+        "rows", "error_kind", "detail",
+    )
+    return {
+        "qfq": _input_snapshot(
+            conn, qfq_columns,
+            f"SELECT {', '.join(qfq_columns)} FROM stock_daily_qfq"
+            " WHERE trade_date BETWEEN %s AND %s"
+            " ORDER BY trade_date, stock_code",
+            (high_start, end), {"start": high_start, "end": end},
+        ),
+        "zt_pool": _input_snapshot(
+            conn, zt_columns,
+            f"SELECT {', '.join(zt_columns)} FROM zt_pool"
+            " WHERE pool_type='zt' AND trade_date BETWEEN %s AND %s"
+            " ORDER BY trade_date, stock_code, stock_name, consecutive_boards",
+            (zt_start, end), {"start": zt_start, "end": end},
+        ),
+        "zt_pool_ledger": _input_snapshot(
+            conn, ledger_columns,
+            f"SELECT {', '.join(ledger_columns)} FROM collection_log"
+            " WHERE section='zt_pool' AND status IN ('ok', 'empty')"
+            " AND trade_date BETWEEN %s AND %s"
+            " ORDER BY trade_date, id",
+            (zt_start, end), {"start": zt_start, "end": end},
+        ),
+    }
+
+
 # ------------------------------------------------------------------ 输入完整性
 
 
@@ -528,13 +594,14 @@ def export_derived_delivery(
         for row in rows:
             fh.write(_row_key(row) + "\n")
     manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
         "issue": 224,
         "rule_version": RULE_VERSION,
         "implementation_version": IMPLEMENTATION_VERSION,
         "created_at": datetime.now(_UTC).isoformat(timespec="seconds"),
         "window": {"start": start, "end": end},
         "input": {
+            "role": "frozen_baseline",
             "manifest_path": str(input_path),
             "manifest_file_sha256": _file_sha256(input_path),
             "run_id": input_doc.get("run_id"),
@@ -544,6 +611,7 @@ def export_derived_delivery(
             },
         },
         "effective_inputs": {
+            **strong_input_snapshots(conn, start, end),
             "stock_list": select_stock_list_snapshot(conn),
         },
         "output": {

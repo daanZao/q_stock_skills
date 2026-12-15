@@ -100,9 +100,16 @@ SQL 会拒绝数据库名不符或确认令牌缺失的执行，并在事务内�
 
 ## 6. 回滚
 
-若新导入/追赶尚未开始或已明确需要回到重置前版本，保持停服，使用同一 SQL 再次清除未验收的新版本，然后恢复三份备份：
+若新导入/追赶尚未开始或已明确需要回到重置前版本，保持停服，使用同一 SQL 再次清除未验收的新版本，然后恢复三份备份。先设置本次专属确认令牌并断言目标库；示例固定为历史 #218 的 `qstock_prod`，库名不符或确认缺失时不得执行任何恢复命令：
 
 ```bash
+export EXPECTED_DB=qstock_prod
+read -r -p '输入 RESTORE_QSTOCK_PROD 确认恢复 qstock_prod: ' QSTOCK_RESTORE_CONFIRM
+actual_db="$(psql "$PG_DSN" -Atqc 'SELECT current_database()')"
+[ "$actual_db" = "$EXPECTED_DB" ] || { echo "目标库不符: $actual_db"; exit 1; }
+[ "$QSTOCK_RESTORE_CONFIRM" = "RESTORE_QSTOCK_PROD" ] || { echo "缺少恢复确认"; exit 1; }
+PGOPTIONS="-c qstock.expected_database=$EXPECTED_DB -c qstock.reset_confirmation=RESET_RAW_QFQ" \
+  psql "$PG_DSN" --set=ON_ERROR_STOP=1 -f scripts/qfq_production_reset.sql
 pg_restore --dbname="$PG_DSN" --data-only "$RUN_DIR/stock_daily_raw.dump"
 qstock-scheduler qfq-restore --backup "$RUN_DIR/qfq_backup_reset.json.gz"
 psql "$PG_DSN" --set=ON_ERROR_STOP=1 -c \

@@ -272,6 +272,19 @@ def test_verify_export_and_tamper_detection(conn, tmp_path):
     assert manifest["production_imported"] is False
     assert manifest["effective_inputs"]["stock_list"]["rows"] == 3
     assert len(manifest["effective_inputs"]["stock_list"]["sha256"]) == 64
+    effective = manifest["effective_inputs"]
+    assert effective["qfq"]["window"] == {
+        "start": trading_day_window(60, END)[0], "end": END,
+    }
+    assert effective["qfq"]["rows"] == 180
+    assert len(effective["qfq"]["content_sha256"]) == 64
+    assert effective["zt_pool"]["window"] == {
+        "start": trading_day_window(10, END)[0], "end": END,
+    }
+    assert effective["zt_pool"]["rows"] == 2
+    assert len(effective["zt_pool"]["content_sha256"]) == 64
+    assert effective["zt_pool_ledger"]["rows"] == 10
+    assert len(effective["zt_pool_ledger"]["content_sha256"]) == 64
 
     conn.cursor().execute(
         "UPDATE strong_stocks SET reason = '篡改' WHERE trade_date = %s"

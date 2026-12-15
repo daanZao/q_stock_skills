@@ -1,6 +1,6 @@
 # 固定口径派生重放与交付手册（#224）
 
-适用场景：以 #223 冻结并恢复的直接接口事实为唯一输入，在可证明完整的连续窗口内重放 `strong_stocks`，完成全量机检、独立抽样与派生工件导出，为 #215/#216 消费者迁移提供明确结论。本入口不做直接数据采集（zt_pool 追加冻结归 #229），不做消费者迁移、生产导入或切读。
+适用场景：以 #223 冻结并恢复的直接接口事实为基线，在可证明完整的连续窗口内重放 `strong_stocks`，完成全量机检、独立抽样与派生工件导出，为 #215/#216 消费者迁移提供明确结论。冻结后追加输入以导出时生成的实际有效输入快照绑定，不能只用旧根 manifest 的窗口或哈希代表追加后的输入。本入口不做直接数据采集（zt_pool 追加冻结归 #229），不做消费者迁移、生产导入或切读。
 
 ## 1. 边界与完成语义
 
@@ -15,7 +15,7 @@
 
 ## 2. 前置
 
-1. #223 冻结工件经 `direct-restore` 恢复到目标 `qstock_test*` 库（qfq、zt_pool、reference、sw 四族）；#229 追加冻结后使用其新 manifest。
+1. #223 冻结工件经 `direct-restore` 恢复到目标 `qstock_test*` 库（qfq、zt_pool、reference、sw 四族）；#229 追加冻结后使用其新 manifest。#218 这类冻结后追赶场景继续传原 #223 根 manifest 作为 `frozen_baseline`，导出必须生成覆盖实际 60/10 日输入窗的 qfq、zt_pool、zt_pool 台账内容快照；根 manifest 截止日早于派生截止日时，不得省略这些有效输入快照或宣称旧族哈希覆盖追加数据。
 2. 目标完整窗口以冻结证据为准：#224 的基准窗口为 **20261126–20261201（4 个交易日）**，其中 20261113–20261125 为 zt_pool 输入期，不作目标输出；#218 以生产实际可证明连续窗口为准。
 3. 执行预检记录：目标库、窗口、当前最大日期、预计断点命中数、上游请求数（必须为 0）、写入表（`strong_stocks`、`collection_log`）、耗时上限与备份/恢复方式；预检不符即停止。
 
@@ -69,7 +69,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true PG_DSN=postgresql://localhost/qstock_pro
 
 `--export` 先执行全量机检（`verify.json`）：逐日重算输入完整性与派生结果，与库内行逐字段比对（证明覆盖、原子替换、修订落选不残留），检查窗口外无派生台账，输出整窗 `content_sha256`。随后独立抽样（`sample.json`）：固定种子（缺省 20261209）在 Python 侧重算规则复核入选理由与负例；抽样不替代全量覆盖证明，申万官网与本地加权不作逐值相等断言。
 
-全部通过后写出 `manifest.json` + `data/strong_stocks.jsonl.gz`：绑定输入 manifest 路径/文件哈希/run_id/各族内容哈希，并记录 `effective_inputs.stock_list`（实际参与计算的当前清单行数与内容哈希）；同时写 `rule_version`、`implementation_version`、目标窗口、输出行数与内容哈希、机检与抽样结论；`consumer_migration_allowed` 给出是否允许进入 #215/#216 的明确结论。测试库导出记 `production_imported=false`，#218 在生产库直接重放记 `production_imported=true`，两者均记 `consumer_migrated=false`；生产派生完成不等于 #219 切读。清单等内容输入变化后必须重放，不得沿用旧输出哈希（#219）。
+全部通过后写出 `manifest.json` + `data/strong_stocks.jsonl.gz`：`input.role=frozen_baseline` 绑定根 manifest 路径/文件哈希/run_id/各族冻结内容哈希；`effective_inputs` 记录实际参与计算的 qfq（60 日窗）、zt_pool（10 日窗）与 zt_pool 完整性台账的窗口、列集、行数和内容哈希，并记录 stock_list 的当前行数和内容哈希。旧根 manifest 的截止日只表示冻结基线，有效输入哈希必须来自重放时的当前库；重跑导出会重算这些哈希，输入追加或修订可据此核验。另记录 `rule_version`、`implementation_version`、目标窗口、输出行数与内容哈希、机检与抽样结论；`consumer_migration_allowed` 给出是否允许进入 #215/#216 的明确结论。测试库导出记 `production_imported=false`，#218 在生产库直接重放记 `production_imported=true`，两者均记 `consumer_migrated=false`；生产派生完成不等于 #219 切读。#247 已在历史 `qstock_prod` 以只读事务重导出 20261126–20261211 的可验证 schema 2 工件，输出哈希与 #219 最终值一致；证据见 `docs/research/2026-12-15-derived-provenance-247.md`，原 #218/#219 工件保留。清单等内容输入变化后必须重放，不得沿用旧输出哈希（#219）。
 
 ## 6. 断点续跑、重算与灾难恢复
 
