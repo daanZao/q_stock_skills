@@ -50,6 +50,17 @@ export QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true
 
 `--resume` 要求同目录 `incremental-manifest.json` 中的窗口、备份路径和 Universe 完全一致。已有 `incremental-summary.json` 时，无失败的成功交易日跳过；失败日重试。进程在汇总写出前中断时允许重跑未完成状态，raw/qfq/事件按业务键幂等处理。
 
+若失败日需要补写的历史缺行早于同股票已处理的后续事件，追加返回 `error_kind=backfill_after_processed_event`，缺行保持缺失，避免把未应用后续事件的 raw 价格混入 qfq。按 `docs/qfq-cli-design.md` 第 1.2 节对该股票执行人工刷新（截止日不得早于库内最新交易日），核验后再用同一报告目录 `--resume`；不要直接重放已登记事件：
+
+```bash
+PG_DSN=... QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
+  .venv/bin/qstock-scheduler qfq-refresh \
+  --code 600519 --end 20261211 \
+  --reason "resume 历史缺行晚于已处理事件，人工恢复上游 qfq" \
+  --report-dir files/qfq-refresh-600519-20261211 \
+  --backup-dir files/qfq-refresh-600519-20261211/backup
+```
+
 ## 4. 输出与恢复
 
 - `incremental-manifest.json`：首轮基线、窗口、Universe 和备份路径。
@@ -70,5 +81,5 @@ pg_restore --dbname="$PG_DSN" --clean --if-exists \
 
 ```bash
 .venv/bin/pytest -q tests/test_qfq_incremental.py tests/test_qfq_acceptance.py tests/test_morning_batch.py
-.venv/bin/mypy src/qstock_mcp/qfq_incremental.py src/qstock_mcp/qfq_acceptance.py src/qstock_mcp/tools_morning.py src/qstock_mcp/scheduler.py
+.venv/bin/mypy src/qstock_mcp/repository.py src/qstock_mcp/tools_daily.py src/qstock_mcp/qfq_incremental.py src/qstock_mcp/qfq_acceptance.py src/qstock_mcp/tools_morning.py src/qstock_mcp/scheduler.py
 ```

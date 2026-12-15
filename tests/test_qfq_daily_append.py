@@ -235,6 +235,51 @@ def test_append_existing_past_row_is_idempotent_after_later_tail(pg_test):
     assert query_daily_qfq("600519", start="20240101", end="20240131")["count"] == 4
 
 
+@pytest.mark.parametrize("allow_backfill", [False, True])
+def test_backfill_before_processed_event_is_rejected_without_inserting_raw_identity(
+    pg_test, allow_backfill
+):
+    from qstock_mcp.tools_daily import append_daily_qfq
+
+    _init(pg_test)
+    _insert_raw(pg_test)
+    event = FakeQfqEventAdapter(
+        daily_events=[{"stock_code": "600519", "ex_date": "20240104"}],
+        factor_history=[{
+            "stock_code": "600519",
+            "ex_date": "20240104",
+            "foreAdjustFactor": Decimal("0.5"),
+        }],
+    )
+    assert append_daily_qfq("600519", "20240104", adapters=[event])["status"] == "ok"
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute(
+            "DELETE FROM stock_daily_qfq"
+            " WHERE stock_code='600519' AND trade_date='20240103'"
+        )
+    conn.commit()
+    conn.close()
+    _insert_raw(pg_test, trade_date="20240103")
+
+    result = append_daily_qfq(
+        "600519", "20240103", adapters=[FakeQfqEventAdapter()],
+        allow_backfill=allow_backfill,
+    )
+
+    assert result["status"] == "error"
+    assert result["error_kind"] == "backfill_after_processed_event"
+    assert result["rows_upserted"] == 0
+    assert "qfq-refresh" in result["error"]
+    rows = query_daily_qfq("600519", start="20240101", end="20240131")["rows"]
+    assert [row["trade_date"] for row in rows] == ["20240102", "20240104"]
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute("SELECT ex_date FROM stock_qfq_event WHERE stock_code='600519'")
+        assert cur.fetchall() == [("20240104",)]
+    conn.close()
+
+
 def test_append_without_raw_preserves_existing_qfq_without_pending(pg_test):
     from qstock_mcp.tools_daily import append_daily_qfq
 

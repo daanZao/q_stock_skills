@@ -751,6 +751,68 @@ def test_incremental_resume_skips_successful_days_and_retries_failed_day(
     assert adapter.raw_calls == []
 
 
+def test_incremental_resume_rejects_backfill_before_processed_event(pg_test, tmp_path):
+    conn = psycopg2.connect(pg_test)
+    replace_daily_qfq(conn, "600519", "20240101", "20240105", [{
+        "stock_code": "600519", "trade_date": day,
+        "open": 10, "high": 11, "low": 9, "close": 10, "preclose": 9.5,
+        "volume": 100, "amount": 1000, "adjustflag": 2,
+        "turnover_rate": 1, "tradestatus": 1, "change_percent": 0.5, "isST": 0,
+    } for day in ("20240102", "20240103", "20240105")], "baostock")
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO stock_daily_raw (stock_code, trade_date, open, high, low, close,"
+            " preclose, volume, amount, turnover_rate, tradestatus, change_percent, source)"
+            " VALUES ('600519', '20240105', 20, 21, 19, 20, 10, 1000, 2000, 1, 1, 100,"
+            " 'baostock')"
+        )
+        cur.execute(
+            "INSERT INTO stock_qfq_event"
+            " (stock_code, ex_date, fore_latest, event_factor, source)"
+            " VALUES ('600519', '20240105', 0.25, 2, 'baostock')"
+        )
+    conn.commit()
+    conn.close()
+    backup = tmp_path / "backup.dump"
+    _make_backup(pg_test, backup)
+    report_dir = tmp_path / "acceptance"
+    report_dir.mkdir()
+    (report_dir / "incremental-manifest.json").write_text(json.dumps({
+        "start": "20240104", "end": "20240105", "backup_path": str(backup),
+        "codes": ["600519"],
+    }))
+    (report_dir / "incremental-summary.json").write_text(json.dumps({
+        "days": [
+            {"trade_date": "20240104", "status": "partial_error", "failures": [{}]},
+            {"trade_date": "20240105", "status": "ok", "failures": []},
+        ],
+    }))
+    adapter = _IncrementalAdapter()
+
+    result = run_incremental_acceptance(
+        start="20240104", end="20240105", report_dir=str(report_dir),
+        backup_path=str(backup), prerequisites_ok=True,
+        adapters=[adapter], codes=["600519"], resume=True,
+    )
+
+    assert result["status"] == "partial_error", result
+    summary = json.loads((report_dir / "incremental-summary.json").read_text())
+    assert summary["skipped_days"] == 1
+    assert summary["days"][1]["resumed_skip"] is True
+    failure = summary["days"][0]["failures"][0]
+    assert failure["result"]["error_kind"] == "backfill_after_processed_event"
+    assert failure["result"]["rows_upserted"] == 0
+    assert "qfq-refresh" in failure["result"]["error"]
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) FROM stock_daily_qfq"
+            " WHERE stock_code='600519' AND trade_date='20240104'"
+        )
+        assert cur.fetchone()[0] == 0
+    conn.close()
+
+
 def test_incremental_runtime_limit_marks_partial_day_as_failed(
     pg_test, tmp_path, monkeypatch
 ):

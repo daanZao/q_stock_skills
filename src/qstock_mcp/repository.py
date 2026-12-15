@@ -165,6 +165,10 @@ def replace_daily_qfq_rows(
     return len(values)
 
 
+class QfqBackfillAfterProcessedEvent(ValueError):
+    pass
+
+
 def upsert_qfq_raw_identity(
     cur, stock_code: str, trade_date: str, *, allow_backfill: bool = False
 ) -> int:
@@ -183,6 +187,17 @@ def upsert_qfq_raw_identity(
         )
         if cur.fetchone():
             return 0
+        cur.execute(
+            "SELECT min(ex_date) FROM stock_qfq_event"
+            " WHERE stock_code=%s AND ex_date>%s",
+            (stock_code, trade_date),
+        )
+        later_event = cur.fetchone()[0]
+        if later_event is not None:
+            raise QfqBackfillAfterProcessedEvent(
+                f"qfq 历史缺行 {trade_date} 之后已处理事件 {later_event}，"
+                "禁止直接补写 raw_identity"
+            )
         if not allow_backfill:
             raise ValueError(f"qfq 追加日期 {trade_date} 早于已初始化尾日 {latest}")
     cur.execute(

@@ -42,6 +42,7 @@ from .qfq_backfill import (
 from .qfq_reconcile import reconcile_qfq_event
 from .qfq_refresh import run_qfq_refresh
 from .repository import (
+    QfqBackfillAfterProcessedEvent,
     reanchor_daily_qfq,
     replace_daily_qfq,
     select_daily_qfq,
@@ -545,6 +546,13 @@ def _append_daily_qfq_once(
                     "reanchored_rows": 0,
                     "empty_kind": "no_data_for_date",
                 }
+        except QfqBackfillAfterProcessedEvent as exc:
+            return _error(
+                "append_daily_qfq", params,
+                f"{exc}；请先执行 qstock-scheduler qfq-refresh",
+                error_kind="backfill_after_processed_event", rows_upserted=0,
+                event_applied=False, event_processed=False, reanchored_rows=0,
+            )
         except Exception as exc:
             return _error(
                 "append_daily_qfq", params, f"qfq 每日追加失败: {exc}",
