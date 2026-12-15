@@ -98,7 +98,7 @@ class TestParityCommand:
         # lhb 面在 CLI 层无适配器注入缝（compare_lhb_sources 客户端直连），
         # 测试 monkeypatch 替换；其本身行为由 test_parity_acceptance 核心层覆盖
         monkeypatch.setattr(
-            "qstock_mcp.scheduler.compare_lhb_sources",
+            "qstock_mcp.parity_acceptance.compare_lhb_sources",
             lambda trade_date=None, exchange=None, sina=None: {
                 "status": "ok", "tool": "compare_lhb_sources",
                 "params": {"trade_date": trade_date}, "results": [],
