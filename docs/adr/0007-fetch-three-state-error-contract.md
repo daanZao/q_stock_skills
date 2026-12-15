@@ -68,7 +68,7 @@ ok/empty/error 三态，会被判成"每天永久 error"——复盘每天走中
 
 ## 2026-12-14 修订（#230）：旧复权审计 section 的退役决策
 
-`stock_daily`、`stock_adjust_factor`、`stock_factor_repair`、`stock_factor_retracted` 属于 legacy 或 ADR 0018 旧 raw+B/hfq/state 管线。目标是 #233 让 `morning` 停止 legacy 写入，#234 删除其余旧写入、实现与入口，#221 再物理删除旧表；完成后，内部日线采集使用 `stock_daily_raw`，qfq 追加与事件处理使用 `stock_daily_qfq`。旧 section 的既有 append-only 行始终保留供审计；在对应子票完成前，现有写入与判据仍按实际代码评价，不提前视为已退役。以下补记保留原始决策供追溯。
+`stock_daily`、`stock_adjust_factor`、`stock_factor_repair`、`stock_factor_retracted` 属于 legacy 或 ADR 0018 旧 raw+B/hfq/state 管线。目标是 #233 让 `morning` 停止 legacy 写入，#234 删除其余旧写入、实现与入口，#221 再以备份/恢复工件核验现役表定义和固定种子抽样行哈希；完成后，内部日线采集使用 `stock_daily_raw`，qfq 追加与事件处理使用 `stock_daily_qfq`。旧 section 的既有 append-only 行始终保留供审计；在对应子票完成前，现有写入与判据仍按实际代码评价，不提前视为已退役。以下补记保留原始决策供追溯。
 
 ## 历史补记（2026-11-05，issue #163）：collection_log 扩出复权审计 section/error_kind
 

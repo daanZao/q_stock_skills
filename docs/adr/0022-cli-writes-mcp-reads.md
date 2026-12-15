@@ -1,16 +1,17 @@
-# ADR 0022：CLI 负责市场数据写库，MCP 负责消费与专用业务写入
+# ADR 0022：CLI/MCP 职责、代码边界与 RC 后结构重构
 
-2026-12-14，架构重构主 issue #236；子票 #237/#238/#239。取代 ADR 0001 中 MCP 承担 init 与市场数据 fetch/ingest 写入的边界，保留其 skill 侧指标计算决策。
+2026-12-14，架构重构主 issue #236；取代 ADR 0001 中 MCP 承担 init 与市场数据 fetch/ingest 写入的边界，保留其 skill 侧指标计算决策。
+2026-12-15 修订：经 #236 Q1–Q19 确认，增加 CLI/MCP 命名空间、共享核心、独立测试与发布候选基线；结构重构必须在 `0.1.0rc1` 验收后启动。
 
 ## Context
 
-原架构同时允许 CLI 与 MCP 写 PostgreSQL。MCP 可以初始化 schema、采集市场数据、导入行业字典、保存资讯和结论，导致市场数据生产与消费没有稳定的写方边界。用户在 #233 验收中先明确个股 raw 不得进入 MCP，随后确认整个项目的职责划分：
+原架构同时允许 CLI 与 MCP 写 PostgreSQL，且两个入口及全部核心代码都位于单一 `qstock_mcp` 包。读写函数、repository、DDL、采集适配器和测试设施混排，导致市场数据生产与消费没有稳定的写方或代码边界。用户先确认 CLI 负责全部市场数据与 schema 写入，随后明确三项结构要求：
 
-1. CLI 从远端数据源采集并写入数据库。
-2. MCP 从数据库读取并供 agent 消费。
-3. 妙想资讯与 agent 业务产物是独立的专用例外。
+1. CLI 与 MCP 使用不同代码命名空间。
+2. 项目目录和依赖方向保证入口专属修改不进入另一入口的 import 面。
+3. CLI 与 MCP 测试用例及入口测试工具独立，降低测试复杂度。
 
-#233 已完成日常 raw/qfq 管线迁移，并将轻量初始化从 MCP `init_database` 迁至 `qstock-scheduler init`（提交 `51d491c`）。
+用户同时要求结构重构前先完成 #206 剩余现役功能和 #236 行为收口，形成一个可用、无发布阻塞缺陷、可构建验证的 RC，作为后续回归锚点。#149 是新的 skill 侧需求，不属于当前版本承诺，不纳入本 RC。
 
 ## Decision
 
@@ -20,7 +21,7 @@
 - **schema 只由 CLI 初始化与迁移**：固定入口为 `qstock-scheduler init`；MCP 不提供初始化工具，也不隐式执行 `ensure_schema`。
 - **资讯与业务产物允许 MCP 读写**：`mx_search` 可写 `news_items`，`save_conclusion` 可写 `conclusions`；两者均可查询。
 - **无 PostgreSQL 写入的透传保持现状**：`get_fundamentals`、`mx_query`、`baostock_lock` 不因本决策改变。本地租约和配额文件不属于 PostgreSQL 写入。
-- 技能的当前数据补采通过 CLI 完成，再通过 MCP 读取；历史模式禁 fetch、盘中禁写等现有规则保持。
+- 技能的数据补采通过 CLI 完成，再通过 MCP 读取；历史模式禁 fetch、盘中禁写等现有规则保持。
 
 ### 2. MCP 最终工具面
 
@@ -30,7 +31,7 @@
 - 资讯与业务产物：`mx_search`、`query_news`、`save_conclusion`、`query_conclusions`。
 - 无 PostgreSQL 写入：`get_fundamentals`、`mx_query`、`baostock_lock`。
 
-`init_database`、`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 退出 MCP，既有写入能力由固定 CLI 入口承接。
+`init_database` 已退出；`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 由 #238 退出，既有写入能力由固定 CLI 入口承接。
 
 ### 3. 代码与数据库权限双重约束
 
@@ -38,24 +39,84 @@
 - 受限角色允许读取所需表，仅允许对 `news_items`、`conclusions` 执行 `SELECT/INSERT/UPDATE`，禁止 DDL、DELETE 和其他表写入。
 - 角色创建、授权与回滚使用可重复 SQL 工件和操作手册，由用户在生产执行；实现 agent 只在隔离测试库验证。
 
-### 4. 实施顺序
+### 4. 同仓三包与共享核心分层
 
-1. #237：领域模型、ADR、CLI 初始化与权限工件。
-2. #238：退出剩余 MCP 市场写入口并迁移技能到 CLI。
-3. #239：受限账号接入与端到端验收。
+RC 后建立 `qstock_cli`、`qstock_core`、`qstock_mcp` 三个顶层包，保持同仓和同一发行体系，不拆独立仓库。
 
-日期窗口完备度门禁只是候选构思，不在本决策及其子票范围内。
+```text
+qstock_cli ──┐
+             ├──> qstock_core
+qstock_mcp ──┘
+```
+
+- CLI 与 MCP 不互相 import，core 不依赖任一入口包。入口专属修改不得进入另一入口的 import 面。
+- `core.domain` 承载业务概念、字段契约和纯业务规则；`core.read_model` 承载双方共享的 SELECT 与只读聚合；`core.runtime` 承载租约、上游会话和连接等有状态能力；`core.utils` 只承载确定性、无副作用的技术函数。
+- 不将“无状态、幂等”统一套用到全部共享核心。只读查询要求无写入副作用，runtime 要求状态与生命周期显式，utils 要求确定性。
+- CLI 拥有 DDL、schema 迁移、市场 upsert 和台账写入；MCP 拥有 news/conclusions 专用写入。共享读模型供 MCP 查询及 CLI 验收、对拍使用。
+- baostock 租约/会话和基本面专用上游能力归 runtime；CLI 市场行情适配器归 CLI，MCP 只保留协议薄包装。
+- `qstock-mcp`、`qstock-scheduler` 命令和 MCP 工具契约保持外部兼容；旧 Python 内部 import 路径直接迁移，不保留转发 shim。
+- schema 是 CLI 写、MCP 读的共同契约。表结构变更必须同步 core 读模型和跨入口集成验收，不能当作 CLI 私有修改。
+
+### 5. 测试独立与少量跨入口集成
+
+- CLI、MCP、core、adapter 测试分目录并可分别收集和执行；入口 runner、fixture 和断言工具互不 import。
+- `tests/support` 只保留中立 fake 适配器、录制响应、行构造器和 PostgreSQL 生命周期工具；消除测试文件互相 import 与隐式 `sys.path` 依赖。
+- CLI 测试只注入 `PG_DSN`，MCP 测试只注入 `MCP_PG_DSN`。MCP 查询输入由 SQL 或中立 seed 构造，不调用 CLI 采集；CLI 测试不启动 MCP 验证自身。
+- 少量 `tests/integration` 只覆盖 CLI→DB→MCP、租约互操作和 schema 共同契约，不进入任一入口的独立套件。
+- 用静态 import 检查固定运行时代码与测试目录边界。
+
+### 6. RC 是结构重构的硬前置
+
+`0.1.0rc1` 是发布候选基线，不等同于正式发布或生产操作。它固定 commit、依赖清单、发布说明、wheel/sdist SHA256 和可追踪测试证据。门禁全部通过后可创建本地 annotated tag；推送 tag、GitHub Release 和生产执行另行确认。候选验收失败后递增 RC 编号，不覆盖旧候选工件。
+
+RC 前必须完成：
+
+1. #232 的缺陷、派生溯源和验收记录收口。
+2. #234 旧 B0/hfq/state 实现与 active schema 退出。
+3. #235 一次性 qfq 迁移工具退出。
+4. #221 简化的备份/恢复一致性工件。
+5. #237 模型、ADR 和权限工件，#238 的 13 工具与技能迁移，#239 的受限账号及行为验收。
+6. #240 的 RC 构建、完整测试与锚点固化。
+
+完整核心测试零失败、零 deselect；关键 PG、权限和 stdio 用例实际执行，不以 skip/xfail 代替通过。非重大缺陷必须显式登记 issue、影响范围和后续归属。
+
+### 7. 回归锚点保持简单且跨结构稳定
+
+RC 锚点不依赖旧内部模块路径或测试节点名称，由工具/命令清单和以下机械核验组成：
+
+- 备份/恢复命令正常完成，数据库不报错。
+- 恢复前后现役表的列、类型、约束和索引定义一致。
+- 每张有数据且被使用的表按固定种子抽取 10–20 行，备份前记录业务键与整行哈希，恢复后按相同业务键复核；不足 10 行全取，空表记录为空。
+- 最终保留的数据库查询接口各完成一次典型调用，不返回错误；符合契约的空结果属于正常响应。
+- 数据库备份/恢复与抽样核验上游请求数为 0。
+
+后续生产重建以既有备份/恢复为输入，不重新全量抓取。用户 2026-12-15 指定后续以 `stock_prod` 为当前生产库；既有 `qstock_prod` 工件作为历史证据，RC 文档补充当前库名与历史证据的对应关系。实际生产重建、旧库退役和外部 client 切换仍独立批准。
+
+### 8. 实施顺序
+
+1. #232 → #234 → #235 → #221：完成 #206 剩余现役范围；#149 不纳入。
+2. #237 → #238 → #239：完成 #236 外部行为与权限收口。
+3. #240：建立并验收 `0.1.0rc1`，阻塞全部结构重构。
+4. #241：拆共享核心与混合模块。
+5. #242：完成三个顶层包物理迁移。
+6. #243：拆独立测试与测试工具。
+7. #244：对照 RC 锚点并完成全量验收。
+
+日期窗口完备度门禁、#149、#168、#228 和独立发行版拆分不在本决策范围内。
 
 ## Consequences
 
-- 市场数据的生产路径统一为 CLI → PostgreSQL，MCP 消费路径统一为 PostgreSQL → MCP；新数据源、派生结果和写方文档都必须遵守该方向。
+- 市场数据生产路径统一为 CLI→PostgreSQL，MCP 消费路径统一为 PostgreSQL→MCP；代码依赖方向和数据库权限共同约束该边界。
+- 共享核心允许稳定复用，但不能成为新的混合 `common` 包；共享契约变化必须同时运行受影响方与 integration 验收。
 - `news_items` 与 `conclusions` 是 MCP 仅有的可写业务表，新增可写表需要新的明确决策。
-- ADR 0003 的通用结论表与 ADR 0005 的妙想资讯落库继续有效；ADR 0004 的轻量初始化改由 CLI 承担；ADR 0019 的 MCP 租约只适用于仍需上游会话的透传工具。
-- 移除 MCP 市场写工具是显式契约变更，调用方必须迁移到 CLI；不保留隐藏转发或写库兼容入口。
-- 现有生产角色不会在代码交付时自动改变。权限创建、授权、回滚和生产验收分别记录，测试库通过不代表生产已执行。
+- RC 之前只做现役行为、缺陷和权限收口；核心抽取、包移动和测试目录迁移不得提前启动。
+- 现有生产角色不会因代码交付自动改变；测试库和 RC 通过不代表生产授权、重建或正式发布已执行。
+- ADR 0003 的通用结论表、ADR 0004 的轻量初始化、ADR 0005 的妙想接入和 ADR 0019 的租约语义继续有效；实现位置随三包迁移，业务语义不变。
 
 ## Evidence
 
-- 用户在 2026-12-14 的 Q1–Q9 架构确认：市场数据只读、资讯/结论可写、禁止 DDL、CLI 初始化、独立受限账号及顺序拆分。
-- #233 / #205 已关闭；提交 `51d491c`。
-- #233 验证：受影响回归 141 项、完整核心套件 1098 项、indicator-tools 97 项、daily-review 16 项通过；真实 stdio MCP 为 17 个工具且不存在 `init_database` 或 raw/hfq/legacy 日线入口。
+- 用户在 2026-12-14 的 Q1–Q9 确认数据写方、13 工具和独立受限账号。
+- 用户在 2026-12-15 的 #236 Q1–Q19 确认同仓三包、共享核心分层、旧 import 退出、独立测试、RC 范围与简化回归锚点。
+- #233 / #205 已关闭；提交 `51d491c` 完成日常 raw/qfq 管线迁移及 MCP init 退出。
+- 当前代码耦合事实：`pyproject.toml` 的两个入口同属 `qstock_mcp`；MCP 入口静态可达约 51 个模块，其中约 45 个同时被 CLI 使用，读写混合模块需要拆分而非只移动入口。
+- 当前测试事实：85 个测试文件平铺，存在测试文件互相 import 和入口混合用例；2026-12-15 本地核心运行收集 1100 项，413 passed、687 skipped，跳过原因是 PostgreSQL 不可达，不能作为 RC 完整证据。

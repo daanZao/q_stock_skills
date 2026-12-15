@@ -1,7 +1,7 @@
 # 项目知识图谱
 
 面向人类与 AI agent 的 5 分钟全图认知。术语遵循 `CONTEXT.md`（抓取/落库/透传/自愈/回溯/五个能力面）。
-每条论断尽量标注来源（`path:line`）。设计决策的"为什么"在 `docs/adr/0001-0021`，本图只讲"是什么、在哪、和谁相连"。
+每条论断尽量标注来源（`path:line`）。设计决策的"为什么"在 `docs/adr/0001-0022`，本图只讲"是什么、在哪、和谁相连"。
 
 > 复权架构决策变更（2026-11-20）：#206 / ADR 0021 已接受 raw/qfq 双日线与前复权事件重锚目标架构，并取代 ADR 0018。本图相关 0018 条目暂描述当前代码和旧模型留档，不代表旧设计仍有效；实施前先看 ADR 0021，并随实际迁移更新对应条目。
 > 交付顺序修订（2026-11-30）：#223 直接数据冻结导出 → #224 派生数据验证 → #215/#216 消费迁移 → #218 生产导入与缺口追赶 → #219 切读。2026-12-10 消费边界再修订：#216 的 skills 只用纯读 qfq，申万正式报告只读官网 current/trend，缺失不转自算；#220 在 #219 前删除公共 query/raw/fetch，raw 后续仅内部使用；#230 在 #219 后清理旧内部模型。实施前先看 ADR 0001/0020/0021。
@@ -14,7 +14,7 @@
 > #218 生产导入与追赶（2026-12-11）：`qstock_prod` 已完成四族冻结导入及 `(20261204,20261211]` 追赶；qfq 13,110,852 行/5,226 股、raw 仅冻结后 26,123 行、44 条事件、pending 0，新增 301661，58 只混合窗口哈希不变。强势股 20261126–20261211 重放 3,284 行，全量机检与 80 项独立抽样通过；申万 20261210 trend 官方空缺口保留，20261211 current 155 行。执行报告 `docs/research/2026-12-11-qfq-production-218.md`。
 > #219 生产切读验收（2026-12-12）：新增只读 `qfq-cutover-acceptance`，绑定 #223/#218 工件并重算派生；`qstock_prod` 复核 13,110,852 行/5,226 股、5,168 只可用 qfq、58/58 混合窗口冻结哈希不变、pending 0、raw 仅冻结后。真实 stdio MCP、indicator-tools、SEPA、复盘、涨停与申万 current/trend 通过；qfq coverage 5,224 只 complete、688121/688496 当日 partial，`301661` 已纳入。补齐 5,582 行快照、7 指数 39,437 行历史并修复 baostock `399xxx` 误入股票清单。派生因 `stock_list` 刷新重放，新哈希 `49e8c7e6…`，`effective_inputs.stock_list` 绑定 5,583 行。切读未以 legacy/hfq 回退；执行报告 `docs/research/2026-12-12-qfq-production-cutover-219.md`。
 > #220 公共契约收口（2026-12-10）：MCP 个股日线只剩纯读 `query_daily_qfq`；旧 `query_daily`、`query_daily_raw`、`fetch_daily` 注册与核心旧查询、自愈、`LegacyPriceReader` 和读取委托已删除，legacy `live-sample` 及 `legacy_qfq` coverage 已退役。内部 CLI `daily`、raw 读取与 qfq 追加/重锚保持；B0/hfq/state 和旧状态机仍归 #230，#218 生产导入/追赶与 #219 切读验收均已完成。
-> #236 架构职责收口（2026-12-14）：ADR 0022 确认 CLI 负责全部市场数据与 schema 写入，MCP 市场数据只读；`news_items` 与 `conclusions` 是仅有的 MCP 可写业务表，无 PG 写入的透传保持。最终目标为 13 个 MCP 工具，实施顺序 #237 领域与权限工件 → #238 写入口退出与技能迁移 → #239 受限账号及端到端验收。日期窗口完备度门禁仅为候选构思。
+> #236 架构职责收口（2026-12-15）：ADR 0022 确认 CLI 负责全部市场数据与 schema 写入，MCP 市场数据只读；最终目标为 13 个工具，并在 RC 后拆为 `qstock_cli` / `qstock_core` / `qstock_mcp` 三包和独立测试。先按 #232 → #234 → #235 → #221 → #237 → #238 → #239 完成现役行为与权限收口，再由 #240 建立 `0.1.0rc1` 回归锚点；#149 新 skill 需求不纳入 RC。结构重构依次为 #241 共享核心 → #242 顶层包 → #243 测试分套 → #244 锚点对照。当前代码仍是单包和 17 工具，以上目标不得提前读作已交付。
 > #233 日常管线承接（2026-12-14）：新增 `qfq_incremental`，由 morning 与 qfq-catchup 复用全市场 raw、qfq 追加、fore-only 事件、多 pending 补偿和新增股票初始化；morning 不再调用 `rebuild_stock` 或写 legacy/B/hfq/state，指数与申万估值保持。无当日 raw 时追加如实返回零行且不新增 pending，既有 qfq 纯读不受影响。用户验收进一步明确 MCP 禁止保存或使用 raw，`init_database(backfill_history=)`、`daily_adapters` 与 `_init_backfill` 已同步从 MCP 和 tools_init 核心删除；MCP 的 `init_database` 也已退出，轻量初始化迁至 `qstock-scheduler init`，MCP 不执行 DDL。#232 的 resume 历史缺行缺陷保持独立。
 > 内迁基准库（2026-12-10，用户拍板）：#215/#216 唯一读取基准与 #218 生产导入源定为 **`qstock_test_qfq`**——四族冻结事实与 #224 派生结果的行数/哈希均与 #229 manifest 一致。基准库只经 `direct-restore` / `derived-replay` / #218 缺口追赶变更，禁止手工写库；输入变化后重算受影响派生并对账哈希。`qstock_test` 是 pytest 共享清库、`qstock_test_direct_223_source` 仅作 zt_pool 采集源（有漂移史）、其余 `qstock_test_*` 为一次性验收快照只读留档，均不作读取基准；旧口径对照数据只读生产业务库或按迁移票约定，不混入基准库。
 数据表的业务含义、日期轴、真实来源/使用方与重取/重算边界见 [数据库字典](database-dictionary.md)；改表或新增消费路径时同步查阅。

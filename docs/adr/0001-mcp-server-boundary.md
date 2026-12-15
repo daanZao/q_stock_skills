@@ -1,10 +1,11 @@
 # MCP server 的能力边界：五个数据能力面，指标计算留在 skill 侧
 
 2026-12-14 修订：ADR 0022 取代本文中 MCP 承担 init 与市场数据 fetch/ingest 写入的边界；市场数据写方统一为 CLI，MCP 仅保留市场查询、资讯/业务产物指定写入和无 PG 写入的透传能力。
+2026-12-15 修订：ADR 0022 进一步确定 RC 后的 CLI/core/MCP 三包与独立测试边界；本文保留能力面和 skill 指标管道语义，不把旧单包实现当作目标结构。
 
 2026-12-10 修订：用户确认对外日线只提供 `stock_daily_qfq` 的纯读查询；`stock_daily_raw` 仅作内部事实，不形成 MCP 或 skill 消费契约。#220 已删除旧 `query_daily`、公共 `query_daily_raw` 和 `fetch_daily`，并退役依赖 legacy 自愈的 `live-sample`；生产导入与切读仍分别由 #218/#219 验收。
 
-本项目的 MCP 数据服务是旧 B/S 分析系统 Server 端的替代品，能力边界定为五个数据面：init（建库初始化）、fetch/ingest（抓取并规格化落库）、proxy（基本面数据透传封装，不落库）、query（库内数据统一查询；对外日线为固定 qfq 纯读，不含缺数据自动补抓）、conclusions（分析结论读写）。日线采集、追赶和修复走内部 CLI/运维入口，不经公共 MCP 日线工具。
+本项目沿用五个逻辑能力面词汇：init（建库初始化）、fetch/ingest（抓取并规格化落库）、proxy（基本面数据透传封装，不落库）、query（库内数据统一查询；对外日线为固定 qfq 纯读，不含缺数据自动补抓）、conclusions（分析结论读写）。init 与市场数据 fetch/ingest 由 CLI 承担；MCP 保留市场 query、proxy、conclusions 及指定的资讯读写。日线采集、追赶和修复走内部 CLI/运维入口，不经公共 MCP 日线工具。
 
 **指标计算（MA/MACD/BOLL/RSI 等）不在 MCP 边界内**，而是留在 agent skill 侧：skill 内嵌 Python 脚本经管道组合消费 `query_daily_qfq` 等 query 工具吐出的 JSON（stdin 进 stdout 出），现算现用，结果不物化、不写回数据库。
 
