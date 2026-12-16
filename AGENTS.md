@@ -84,6 +84,8 @@ PG_DSN=postgresql://localhost/qstock_test qstock-scheduler daily --codes 600519 
 
 智能体必须先关联一个 GitHub Issue 任务，再修改代码；没有任务时先创建 Issue，再进入实现。Issues are tracked in GitHub Issues for this repo (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
 
+- **完成评论**：Issue 开发提交代码后、关闭或交付前，必须在该 Issue 发布完成摘要，列明提交哈希、实际交付与范围差异、验证命令及结果、未执行项与剩余阻断，并链接证据；评论发布后才算完成交付。
+
 ### Triage labels
 
 Default label vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
