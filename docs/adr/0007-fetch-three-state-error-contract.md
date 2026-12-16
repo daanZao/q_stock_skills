@@ -1,5 +1,7 @@
 # 抓取错误三态契约：upstream_unreachable / no_data_for_date / empty_ok
 
+> 时点说明（2026-12-16，#237 文档同步）：本文为历史 ADR 原文，正文中的 `sql/...` 为当时简写；现役 DDL 路径为 `src/qstock_mcp/sql/`（例如 `src/qstock_mcp/sql/013_collection_log.sql`、`src/qstock_mcp/sql/016_collection_log_planned_absent.sql`、`src/qstock_mcp/sql/017_zt_pool_ths_columns.sql`）。历史正文保持不变。
+
 2026-10-14 上游 `push2.eastmoney.com` 集群整体故障（TCP/TLS 握手成功后空响应，HTTP 000），`fetch_market_snapshot` 的 efinance 与 akshare 两源全断、baostock 按设计不支持全市场快照，但工具返回的错误无法区分三种本质不同的情况：**上游不可达**（应中止并稍后重试）、**该交易日无数据**（非交易日/盘后未发布，正常语义）、**正常空结果**。编排 skill 拿到含混错误无法决定中止还是降级，当日复盘在数据就绪阶段中止（取证见 `files/daily_review_20261014_blockers.md` P0-1）。
 
 抓取（fetch）能力面的错误契约定为三态：

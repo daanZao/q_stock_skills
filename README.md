@@ -28,6 +28,8 @@
 
 市场数据与 schema 的生产写方是 `qstock-scheduler`；MCP 消费库内数据。资讯与业务产物是指定的 MCP 写例外，职责决策见 ADR 0022。
 
+当前过渡（2026-12-16 #237）：MCP 仍为 17 工具，保留 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个市场写工具，目标 13 工具由 #238 删除后实现；两个导入工具自 #237 起不再隐式执行 `ensure_schema`。
+
 ### Agent skill
 
 | Skill | 用途 |
@@ -68,12 +70,15 @@ python3 -m venv .venv
 把 `command` 换成实际绝对路径，并设置自己的数据库连接串。保存后重启 client。
 
 > 这是 stdio MCP server，由 client 自动拉起，**不需要手动启动常驻服务**。GUI client 不一定继承 shell 环境变量，因此 `PG_DSN` 应写进配置的 `env`。
+>
+> 当前运行态（2026-12-16 #237）MCP 仍从 `PG_DSN` 读取连接串；`MCP_PG_DSN` 是 ADR 0022/#239 的目标受限账号配置契约（不回退到 `PG_DSN`），尚未接入运行态。受限角色授权 SQL、回滚与操作手册见 [docs/mcp-pg-role.md](docs/mcp-pg-role.md)；生产角色授权未执行。
 
 <details>
 <summary>可选环境变量</summary>
 
 | 变量 | 说明 |
 | --- | --- |
+| `MCP_PG_DSN` | 目标契约（#239 尚未接入）：MCP 受限账号连接串，不回退到 `PG_DSN`；当前运行态仍读 `PG_DSN` |
 | `MX_APIKEY` | 妙想开放平台 apikey，仅 `mx_query` / `mx_search` 需要 |
 | `MX_DAILY_LIMIT` | 妙想工具每日配额，默认 20 |
 | `MX_DAILY_LIMIT_MX_DATA` / `MX_DAILY_LIMIT_MX_SEARCH` | 单工具配额覆盖 |
@@ -89,7 +94,7 @@ python3 -m venv .venv
 .venv/bin/qstock-scheduler init
 ```
 
-这一步完成建表和轻量初始化，**不等于全市场历史数据已经就绪**。MCP 不提供 `init_database`，也不执行 DDL。
+这一步完成建表和轻量初始化，**不等于全市场历史数据已经就绪**。MCP 不提供 `init_database`，也不执行 DDL；schema 初始化与迁移只经 CLI；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。
 
 随后按照 **[首次使用快速引导](docs/first-run.md)** 准备历史数据。全市场 qfq 初始化使用 `qfq-backfill`，首轮默认从 2012 年开始；先用少量股票和独立测试库验证，再按运行工件执行全量初始化与覆盖验收。
 
@@ -154,6 +159,7 @@ python3 -m venv .venv
 ## 文档导航
 
 - **[首次使用与 CLI 手册](docs/first-run.md)**：90 日数据准备、全部调度命令
+- **[MCP 受限角色授权](docs/mcp-pg-role.md)**：受限账号 SQL、回滚、验证与 `MCP_PG_DSN` 目标契约
 - **[项目知识图谱](docs/knowledge-graph.md)**：架构、实体、关键流程与修改入口
 - **专项 CLI 手册**：[daily](docs/daily-source-cli.md) · [index](docs/index-source-cli.md) · [sw-boards](docs/sw-boards-cli.md) · [lhb](docs/lhb-source-cli.md) · [limitpool](docs/limitpool-cli.md) · [snapshot](docs/snapshot-source-cli.md) · [stock-list](docs/stock-list-cli.md) · [parity](docs/parity-cli.md) · [直接数据冻结导出/恢复](docs/direct-delivery-cli.md) · [数据库备份恢复与保真验收](docs/restore-acceptance-cli.md)
 - **[领域词汇](CONTEXT.md)**：统一术语与数据口径

@@ -365,7 +365,6 @@ def import_board_classification(source_system: str, file_path: str) -> dict:
         return _error(tool, params, err)
     try:
         try:
-            ensure_schema(conn)
             counts = replace_board_classification(conn, source_system, rows)
             _ingest_ledger_hook(conn, source_system, file_path, counts)
             conn.commit()
@@ -459,7 +458,6 @@ def import_sw_industry_meta() -> dict:
         return _error(tool, params, err)
     try:
         try:
-            ensure_schema(conn)
             rows = upsert_sw_industry_meta(conn, load_sw_industry_meta_seed())
             record_collection(
                 conn,

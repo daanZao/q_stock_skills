@@ -7,6 +7,7 @@
 2026-12-16 四次修订：#250 已实现通用恢复基线与有界追赶，真实 `qstock_test` 和 fake 上游覆盖完整恢复后追赶链，未执行来源备份恢复或生产操作。核心全量 958 项及新增事件幂等 CLI 1 项、indicator-tools 97 项、daily-review 16 项通过；#221 保持后续生产备份恢复与全链路验收职责。
 2026-12-16 五次修订：#221 已交付 `restore-backup` / `restore-verify` 固定入口，并在生产 `qstock_prod` 到独立空库的实际备份恢复中通过 22 表定义、360 个抽样哈希和 8 个 MCP 查询，生产源库验收完成。恢复库的 #250 基线因 `688121` / `688496` 既有 partial 水位被拒绝，未放宽门禁或执行追赶；该门禁不改变恢复保真结论。最终核心全量 963 项、indicator-tools 97 项、daily-review 16 项通过；完整命令与耗时见 `docs/research/2026-12-16-restore-acceptance-221.md`。
 2026-12-16 六次修订：用户明确 `qstock_prod` 为生产库，并确认 `qstock_test` 为通用测试库、`qstock_test_qfq` 为可用于测试及测试数据产生的 qfq 测试基准库（qfq 初始化基准窗口 `20120101`–`20261201`；2026-12-16 实测库内行范围 `20120104`–`20261204`）、其他 `qstock_test_*` 为可销毁专用测试库。此前其他生产库名的记录作废，根 `AGENTS.md`、`CONTEXT.md`、知识图与 #221 证据已同步。
+2026-12-16 七次修订：#237 已移除 MCP 剩余两个导入工具（`import_board_classification`、`import_sw_industry_meta`）的隐式 `ensure_schema`，schema 初始化与迁移只经 CLI（轻量初始化 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障）；交付 `scripts/mcp_pg_role.sql`、`scripts/mcp_pg_role_rollback.sql`、`docs/mcp-pg-role.md` 及隔离测试。当前运行态 MCP 仍读 `PG_DSN`、仍为 17 工具（四个市场写工具待 #238 退出，目标 13 工具），`MCP_PG_DSN` 只是配置契约（#239 接入）；生产角色授权未执行。
 
 ## Context
 
@@ -23,7 +24,7 @@
 ### 1. 写方按数据类别划分
 
 - **市场数据只由 CLI 写入**：个股、板块和指数日线、市场快照、涨跌停、强势股、龙虎榜、股票清单、行业参考与估值、相关派生结果及采集台账。MCP 对这些数据只有查询和内存计算能力，不执行 INSERT、UPDATE、DELETE 或 DDL。
-- **schema 只由 CLI 初始化与迁移**：固定入口为 `qstock-scheduler init`；MCP 不提供初始化工具，也不隐式执行 `ensure_schema`。
+- **schema 只由 CLI 初始化与迁移**：轻量初始化固定入口为 `qstock-scheduler init`；其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 不提供初始化工具，也不隐式执行 `ensure_schema`。
 - **资讯与业务产物允许 MCP 读写**：`mx_search` 可写 `news_items`，`save_conclusion` 可写 `conclusions`；两者均可查询。
 - **无 PostgreSQL 写入的透传保持现状**：`get_fundamentals`、`mx_query`、`baostock_lock` 不因本决策改变。本地租约和配额文件不属于 PostgreSQL 写入。
 - 技能的数据补采通过 CLI 完成，再通过 MCP 读取；历史模式禁 fetch、盘中禁写等现有规则保持。
@@ -38,11 +39,15 @@
 
 `init_database` 已退出；`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 由 #238 退出，既有写入能力由固定 CLI 入口承接。
 
+当前过渡事实（2026-12-16 #237）：MCP 仍为 17 工具，上述四个市场写工具仍注册待 #238 删除；两个导入工具自 #237 起不再隐式执行 `ensure_schema`，schema 须先经 CLI 初始化/迁移。13 工具是目标，不是当前事实。
+
 ### 3. 代码与数据库权限双重约束
 
 - CLI 使用写账号 `PG_DSN`；MCP 必须显式配置受限账号 `MCP_PG_DSN`，不回退到 `PG_DSN`。缺失时，需要数据库的 MCP 工具返回明确配置错误；stdio server 启动本身不依赖数据库可达。
 - 受限角色允许读取所需表，仅允许对 `news_items`、`conclusions` 执行 `SELECT/INSERT/UPDATE`，禁止 DDL、DELETE 和其他表写入。
 - 角色创建、授权与回滚使用可重复 SQL 工件和操作手册，由用户在生产执行；实现 agent 只在隔离测试库验证。
+
+当前状态（2026-12-16 #237）：`scripts/mcp_pg_role.sql`、回滚工件、`docs/mcp-pg-role.md` 与隔离库权限测试已交付；运行时代码仍读 `PG_DSN`，`MCP_PG_DSN` 尚未接入（#239），生产角色创建、授权与密码设置未执行，测试库结果不代表生产已授权。
 
 ### 4. 同仓三包与共享核心分层
 
@@ -70,6 +75,8 @@ qstock_mcp ──┘
 - 少量 `tests/integration` 只覆盖 CLI→DB→MCP、租约互操作和 schema 共同契约，不进入任一入口的独立套件。
 - 用静态 import 检查固定运行时代码与测试目录边界。
 
+当前状态（#237）：MCP 运行态与测试仍通过项目既有 `PG_DSN` / 测试库环境连接；上述 CLI/MCP 测试独立注入与 `MCP_PG_DSN` 切换属于 #239 及 RC 后重构范围。
+
 ### 6. RC 是结构重构的硬前置
 
 `0.1.0rc1` 是发布候选基线，不等同于正式发布或生产操作。它固定 commit、依赖清单、发布说明、wheel/sdist SHA256 和可追踪测试证据。门禁全部通过后可创建本地 annotated tag；推送 tag、GitHub Release 和生产执行另行确认。候选验收失败后递增 RC 编号，不覆盖旧候选工件。
@@ -81,7 +88,7 @@ RC 前必须完成：
 3. #235 一次性 qfq 迁移工具退出。
 4. #250 通用备份恢复后的有界追赶与基线门禁。
 5. #221 简化的备份/恢复一致性工件。
-6. #237 模型、ADR 和权限工件，#238 的 13 工具与技能迁移，#239 的受限账号及行为验收。
+6. #237 模型、ADR 和权限工件（2026-12-16 已交付），#238 的 13 工具与技能迁移，#239 的受限账号及行为验收。
 7. #240 的 RC 构建、完整测试与锚点固化。
 
 完整核心测试零失败、零 deselect；关键 PG、权限和 stdio 用例实际执行，不以 skip/xfail 代替通过。非重大缺陷必须显式登记 issue、影响范围和后续归属。
@@ -130,5 +137,6 @@ RC 锚点不依赖旧内部模块路径或测试节点名称，由工具/命令�
 - 2026-12-16 #250 Q1–Q17 讨论确认：#221 负责实际备份、恢复、三级恢复保真检查和生产全链路；#250 负责恢复成功后的轻量基线、通用有界追赶与 resume，测试直接构造恢复后状态，不执行来源备份恢复。
 - 2026-12-16 #250 实现复核：双轴评审发现的窗口、resume、来源哈希、文档与 CLI 覆盖问题均修复并复核关闭。核心全量 958 passed，事件幂等新增 CLI 1 passed，indicator-tools 97 passed，daily-review 16 passed；实际生产操作未执行。
 - 2026-12-16 #221 恢复保真实测：`restore-backup` / `restore-verify` 对生产 `qstock_prod` 完成真实备份、空库恢复、22 表结构与 360 行抽样对账及 8 个 MCP 查询，证据哈希见 `docs/research/2026-12-16-restore-acceptance-221.md`。
+- 2026-12-16 #237 交付：`tools_init.py` 两个 MCP 导入工具移除隐式 `ensure_schema`，CLI `init_database` 保留；新增 `scripts/mcp_pg_role.sql`、`scripts/mcp_pg_role_rollback.sql`、`docs/mcp-pg-role.md`、隔离库权限测试 `tests/test_mcp_pg_role.py` 与 schema 边界测试 `tests/test_mcp_schema_boundary.py`；当前仍为 17 工具，生产授权未执行。
 - 当前代码耦合事实：`pyproject.toml` 的两个入口同属 `qstock_mcp`；MCP 入口静态可达约 51 个模块，其中约 45 个同时被 CLI 使用，读写混合模块需要拆分而非只移动入口。
 - 当前测试事实：85 个测试文件平铺，存在测试文件互相 import 和入口混合用例；2026-12-15 本地核心运行收集 1100 项，413 passed、687 skipped，跳过原因是 PostgreSQL 不可达，不能作为 RC 完整证据。

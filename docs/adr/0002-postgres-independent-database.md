@@ -1,5 +1,7 @@
 # PostgreSQL 独立新库，放弃 SQLite 便携性
 
+2026-12-16 时点说明（#237）：CLI 继续使用 `PG_DSN`；当前 MCP 运行态仍读 `PG_DSN`，受限 `MCP_PG_DSN` 是 ADR 0022/#239 的目标配置契约，尚未接入运行时。
+
 数据库选型定了 PostgreSQL，放弃对"通用 agent 用户零安装"更友好的 SQLite。理由：当前第一阶段是为自己服务，本机 PG 环境已就绪，写路径（落库 + 结论存储）性能更好。`PG_DSN` 环境变量配置保留未来切换的口子。
 
 同时决定：新项目**新建独立数据库**，不共用旧项目的 `appdb`。旧 B/S 系统仍在运行，共用库意味着每次 schema 演进都要双边协调。schema 从旧 `SKILLProject/skills/stock-data/sql/` 及盘点过的 appdb 实际表结构继承起步，DDL 拥有权收归本项目。

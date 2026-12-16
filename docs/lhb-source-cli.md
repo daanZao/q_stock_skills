@@ -28,7 +28,7 @@ issue #114（spec #111）：龙虎榜迁移交易所官方源——深交所 Sho
   子项报明确错误、沪深不受影响）；
 - 环境变量 `PG_DSN` 指向业务库（写库模式必需；`--check` 只需只读连库——
   读取 statistic 自算快照与新浪 ggtj 对照，不落库不落台账）；
-- 数据库表已初始化（`qstock-scheduler init` 或此前已运行过任一写库批）。
+- 数据库表已由 CLI 初始化（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障）；schema 初始化与迁移只经 CLI，MCP 工具不隐式执行 `ensure_schema`。
 
 ## 命令
 
@@ -134,7 +134,7 @@ fetch/backfill 模式 JSON 示例：
 - **turnover_rate**：仅披露原因为"日/当日换手率达到X%"时可从文本提取实际
   值；其余情形（振幅/偏离值等）置 null。
 - **lhb_stock_statistic**：**库内自算**（issue #114 定稿，spec 冲突修正）——
-  `fetch_board_snapshot(lhb 段)` 落 lhb_basic 后由
+  CLI `lhb`/`close` 或当前过渡期 MCP `fetch_board_snapshot(lhb 段)`（#238 后仅 CLI 写）落 lhb_basic 后由
   `repository.recompute_lhb_statistic` 以**近 60 日历日窗口**（含当日，
   承接原新浪 ggtj「近 60 日」窗口语义）按股聚合：appear=窗口行数（业务键含
   lhb_reason，同股当日多榜单各计一次）、买/卖/净额=窗口合计（万元）。

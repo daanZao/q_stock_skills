@@ -39,6 +39,8 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 
 把 `PG_DSN` 中的用户、密码、主机和库名换成实际值。后续命令都在仓库根目录、同一个 shell 中执行；如果另开终端，需要重新设置 `PG_DSN`。
 
+> CLI 始终使用写账号 `PG_DSN`。当前（2026-12-16 #237）MCP 运行态仍读 `PG_DSN`；目标（#239）为独立受限账号 `MCP_PG_DSN`（不回退到 `PG_DSN`），当前只是配置契约。受限角色 SQL、回滚与验证见 [MCP 受限角色授权](mcp-pg-role.md)，生产授权未执行。
+
 **成功标志**：`.venv/bin/qstock-scheduler --help` 能显示命令列表。
 
 ### 2. 初始化数据表
@@ -49,7 +51,7 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 .venv/bin/qstock-scheduler init
 ```
 
-该命令完成建表和轻量初始化，不采集或写入个股 raw/qfq。MCP 不提供 `init_database`，也不执行 DDL；全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
+该命令完成建表和轻量初始化，不采集或写入个股 raw/qfq。MCP 不提供 `init_database`，也不执行 DDL；schema 初始化与迁移只经 CLI；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。当前 MCP 仍为 17 工具（四个市场写工具待 #238 退出，目标 13 工具）。全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
 
 **成功标志**：返回 `status="ok"`，且 `parts.stock_list.status="ok"`。如果返回 `partial_error`，查看 `failed_parts` 和各 part 的错误，修正后重试；不要继续跑全量任务。
 
@@ -212,7 +214,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
   PG_DSN=postgresql://localhost/qstock_test_restore .venv/bin/qstock-scheduler restore-verify --report-dir files/restore-acceptance --mcp-server .venv/bin/qstock-mcp
   ```
 
-- **结果判断**：核对 22 张现役表定义、固定种子抽样键与整行哈希、8 个数据库查询接口的真实 stdio MCP 响应；只有 `restore-report.json` 为 `status="ok"` 才可生成 #250 恢复基线。全程上游请求数为 0。
+- **结果判断**：核对 22 张现役表定义、固定种子抽样键与整行哈希、8 个保留数据库查询接口的真实 stdio MCP 响应；只有 `restore-report.json` 为 `status="ok"` 才可生成 #250 恢复基线。全程上游请求数为 0。当前 MCP 会话仍继承 `PG_DSN`（#239 后改用 `MCP_PG_DSN`）；恢复保真验收不执行生产角色授权。
 - **详细手册**：[数据库备份恢复与恢复保真检查](restore-acceptance-cli.md)。
 
 #### `daily`：个股 raw 单日三源对拍

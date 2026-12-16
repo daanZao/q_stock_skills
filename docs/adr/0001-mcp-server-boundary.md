@@ -2,6 +2,7 @@
 
 2026-12-14 修订：ADR 0022 取代本文中 MCP 承担 init 与市场数据 fetch/ingest 写入的边界；市场数据写方统一为 CLI，MCP 仅保留市场查询、资讯/业务产物指定写入和无 PG 写入的透传能力。
 2026-12-15 修订：ADR 0022 进一步确定 RC 后的 CLI/core/MCP 三包与独立测试边界；本文保留能力面和 skill 指标管道语义，不把旧单包实现当作目标结构。
+2026-12-16 时点说明（#237）：当前运行态 MCP 仍为 17 工具，四个市场写工具待 #238 退出；#237 已移除剩余两个导入工具的隐式 `ensure_schema`，当前 MCP 仍读 `PG_DSN`（#239 目标 `MCP_PG_DSN`），生产角色授权未执行。
 
 2026-12-10 修订：用户确认对外日线只提供 `stock_daily_qfq` 的纯读查询；`stock_daily_raw` 仅作内部事实，不形成 MCP 或 skill 消费契约。#220 已删除旧 `query_daily`、公共 `query_daily_raw` 和 `fetch_daily`，并退役依赖 legacy 自愈的 `live-sample`；生产导入与切读仍分别由 #218/#219 验收。
 

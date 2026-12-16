@@ -17,7 +17,7 @@ issue #116（spec #111）：market_snapshot 承载链迁移为 **腾讯批量报
 
 - 已完成 editable 安装：`.venv/bin/pip install -e ".[sources,dev]"`；
 - 环境变量 `PG_DSN` 指向目标库（写库模式必需；`--check` 不连库）；
-- 数据库表已初始化（`qstock-scheduler init` 或此前已运行过任一写库批）。
+- 数据库表已由 CLI 初始化（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障）；schema 初始化与迁移只经 CLI，MCP 工具不隐式执行 `ensure_schema`。
 
 ## 链路结构与口径
 
@@ -72,7 +72,8 @@ qstock-scheduler snapshot --check --limit 50
   `(trade_date, stock_code)` 幂等 upsert；`source` 记实际成功源
   （`tencent` / `tencent_rank` / `sina`）。
 - 采集台账落 `market_snapshot` 一行（status ok/empty/error + error_kind +
-  逐源 attempted_sources 明细），与 MCP `fetch_market_snapshot` 同路径同语义。
+  逐源 attempted_sources 明细），与核心函数 `tools_snapshot.fetch_market_snapshot` 同路径同语义；
+  当前 #238 前同名 MCP 写工具仍存在，目标写方仅 CLI、MCP 只做查询（ADR 0022）。
 - 全失败按三态契约分类：`upstream_unreachable`（连接级）/ `fetch_failed`，
   exit 1；上游正常响应空结果为 `no_data_for_date`（exit 0，非故障）。
 

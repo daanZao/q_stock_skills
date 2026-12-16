@@ -2,6 +2,8 @@
 
 本字典回答五个问题：这张表是什么、从哪里来、谁在读、按什么日期查询、以后如何重新取得或重算。列名、类型和约束以 `src/qstock_mcp/sql/` 为准；本文件不复制整段 DDL。
 
+> **职责与配置时点（2026-12-16 #237）**：ADR 0022 的目标是 CLI 唯一市场数据/schema 写方、MCP 最终 13 工具只查询与指定读写；当前 MCP 仍为 17 工具，保留 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个过渡写工具，待 #238 退出。schema 初始化与迁移只经 CLI；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。当前 MCP 运行态仍读 `PG_DSN`；`MCP_PG_DSN` 是 #239 目标受限账号契约（`docs/mcp-pg-role.md`），生产授权未执行。
+
 ## 1. 阅读约定
 
 ### 1.1 现役表与历史证据分开
@@ -113,7 +115,7 @@
 
 - **含义/键**：指数实时/收盘截面，键 `(trade_date, index_code)`；不是指数历史日线，也不要求连续交易日覆盖。
 - **角色**：盘中报价、原始量比和当前 SEPA 降级快照。当前生产适配器只取 7 大指数，旧东财路径曾留下更广泛指数代码，不能把存量代码数当作当前采集 Universe。
-- **何时写/来源**：close 或 `fetch_board_snapshot(indices)` 触发，当前链为腾讯批量报价 → 新浪，并含主要指数白名单补漏。
+- **何时写/来源**：CLI `close` 或当前过渡期 MCP `fetch_board_snapshot(indices)` 触发（#238 后仅 CLI 写），当前链为腾讯批量报价 → 新浪，并含主要指数白名单补漏。
 - **读方**：当前 daily-review、SEPA 指数降级和 query_board_data。
 - **字段来源**：腾讯行情和量比为 U/UD，新浪部分涨跌字段为 L；本表没有行级 source。
 - **获取边界**：仅取当前，历史日期被实时 section 防线拒绝。目标 close 不消费本表，其当日 0 行不得被用来判定 `index_daily` 或 close 指数数据缺失。
@@ -123,7 +125,7 @@
 
 - **含义/键**：持久化的全市场个股时点截面，键 `(trade_date, stock_code)`，含行情、PE/PB 和市值。“快照”指数据时效短，不表示数据库临时表；已落库历史行会持续保存，但只代表当时取得的截面。
 - **角色**：目标消费限定为盘中/午市时点分析及明确的快照增强，不作为 close 复盘的事实源或就绪前置。close 所需广度、成交额和前 75 应从全市场个股日线派生。
-- **何时写/来源**：snapshot、init 或 fetch_market_snapshot 触发；当前链为腾讯批量报价 → 腾讯 rank 榜单 → 新浪直连。主源需股票清单，后备源字段集不同。
+- **何时写/来源**：CLI `snapshot`/`init` 或当前过渡期 MCP `fetch_market_snapshot` 触发（#238 后仅 CLI 写）；当前链为腾讯批量报价 → 腾讯 rank 榜单 → 新浪直连。主源需股票清单，后备源字段集不同。
 - **当前读方**：query_snapshot、当前 daily-review 与 limit-up-analysis；close 当前仍用其做广度、成交额和前 75，涨停子技能用市值/PE 做启发式归因，这些是当前实现而非目标消费。
 - **字段来源**：行情、估值、市值为 U/UD；广度和成交额聚合在查询时计算，不是本表物化列。
 - **获取边界**：仅取当前；API 日期与请求日期不符即拒收。目标 close 的就绪检查不查询本表，其当日 0 行不得判为 close 数据缺失；市值/PE 等无法从日线派生的增强项必须删除、独立降级或另找事实源。
@@ -176,7 +178,7 @@
 #### `zt_pool`
 
 - **含义/键**：涨停 zt、跌停 dt、炸板 zb 事件池，键 `(trade_date, pool_type, stock_code)`。这些事件是 close 复盘、涨停分析和强势股规则的必要输入；历史覆盖短或上游深史未验证，不构成删除该数据面的理由。
-- **何时写/来源**：close、limitpool 和 fetch_board_snapshot 从 THS 涨停揭秘 dataapi 写入；每日每池一次、池间/分页间默认 20 秒退避。
+- **何时写/来源**：CLI `close`、`limitpool` 与当前过渡期 MCP `fetch_board_snapshot` 从 THS 涨停揭秘 dataapi 写入（#238 后仅 CLI 写）；每日每池一次、池间/分页间默认 20 秒退避。
 - **读方**：limit-up-analysis、daily-review 和强势股自算；#223 `direct-export` 逐交易日核对 THS 成功/空结果台账后冻结，`direct-restore` 恢复行与对应台账。
 - **字段来源**：价格、首封、板型、封单额、题材为 U/UD；连板数含本地解析。THS 不提供行业等字段，保持 NULL。
 - **获取边界**：2026-10-20 THS dataapi 限定调研记录 4 天历史可取，这是接口样本，不是库内总覆盖或已证明的最大历史深度。2026-10-23 `qstock_test_120` 三次低频冒烟验证当日三池字段，并非深史验证；详见 ADR 0012。每日一次守卫使重跑可能故意零请求。
@@ -203,14 +205,14 @@
 #### `sw_industry_meta`
 
 - **含义/键**：申万行业代码、名称和级别参考表，键 `industry_code`。
-- **何时写/来源**：import_sw_industry_meta 从仓库内置 CSV 种子写入；自算板块和 coverage 读取；#223 `direct-export/reference` 冻结参考快照，`direct-restore` 在空目标恢复。
+- **何时写/来源**：当前过渡期 MCP `import_sw_industry_meta` 从仓库内置 CSV 种子写入（#237 起不隐式 `ensure_schema`，调用前须由 CLI 初始化 schema；#238 目标退出 MCP 并由 CLI 固定入口承接）；自算板块和 coverage 读取；#223 `direct-export/reference` 冻结参考快照，`direct-restore` 在空目标恢复。
 - **字段来源**：来自固定种子，不是某日官网快照；种子合并多版本，新版名称优先。
 - **获取边界**：同一 commit 的种子可本地重放；跨版本集合可变化，upsert 不删除种子已移除代码。
 
 #### `sw_industry_class`
 
 - **含义/键**：股票到行业的生效日期变更史，键 `(source_system, stock_code, board_code, effective_date)`。
-- **何时写/来源**：固定文件导入，或 sw-dict 下载申万当前 xls 后按 source_system 整体替换；自算板块和行业归属读取 point-in-time 版本；#223 `direct-export/reference` 只冻结 sw 体系，`direct-restore` 在空目标恢复。
+- **何时写/来源**：固定文件导入（当前为过渡期 MCP `import_board_classification`，#237 起不隐式 `ensure_schema`，#238 目标改 CLI 固定入口），或 CLI `sw-dict` 下载申万当前 xls 后按 source_system 整体替换；自算板块和行业归属读取 point-in-time 版本；#223 `direct-export/reference` 只冻结 sw 体系，`direct-restore` 在空目标恢复。
 - **字段来源**：sw 来自申万 xls，代码和日期经本地映射；em 为退役留档。
 - **获取边界**：固定同一文件可确定重放并清陈旧行；在线 URL 只提供当前发布版本，不能恢复过去某次文件版本。
 
@@ -219,7 +221,7 @@
 #### `lhb_basic`
 
 - **含义/键**：按上榜原因拆分的龙虎榜父事件，键 `(trade_date, stock_code, lhb_reason)`；同股同日可多原因。
-- **何时写/来源**：close、单日 lhb 和 fetch_board_snapshot 从交易所官方披露写入；历史回溯中深圳默认 THS 主采、官方补缺，其他市场按既有后备规则处理。
+- **何时写/来源**：CLI `close`、单日 `lhb` 与当前过渡期 MCP `fetch_board_snapshot` 从交易所官方披露写入（#238 后仅 CLI 写）；历史回溯中深圳默认 THS 主采、官方补缺，其他市场按既有后备规则处理。
 - **读方**：daily-review、statistic 和 coverage。
 - **字段来源**：代码、原因和可得行情为 U；buy/sell 是买卖前五席位的 L 汇总，net=buy−sell、total=buy+sell，均为 L。
 - **获取边界**：在上游覆盖范围内按日期重取；换源、详情子集和保留策略会影响汇总列。整表不能标为本地重算。
@@ -305,8 +307,8 @@
 
 | 使用方 | 当前入口 | 数据使用规则 |
 | --- | --- | --- |
-| **daily-review** | MCP query/fetch + indicator-tools 管道 | 读取逻辑事实，不直连 PG。历史模式禁用 fetch；目标 close 的就绪检查以 `index_daily` 当日行和窗口、全市场个股日线及必要板块/事件事实为准，不以 `market_indices` 或 `market_snapshot` 是否采集为门槛，报告必须标注实际数据口径。 |
-| **limit-up-analysis** | MCP query/fetch + promote/deviation 管道 | zt_pool 是核心事件事实；strong、梯队、晋级率和营业部统计是派生结果。市值/PE 快照依赖需单独收口。 |
+| **daily-review** | MCP query + 当前过渡期 MCP fetch（#238 目标改为 CLI 采集/补数 + MCP 查询）+ indicator-tools 管道 | 读取逻辑事实，不直连 PG。历史模式禁用 fetch；目标 close 的就绪检查以 `index_daily` 当日行和窗口、全市场个股日线及必要板块/事件事实为准，不以 `market_indices` 或 `market_snapshot` 是否采集为门槛，报告必须标注实际数据口径。 |
+| **limit-up-analysis** | MCP query + 当前过渡期 MCP fetch（#238 目标改为 CLI 采集/补数 + MCP 查询）+ promote/deviation 管道 | zt_pool 是核心事件事实；strong、梯队、晋级率和营业部统计是派生结果。市值/PE 快照依赖需单独收口。 |
 | **SEPA** | query_daily_qfq、query_index_daily、基本面透传、market_indices 降级、会话资讯 | 个股只读固定 qfq；指数历史不足时才以快照近似并标注降级。pending、混合隔离和 Universe 排除必须进入结论。 |
 | **indicator-tools** | stdin/stdout 管道 | 不访问数据库，不物化指标。输入契约由 `query_daily_qfq` 输出和技能文档共同维护；corr/deviation 分标的传递披露。 |
 

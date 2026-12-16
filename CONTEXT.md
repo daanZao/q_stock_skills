@@ -7,11 +7,11 @@
 ### 项目定位
 
 **MCP 数据服务**:
-本项目的核心交付物：一个 MCP server，作为旧 B/S 分析系统 Server 端的替代品，直接向 AI agent 提供市场数据查询、透传、资讯与分析结论持久化能力。市场数据与 schema 的生产写方统一为 CLI，MCP 不执行市场数据写入或 DDL；资讯与业务产物是指定的可写例外。
+本项目的核心交付物：一个 MCP server，作为旧 B/S 分析系统 Server 端的替代品，直接向 AI agent 提供市场数据查询、透传、资讯与分析结论持久化能力。市场数据与 schema 的生产写方统一为 CLI，MCP 不执行市场数据写入或 DDL；资讯与业务产物是指定的可写例外。这是 ADR 0022 的目标边界；2026-12-16 #237 时点当前 MCP 仍为 17 工具，#238 前保留四个市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`），目标 13 工具由 #238 收敛。
 _Avoid_: 后端、B/S 服务
 
 **CLI 写库 / MCP 消费**:
-市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。MCP 使用独立受限 `MCP_PG_DSN`，CLI 使用 `PG_DSN`。两端入口与测试各自独立，共同能力只经显式共享核心复用，表结构是两端共同契约。
+市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。schema 初始化与迁移只经 CLI；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。目标配置契约（#239）：MCP 使用独立受限 `MCP_PG_DSN`（不回退到 `PG_DSN`），CLI 使用 `PG_DSN`；当前运行态 MCP 仍读 `PG_DSN`，`MCP_PG_DSN` 仅为已交付配置契约，生产授权未执行。两端入口与测试各自独立，共同能力只经显式共享核心复用，表结构是两端共同契约。
 _Avoid_: MCP 市场数据写入、MCP 初始化、MCP DDL、MCP 与 CLI 共用写账号、CLI/MCP 互相依赖
 
 **生产库**:
@@ -77,7 +77,7 @@ _Avoid_: 落库
 ### init 能力面词汇
 
 **轻量初始化**:
-`qstock-scheduler init` 执行的初始化路径：幂等建表 + 股票清单 + 全市场快照 + 主要指数日线，各部分独立成败报告，重复调用幂等。MCP 不提供初始化或 DDL 入口。
+`qstock-scheduler init` 执行的初始化路径：幂等建表 + 股票清单 + 全市场快照 + 主要指数日线，各部分独立成败报告，重复调用幂等。MCP 不提供初始化或 DDL 入口，也不隐式执行 schema 初始化。
 _Avoid_: 全量初始化
 
 **全量回溯**:
@@ -115,7 +115,7 @@ _Avoid_: 采集日志、抓取记录
 _Avoid_: 跳过 section、禁用 section
 
 **表承载契约**:
-每张表的写入方与读取方在其 DDL 文件头注释成文（`sql/NNN_*.sql` 头注"承载：写 X；读 Y"）；新增表或新写入路径必须同步头注。
+每张表的写入方与读取方在其 DDL 文件头注释成文（`src/qstock_mcp/sql/NNN_*.sql` 头注"承载：写 X；读 Y"）；新增表或新写入路径必须同步头注。
 
 **停牌占位行**:
 `query_daily_qfq` 对停牌交易日输出的占位行：`tradestatus=0` 为权威标注（其余源为 null），无标注时启发式兜底（OHLC 全等且 volume/change_percent 为 null），行带 `suspended`/`suspended_basis` 字段。消费方（indicator-tools 等）按"无该交易日数据"剔除，不填充不伪造，剔除明细记 `excluded_suspended`（决策见 `docs/adr/0009`）。

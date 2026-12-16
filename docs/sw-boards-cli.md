@@ -22,8 +22,9 @@ issue #118（spec #111）：boards 行业维度迁移申万官网（swsresearch.
 - 已完成 editable 安装：`.venv/bin/pip install -e ".[sources,dev]"`；
 - 环境变量 `PG_DSN` 指向目标库（**业务库执行前请阅读下方"回滚方法"**；
   验证/冒烟用测试库，如 `postgresql://localhost/qstock_test_118`）；
-- 数据库表已初始化（`qstock-scheduler init` 或任一写库批执行过，幂等建表含
-  sql/018 sw_board_valuation）。
+- 数据库表已由 CLI 初始化（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI
+  固定入口保留自身幂等 schema 保障；幂等建表含 `src/qstock_mcp/sql/018_sw_board_valuation.sql`）；
+  schema 初始化与迁移只经 CLI，MCP 工具不隐式执行 `ensure_schema`。
 
 ## 命令
 
@@ -113,6 +114,7 @@ launchd/cron 安装样例见 `docs/scheduler-launchd.md`；出报时点与数据
 - **成分字典（sw_industry_class 'sw' 体系）**：sw-dict 为"以文件为准清空
   重载"——回滚需保留旧文件副本，重导旧文件即恢复：
   `import_board_classification(source_system='sw', file_path=<旧文件>)`。
+  当前该导入入口仍是 #238 前的过渡 MCP 工具（#237 起不隐式 `ensure_schema`，调用前须已由 CLI 初始化 schema）；#238 目标改为 CLI 固定入口。
 - **整体**：以上表均为新增列/新增表之外的行级数据，DROP 表不是回滚手段；
   迁移为一次性断代（东财口径与申万口径不混排比较），回滚=删除申万行并
   按旧口径重采（东财链路退役后旧口径不可再采，决策见 spec #111）。

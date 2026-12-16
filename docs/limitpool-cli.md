@@ -4,6 +4,8 @@
 strong_stocks 的固定采集入口（spec #111 交付形态：一次开发、可重复运行、
 可挂定时任务）。实现与口径决策见 `docs/adr/0012`。
 
+> 职责时点（2026-12-16 #237）：CLI 是市场数据与 schema 的固定写入口；当前 MCP 的 `fetch_board_snapshot` 是 #238 前的过渡写工具，目标 13 工具下 MCP 只做查询（ADR 0022）。
+
 ## 适用场景
 
 - 每日盘后采集三池 + 自算强势股（收盘后批 `close` 已内联同一逻辑；本命令
@@ -47,8 +49,11 @@ qstock-scheduler limitpool --probe
 
 迁移脚本 `src/qstock_mcp/sql/017_zt_pool_ths_columns.sql`（幂等，
 ADD COLUMN IF NOT EXISTS）：zt_pool 加 `sealed_amount`（封单额，万元，
-ADR 0006）与 `reason_type`（涨停原因题材）两列。随 `ensure_schema` 在下次
-任意工具调用时自动应用于现库，无需手工执行；手工执行亦可重复运行：
+ADR 0006）与 `reason_type`（涨停原因题材）两列。schema 初始化与迁移只经
+CLI（轻量初始化 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等
+schema 保障；本表迁移也可手工执行该 SQL）应用于现库；自 #237 起
+MCP 任意工具都不再隐式执行 `ensure_schema`，不能依赖工具调用自动建表；
+手工执行亦可重复运行：
 
 ```bash
 psql "$PG_DSN" -f src/qstock_mcp/sql/017_zt_pool_ths_columns.sql
