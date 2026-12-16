@@ -21,6 +21,8 @@
 > **2026-12-12 #219 生产切读验收：** 新增只读 `qfq-cutover-acceptance`，绑定 #223/#218 工件并在只读事务重算派生；`qstock_prod` qfq 13,110,852 行、5,226 股、5,168 只可用、58/58 混合窗口哈希不变、pending 0、raw 仅冻结后。真实 stdio MCP、indicator-tools、SEPA、daily-review、limit-up-analysis 与申万 current/trend 通过；补齐快照 5,582 行和 7 指数 39,437 行历史。派生因 `stock_list` 刷新重放为 3,284 行，新内容哈希 `49e8c7e6…`，manifest 记录 `effective_inputs.stock_list`。手册 `docs/qfq-cutover-acceptance-cli.md`，执行报告 `docs/research/2026-12-12-qfq-production-cutover-219.md`。#234 进一步收口为：active schema 只保留现役 raw/qfq/event/commit 表，`daily` 只做 raw-only 对拍。
 >
 > **2026-12-15 #235 一次性入口退役：** `qfq-mixed-import`、`qfq-cutover-acceptance` 和顶层 `qfq-acceptance` 均只保留历史工件与审计说明，不再作为现役入口。`qfq-catchup` 保留，内部外层改名 `qfq_catchup_gate.py`；qfq `direct-export` 只兼容既有冻结链，通用备份恢复后追赶归 #250。退役实现由 #235 交付；下文命令示例只作历史审计，不能作为现役调用说明。
+>
+> **2026-12-16 #250 恢复后追赶实现：** 新增 `qfq-restore-baseline` 只读生成轻量基线，`qfq-catchup` 从基线推导起点并追赶至显式 `end`，支持非空 raw/event、pending/混合隔离、新增股票只处理窗口内数据、历史工件显式迁移及安全 resume。完整契约见 ADR 0021 §1.4，现役命令见 `docs/qfq-catchup-cli.md`；#221 的实际备份恢复与生产全链路验收仍独立进行。
 
 ## 1. 适用场景与边界
 
@@ -382,7 +384,7 @@ qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backu
 - #224：在冻结输入上完成派生代码/测试、连续窗口完整运行、全量机检与抽样验证。
 - #215/#216：派生验证后迁移内部消费者与 skills；对外日线只用纯读 `query_daily_qfq`，raw 仅内部使用。申万当日只读 current、历史只读 trend，缺失均披露，自算仅研究/诊断并待 #228 对齐。
 - #220/#230：对外日线只保留 `query_daily_qfq`；#234 将内部实现和 active schema 收口到 raw/qfq/event/commit，`daily` 只做 raw-only 对拍；#235 退役 `qfq-mixed-import`、`qfq-cutover-acceptance` 和顶层 `qfq-acceptance`，保留 catchup 增量核心。
-- #250：在 #235 后实现任意已验证备份恢复后的通用有界追赶；当前 `qfq-catchup` 的固定冻结基线门禁不在 #235 顺手改写。
+- #250：已交付恢复成功后的通用有界追赶；`qfq-restore-baseline` 只读生成轻量 `restore-baseline.json`，`qfq-catchup` 从基线日 `T+1` 追赶至显式 `end`，支持非空 raw/event、pending、混合隔离、新增股票窗口内增补及安全 resume。#217/#223 历史证据经显式迁移进入新基线，旧固定参数已停用，不保留双套门禁。#250 不执行来源备份的恢复；实际备份、恢复、三级恢复保真检查与生产全链路归 #221。
 - #218/#219：生产导入追赶、生产切读分别验收；#218 的操作者执行生产重置并导入 #223 的 2012 qfq 产物，再追赶冻结后缺口；#219 已验收对外只有 qfq、内部 raw 不覆盖冻结截止日前历史且停服期间不回退 legacy，真实消费与数据库快照见 `docs/research/2026-12-12-qfq-production-cutover-219.md`。
 - #205：close/morning 调度职责独立澄清。本设计不迁移、新增或删除任何调度入口。
 

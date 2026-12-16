@@ -124,6 +124,7 @@ from .derived_replay import run_derived_replay
 from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
 from .qfq_catchup_gate import run_incremental_acceptance
 from .qfq_refresh import run_qfq_refresh
+from .qfq_restore_baseline import generate_restore_baseline
 from .parity_acceptance import run_parity_acceptance
 from .repository import select_all_qfq_pending, upsert_stock_list
 from .runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
@@ -343,63 +344,59 @@ def cmd_qfq_backfill(
     return 1
 
 
+def cmd_qfq_restore_baseline(
+    *,
+    output: str,
+    restore_report: str | None,
+    acceptance_report: str | None,
+    source_manifest: str | None,
+) -> int:
+    result = generate_restore_baseline(
+        output=output,
+        restore_report=restore_report,
+        acceptance_report=acceptance_report,
+        source_manifest=source_manifest,
+    )
+    _emit({"job": "qfq-restore-baseline", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
 def cmd_qfq_catchup(
     *,
-    start: str,
+    start: str | None,
     end: str,
     report_dir: str,
     backup_path: str,
-    acceptance_report: str,
-    source_manifest: str,
+    restore_baseline: str | None,
+    acceptance_report: str | None,
+    source_manifest: str | None,
     max_runtime_seconds: int | None,
     resume: bool = False,
 ) -> int:
-    """#218 生产冻结后有界追赶，复用 #217 增量核心。"""
-    import json
-    from pathlib import Path
-
-    try:
-        acceptance_dir = Path(acceptance_report)
-        final_summary = json.loads((acceptance_dir / "final-summary.json").read_text())
-        postflight = json.loads((acceptance_dir / "postflight.json").read_text())
-        source = json.loads(Path(source_manifest).read_text())
-        source_qfq = source["families"]["qfq"]
-        prerequisites_ok = (
-            final_summary.get("verified") is True
-            and final_summary.get("allow_223") is True
-            and postflight.get("status") == "ok"
-            and postflight.get("pending_rows") == 0
-            and source.get("status") == "ok"
-            and source.get("delivery_complete") is True
-            and source_qfq.get("archive_complete") is True
-            and source_qfq.get("production_candidate") is True
-            and source_qfq["window"]["start"] == "20120101"
-            and source_qfq["window"]["end"] < start
-        )
-    except (OSError, KeyError, TypeError, ValueError) as exc:
+    """#250 从已复验恢复基线执行有界追赶。"""
+    if start is not None or acceptance_report is not None or source_manifest is not None:
         _emit({
             "status": "error", "job": "qfq-catchup",
-            "error": f"前序验收或来源 manifest 不可读: {exc}",
-            "error_kind": "prerequisites_failed",
+            "error": "固定冻结基线参数已停用；请用 qfq-restore-baseline 显式迁移后改传 --restore-baseline，起点由基线推导",
+            "error_kind": "legacy_baseline_migration_required",
         })
         return 1
-    if not prerequisites_ok:
+    if restore_baseline is None:
         _emit({
             "status": "error", "job": "qfq-catchup",
-            "error": "历史 #217 验收工件或 #223 完整冻结交付未通过，禁止生产追赶",
-            "error_kind": "prerequisites_failed",
+            "error": "必须提供 --restore-baseline",
+            "error_kind": "restore_baseline_required",
         })
         return 1
     result = run_incremental_acceptance(
-        start=start,
         end=end,
         report_dir=report_dir,
         backup_path=backup_path,
+        restore_baseline=restore_baseline,
         prerequisites_ok=True,
         max_runtime_seconds=max_runtime_seconds,
         allow_production=True,
         resume=resume,
-        source_manifest=source_manifest,
     )
     _emit({"job": "qfq-catchup", **result})
     return 0 if result.get("status") == "ok" else 1
@@ -1160,16 +1157,24 @@ def _main(argv: list[str] | None = None,
                        help="显式将旧固定节流策略迁移为 #225 默认随机策略")
     p_qfq.add_argument("--backup-dir", default=None,
                        help="写前逻辑备份目录；生产必填")
+    p_qfq_restore_baseline = sub.add_parser(
+        "qfq-restore-baseline", help="只读生成恢复后 qfq 追赶基线（issue #250）")
+    p_qfq_restore_baseline.add_argument("--output", required=True)
+    p_qfq_restore_baseline.add_argument("--restore-report", default=None)
+    p_qfq_restore_baseline.add_argument("--acceptance-report", default=None)
+    p_qfq_restore_baseline.add_argument("--source-manifest", default=None)
     p_qfq_catchup = sub.add_parser(
-        "qfq-catchup", help="生产冻结后 raw/qfq/事件有界追赶（issue #218）")
-    p_qfq_catchup.add_argument("--start", required=True)
+        "qfq-catchup", help="恢复基线后的 raw/qfq/事件有界追赶（issue #250）")
+    p_qfq_catchup.add_argument("--start", default=None, help=argparse.SUPPRESS)
     p_qfq_catchup.add_argument("--end", required=True)
     p_qfq_catchup.add_argument("--report-dir", required=True)
     p_qfq_catchup.add_argument("--backup", required=True, dest="backup_path")
-    p_qfq_catchup.add_argument("--acceptance-report", required=True,
-                               help="历史 #217 final-summary.json 与 postflight.json 所在目录")
-    p_qfq_catchup.add_argument("--source-manifest", required=True,
-                               help="#223 根 manifest.json；须为完整生产交付")
+    p_qfq_catchup.add_argument("--restore-baseline", default=None,
+                               help="qfq-restore-baseline 生成的 restore-baseline.json")
+    p_qfq_catchup.add_argument("--acceptance-report", default=None,
+                               help=argparse.SUPPRESS)
+    p_qfq_catchup.add_argument("--source-manifest", default=None,
+                               help=argparse.SUPPRESS)
     p_qfq_catchup.add_argument(
         "--max-runtime-seconds", type=int,
         default=DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS,
@@ -1412,12 +1417,20 @@ def _main(argv: list[str] | None = None,
                 backup_dir=args.backup_dir,
                 migrate_throttle=args.migrate_throttle,
             )
+        if args.command == "qfq-restore-baseline":
+            return cmd_qfq_restore_baseline(
+                output=args.output,
+                restore_report=args.restore_report,
+                acceptance_report=args.acceptance_report,
+                source_manifest=args.source_manifest,
+            )
         if args.command == "qfq-catchup":
             return cmd_qfq_catchup(
                 start=args.start,
                 end=args.end,
                 report_dir=args.report_dir,
                 backup_path=args.backup_path,
+                restore_baseline=args.restore_baseline,
                 acceptance_report=args.acceptance_report,
                 source_manifest=args.source_manifest,
                 max_runtime_seconds=args.max_runtime_seconds,

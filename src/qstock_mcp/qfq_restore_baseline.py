@@ -1,0 +1,299 @@
+"""#250 恢复基线的生成与复验。"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .db import connect
+from .qfq_backfill import (
+    _is_test_database,
+    _write_json,
+    codes_sha256,
+    database_name,
+    db_identity,
+)
+from .repository import select_all_qfq_pending, select_qfq_mixed_window
+
+
+def _table_state(conn, table: str, date_column: str) -> dict[str, Any]:
+    with conn.cursor() as cur:
+        cur.execute(f"SELECT count(*), max({date_column}) FROM {table}")
+        rows, max_date = cur.fetchone()
+    return {"rows": rows, "max_date": max_date}
+
+
+def _snapshot(conn) -> dict[str, Any]:
+    tables = {
+        "qfq": _table_state(conn, "stock_daily_qfq", "trade_date"),
+        "raw": _table_state(conn, "stock_daily_raw", "trade_date"),
+        "event": _table_state(conn, "stock_qfq_event", "ex_date"),
+    }
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT stock_code, max(trade_date) FROM stock_daily_qfq"
+            " GROUP BY stock_code ORDER BY stock_code"
+        )
+        watermarks = [
+            {"stock_code": code, "max_date": max_date}
+            for code, max_date in cur.fetchall()
+        ]
+    codes = [item["stock_code"] for item in watermarks]
+    mixed = []
+    for code in codes:
+        window = select_qfq_mixed_window(conn, code, "00000000", tables["qfq"]["max_date"])
+        if window is not None:
+            mixed.append({"stock_code": code, **window})
+    return {
+        "schema_version": 1,
+        "status": "ok",
+        "db_identity": db_identity(conn),
+        "baseline_date": tables["qfq"]["max_date"],
+        "tables": tables,
+        "universe": {
+            "codes": codes,
+            "count": len(codes),
+            "codes_sha256": codes_sha256(codes),
+        },
+        "stock_watermarks": watermarks,
+        "pending": select_all_qfq_pending(conn),
+        "mixed_quarantine": mixed,
+    }
+
+
+def _alignment_failures(baseline: dict[str, Any]) -> list[dict[str, Any]]:
+    baseline_date = baseline["baseline_date"]
+    if baseline_date is None:
+        return [{"error_kind": "qfq_empty"}]
+    failures = []
+    raw = baseline["tables"]["raw"]
+    if raw["rows"] and raw["max_date"] != baseline_date:
+        failures.append({
+            "error_kind": "raw_watermark_mismatch",
+            "expected": baseline_date,
+            "actual": raw["max_date"],
+        })
+    for item in baseline["stock_watermarks"]:
+        if item["max_date"] != baseline_date:
+            failures.append({
+                "error_kind": "qfq_stock_watermark_mismatch",
+                "stock_code": item["stock_code"],
+                "expected": baseline_date,
+                "actual": item["max_date"],
+            })
+    event_max = baseline["tables"]["event"]["max_date"]
+    if event_max is not None and event_max > baseline_date:
+        failures.append({
+            "error_kind": "event_after_baseline",
+            "expected": baseline_date,
+            "actual": event_max,
+        })
+    return failures
+
+
+def _source_is_current(source: dict[str, Any]) -> bool:
+    if not source:
+        return True
+    try:
+        if source.get("type") == "postgresql_restore":
+            return (
+                hashlib.sha256(Path(source["restore_report"]).read_bytes()).hexdigest()
+                == source.get("restore_report_sha256")
+            )
+        if source.get("type") == "legacy_frozen":
+            acceptance = Path(source["acceptance_report"])
+            return all((
+                hashlib.sha256((acceptance / "final-summary.json").read_bytes()).hexdigest()
+                == source.get("final_summary_sha256"),
+                hashlib.sha256((acceptance / "postflight.json").read_bytes()).hexdigest()
+                == source.get("postflight_sha256"),
+                hashlib.sha256(Path(source["source_manifest"]).read_bytes()).hexdigest()
+                == source.get("source_manifest_sha256"),
+                hashlib.sha256(Path(source["qfq_family_manifest"]).read_bytes()).hexdigest()
+                == source.get("qfq_family_manifest_sha256"),
+            ))
+    except (OSError, KeyError, TypeError):
+        return False
+    return False
+
+
+def load_restore_baseline(
+    path: str, *, require_source: bool = False
+) -> dict[str, Any]:
+    try:
+        stored = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {
+            "status": "error",
+            "error": f"恢复基线不可读: {exc}",
+            "error_kind": "restore_baseline_required",
+        }
+    if require_source and not stored.get("source"):
+        return {
+            "status": "error",
+            "error": "生产追赶必须绑定恢复报告或显式历史迁移证据",
+            "error_kind": "restore_source_required",
+        }
+    if not _source_is_current(stored.get("source") or {}):
+        return {
+            "status": "error",
+            "error": "恢复基线绑定的来源报告或历史证据已变化",
+            "error_kind": "restore_source_mismatch",
+        }
+    if stored.get("status") != "ok":
+        return {
+            "status": "error",
+            "error": "恢复基线状态不可用于追赶",
+            "error_kind": "restore_baseline_mismatch",
+        }
+    return {"status": "ok", "baseline": stored}
+
+
+def verify_restore_baseline(
+    conn, path: str, *, require_source: bool = False
+) -> dict[str, Any]:
+    loaded = load_restore_baseline(path, require_source=require_source)
+    if loaded["status"] != "ok":
+        return loaded
+    stored = loaded["baseline"]
+    actual = _snapshot(conn)
+    compared = (
+        "schema_version",
+        "status",
+        "db_identity",
+        "baseline_date",
+        "tables",
+        "universe",
+        "stock_watermarks",
+        "pending",
+        "mixed_quarantine",
+    )
+    if stored.get("status") != "ok" or any(
+        stored.get(field) != actual.get(field) for field in compared
+    ):
+        return {
+            "status": "error",
+            "error": "恢复基线与当前库内水位、Universe 或状态不符",
+            "error_kind": "restore_baseline_mismatch",
+        }
+    return {"status": "ok", "baseline": stored}
+
+
+def _restore_report_source(path: str | None) -> dict[str, Any]:
+    if path is None:
+        return {}
+    report_path = Path(path)
+    report_bytes = report_path.read_bytes()
+    report = json.loads(report_bytes)
+    if report.get("status") != "ok":
+        raise ValueError("恢复报告 status 必须为 ok")
+    return {
+        "type": "postgresql_restore",
+        "restore_report": path,
+        "restore_report_sha256": hashlib.sha256(report_bytes).hexdigest(),
+    }
+
+
+def _legacy_source(
+    acceptance_report: str,
+    source_manifest: str,
+    baseline: dict[str, Any],
+) -> dict[str, Any]:
+    acceptance = Path(acceptance_report)
+    final_path = acceptance / "final-summary.json"
+    postflight_path = acceptance / "postflight.json"
+    source_path = Path(source_manifest)
+    final = json.loads(final_path.read_text())
+    postflight = json.loads(postflight_path.read_text())
+    source = json.loads(source_path.read_text())
+    source_qfq = source["families"]["qfq"]
+    family_path = source_path.parent / source_qfq["manifest"]
+    family_bytes = family_path.read_bytes()
+    family = json.loads(family_bytes)
+    expected_universe = baseline["universe"]
+    valid = (
+        final.get("verified") is True
+        and final.get("allow_223") is True
+        and postflight.get("status") == "ok"
+        and postflight.get("pending_rows") == 0
+        and source.get("status") == "ok"
+        and source.get("delivery_complete") is True
+        and source_qfq.get("archive_complete") is True
+        and source_qfq.get("production_candidate") is True
+        and source_qfq.get("manifest_sha256") == hashlib.sha256(family_bytes).hexdigest()
+        and source_qfq.get("window", {}).get("start") == "20120101"
+        and source_qfq.get("window", {}).get("end") == baseline["baseline_date"]
+        and family.get("window", {}).get("end") == baseline["baseline_date"]
+        and family.get("counts", {}).get("rows") == baseline["tables"]["qfq"]["rows"]
+        and family.get("counts", {}).get("stocks") == expected_universe["count"]
+        and family.get("universe", {}).get("codes") == expected_universe["codes"]
+        and family.get("universe", {}).get("codes_sha256") == expected_universe["codes_sha256"]
+    )
+    if not valid:
+        raise ValueError("历史 #217/#223 证据与恢复库不匹配")
+    return {
+        "type": "legacy_frozen",
+        "acceptance_report": acceptance_report,
+        "source_manifest": source_manifest,
+        "final_summary_sha256": hashlib.sha256(final_path.read_bytes()).hexdigest(),
+        "postflight_sha256": hashlib.sha256(postflight_path.read_bytes()).hexdigest(),
+        "source_manifest_sha256": hashlib.sha256(source_path.read_bytes()).hexdigest(),
+        "qfq_family_manifest": str(family_path),
+        "qfq_family_manifest_sha256": source_qfq["manifest_sha256"],
+    }
+
+
+def generate_restore_baseline(
+    *,
+    output: str,
+    restore_report: str | None = None,
+    acceptance_report: str | None = None,
+    source_manifest: str | None = None,
+) -> dict[str, Any]:
+    conn, err = connect()
+    if err:
+        return {"status": "error", "error": err, "error_kind": "database_unavailable"}
+    try:
+        baseline = _snapshot(conn)
+        baseline["created_at"] = datetime.now(timezone.utc).isoformat()
+        if (acceptance_report is None) != (source_manifest is None):
+            raise ValueError("历史迁移必须同时提供 --acceptance-report 与 --source-manifest")
+        if restore_report is not None and acceptance_report is not None:
+            raise ValueError("恢复报告与历史冻结迁移不能同时提供")
+        if acceptance_report is not None and source_manifest is not None:
+            baseline["source"] = _legacy_source(
+                acceptance_report, source_manifest, baseline)
+        else:
+            baseline["source"] = _restore_report_source(restore_report)
+        production = not _is_test_database(database_name(conn))
+        if production and not baseline["source"]:
+            return {
+                "status": "error",
+                "error": "生产恢复基线必须绑定恢复报告或显式历史迁移证据",
+                "error_kind": "restore_source_required",
+            }
+        failures = _alignment_failures(baseline)
+        baseline["failures"] = failures
+        if failures:
+            baseline["status"] = "error"
+        _write_json(Path(output), baseline)
+        if failures:
+            return {
+                "status": "error",
+                "error": "恢复库 qfq/raw/event 水位未对齐",
+                "error_kind": "baseline_misaligned",
+                "failures": failures,
+                "output": output,
+            }
+        return {
+            "status": "ok",
+            "baseline_date": baseline["baseline_date"],
+            "output": output,
+        }
+    except Exception as exc:  # noqa: BLE001 - CLI 结构化错误
+        return {"status": "error", "error": str(exc), "error_kind": "baseline_failed"}
+    finally:
+        conn.close()

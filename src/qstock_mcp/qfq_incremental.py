@@ -212,6 +212,7 @@ def run_daily_qfq_increment(
     allow_backfill: bool = False,
     successful_days: Mapping[str, dict] | None = None,
     resumed: bool = False,
+    new_stock_start: str | None = None,
 ) -> dict:
     """处理一个日期窗口；不执行备份、生产授权或报告 manifest 门禁。"""
     summary: dict[str, Any] = {
@@ -228,6 +229,7 @@ def run_daily_qfq_increment(
         "skipped_days": 0,
         "days": [],
         "failures": [],
+        "new_stock_codes": [],
     }
     completed_days = successful_days or {}
     with conn.cursor() as cur:
@@ -386,6 +388,12 @@ def run_daily_qfq_increment(
                 day_result["failures"].append(failure)
                 summary["failures"].append(failure)
         for code in sorted(raw_codes - existing):
+            if code not in summary["new_stock_codes"]:
+                summary["new_stock_codes"].append(code)
+                summary["new_stock_codes"].sort()
+            day_new_stocks = day_result.setdefault("new_stock_codes", [])
+            if code not in day_new_stocks:
+                day_new_stocks.append(code)
             if runtime_exceeded():
                 summary["stopped"] = "runtime"
                 failure = {
@@ -398,7 +406,7 @@ def run_daily_qfq_increment(
                 summary["failures"].append(failure)
                 break
             result = initialize_daily_qfq(
-                code, start=DEFAULT_START, end=day, adapters=[adapter]
+                code, start=new_stock_start or DEFAULT_START, end=day, adapters=[adapter]
             )
             summary["requests"] += 1
             if (
