@@ -1,6 +1,6 @@
 -- #219：清理 baostock 清单映射缺陷误写入的 399xxx 指数代码。
 -- 仅限生产 qstock_prod；应针对本次历史缺陷一次性执行，不是常规采集写入路径。
--- 同目录手册：docs/qfq-cutover-acceptance-cli.md。
+-- 历史手册：docs/research/2026-12-12-qfq-production-cutover-219.md。
 BEGIN;
 
 DO $$

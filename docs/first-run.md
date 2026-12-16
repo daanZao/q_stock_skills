@@ -114,7 +114,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
   --report-dir files/qfq-backfill-full
 ```
 
-运行前按 `docs/qfq-cli-design.md` 完成目标库、当前水位、预计断点、上游请求、写入表、耗时上限、备份恢复和并发预检。`init` 与 `daily` 都不承担这一步；当前生产库的备份/恢复重建归 #221，不默认重新全量抓取。
+运行前按 `docs/qfq-cli-design.md` 完成目标库、当前水位、预计断点、上游请求、写入表、耗时上限、备份恢复和并发预检。`init` 与 `daily` 都不承担这一步；通用备份恢复后的有界追赶由 #250 交付，备份/恢复一致性验收归 #221，不默认重新全量抓取。当前 `qfq-catchup` 仍只支持既有固定冻结基线，不得把任意备份恢复后直接追赶当作已具备能力。
 
 **成功标志**：`status="ok"` 且提交清单符合本次 Universe；含 `3` 的隔离窗口单独披露，不能把响应归档数量当作可用 qfq 覆盖。中断或 `partial_error` 时按同一 manifest 和恢复矩阵续跑，不删除报告目录重新开始。
 

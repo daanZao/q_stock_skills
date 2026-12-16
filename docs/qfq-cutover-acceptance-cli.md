@@ -1,6 +1,8 @@
-# 生产 qfq 切读验收固定入口（`qstock-scheduler qfq-cutover-acceptance`）
+# 【已退役】生产 qfq 切读验收固定入口（历史 #219）
 
-issue #219。数据库侧只读验收：绑定 #223 冻结交付、#218 生产导入/追赶和派生交付，
+> **已退役（2026-12-15，#235）**：本命令只服务 #219 一次性生产切读，已退出且不对外提供现役服务。本文、关联 SQL 和执行工件只作历史审计；后续恢复使用既有备份/交付工件，追赶与派生分别走 `qfq-catchup`、`derived-replay`，通用备份恢复后追赶由 #250 承接。
+
+历史 issue #219。该命令曾执行数据库侧只读验收：绑定 #223 冻结交付、#218 生产导入/追赶和派生交付，
 重算生产库快照、混合隔离与派生全量机检/抽样。命令不写业务表、不请求上游、不切换读取状态或服务，也不把“验收通过”写成“服务已启动”。
 
 ## 适用场景
@@ -103,4 +105,4 @@ files/qfq-cutover-219_20120101_20261211/backup/stock_list_before_index_cleanup.d
 - 本命令只做数据库侧只读验收。真实 stdio MCP、indicator-tools、SEPA、daily-review、
   limit-up-analysis 和申万官网 current/trend 需独立执行并保留工件。
 - 生产当日 `market_indices`、龙虎榜部分市场等独立采集缺口按实际台账披露；不得用其他价格口径或申万自算补齐，也不得把部分覆盖写成完整。
-- active schema 只保留现役 raw/qfq/event/commit 表；生产备份/恢复一致性归 #221，本命令不执行生产表处置。
+- active schema 只保留现役 raw/qfq/event/commit 表；通用备份恢复后追赶归 #250，备份/恢复一致性归 #221。本历史命令不执行生产表处置。

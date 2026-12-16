@@ -19,6 +19,8 @@
 > **2026-12-11 #218 生产导入追赶完成：** 新增固定 `qfq-catchup` 复用 #217 核心，绑定 #217/#223 证据和生产备份，支持安全 resume 与显式历史缺行补写；`qstock_prod` 已完成四族导入及 20261207–20261211 追赶，pending 为 0。生产派生 `derived-replay` 强制备份和机检/抽样导出，20261126–20261211 共 3,284 行通过。固定手册见 `docs/qfq-catchup-cli.md`、`docs/derived-replay-cli.md`；#219 切读未执行。
 >
 > **2026-12-12 #219 生产切读验收：** 新增只读 `qfq-cutover-acceptance`，绑定 #223/#218 工件并在只读事务重算派生；`qstock_prod` qfq 13,110,852 行、5,226 股、5,168 只可用、58/58 混合窗口哈希不变、pending 0、raw 仅冻结后。真实 stdio MCP、indicator-tools、SEPA、daily-review、limit-up-analysis 与申万 current/trend 通过；补齐快照 5,582 行和 7 指数 39,437 行历史。派生因 `stock_list` 刷新重放为 3,284 行，新内容哈希 `49e8c7e6…`，manifest 记录 `effective_inputs.stock_list`。手册 `docs/qfq-cutover-acceptance-cli.md`，执行报告 `docs/research/2026-12-12-qfq-production-cutover-219.md`。#234 进一步收口为：active schema 只保留现役 raw/qfq/event/commit 表，`daily` 只做 raw-only 对拍。
+>
+> **2026-12-15 #235 一次性入口退役：** `qfq-mixed-import`、`qfq-cutover-acceptance` 和顶层 `qfq-acceptance` 均只保留历史工件与审计说明，不再作为现役入口。`qfq-catchup` 保留，内部外层改名 `qfq_catchup_gate.py`；qfq `direct-export` 只兼容既有冻结链，通用备份恢复后追赶归 #250。退役实现由 #235 交付；下文命令示例只作历史审计，不能作为现役调用说明。
 
 ## 1. 适用场景与边界
 
@@ -112,7 +114,9 @@ PG_DSN=... qstock-scheduler qfq-backfill \
 
 `--resume` 从 manifest 读取命令类型、Universe、窗口、字段、节流、备份位置和生产参数，只能配 `--report-dir`；不得同时传入 `--all/--codes/--start/--end/--limit/--throttle/--backup-dir` 改写运行。当前 #211 另允许显式 `--migrate-throttle`，把旧固定策略及新随机策略追加到 `throttle_history` 后 resume，其他旧 manifest 不静默迁移。目标数据库的 `db_identity` 必须与 manifest 精确一致；任何不一致均零上游、零写入退出。
 
-### 2.2.1 混合响应暂存导入（#226）
+### 2.2.1 混合响应暂存导入（历史 #226；#235 已退役）
+
+> 本节只解释既有 58 份暂存及其历史工件。`qfq-mixed-import` 不再作为现役入口；`direct-export` 仅保留读取其历史 manifest 的来源兼容。
 
 ```bash
 PG_DSN=postgresql://localhost/qstock_test_qfq \
@@ -287,7 +291,7 @@ backup/                 # 生产写前的备份及恢复工件
 - `status='partial_error'`：部分提交、存在失败/limited/运行时或预算停止；summary 必须给剩余代码。
 - `status='error'`：预检失败、manifest/断点冲突、致命上游或清理失败，未形成可接受完整运行。
 - 退出码：0=上述两种 ok；1=预检/执行/partial/cleanup 失败；2=参数错误。
-- 两种 ok 都不输出 `verified`、“数据可以使用”或“已切读”。#217/#223/#218/#219 分别承担硬验收、直接数据冻结导出、生产导入追赶和生产切读；派生结果验证由 #224 承担。
+- 两种 ok 都不输出 `verified`、“数据可以使用”或“已切读”。历史 #217/#223/#218/#219 分别承担硬验收、直接数据冻结导出、生产导入追赶和生产切读；派生结果验证由 #224 承担。#235 退役三个一次性顶层命令后，这些历史工件只作审计，不作为要求重新执行退役命令的现役门禁。
 
 ## 8. 操作手册
 
@@ -319,7 +323,7 @@ backup/                 # 生产写前的备份及恢复工件
 | 耗时上限 | max-runtime-seconds、预计单轮股票数、超时后的停止和续跑方式 |
 | 备份恢复 | stock_daily_qfq 写前备份、refresh 逐票备份、恢复工件路径和恢复核验方法 |
 | 并发与租约 | morning/close/daily/其他 baostock 作业已停止或错开；当前无活动租约冲突 |
-| 验收边界 | 本命令只完成数据处理，不替代 #217 硬验收或 #219 切读 |
+| 验收边界 | 本命令只完成数据处理；历史 #217 硬验收与 #219 切读只作审计，不得要求重新执行 #235 退役命令 |
 
 生产预检本身只读。备份完成、恢复路径验证、操作者确认之后才允许第一次上游请求和第一次写库。
 
@@ -328,8 +332,8 @@ backup/                 # 生产写前的备份及恢复工件
 1. 保存命令、manifest、preflight 和备份位置；确认报告目录未被其他运行占用。
 2. 启动固定命令，监视 stderr 进度和日预算；达到 45,000 警告线或运行时上限时安全停止新股票并记录原因，达到 50,000 时由预算门禁强制停止，均不得强行继续。
 3. 结束后保存 stdout 最终 JSON，检查 committed/selected、失败清单、预算和 cleanup。
-4. partial_error 时先按恢复矩阵分类；不得直接重跑全市场，不得删除报告目录重新开始。既有混合响应的暂存导入按 §2.2.1 新建独立运行，不能通过反复 resume 或手改原 summary 伪造完成。
-5. backfill 成功后另做覆盖/业务哈希核验并交 #217/#223；refresh 成功后交 #214 对账与人工复核。两者都不是生产切读，#223 冻结导出也不等于生产导入授权。
+4. partial_error 时先按恢复矩阵分类；不得直接重跑全市场，不得删除报告目录重新开始。历史混合响应的暂存导入见 §2.2.1；#235 退役后不得通过反复 resume、手改原 summary 或历史 manifest 兼容重新提供导入服务。
+5. backfill/refresh 成功后另做覆盖、业务哈希与人工复核。历史 #217/#223/#219 工件只作审计；两者都不是生产切读，既有 #223 冻结导出也不等于新的生产导入授权。
 
 ## 9. 备份与回滚
 
@@ -373,11 +377,12 @@ qstock-scheduler qfq-restore --backup files/qfq-backfill_20120101_20261119/backu
 - #226：不改通用 backfill，实现独立暂存导入的 `adjustflag=2/3` 原样归档、含 `3` 窗口整窗查询/重锚隔离及 58 份暂存零上游导入；不接其他源，不执行生产。
 - #212/#213：fore-only 每日事件与 pending；不得复用 backfill 作为每日重锚替代。#227 保留其现有事件逻辑，增加 `anchor + MAX(created_at)` 候选筛选、双日核验、统一全股锚和失败单票刷新，未实施前不得继续 #217 的真实增量追赶。
 - #214：实现 refresh、抽样对账、容差报告和人工恢复闭环；交付生产重置 SQL/备份恢复手册但不执行生产清表，不补历史 raw，不实现空表停服代码。
-- #217：复权核心硬验收，输出是否允许冻结导出。
-- #223：冻结并导出直接接口数据交付产物；回填后的结果导出不同于本设计现有的写前 backup。
+- #217：历史复权核心硬验收，输出是否允许当次冻结导出；顶层命令由 #235 退役，报告继续作为历史证据。
+- #223：历史冻结并导出直接接口数据交付产物；回填后的结果导出不同于本设计现有的写前 backup。#235 后 qfq 导出只兼容既有冻结链，不为新数据生成冻结交付。
 - #224：在冻结输入上完成派生代码/测试、连续窗口完整运行、全量机检与抽样验证。
 - #215/#216：派生验证后迁移内部消费者与 skills；对外日线只用纯读 `query_daily_qfq`，raw 仅内部使用。申万当日只读 current、历史只读 trend，缺失均披露，自算仅研究/诊断并待 #228 对齐。
-- #220/#230：对外日线只保留 `query_daily_qfq`；#234 将内部实现和 active schema 收口到 raw/qfq/event/commit，`daily` 只做 raw-only 对拍；#235 退役一次性迁移入口。
+- #220/#230：对外日线只保留 `query_daily_qfq`；#234 将内部实现和 active schema 收口到 raw/qfq/event/commit，`daily` 只做 raw-only 对拍；#235 退役 `qfq-mixed-import`、`qfq-cutover-acceptance` 和顶层 `qfq-acceptance`，保留 catchup 增量核心。
+- #250：在 #235 后实现任意已验证备份恢复后的通用有界追赶；当前 `qfq-catchup` 的固定冻结基线门禁不在 #235 顺手改写。
 - #218/#219：生产导入追赶、生产切读分别验收；#218 的操作者执行生产重置并导入 #223 的 2012 qfq 产物，再追赶冻结后缺口；#219 已验收对外只有 qfq、内部 raw 不覆盖冻结截止日前历史且停服期间不回退 legacy，真实消费与数据库快照见 `docs/research/2026-12-12-qfq-production-cutover-219.md`。
 - #205：close/morning 调度职责独立澄清。本设计不迁移、新增或删除任何调度入口。
 

@@ -1,5 +1,3 @@
-import csv
-import gzip
 import hashlib
 import json
 import shutil
@@ -9,18 +7,9 @@ import psycopg2
 
 from qstock_mcp.adapters import FetchError
 from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
-from qstock_mcp.adapters.base import json_safe
-from qstock_mcp.qfq_acceptance import (
-    run_event_reconciliation_acceptance,
-    run_failure_matrix_acceptance,
-    run_incremental_acceptance,
-    run_qfq_acceptance,
-    run_refresh_reset_acceptance,
-    run_response_fidelity_acceptance,
-)
-from qstock_mcp.qfq_backfill import FIELDS, codes_sha256, db_identity, response_sha256
-from qstock_mcp.qfq_mixed_import import run_qfq_mixed_import
-from qstock_mcp.repository import replace_daily_qfq, select_qfq_business_rows
+from qstock_mcp.qfq_catchup_gate import run_incremental_acceptance
+from qstock_mcp.qfq_backfill import FIELDS, codes_sha256
+from qstock_mcp.repository import replace_daily_qfq
 
 
 def _make_backup(dsn, path):
@@ -29,229 +18,6 @@ def _make_backup(dsn, path):
         [tool, dsn, "--format=custom", f"--file={path}"],
         check=True, capture_output=True,
     )
-
-
-def _source(root, dsn, *, code="000001", adjustflags=(2, 2)):
-    raw_rows = []
-    for day, flag in zip(("2024-01-02", "2024-01-03"), adjustflags):
-        raw_rows.append([
-            day, f"sz.{code}", "10.1234567891", "11.1234567891",
-            "9.1234567891", "10.1234567891", "9.8765432109", "1000",
-            "123456.7890", str(flag), "1.25", "1", "0.50", "0",
-        ])
-    mapped = map_qfq_rows(list(FIELDS), raw_rows)
-    digest = response_sha256(FIELDS, raw_rows, 1)
-    root.mkdir()
-    conn = psycopg2.connect(dsn)
-    try:
-        identity = db_identity(conn)
-    finally:
-        conn.close()
-    (root / "manifest.json").write_text(json.dumps({
-        "schema_version": 2, "command": "qfq-backfill", "run_id": "source",
-        "db_identity": identity, "start": "20240101", "end": "20240131",
-        "codes": [code], "fields": list(FIELDS), "adjustflag": 2,
-    }))
-    stock = root / "stocks" / code
-    stock.mkdir(parents=True)
-    with gzip.open(stock / "response.json.gz", "wt") as handle:
-        json.dump(json_safe({
-            "stock_code": code, "start": "20240101", "end": "20240131",
-            "fields": list(FIELDS), "raw_rows": raw_rows,
-            "mapped_rows": mapped, "pages": 1, "response_sha256": digest,
-        }), handle)
-    (stock / "validation.json").write_text(json.dumps({
-        "stock_code": code, "response_sha256": digest,
-        "error_kind": "invalid_response",
-    }))
-    with (root / "failures.csv").open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=["stock_code", "error_kind"])
-        writer.writeheader()
-        writer.writerow({"stock_code": code, "error_kind": "invalid_response"})
-
-
-def test_response_fidelity_compares_every_row_and_field(pg_test, tmp_path):
-    source = tmp_path / "source"
-    _source(source, pg_test)
-    imported = run_qfq_mixed_import(
-        source_report=str(source), report_dir=str(tmp_path / "imported")
-    )
-    assert imported["status"] == "ok"
-
-    result = run_response_fidelity_acceptance(
-        source_report=str(source),
-        retry_report=str(source),
-        mixed_report=str(source),
-        report_dir=str(tmp_path / "acceptance"),
-        samples=["000001"],
-        check_new_listing=False,
-    )
-
-    assert result["status"] == "ok", result
-    assert result["checked_stocks"] == 1
-    assert result["checked_rows"] == 2
-    report = json.loads((tmp_path / "acceptance" / "response-fidelity.json").read_text())
-    assert report["samples"][0]["stock_code"] == "000001"
-    assert report["samples"][0]["status"] == "passed"
-    assert report["samples"][0]["rows"] == 2
-
-
-def test_response_fidelity_rejects_any_value_difference(pg_test, tmp_path):
-    source = tmp_path / "source"
-    _source(source, pg_test)
-    assert run_qfq_mixed_import(
-        source_report=str(source), report_dir=str(tmp_path / "imported")
-    )["status"] == "ok"
-    conn = psycopg2.connect(pg_test)
-    with conn.cursor() as cur:
-        cur.execute("UPDATE stock_daily_qfq SET close=9.999 WHERE stock_code='000001' AND trade_date='20240102'")
-    conn.commit()
-    conn.close()
-
-    result = run_response_fidelity_acceptance(
-        source_report=str(source), retry_report=str(source), mixed_report=str(source),
-        report_dir=str(tmp_path / "acceptance"), samples=["000001"],
-        check_new_listing=False,
-    )
-
-    assert result["status"] == "error"
-    report = json.loads((tmp_path / "acceptance" / "response-fidelity.json").read_text())
-    assert report["samples"][0]["differences"][0]["field"] == "close"
-
-
-def test_mixed_quarantine_checks_query_and_archive_without_unverified_flag(pg_test, tmp_path):
-    source = tmp_path / "source"
-    _source(source, pg_test, adjustflags=(3, 2))
-    assert run_qfq_mixed_import(
-        source_report=str(source), report_dir=str(tmp_path / "imported")
-    )["status"] == "ok"
-
-    result = run_response_fidelity_acceptance(
-        source_report=str(source), retry_report=str(source), mixed_report=str(source),
-        report_dir=str(tmp_path / "acceptance"), samples=["000001"],
-        check_new_listing=False,
-    )
-
-    assert result["status"] == "ok", result
-    assert result["mixed_quarantined"] == 1
-    quarantine = json.loads((tmp_path / "acceptance" / "mixed-quarantine.json").read_text())
-    assert quarantine["mixed_count"] == 1
-    assert quarantine["stocks"][0]["error_kind"] == "mixed_adjustflag"
-
-
-class _EventAdapter:
-    name = "baostock"
-
-    def fetch_daily(self, stock_code, start, end, adj="none"):
-        closes = {"20240101": "10", "20240102": "20", "20240103": "30"}
-        return [{
-            "stock_code": stock_code, "trade_date": day,
-            "open": close, "high": close, "low": close, "close": close,
-            "preclose": close, "volume": 100, "amount": 1000,
-            "turnover_rate": 1.0, "tradestatus": 1, "change_percent": 0.5,
-            "isST": 0,
-        } for day, close in closes.items()]
-
-    def fetch_qfq_factor_history(self, stock_code, start, end):
-        return [
-            {"ex_date": "20240101", "foreAdjustFactor": "0.25"},
-            {"ex_date": "20240102", "foreAdjustFactor": "0.5"},
-            {"ex_date": "20240103", "foreAdjustFactor": "1"},
-        ]
-
-
-def test_event_replay_processes_full_history_once_in_date_order(pg_test, tmp_path):
-    conn = psycopg2.connect(pg_test)
-    rows = []
-    for day, close in (("20240101", "2.5"), ("20240102", "10"), ("20240103", "30")):
-        rows.append({
-            "stock_code": "600519", "trade_date": day,
-            "open": close, "high": close, "low": close, "close": close,
-            "preclose": close, "volume": 100, "amount": 1000, "adjustflag": 2,
-            "turnover_rate": 1.0, "tradestatus": 1, "change_percent": 0.5, "isST": 0,
-        })
-    replace_daily_qfq(conn, "600519", "20240101", "20240103", rows, "baostock")
-    before = select_qfq_business_rows(conn, "600519", "20240101", "20240103")
-    conn.close()
-
-    result = run_event_reconciliation_acceptance(
-        report_dir=str(tmp_path / "acceptance"),
-        adapters=[_EventAdapter()],
-        samples=["600519"],
-        start="20240101",
-        end="20240103",
-    )
-
-    assert result["status"] == "ok", result
-    report = json.loads((tmp_path / "acceptance" / "events" / "600519.json").read_text())
-    assert report["applied_events"] == 2
-    assert report["direct_mismatches"] == 0
-    assert report["local_mismatches"] == 0
-    assert report["nonprice_mismatches"] == 0
-    assert [row["factor"] for row in report["events"]] == ["0.5", "0.5"]
-    assert [row["changed_rows"] for row in report["events"]] == [1, 2]
-    conn = psycopg2.connect(pg_test)
-    try:
-        unchanged = select_qfq_business_rows(conn, "600519", "20240101", "20240103")
-    finally:
-        conn.close()
-    assert unchanged == before
-
-
-def test_event_replay_rejects_duplicate_event_instead_of_applying_twice(pg_test, tmp_path):
-    class DuplicateAdapter(_EventAdapter):
-        def fetch_qfq_factor_history(self, stock_code, start, end):
-            return [
-                {"ex_date": "20240101", "foreAdjustFactor": "0.25"},
-                {"ex_date": "20240102", "foreAdjustFactor": "0.5"},
-                {"ex_date": "20240102", "foreAdjustFactor": "0.5"},
-                {"ex_date": "20240103", "foreAdjustFactor": "1"},
-            ]
-
-    conn = psycopg2.connect(pg_test)
-    rows = [{
-        "stock_code": "600519", "trade_date": day,
-        "open": close, "high": close, "low": close, "close": close,
-        "preclose": close, "volume": 100, "amount": 1000, "adjustflag": 2,
-        "turnover_rate": 1.0, "tradestatus": 1, "change_percent": 0.5, "isST": 0,
-    } for day, close in (("20240101", "2.5"), ("20240102", "10"), ("20240103", "30"))]
-    replace_daily_qfq(conn, "600519", "20240101", "20240103", rows, "baostock")
-    before = select_qfq_business_rows(conn, "600519", "20240101", "20240103")
-    conn.close()
-
-    result = run_event_reconciliation_acceptance(
-        report_dir=str(tmp_path / "acceptance"), adapters=[DuplicateAdapter()],
-        samples=["600519"], start="20240101", end="20240103",
-    )
-
-    assert result["status"] == "error"
-    report = json.loads((tmp_path / "acceptance" / "events" / "600519.json").read_text())
-    assert report["duplicate_event_dates"] == ["20240102"]
-    conn = psycopg2.connect(pg_test)
-    try:
-        after = select_qfq_business_rows(conn, "600519", "20240101", "20240103")
-    finally:
-        conn.close()
-    assert after == before
-
-
-def test_refresh_and_reset_generate_real_isolated_evidence(pg_test, tmp_path):
-    result = run_refresh_reset_acceptance(
-        work_dsn=pg_test,
-        report_dir=str(tmp_path / "acceptance"),
-        real_refresh_report=None,
-    )
-
-    assert result["status"] == "ok", result
-    report = json.loads((tmp_path / "acceptance" / "refresh-reset.json").read_text())
-    assert report["refresh"]["pages"] == 3
-    assert report["refresh"]["rows"] == 4414
-    assert report["refresh"]["pending_cleared"] == 1
-    assert report["refresh"]["rollback_preserved"] is True
-    assert report["reset"]["restored"] is True
-    assert report["reset"]["pending_restored"] == "factor_unverified"
-    assert (tmp_path / "acceptance" / "reset-raw-and-commit.dump").exists()
-    assert (tmp_path / "acceptance" / "reset-qfq-backup.json.gz").exists()
 
 
 class _IncrementalAdapter:
@@ -418,7 +184,7 @@ def test_incremental_production_requires_explicit_write_enable(
     backup = tmp_path / "backup.dump"
     _make_backup(pg_test, backup)
     monkeypatch.setattr(
-        "qstock_mcp.qfq_acceptance.database_name", lambda conn: "qstock_prod"
+        "qstock_mcp.qfq_catchup_gate.database_name", lambda conn: "qstock_prod"
     )
     monkeypatch.delenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", raising=False)
 
@@ -440,7 +206,7 @@ def test_incremental_production_requires_fixed_catchup_entry(pg_test, tmp_path, 
     backup = tmp_path / "backup.dump"
     _make_backup(pg_test, backup)
     monkeypatch.setattr(
-        "qstock_mcp.qfq_acceptance.database_name", lambda conn: "qstock_prod"
+        "qstock_mcp.qfq_catchup_gate.database_name", lambda conn: "qstock_prod"
     )
     monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
 
@@ -471,7 +237,7 @@ def test_incremental_production_runs_with_explicit_write_enable(
     backup = tmp_path / "backup.dump"
     _make_backup(pg_test, backup)
     monkeypatch.setattr(
-        "qstock_mcp.qfq_acceptance.database_name", lambda conn: "qstock_prod"
+        "qstock_mcp.qfq_catchup_gate.database_name", lambda conn: "qstock_prod"
     )
     monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
     source = tmp_path / "source.json"
@@ -513,68 +279,6 @@ def test_incremental_production_runs_with_explicit_write_enable(
 
     assert result["status"] == "ok", result
     assert result["appended"] == 1
-
-
-def test_acceptance_summary_never_allows_223_when_prerequisites_fail(
-    pg_test, tmp_path, monkeypatch
-):
-    monkeypatch.setattr(
-        "qstock_mcp.qfq_acceptance.run_response_fidelity_acceptance",
-        lambda **kwargs: {"status": "error"},
-    )
-    monkeypatch.setattr(
-        "qstock_mcp.qfq_acceptance.run_refresh_reset_acceptance",
-        lambda **kwargs: {"status": "ok"},
-    )
-    calls = {}
-
-    def incremental(**kwargs):
-        calls.update(kwargs)
-        return {"status": "error", "requests": 0}
-
-    monkeypatch.setattr("qstock_mcp.qfq_acceptance.run_incremental_acceptance", incremental)
-
-    result = run_qfq_acceptance(
-        source_report="source", retry_report="retry", mixed_report="mixed",
-        report_dir=str(tmp_path / "acceptance"), backup_path="backup",
-        incremental_start="20240104", incremental_end="20240104", work_dsn=pg_test,
-    )
-
-    assert result["verified"] is False
-    assert result["allow_223"] is False
-    assert calls["prerequisites_ok"] is False
-    assert result["stages"]["incremental"]["requests"] == 0
-
-
-def test_acceptance_cli_maps_all_inputs(pg_test, tmp_path, monkeypatch, capsys):
-    from qstock_mcp import scheduler
-
-    calls = {}
-
-    def accepted(**kwargs):
-        calls.update(kwargs)
-        return {"status": "ok", "verified": True, "allow_223": True, "stages": {}}
-
-    monkeypatch.setattr(scheduler, "run_qfq_acceptance", accepted)
-    monkeypatch.setenv("QSTOCK_ACCEPTANCE_WORK_DSN", pg_test)
-
-    rc = scheduler.main([
-        "qfq-acceptance", "--source-report", "source", "--retry-report", "retry",
-        "--mixed-report", "mixed", "--report-dir", str(tmp_path / "acceptance"),
-        "--backup", "backup", "--incremental-start", "20240104",
-        "--incremental-end", "20240105",
-    ])
-
-    payload = json.loads(capsys.readouterr().out)
-    assert rc == 0
-    assert payload["allow_223"] is True
-    assert calls["source_report"] == "source"
-    assert calls["retry_report"] == "retry"
-    assert calls["mixed_report"] == "mixed"
-    assert calls["backup_path"] == "backup"
-    assert calls["incremental_start"] == "20240104"
-    assert calls["incremental_end"] == "20240105"
-    assert calls["work_dsn"] == pg_test
 
 
 def test_catchup_cli_reuses_incremental_core_with_production_gate(
@@ -687,26 +391,6 @@ def test_incremental_rejects_empty_universe_response(pg_test, tmp_path):
     assert result["appended"] == 0
     summary = json.loads((tmp_path / "acceptance" / "incremental-summary.json").read_text())
     assert summary["failures"][0]["error_kind"] == "no_data_for_date"
-
-
-def test_failure_matrix_covers_failures_pending_and_ordered_recovery(pg_test, tmp_path):
-    result = run_failure_matrix_acceptance(
-        work_dsn=pg_test, report_dir=str(tmp_path / "acceptance")
-    )
-
-    assert result["status"] == "ok", result
-    report = json.loads((tmp_path / "acceptance" / "failure-matrix.json").read_text())
-    assert set(report["scenarios"]) == {
-        "daily_failure", "empty_recheck_clears", "factor_failure",
-        "multi_pending", "ordered_recovery", "connection_breaker", "mixed_quarantine",
-    }
-    assert report["scenarios"]["daily_failure"]["pending"][0]["reason"] == "factor_unverified"
-    assert report["scenarios"]["factor_failure"]["pending"][0]["reason"] == "reanchor_pending"
-    assert len(report["scenarios"]["multi_pending"]["pending"]) == 2
-    assert report["scenarios"]["ordered_recovery"]["applied_events"] == [
-        "20240104", "20240105", "20240106",
-    ]
-
 
 def test_incremental_resume_skips_successful_days_and_retries_failed_day(
     pg_test, tmp_path

@@ -121,10 +121,8 @@ from .ledger import record_collection, summarize_attempted
 from .output import aggregate_batch_status
 from .direct_delivery import run_direct_export, run_direct_restore
 from .derived_replay import run_derived_replay
-from .qfq_acceptance import run_incremental_acceptance, run_qfq_acceptance
 from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
-from .qfq_cutover import run_qfq_cutover_acceptance
-from .qfq_mixed_import import run_qfq_mixed_import
+from .qfq_catchup_gate import run_incremental_acceptance
 from .qfq_refresh import run_qfq_refresh
 from .parity_acceptance import run_parity_acceptance
 from .repository import select_all_qfq_pending, upsert_stock_list
@@ -345,33 +343,6 @@ def cmd_qfq_backfill(
     return 1
 
 
-def cmd_qfq_acceptance(
-    *,
-    source_report: str,
-    retry_report: str,
-    mixed_report: str,
-    report_dir: str,
-    backup_path: str,
-    incremental_start: str,
-    incremental_end: str,
-) -> int:
-    """#217 原始响应、事件、隔离恢复与真实增量硬验收。"""
-    import os
-
-    result = run_qfq_acceptance(
-        source_report=source_report,
-        retry_report=retry_report,
-        mixed_report=mixed_report,
-        report_dir=report_dir,
-        backup_path=backup_path,
-        incremental_start=incremental_start,
-        incremental_end=incremental_end,
-        work_dsn=os.environ.get("QSTOCK_ACCEPTANCE_WORK_DSN"),
-    )
-    _emit(result)
-    return 0 if result.get("verified") else 1
-
-
 def cmd_qfq_catchup(
     *,
     start: str,
@@ -415,7 +386,7 @@ def cmd_qfq_catchup(
     if not prerequisites_ok:
         _emit({
             "status": "error", "job": "qfq-catchup",
-            "error": "#217 硬验收或 #223 完整冻结交付未通过，禁止生产追赶",
+            "error": "历史 #217 验收工件或 #223 完整冻结交付未通过，禁止生产追赶",
             "error_kind": "prerequisites_failed",
         })
         return 1
@@ -431,47 +402,6 @@ def cmd_qfq_catchup(
         source_manifest=source_manifest,
     )
     _emit({"job": "qfq-catchup", **result})
-    return 0 if result.get("status") == "ok" else 1
-
-
-def cmd_qfq_cutover_acceptance(
-    *, source_manifest: str, production_report: str, derived_manifest: str,
-    report_dir: str,
-) -> int:
-    """#219 生产切读数据库侧只读验收。"""
-    result = run_qfq_cutover_acceptance(
-        source_manifest=source_manifest,
-        production_report=production_report,
-        derived_manifest=derived_manifest,
-        report_dir=report_dir,
-    )
-    if "snapshot" in result:
-        from pathlib import Path
-
-        derived = result["derived"]
-        result = {
-            key: value for key, value in result.items()
-            if key not in ("snapshot", "derived")
-        }
-        result["snapshot_path"] = str(Path(report_dir) / "snapshot.json")
-        result["derived"] = {
-            "verify_passed": derived.get("verify", {}).get("all_passed"),
-            "sample_passed": derived.get("sample", {}).get("all_passed"),
-        }
-    _emit({"job": "qfq-cutover-acceptance", **result})
-    return 0 if result.get("verified") else 1
-
-
-def cmd_qfq_mixed_import(
-    *, source_report: str, report_dir: str, backup_dir: str | None = None
-) -> int:
-    """既有混合响应的零上游暂存导入（issue #226）。"""
-    result = run_qfq_mixed_import(
-        source_report=source_report,
-        report_dir=report_dir,
-        backup_dir=backup_dir,
-    )
-    _emit(result)
     return 0 if result.get("status") == "ok" else 1
 
 
@@ -1230,15 +1160,6 @@ def _main(argv: list[str] | None = None,
                        help="显式将旧固定节流策略迁移为 #225 默认随机策略")
     p_qfq.add_argument("--backup-dir", default=None,
                        help="写前逻辑备份目录；生产必填")
-    p_qfq_acceptance = sub.add_parser(
-        "qfq-acceptance", help="qfq 核心硬验收与有界增量追赶（issue #217）")
-    p_qfq_acceptance.add_argument("--source-report", required=True)
-    p_qfq_acceptance.add_argument("--retry-report", required=True)
-    p_qfq_acceptance.add_argument("--mixed-report", required=True)
-    p_qfq_acceptance.add_argument("--report-dir", required=True)
-    p_qfq_acceptance.add_argument("--backup", required=True, dest="backup_path")
-    p_qfq_acceptance.add_argument("--incremental-start", required=True)
-    p_qfq_acceptance.add_argument("--incremental-end", required=True)
     p_qfq_catchup = sub.add_parser(
         "qfq-catchup", help="生产冻结后 raw/qfq/事件有界追赶（issue #218）")
     p_qfq_catchup.add_argument("--start", required=True)
@@ -1246,7 +1167,7 @@ def _main(argv: list[str] | None = None,
     p_qfq_catchup.add_argument("--report-dir", required=True)
     p_qfq_catchup.add_argument("--backup", required=True, dest="backup_path")
     p_qfq_catchup.add_argument("--acceptance-report", required=True,
-                               help="#217 final-summary.json 与 postflight.json 所在目录")
+                               help="历史 #217 final-summary.json 与 postflight.json 所在目录")
     p_qfq_catchup.add_argument("--source-manifest", required=True,
                                help="#223 根 manifest.json；须为完整生产交付")
     p_qfq_catchup.add_argument(
@@ -1255,24 +1176,6 @@ def _main(argv: list[str] | None = None,
     )
     p_qfq_catchup.add_argument("--resume", action="store_true",
                                help="同报告目录续跑；成功日跳过，失败日重试")
-    p_qfq_cutover = sub.add_parser(
-        "qfq-cutover-acceptance", help="生产切读数据库侧只读验收（issue #219）")
-    p_qfq_cutover.add_argument("--source-manifest", required=True,
-                               help="#223 根 manifest.json")
-    p_qfq_cutover.add_argument("--production-report", required=True,
-                               help="#218 qfq-postflight.json")
-    p_qfq_cutover.add_argument("--derived-manifest", required=True,
-                               help="#218 生产派生重放 manifest.json")
-    p_qfq_cutover.add_argument("--report-dir", required=True)
-    p_qfq_mixed = sub.add_parser(
-        "qfq-mixed-import",
-        help="既有混合 adjustflag 响应的零上游暂存导入（issue #226）")
-    p_qfq_mixed.add_argument("--source-report", required=True,
-                             help="来源 qfq-backfill 报告目录")
-    p_qfq_mixed.add_argument("--report-dir", required=True,
-                             help="新导入工件目录，必须不存在或为空")
-    p_qfq_mixed.add_argument("--backup-dir", default=None,
-                             help="58 只目标股票的写前逻辑备份目录")
     p_qfq_refresh = sub.add_parser(
         "qfq-refresh", help="人工单票 qfq 恢复（issue #214，ADR 0021）")
     p_qfq_refresh.add_argument("--code", default=None, help="单票代码；resume 从 manifest 读取")
@@ -1293,7 +1196,7 @@ def _main(argv: list[str] | None = None,
     p_qfq_restore.add_argument("--dry-run", action="store_true",
                                help="只校验，不写库")
     p_direct_export = sub.add_parser(
-        "direct-export", help="冻结导出 qfq/申万/zt_pool/参考直接数据（issue #223）")
+        "direct-export", help="直接数据冻结导出；qfq 仅兼容历史冻结链（issue #223/#235）")
     p_direct_export.add_argument(
         "--family", required=True, choices=("qfq", "sw", "zt_pool", "reference"))
     p_direct_export.add_argument("--report-dir", required=True)
@@ -1301,7 +1204,7 @@ def _main(argv: list[str] | None = None,
         "--lineage-report", action="append", default=[], dest="lineage_reports",
         help="qfq 来源运行目录；每次提交/刷新运行各传一次")
     p_direct_export.add_argument("--acceptance-report", default=None,
-                                 help="#217 final-summary.json 与 postflight.json 所在目录")
+                                 help="历史 #217 final-summary.json 与 postflight.json 所在目录")
     p_direct_export.add_argument("--start", default=None, help="非 qfq 数据族冻结起点")
     p_direct_export.add_argument("--end", default=None, help="非 qfq 数据族冻结截止日")
     p_direct_export.add_argument(
@@ -1509,16 +1412,6 @@ def _main(argv: list[str] | None = None,
                 backup_dir=args.backup_dir,
                 migrate_throttle=args.migrate_throttle,
             )
-        if args.command == "qfq-acceptance":
-            return cmd_qfq_acceptance(
-                source_report=args.source_report,
-                retry_report=args.retry_report,
-                mixed_report=args.mixed_report,
-                report_dir=args.report_dir,
-                backup_path=args.backup_path,
-                incremental_start=args.incremental_start,
-                incremental_end=args.incremental_end,
-            )
         if args.command == "qfq-catchup":
             return cmd_qfq_catchup(
                 start=args.start,
@@ -1529,19 +1422,6 @@ def _main(argv: list[str] | None = None,
                 source_manifest=args.source_manifest,
                 max_runtime_seconds=args.max_runtime_seconds,
                 resume=args.resume,
-            )
-        if args.command == "qfq-cutover-acceptance":
-            return cmd_qfq_cutover_acceptance(
-                source_manifest=args.source_manifest,
-                production_report=args.production_report,
-                derived_manifest=args.derived_manifest,
-                report_dir=args.report_dir,
-            )
-        if args.command == "qfq-mixed-import":
-            return cmd_qfq_mixed_import(
-                source_report=args.source_report,
-                report_dir=args.report_dir,
-                backup_dir=args.backup_dir,
             )
         if args.command == "qfq-refresh":
             return cmd_qfq_refresh(

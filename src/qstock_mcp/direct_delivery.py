@@ -169,6 +169,7 @@ def _load_lineage(paths: Sequence[str]) -> tuple[dict[str, dict], dict]:
         report = Path(value)
         manifest = _read_json(report / "manifest.json")
         run_id = manifest.get("run_id")
+        # 仅兼容 #226 qfq-mixed-import 历史来源证据，不提供导入服务。
         if not run_id or manifest.get("command") not in ("qfq-backfill", "qfq-refresh", "qfq-mixed-import"):
             raise DeliveryError("invalid_evidence", f"不是 qfq 来源运行 manifest: {report}")
         if run_id in runs:
@@ -198,7 +199,7 @@ def _load_lineage(paths: Sequence[str]) -> tuple[dict[str, dict], dict]:
 
 def _verify_acceptance(report: str | None) -> dict:
     if not report:
-        raise DeliveryError("acceptance_required", "qfq 导出必须提供 --acceptance-report")
+        raise DeliveryError("acceptance_required", "qfq 历史冻结链导出必须提供 --acceptance-report")
     path = Path(report)
     final = _read_json(path / "final-summary.json")
     postflight = _read_json(path / "postflight.json")
@@ -210,9 +211,9 @@ def _verify_acceptance(report: str | None) -> dict:
         and final.get("data_processing_complete") is True
         and final.get("hard_acceptance_verified") is True
     ):
-        raise DeliveryError("acceptance_blocked", "#217 未明确 verified=true、allow_223=true")
+        raise DeliveryError("acceptance_blocked", "历史 #217 未明确 verified=true、allow_223=true")
     if postflight.get("status") != "ok" or int(postflight.get("pending_rows") or 0) != 0:
-        raise DeliveryError("acceptance_blocked", "#217 postflight 未通过或仍有 pending")
+        raise DeliveryError("acceptance_blocked", "历史 #217 postflight 未通过或仍有 pending")
     return {"report": path, "final": final, "postflight": postflight}
 
 

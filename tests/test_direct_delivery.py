@@ -12,12 +12,21 @@ import pytest
 from psycopg2 import sql
 from psycopg2.extensions import make_dsn
 
-from qstock_mcp.adapters.base import BOARD_FIELDS, ZT_POOL_FIELDS
+from qstock_mcp.adapters.base import BOARD_FIELDS, ZT_POOL_FIELDS, json_safe
+from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
 from qstock_mcp.db import ensure_schema
 from qstock_mcp.direct_delivery import run_direct_export, run_direct_restore
 from qstock_mcp.ledger import record_collection
-from qstock_mcp.qfq_backfill import business_hash, run_qfq_backfill
+from qstock_mcp.qfq_backfill import (
+    FIELDS,
+    business_hash,
+    db_identity,
+    response_sha256,
+    run_qfq_backfill,
+)
 from qstock_mcp.repository import (
+    insert_qfq_commit,
+    replace_daily_qfq_rows,
     select_qfq_business_rows,
     upsert_board_history,
     upsert_board_rows,
@@ -65,6 +74,166 @@ def _seed_qfq(pg_test: str, tmp_path: Path) -> tuple[Path, Path]:
     )
     assert result["status"] == "ok", result
     return lineage, _acceptance(tmp_path / "acceptance")
+
+
+def _seed_mixed_qfq(pg_test: str, tmp_path: Path) -> tuple[Path, Path, Path, str]:
+    conn = psycopg2.connect(pg_test)
+    upsert_stock_list(
+        conn,
+        [
+            {"stock_code": "000001", "stock_name": "平安银行"},
+            {"stock_code": "600519", "stock_name": "贵州茅台"},
+        ],
+        "fake",
+    )
+    identity = db_identity(conn)
+    conn.close()
+    lineage = tmp_path / "lineage"
+    adapter = FakeQfqAdapter({
+        "600519": _payload("600519", ["2026-11-18", "2026-11-19"]),
+        "000001": _payload("000001", ["2026-11-18", "2026-11-19"]),
+    })
+    result = run_qfq_backfill(
+        codes=["000001", "600519"], start="20120101", end=END,
+        report_dir=str(lineage), adapters=[adapter], throttle=0, now=NOW,
+    )
+    assert result["status"] == "ok", result
+    backfill_manifest = json.loads((lineage / "manifest.json").read_text())
+
+    mixed_run_id = "qfq-20261205T035137Z-8f15916a"
+    mixed_report = tmp_path / "mixed-lineage"
+    _write_json(mixed_report / "manifest.json", {
+        "schema_version": 1,
+        "issue": "226",
+        "command": "qfq-mixed-import",
+        "run_id": mixed_run_id,
+        "created_at": "2026-12-05T03:51:37+00:00",
+        "db_identity": identity,
+        "source_run_id": backfill_manifest["run_id"],
+        "source_report": str(lineage),
+        "start": "20120101",
+        "end": END,
+        "codes": ["000001"],
+        "requests": 0,
+    })
+
+    days = ["2026-11-18", "2026-11-19"]
+    raw_rows = [
+        [
+            day, "sz.000001", "10.1234567891", "11.1234567891",
+            "9.1234567891", "10.1234567891", "9.8765432109", "1000",
+            "123456.7890", str(flag), "1.25", "1", "0.50", "0",
+        ]
+        for day, flag in zip(days, (3, 2))
+    ]
+    mapped = map_qfq_rows(list(FIELDS), raw_rows)
+    digest = response_sha256(FIELDS, raw_rows, 1)
+    rows = [
+        {
+            **row,
+            "source": "baostock",
+            "value_origin": "upstream_qfq",
+            "qfq_anchor_date": None,
+            "adjustment_status": None,
+        }
+        for row in sorted(mapped, key=lambda item: item["trade_date"])
+    ]
+    target_hash = business_hash(rows)
+    stock_dir = mixed_report / "stocks" / "000001"
+    stock_dir.mkdir(parents=True)
+    with gzip.open(stock_dir / "response.json.gz", "wt") as fh:
+        json.dump(json_safe({
+            "stock_code": "000001",
+            "start": "20120101",
+            "end": END,
+            "fields": list(FIELDS),
+            "raw_rows": raw_rows,
+            "mapped_rows": mapped,
+            "pages": 1,
+            "response_sha256": digest,
+        }), fh)
+    _write_json(stock_dir / "validation.json", {
+        "stock_code": "000001",
+        "ok": True,
+        "count": len(rows),
+        "first_date": "20261118",
+        "last_date": END,
+        "anchor": None,
+        "mixed_adjustflag": True,
+        "response_sha256": digest,
+        "target_hash": target_hash,
+    })
+    _write_json(stock_dir / "commit.json", {
+        "state": "committed",
+        "run_id": mixed_run_id,
+        "target_hash": target_hash,
+        "rows": len(rows),
+        "first_date": "20261118",
+        "last_date": END,
+        "anchor_date": None,
+    })
+
+    conn = psycopg2.connect(pg_test)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM qfq_backfill_commit WHERE stock_code=%s",
+                ("000001",),
+            )
+            replace_daily_qfq_rows(
+                cur, "000001", "20120101", END, rows, "baostock", anchor=None,
+            )
+            insert_qfq_commit(
+                cur, run_id=mixed_run_id, stock_code="000001",
+                target_hash=target_hash, pre_hash=None, rows=len(rows),
+                first_date="20261118", last_date=END, anchor_date=None,
+                window_start="20120101", window_end=END,
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    return lineage, mixed_report, _acceptance(tmp_path / "acceptance"), mixed_run_id
+
+
+def test_qfq_export_accepts_historical_mixed_import_lineage(pg_test, tmp_path):
+    lineage, mixed_lineage, acceptance, mixed_run_id = _seed_mixed_qfq(pg_test, tmp_path)
+    report_dir = tmp_path / "delivery"
+
+    result = run_direct_export(
+        family="qfq",
+        report_dir=str(report_dir),
+        lineage_reports=[str(lineage), str(mixed_lineage)],
+        acceptance_report=str(acceptance),
+        now=NOW,
+    )
+
+    assert result["status"] == "ok", result
+    manifest = result["manifest"]
+    assert mixed_run_id in manifest["lineage_run_ids"]
+    assert manifest["counts"] == {
+        "stocks": 2,
+        "rows": 4,
+        "usable_qfq_stocks": 1,
+        "mixed_quarantine_stocks": 1,
+        "adjustflag_2_rows": 3,
+        "adjustflag_3_rows": 1,
+        "pending_rows": 0,
+    }
+    history_manifest = json.loads(
+        (report_dir / "families/qfq/lineage" / mixed_run_id / "manifest.json").read_text()
+    )
+    assert history_manifest["command"] == "qfq-mixed-import"
+    quarantine = json.loads(
+        (report_dir / "families/qfq/mixed_quarantine.json").read_text()
+    )
+    assert [row["stock_code"] for row in quarantine["rows"]] == ["000001"]
+    evidence = [
+        json.loads(line)
+        for line in (report_dir / "families/qfq/evidence_index.jsonl").read_text().splitlines()
+    ]
+    mixed_evidence = [entry for entry in evidence if entry["run_id"] == mixed_run_id]
+    assert [entry["stock_code"] for entry in mixed_evidence] == ["000001"]
+    assert mixed_evidence[0]["mixed_adjustflag"] is True
 
 
 def test_qfq_export_freezes_result_rows_universe_and_evidence(pg_test, tmp_path):

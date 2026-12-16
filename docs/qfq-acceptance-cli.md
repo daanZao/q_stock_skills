@@ -1,6 +1,8 @@
-# qfq 核心硬验收 CLI（#217）
+# 【已退役】qfq 核心硬验收 CLI（历史 #217）
 
-`qstock-scheduler qfq-acceptance` 对冻结的 qfq 响应、真实事件计算、混合隔离、refresh/reset 和有界每日增补执行统一验收。它不写生产库，也不把 `status=ok` 的初始化或导入直接视为硬验收通过。
+> **已退役（2026-12-15，#235）**：本顶层命令属于一次性迁移硬验收，已退出且不对外提供现役服务。本文和 `files/qfq-acceptance*` 只用于解释 #217/#223 历史证据；`qfq-catchup` 所需增量核心保留在 `qfq_catchup_gate.py`。下文保留历次执行时的状态原文，最终结论以 2026-12-08 干净库验收通过记录为准。
+
+历史上，`qstock-scheduler qfq-acceptance` 用于对冻结的 qfq 响应、真实事件计算、混合隔离、refresh/reset 和有界每日增补执行统一验收。它不写生产库，也不把 `status=ok` 的初始化或导入直接视为硬验收通过。
 
 ## 固定顺序与门禁
 

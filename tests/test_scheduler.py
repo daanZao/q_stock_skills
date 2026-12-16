@@ -45,6 +45,17 @@ def test_live_sample_command_is_retired(capsys):
     assert exc.value.code == 2
 
 
+@pytest.mark.parametrize(
+    "command",
+    ["qfq-mixed-import", "qfq-cutover-acceptance", "qfq-acceptance"],
+)
+def test_one_time_qfq_commands_are_retired(command):
+    with pytest.raises(SystemExit) as exc:
+        scheduler.main([command, "--help"])
+
+    assert exc.value.code == 2
+
+
 def _ledger_rows(dsn, section=None):
     conn = psycopg2.connect(dsn)
     try:

@@ -1,6 +1,8 @@
 # 生产冻结后 qfq 缺口追赶手册（#218）
 
-适用场景：已将 #223 验收的冻结 qfq 产物导入生产，需要追赶 `(冻结截止日, 恢复目标日]` 的权威 raw、逐日事件和 qfq。默认不重抓冻结窗口、不补冻结截止日前 raw，也不从 qfq 反推 raw。
+> **#235/#250 边界（2026-12-15）**：顶层 `qfq-acceptance` 已由 #235 退役，本命令保持；其增量外层现位于 `qfq_catchup_gate.py`，对应测试为 `tests/test_qfq_catchup.py`。当前命令仍只支持既有 #217/#223 固定冻结基线，首轮要求历史验收、交付 manifest 及空 raw/event；任意已验证 PostgreSQL 备份（尤其已有 raw/event）恢复后的通用追赶尚未交付，由 #250 承接并阻塞 #221。
+
+适用场景：已将 #223 验收的冻结 qfq 产物导入生产，需要追赶 `(冻结截止日, 恢复目标日]` 的权威 raw、逐日事件和 qfq。默认不重抓冻结窗口、不补冻结截止日前 raw，也不从 qfq 反推 raw。这不是任意数据库备份的通用追赶入口。
 
 ## 1. 前置与边界
 
@@ -85,6 +87,6 @@ pg_restore --dbname="$PG_DSN" --clean --if-exists \
 ## 5. 验证
 
 ```bash
-.venv/bin/pytest -q tests/test_qfq_incremental.py tests/test_qfq_acceptance.py tests/test_morning_batch.py
-.venv/bin/mypy src/qstock_mcp/repository.py src/qstock_mcp/tools_daily.py src/qstock_mcp/qfq_incremental.py src/qstock_mcp/qfq_acceptance.py src/qstock_mcp/tools_morning.py src/qstock_mcp/scheduler.py
+.venv/bin/pytest -q tests/test_qfq_incremental.py tests/test_qfq_catchup.py tests/test_qfq_mixed_quarantine.py tests/test_morning_batch.py
+.venv/bin/mypy src/qstock_mcp/repository.py src/qstock_mcp/tools_daily.py src/qstock_mcp/qfq_incremental.py src/qstock_mcp/qfq_catchup_gate.py src/qstock_mcp/tools_morning.py src/qstock_mcp/scheduler.py
 ```

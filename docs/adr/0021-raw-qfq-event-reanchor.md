@@ -16,6 +16,7 @@
 2026-12-14 十三次修订：用户在 #233 验收中再次明确 MCP 服务侧只提供 qfq，禁止保存或使用 raw；`init_database(backfill_history=)`、`daily_adapters` 与 `_init_backfill` 随即从 MCP 及 tools_init 核心删除，不再留待 #234；MCP 的 `init_database` 同步退出，轻量初始化迁至 `qstock-scheduler init`，MCP 不执行 DDL。
 2026-12-15 十四次修订：#236 RC 决策要求完成 #232/#234/#235，#149 作为新的 skill 侧需求不纳入当前 RC。#221 从旧库原地物理删表改为备份/恢复一致性工件：备份与恢复不报错、现役表定义一致、固定种子抽样行哈希一致，MCP 数据库查询典型调用不报错。后续生产重建使用既有备份/恢复，不重新全量抓取；用户指定后续以 `stock_prod` 为当前生产库，既有 `qstock_prod` 工件保留为历史证据。
 2026-12-15 十五次修订：#234 经 Q1–Q11 确认 CLI 旧写入退出、共享核心与 active schema 清理边界。`daily` 只保留 raw-only 单日对拍；MCP `query_daily_qfq` 契约不变。现役文档统一说明对外 qfq 服务、初始化与每日来源、每日前向事件处理；旧模型文档失配按价格派生、公共读取、迁移状态机和 CLI/MCP 职责四条根因链清理。本修订先确立文档目标，代码删除与测试验收由 #234 完成。
+2026-12-15 十六次修订：#235 经讨论将一次性顶层命令的退役范围定为 `qfq-mixed-import`、`qfq-cutover-acceptance` 和 `qfq-acceptance`。保留 `qfq-catchup` 的增量核心并迁到 `qfq_catchup_gate.py`；qfq `direct-export` 仅兼容既有 #217/#223 冻结链，不再支持为新数据生成冻结交付，`direct-restore` 与非 qfq 数据族导出保持。`direct_delivery` 对 `qfq-mixed-import` manifest 的接受只作历史来源证据兼容，不对外提供导入服务。当前 `qfq-catchup` 仍只支持固定冻结基线；任意已验证备份恢复后的通用追赶由 #250 交付并阻塞 #221。代码删除、模块迁移与测试证据由 #235 交付；#250 的通用恢复能力仍需独立实施。
 
 ## Context
 
@@ -69,6 +70,7 @@ ADR 0018 以 raw、窗口基线 B0、累计因子、物化 hfq 和每股状态�
 - 每张有数据且被使用的表按固定种子抽取 10–20 行，备份前记录业务键与整行哈希，恢复后按相同业务键复核；不足 10 行全取，空表记录为空。备份、恢复和抽样核验不请求上游。
 - 最终保留的数据库查询接口各完成一次典型调用，不返回错误；符合契约的空结果属于正常响应。权限和写入口边界由 ADR 0022 及 #237–#239 另行验收。
 - 后续生产重建以既有备份/恢复为输入，不重新全量抓取。用户指定后续以 `stock_prod` 为当前生产库；旧 `qstock_prod` 报告、备份和库名断言仅作对应时点的历史证据。
+- 当前 `qfq-catchup` 只支持 #217/#223 固定冻结基线，不能接任意已有 raw/event 的备份直接追赶。#250 先定义通用恢复基线、非空 raw/event 与防重复事件门禁并交付实现，#221 再执行备份/恢复一致性验收；不得把该目标提前写成现役能力。
 
 ### 2. 初始化与日常追加分离
 
@@ -130,7 +132,7 @@ pending 表示事件集尚未核验，或事件日前历史尚未完成重锚，
 - #224 的派生核心和结果验证完成后，现役 skills、indicator-tools、强势股和覆盖核验才由 #215/#216 迁到固定 qfq 读取接缝。#216 后由 #220 删除公共 `query_daily`、`query_daily_raw` 和 `fetch_daily`，不保留隐藏转发、none/hfq 兼容或对外采集入口；#220 是 #219 的前置。
 - 申万正式报告当日只读官网 current、历史只读官网 trend，缺失均披露，不消费自算。`query_sw_board_daily` 暂留研究/诊断，恢复正式消费须 #228 对齐研究和新的明确决策，具体见 ADR 0020。
 - close 与 morning 的既有分工保留：morning 由 #233 迁移到内部 raw、qfq 追加与前向事件管线；close 继续原盘面任务和只读 pending 披露。#205 由 #233 验收关闭，不恢复公共 `fetch_daily`。
-- #219 生产切读后由 #230 拆成三个顺序子票：#233 提取共享 raw/qfq 日常增量并迁移 morning；#234 删除 B0/hfq/state、旧 PriceReader、旧切读状态机、`daily` 写库与 `--all` 及 active schema 旧表定义，同时保留 `daily --check` 的 raw-only 对拍；init 旧 backfill 分支已由 #233 按用户验收要求提前删除；#235 删除已完成使命的 mixed-import 与 cutover-acceptance 并完成文档/issue 收尾。#221 在 #234/#235 后以可重复备份/恢复工件核验现役表定义和固定种子抽样行哈希，不再以旧库原地物理删除作为 RC 验收方式。代码完成、数据处理、硬验收、派生验证、公共契约收口、生产导入和切读分别验收。
+- #219 生产切读后由 #230 拆成三个顺序子票：#233 提取共享 raw/qfq 日常增量并迁移 morning；#234 删除 B0/hfq/state、旧 PriceReader、旧切读状态机、`daily` 写库与 `--all` 及 active schema 旧表定义，同时保留 `daily --check` 的 raw-only 对拍；init 旧 backfill 分支已由 #233 按用户验收要求提前删除；#235 删除已完成使命的 `qfq-mixed-import`、`qfq-cutover-acceptance` 和顶层 `qfq-acceptance`，保留 catchup 增量核心并完成文档/issue 收尾。#250 再实现任意已验证备份恢复后的通用追赶；#221 在 #234/#235/#250 后以可重复备份/恢复工件核验现役表定义和固定种子抽样行哈希，不再以旧库原地物理删除作为 RC 验收方式。代码完成、数据处理、硬验收、派生验证、公共契约收口、生产导入和切读分别验收。
 - #158 及下辖旧模型任务保留审计记录并标为废弃，链接 #206；不得继续沿用旧 B0 验收公式或把旧开发演练当作新模型生产证据。
 
 ### 7. 现役代码的三条说明链
@@ -204,7 +206,7 @@ pending 表示事件集尚未核验，或事件日前历史尚未完成重锚，
 ## Evidence
 
 - 决策与验收：[spec #206](https://github.com/daanZao/q_stock_skills/issues/206)。
-- 2026-12-14 旧实现退出跟踪：[#230](https://github.com/daanZao/q_stock_skills/issues/230)；顺序实施票为 [#233 日常管线承接](https://github.com/daanZao/q_stock_skills/issues/233)、[#234 旧实现与 active schema 退出](https://github.com/daanZao/q_stock_skills/issues/234)、[#235 一次性迁移工具退出](https://github.com/daanZao/q_stock_skills/issues/235)。#205 归 #233 验收关闭；#221 由 #234/#235 阻塞，采用备份/恢复一致性核验，实际生产操作独立批准。
+- 2026-12-14 旧实现退出跟踪：[#230](https://github.com/daanZao/q_stock_skills/issues/230)；顺序实施票为 [#233 日常管线承接](https://github.com/daanZao/q_stock_skills/issues/233)、[#234 旧实现与 active schema 退出](https://github.com/daanZao/q_stock_skills/issues/234)、[#235 一次性迁移工具退出](https://github.com/daanZao/q_stock_skills/issues/235)。#205 归 #233 验收关闭；[#250 通用备份恢复后追赶](https://github.com/daanZao/q_stock_skills/issues/250) 由 #235 阻塞并阻塞 #221；#221 采用备份/恢复一致性核验，实际生产操作独立批准。
 - 2026-11-30 数据交付任务：[#223 直接数据冻结导出](https://github.com/daanZao/q_stock_skills/issues/223)、[#224 派生数据验证](https://github.com/daanZao/q_stock_skills/issues/224)；强势股重放契约归 [#203](https://github.com/daanZao/q_stock_skills/issues/203)。
 - 2026-12-03 节流与当前运行迁移：[#225 baostock 统一协议级随机节流与连接失败熔断](https://github.com/daanZao/q_stock_skills/issues/225)；全局节流和熔断定义以 ADR 0019 为准。
 - 2026-12-05 混合响应与整窗隔离实施：[task #226](https://github.com/daanZao/q_stock_skills/issues/226)。一手证据为 #211 原运行 58 份完整暂存（均为 `3` 前缀后转 `2`，共 6,759 行 `3`）及 retry9 的 9/9 成功提交；`688845` 截止日后上市单独排除。当前样本形状不限制本次暂存导入已确认的任意 `2/3` 归档契约，不扩展为通用 backfill 校验变更。
