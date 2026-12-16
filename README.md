@@ -155,7 +155,7 @@ python3 -m venv .venv
 
 - **[首次使用与 CLI 手册](docs/first-run.md)**：90 日数据准备、全部调度命令
 - **[项目知识图谱](docs/knowledge-graph.md)**：架构、实体、关键流程与修改入口
-- **专项 CLI 手册**：[daily](docs/daily-source-cli.md) · [index](docs/index-source-cli.md) · [sw-boards](docs/sw-boards-cli.md) · [lhb](docs/lhb-source-cli.md) · [limitpool](docs/limitpool-cli.md) · [snapshot](docs/snapshot-source-cli.md) · [stock-list](docs/stock-list-cli.md) · [parity](docs/parity-cli.md) · [直接数据冻结导出/恢复](docs/direct-delivery-cli.md)
+- **专项 CLI 手册**：[daily](docs/daily-source-cli.md) · [index](docs/index-source-cli.md) · [sw-boards](docs/sw-boards-cli.md) · [lhb](docs/lhb-source-cli.md) · [limitpool](docs/limitpool-cli.md) · [snapshot](docs/snapshot-source-cli.md) · [stock-list](docs/stock-list-cli.md) · [parity](docs/parity-cli.md) · [直接数据冻结导出/恢复](docs/direct-delivery-cli.md) · [数据库备份恢复与保真验收](docs/restore-acceptance-cli.md)
 - **[领域词汇](CONTEXT.md)**：统一术语与数据口径
 - **[架构决策记录](docs/adr/)**：关键设计选择及其原因
 - **[Agent 协作约定](docs/agents/)**：Issue 流程与 triage 标签

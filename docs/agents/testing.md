@@ -40,6 +40,7 @@ git diff --check
 | 申万板块或自算 | `test_sw_boards.py`、`test_sw_backfill.py`、`test_sw_board_daily.py` |
 | schema / repository | 对应 repository 测试和所有受影响写入面的核心测试 |
 | MCP 输出契约 | 对应工具测试及消费方契约测试 |
+| 数据库备份/恢复保真 | `test_restore_acceptance.py`、`test_qfq_restore_baseline.py`；真实 `pg_dump/pg_restore` + stdio MCP |
 
 共享 PG 测试库由 pytest 会话级 runner 锁保护，不并行启动多个触库 pytest 进程；其他触库 CLI 必须使用独立隔离库并避开 pytest 运行窗口，不得声称共用该锁。测试失败时先缩短到失败用例定位，不以跳过失败或缩小断言收尾。
 

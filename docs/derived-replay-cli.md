@@ -77,6 +77,6 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true PG_DSN=postgresql://localhost/qstock_pro
 - 崩溃安全：整日替换与台账分批提交时，无 ok/empty 台账的日期会被重跑，替换幂等。
 - 结果变更靠重算，不靠删除：派生重放的输出由冻结输入决定，公共 close/limitpool 自算读库内当前事实，两者都按日整日原子替换并追加台账，落选行随替换清除。输入修订后按 §3 对受影响窗口加 `--force` 重放。本入口不提供按窗口删除 `strong_stocks` 数据行的操作，删行不产生正确性，只制造缺口。
 - 本入口不删除、不回滚台账：`collection_log` 是 append-only 审计表（`docs/database-dictionary.md`），派生台账只用于断点跳过与审计，重跑追加新行、历史行保留。要强制重算用 `--force`，不需要删台账解锁。下一条的整库备份恢复把整库回到备份时点，不属于按窗口删行。
-- 生产灾难恢复：执行前必须提供经 `pg_restore --list` 验证的 `--backup`（§1、§3）。需要回到执行前版本时保持停服，按 `docs/qfq-catchup-cli.md` 恢复完整备份；不做按窗口的部分回滚——`strong_stocks` 行没有来源列，公共自算与派生重放写同一张表，按日期删行会同时删除公共自算结果，并留下指向空数据的自算 ok 台账。
+- 生产灾难恢复：执行前必须提供经 `pg_restore --list` 验证的 `--backup`（§1、§3）。需要回到执行前版本时保持停服，按 `docs/restore-acceptance-cli.md` 恢复完整备份并执行恢复保真检查；不做按窗口的部分回滚——`strong_stocks` 行没有来源列，公共自算与派生重放写同一张表，按日期删行会同时删除公共自算结果，并留下指向空数据的自算 ok 台账。
 - 测试库：`qstock_test*` 可随时 drop 重建后重新 `direct-restore`。
 - 输入或结果出现差异时，用重算与追加台账澄清；不删除 `zt_pool`、`strong_stocks` 数据行或任何 `collection_log` 台账行来掩盖差异。

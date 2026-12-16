@@ -114,7 +114,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
   --report-dir files/qfq-backfill-full
 ```
 
-运行前按 `docs/qfq-cli-design.md` 完成目标库、当前水位、预计断点、上游请求、写入表、耗时上限、备份恢复和并发预检。`init` 与 `daily` 都不承担这一步。#250 已交付 `qfq-restore-baseline` 与恢复后的有界追赶：从基线日 `T+1` 处理到显式 `end`，详见 ADR 0021 §1.4 和 `docs/qfq-catchup-cli.md`。实际备份/恢复、三级恢复保真检查及生产全链路验收归 #221，不默认重新全量抓取。
+运行前按 `docs/qfq-cli-design.md` 完成目标库、当前水位、预计断点、上游请求、写入表、耗时上限、备份恢复和并发预检。`init` 与 `daily` 都不承担这一步。#250 已交付 `qfq-restore-baseline` 与恢复后的有界追赶：从基线日 `T+1` 处理到显式 `end`，详见 ADR 0021 §1.4 和 `docs/qfq-catchup-cli.md`。实际备份/恢复、三级恢复保真检查及生产全链路验收归 #221，固定入口见 `docs/restore-acceptance-cli.md`，不默认重新全量抓取。
 
 **成功标志**：`status="ok"` 且提交清单符合本次 Universe；含 `3` 的隔离窗口单独披露，不能把响应归档数量当作可用 qfq 覆盖。中断或 `partial_error` 时按同一 manifest 和恢复矩阵续跑，不删除报告目录重新开始。
 
@@ -201,6 +201,19 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 
 - **结果判断**：核对 manifest、响应/业务哈希、`qfq_backfill_commit`、实际锚日期与 pending；归档完成不等于可用 qfq 覆盖完整。
 - **详细手册**：[qfq 初始化、续跑与人工刷新](qfq-cli-design.md)。
+
+#### `restore-backup` / `restore-verify`：数据库备份恢复与保真验收
+
+- **写库**：备份阶段只读源库；恢复阶段写入另一个没有 public 表的空库，拒绝源库与目标相同。非测试库恢复另需生产写开关和独立人工确认。
+- **常用命令**：
+
+  ```bash
+  PG_DSN=postgresql://localhost/stock_prod .venv/bin/qstock-scheduler restore-backup --report-dir files/restore-acceptance
+  PG_DSN=postgresql://localhost/qstock_test_restore .venv/bin/qstock-scheduler restore-verify --report-dir files/restore-acceptance --mcp-server .venv/bin/qstock-mcp
+  ```
+
+- **结果判断**：核对 22 张现役表定义、固定种子抽样键与整行哈希、8 个数据库查询接口的真实 stdio MCP 响应；只有 `restore-report.json` 为 `status="ok"` 才可生成 #250 恢复基线。全程上游请求数为 0。
+- **详细手册**：[数据库备份恢复与恢复保真检查](restore-acceptance-cli.md)。
 
 #### `daily`：个股 raw 单日三源对拍
 

@@ -19,6 +19,7 @@
 2026-12-15 十六次修订：#235 经讨论将一次性顶层命令的退役范围定为 `qfq-mixed-import`、`qfq-cutover-acceptance` 和 `qfq-acceptance`。保留 `qfq-catchup` 的增量核心并迁到 `qfq_catchup_gate.py`；qfq `direct-export` 仅兼容既有 #217/#223 冻结链，不再支持为新数据生成冻结交付，`direct-restore` 与非 qfq 数据族导出保持。`direct_delivery` 对 `qfq-mixed-import` manifest 的接受只作历史来源证据兼容，不对外提供导入服务。当前 `qfq-catchup` 仍只支持固定冻结基线；任意已验证备份恢复后的通用追赶由 #250 交付并阻塞 #221。代码删除、模块迁移与测试证据由 #235 交付；#250 的通用恢复能力仍需独立实施。
 2026-12-16 十七次修订：#250 经 Q1–Q17 确认通用恢复基线与有界追赶契约。恢复保真检查及实际备份/恢复归 #221；#250 从恢复成功后的数据库开始，以轻量日期水位、行数、Universe、pending 和混合隔离检查替代固定历史目录依赖。追赶起点由基线日推导，终点显式指定；新增股票只处理窗口内数据。首轮复验基线，resume 绑定原运行工件。本修订先确立契约，代码实现与验收证据由后续修订记录。
 2026-12-16 十八次修订：#250 已实现 `qfq-restore-baseline`、历史证据显式迁移、恢复后有界追赶和安全 resume。双轴代码评审发现的空交易日窗口、resume 起点与来源复验、legacy family 哈希及真实 CLI 覆盖问题均已修复复核。核心全量 958 项及新增事件幂等 CLI 1 项通过，indicator-tools 97 项、daily-review 16 项通过，7 个相关模块 mypy 与 `git diff --check` 通过；实际生产备份恢复和 #221 全链路未执行。
+2026-12-16 十九次修订：#221 已实现 `restore-backup` / `restore-verify` 和三级恢复保真工件。历史 `qstock_prod` 的 551,374,359 字节备份已恢复到独立空库，22 表定义、13,840,584 行计数、360 个固定种子抽样哈希和 8 个真实 stdio MCP 查询全部通过，上游请求为 0。恢复库按 #250 生成基线时如实拒绝 #219 已披露的 `688121` / `688496` partial 水位，不执行追赶。本机默认 PostgreSQL 没有 Issue 指定的 `stock_prod`，当前生产库验收仍未执行，#221 保持开放。最终核心全量 963 项、indicator-tools 97 项、daily-review 16 项通过，相关 mypy 与 `git diff --check` 通过；命令、耗时和证据见 `docs/research/2026-12-16-restore-acceptance-221.md`。
 
 ## Context
 
@@ -222,6 +223,7 @@ pending 表示事件集尚未核验，或事件日前历史尚未完成重锚，
 
 ## Evidence
 
+- 2026-12-16 #221 实现与历史实测：`restore_acceptance.py` 交付两阶段固定入口；历史 `qstock_prod` 到 `qstock_test_restore_221_20261216` 的实际备份恢复通过 22 表定义、13,840,584 行计数、360 个抽样哈希及 8 个 MCP 查询，备份和报告哈希见 `docs/research/2026-12-16-restore-acceptance-221.md`。`stock_prod` 不存在，当前生产验收未执行；#250 基线保留 `688121` / `688496` 水位失败证据。
 - 决策与验收：[spec #206](https://github.com/daanZao/q_stock_skills/issues/206)。
 - 2026-12-14 旧实现退出跟踪：[#230](https://github.com/daanZao/q_stock_skills/issues/230)；顺序实施票为 [#233 日常管线承接](https://github.com/daanZao/q_stock_skills/issues/233)、[#234 旧实现与 active schema 退出](https://github.com/daanZao/q_stock_skills/issues/234)、[#235 一次性迁移工具退出](https://github.com/daanZao/q_stock_skills/issues/235)。#205 归 #233 验收关闭；[#250 通用备份恢复后追赶](https://github.com/daanZao/q_stock_skills/issues/250) 由 #235 阻塞并阻塞 #221；#221 采用备份/恢复一致性核验，实际生产操作独立批准。
 - 2026-12-16 #250 讨论：用户经 Q1–Q17 确认恢复保真检查与恢复基线的分工、轻量基线字段和日期水位、`T+1` 至显式 `end` 的窗口、非空 raw/event、pending/混合隔离、新增股票只处理窗口内数据、历史工件显式迁移以及首轮/resume 门禁。该记录是设计契约，代码实现与测试证据另记，不代表生产操作已执行。

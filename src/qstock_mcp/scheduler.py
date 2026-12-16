@@ -91,6 +91,10 @@
                              后的 force；status 显示 entry/PID/instance_id、持有者、
                              token 与预算。锁操作不登录、不查询 baostock。
                              详见 docs/baostock-lease.md。
+  restore-backup --report-dir D [--seed N] [--sample-size N]
+  restore-verify --report-dir D [--mcp-server CMD]
+                             #221 数据库备份、空库恢复与三级恢复保真检查；
+                             详见 docs/restore-acceptance-cli.md。
 
 退出码：0 = 全部 section/part 成功（含 empty 无数据，非故障）；1 = 任一
 section/part 失败或输入非法（失败明细在 stdout JSON）；2 = 参数错误
@@ -125,6 +129,7 @@ from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
 from .qfq_catchup_gate import run_incremental_acceptance
 from .qfq_refresh import run_qfq_refresh
 from .qfq_restore_baseline import generate_restore_baseline
+from .restore_acceptance import run_restore_backup, run_restore_verify
 from .parity_acceptance import run_parity_acceptance
 from .repository import select_all_qfq_pending, upsert_stock_list
 from .runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
@@ -342,6 +347,20 @@ def cmd_qfq_backfill(
     if result.get("error_kind") == "invalid_args":
         return 2
     return 1
+
+
+def cmd_restore_backup(*, report_dir: str, seed: int, sample_size: int) -> int:
+    result = run_restore_backup(
+        report_dir=report_dir, seed=seed, sample_size=sample_size,
+    )
+    _emit({"job": "restore-backup", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_restore_verify(*, report_dir: str, mcp_server: str) -> int:
+    result = run_restore_verify(report_dir=report_dir, mcp_server=mcp_server)
+    _emit({"job": "restore-verify", **result})
+    return 0 if result.get("status") == "ok" else 1
 
 
 def cmd_qfq_restore_baseline(
@@ -1157,6 +1176,15 @@ def _main(argv: list[str] | None = None,
                        help="显式将旧固定节流策略迁移为 #225 默认随机策略")
     p_qfq.add_argument("--backup-dir", default=None,
                        help="写前逻辑备份目录；生产必填")
+    p_restore_backup = sub.add_parser(
+        "restore-backup", help="备份数据库并固化表定义与固定种子抽样（issue #221）")
+    p_restore_backup.add_argument("--report-dir", required=True)
+    p_restore_backup.add_argument("--seed", type=int, default=221)
+    p_restore_backup.add_argument("--sample-size", type=int, default=20)
+    p_restore_verify = sub.add_parser(
+        "restore-verify", help="恢复到空隔离库并执行恢复保真检查（issue #221）")
+    p_restore_verify.add_argument("--report-dir", required=True)
+    p_restore_verify.add_argument("--mcp-server", default="qstock-mcp")
     p_qfq_restore_baseline = sub.add_parser(
         "qfq-restore-baseline", help="只读生成恢复后 qfq 追赶基线（issue #250）")
     p_qfq_restore_baseline.add_argument("--output", required=True)
@@ -1416,6 +1444,14 @@ def _main(argv: list[str] | None = None,
                 limit=args.limit, resume=args.resume,
                 backup_dir=args.backup_dir,
                 migrate_throttle=args.migrate_throttle,
+            )
+        if args.command == "restore-backup":
+            return cmd_restore_backup(
+                report_dir=args.report_dir, seed=args.seed, sample_size=args.sample_size,
+            )
+        if args.command == "restore-verify":
+            return cmd_restore_verify(
+                report_dir=args.report_dir, mcp_server=args.mcp_server,
             )
         if args.command == "qfq-restore-baseline":
             return cmd_qfq_restore_baseline(
