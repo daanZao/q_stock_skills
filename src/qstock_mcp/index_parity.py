@@ -16,7 +16,7 @@
 from typing import Sequence
 
 from .adapters import (
-    BoardAdapter,
+    IndexSpotAdapter,
     default_index_spot_adapters,
     fetch_failure_kind,
 )
@@ -51,7 +51,7 @@ _DIFF_SAMPLE_LIMIT = 20  # 差异样本上限（供人工核读）
 
 def compare_index_spot_sources(
     codes: Sequence[str] | str | None = None,
-    adapters: Sequence[BoardAdapter] | None = None,
+    adapters: Sequence[IndexSpotAdapter] | None = None,
 ) -> dict:
     """两源直取主要指数快照并做字段级对拍（不落库）。
 
@@ -102,6 +102,7 @@ def compare_index_spot_sources(
         else:
             entry["status"] = "error" if errors else "no_data"
             if errors:
+                assert last_exc is not None
                 entry["error"] = "; ".join(errors[:5])
                 entry["failure_kind"] = fetch_failure_kind(last_exc)
         sources[adapter.name] = entry

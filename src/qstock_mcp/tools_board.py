@@ -68,11 +68,12 @@ zt_pool/strong_stocks 承载切换（issue #120，spec #111，ADR 0012）——�
 
 import logging
 from datetime import datetime, timezone
-from typing import Sequence
+from typing import Any, Sequence
 
 from .adapters import (
     BoardAdapter,
     FetchError,
+    LhbAdapter,
     default_adapters,
     default_boards_adapters,
     default_index_spot_adapters,
@@ -307,7 +308,7 @@ def _upsert_section(conn, section: str, data, trade_date: str) -> int:
 
 
 def _patch_major_indices(
-    adapters: Sequence[BoardAdapter], data: list[dict]
+    adapters: Sequence[Any], data: list[dict]
 ) -> tuple[list[dict], dict | None]:
     """indices 段白名单定点补漏（issue #49）：对照 MAJOR_INDICES 检查覆盖，
     缺者按单 code 补抓，返回 (含补抓行的行列表, patch 报告)。
@@ -544,7 +545,7 @@ def fetch_board_snapshot(
     trade_date: str | None = None,
     sections: str | Sequence[str] | None = None,
     adapters: Sequence[BoardAdapter] | None = None,
-    lhb_adapters: Sequence[BoardAdapter] | None = None,
+    lhb_adapters: Sequence[LhbAdapter] | None = None,
     lhb_history: bool = False,
     lhb_staging_rows: list[dict] | None = None,
     lhb_fallback=None,
@@ -638,6 +639,7 @@ def fetch_board_snapshot(
                 # 生产路径：库内自算（issue #120）
                 results[name] = _strong_stocks_section(conn, effective, started)
                 continue
+            chain: Sequence[Any]
             if adapters is not None:
                 chain = (
                     lhb_adapters

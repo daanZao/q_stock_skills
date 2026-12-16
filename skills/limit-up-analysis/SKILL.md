@@ -9,7 +9,7 @@ description: 涨停/连板分析编排（收盘后），可单独调用、也是
 
 本技能以复盘为主、可单独调用；每日复盘（daily-review skill）调用本技能并把其摘要编进复盘报告（引用键见"输出形态"节）。
 
-**写方边界（#238 后）**：ADR 0022 已落地——`qstock-scheduler` CLI 是唯一市场数据/schema 写方；MCP 已退出 #237 过渡期的 17 工具与四个市场写工具，当前为 13 工具，只做查询、资讯/业务产物指定读写与无 PG 写入透传，市场数据表无 MCP 写路径。schema 初始化与迁移只经 CLI（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障），MCP 不隐式建表。MCP 的 10 个 DB 工具只读受限账号 `MCP_PG_DSN`（#239 已实现，缺失返回统一配置错误，不回退 `PG_DSN`），CLI 使用写账号 `PG_DSN`；受限角色与验证见 `docs/mcp-pg-role.md`，生产授权未执行。历史日期禁一切采集/写 CLI、盘中禁写与既有降级语义不变。
+**写方边界（#238 后）**：ADR 0022 已落地——`qstock-scheduler` CLI 是唯一市场数据写方；MCP 已退出 #237 过渡期的 17 工具与四个市场写工具，当前为 13 工具，只做查询、资讯/业务产物指定读写与无 PG 写入透传，市场数据表无 MCP 写路径。空库 schema 可由 `scripts/qstock_schema.sql` 一次性初始化；轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI，MCP 不隐式建表。MCP 的 10 个 DB 工具只读受限账号 `MCP_PG_DSN`（#239 已实现，缺失返回统一配置错误，不回退 `PG_DSN`），CLI 使用写账号 `PG_DSN`；受限角色与验证见 `docs/mcp-pg-role.md`，生产授权未执行。历史日期禁一切采集/写 CLI、盘中禁写与既有降级语义不变。
 
 **查询与租约边界**：个股历史只使用纯读 `query_daily_qfq`，不触发上游、自愈或写库，不需要 baostock 租约；不得使用旧 `query_daily`、`query_daily_raw` 或 `fetch_daily`。其他仍需租约的 baostock 工具只有在实际调用时才按“先询问用户、确认后 acquire、持有实例显式 release”执行。
 

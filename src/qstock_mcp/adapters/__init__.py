@@ -21,6 +21,8 @@ from .base import (
     FetchError,
     FundamentalsAdapter,
     IndexDailyAdapter,
+    IndexSpotAdapter,
+    LhbAdapter,
     ListAdapter,
     QfqDailyAdapter,
     QfqEventAdapter,
@@ -42,6 +44,8 @@ __all__ = [
     "FetchError",
     "FundamentalsAdapter",
     "IndexDailyAdapter",
+    "IndexSpotAdapter",
+    "LhbAdapter",
     "ListAdapter",
     "QfqDailyAdapter",
     "QfqEventAdapter",
@@ -119,7 +123,7 @@ def default_qfq_event_adapters() -> list[QfqEventAdapter]:
     return [BaostockAdapter()]
 
 
-def default_index_spot_adapters() -> list[BoardAdapter]:
+def default_index_spot_adapters() -> list[IndexSpotAdapter]:
     """指数快照 fallback 链（issue #117，spec #111）：腾讯 → 新浪。
 
     腾讯 qt.gtimg.cn 批量报价为唯一覆盖量比（volume_ratio）的源，单请求 7 大
@@ -162,7 +166,7 @@ def default_fundamentals_adapters() -> list[FundamentalsAdapter]:
     return [AkshareAdapter(), BaostockAdapter()]
 
 
-def default_lhb_adapters() -> list[BoardAdapter]:
+def default_lhb_adapters() -> list[LhbAdapter]:
     """lhb section 专用链（issue #114/#121，spec #111 定稿）：交易所官方单源。
 
     主源为沪深北交易所一手披露（深交所 ShowReport JSON + 上交所定宽文本 +
@@ -178,7 +182,7 @@ def default_lhb_adapters() -> list[BoardAdapter]:
     return [ExchangeLhbAdapter()]
 
 
-def default_lhb_history_adapters(ths=None) -> list[BoardAdapter]:
+def default_lhb_history_adapters(ths=None) -> list[LhbAdapter]:
     """历史回溯专用：深圳同花顺主采，沪深北官方保留失败补缺能力。"""
     from .lhb_exchange_adapter import ExchangeLhbAdapter
     from .lhb_ths_adapter import ThsLhbAdapter

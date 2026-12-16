@@ -314,6 +314,7 @@ def parse_tx_index_quotes(text: str) -> list[dict]:
         if len(f) < 50:
             continue  # 字段数不足的异常行不臆造
         ts = str(f[30]).strip()
+        volume = _int(f[36])
         rows.append(
             {
                 "trade_date": ts[:8] if ts.isdigit() and len(ts) >= 8 else None,
@@ -322,7 +323,7 @@ def parse_tx_index_quotes(text: str) -> list[dict]:
                 "latest_price": _num(f[3]),
                 "change_percent": _num(f[32]),
                 "change_amount": _num(f[31]),
-                "volume": _int(f[36]) and _int(f[36]) * 100,  # 手 → 股（ADR 0008）
+                "volume": volume * 100 if volume is not None else None,  # 手 → 股（ADR 0008）
                 "amount": _num(f[37]),  # 原生万元（ADR 0006）
                 "amplitude": _num(f[43]),
                 "high": _num(f[33]),

@@ -1,0 +1,5810 @@
+{
+  "baseline": "0.1.0rc1",
+  "format_version": 1,
+  "mcp_queries": [
+    {
+      "count": 1,
+      "params": {
+        "end": "20261211",
+        "start": "20261211",
+        "stock_code": "000001"
+      },
+      "status": "ok",
+      "tool": "query_daily_qfq"
+    },
+    {
+      "count": 1,
+      "params": {
+        "index_code": "000001",
+        "limit": 1
+      },
+      "status": "ok",
+      "tool": "query_index_daily"
+    },
+    {
+      "count": 0,
+      "params": {
+        "level": 1
+      },
+      "status": "ok",
+      "tool": "query_sw_board_daily"
+    },
+    {
+      "count": 1,
+      "params": {
+        "limit": 1
+      },
+      "status": "ok",
+      "tool": "query_snapshot"
+    },
+    {
+      "count": 155,
+      "params": {
+        "table": "market_boards"
+      },
+      "status": "ok",
+      "tool": "query_board_data"
+    },
+    {
+      "count": 1,
+      "params": {
+        "limit": 1
+      },
+      "status": "ok",
+      "tool": "query_collection_log"
+    },
+    {
+      "count": 0,
+      "params": {
+        "limit": 1
+      },
+      "status": "ok",
+      "tool": "query_news"
+    },
+    {
+      "count": 0,
+      "params": {
+        "subject_code": "_market",
+        "subject_type": "market"
+      },
+      "status": "ok",
+      "tool": "query_conclusions"
+    }
+  ],
+  "sample_size": 20,
+  "seed": 221,
+  "source_acceptance": 221,
+  "source_artifacts": {
+    "backup-manifest.json": "8e203e9f7be7cccbd74f8e474d71f7e7e84e2f149da52bafa67b80c5af1aefd4",
+    "mcp-queries.json": "28eba7e264e0d6eba0b8ddd68eea67db3ecba3a8f583d13d0e3801f6a7b7cac0",
+    "restore-baseline.json": "cf809d7e23baa823e04643f6d7111a368c9687870fa059456602602005b59fb5",
+    "restore-report.json": "95cb69ae4d260af9ffc99a390305efc4303d1f52e28f7fd758b5eb8b0cb94caa"
+  },
+  "source_database": "qstock_prod",
+  "source_db_identity": "a0e804d577a6c5b1ad103ac19c52158d0b0630ce4310d2214860a7f603f4af20",
+  "tables": {
+    "collection_log": {
+      "key_columns": [
+        "id"
+      ],
+      "key_kind": "primary_key",
+      "rows": 57702,
+      "samples": [
+        {
+          "key": {
+            "id": 3157
+          },
+          "row_hash": "0f19c652cd98dc20d58e0e2d6a3b6b426ce168df030e9b246ff1204f2ce584bf"
+        },
+        {
+          "key": {
+            "id": 4506
+          },
+          "row_hash": "8bd3e086e490bc102efa184ff45b7af14a27cc6f047c01660b98878fad11fb0d"
+        },
+        {
+          "key": {
+            "id": 6552
+          },
+          "row_hash": "ed187ab13a19d292d38373518d9cc41a52805886b2509e4580442a9dda11ca1d"
+        },
+        {
+          "key": {
+            "id": 7004
+          },
+          "row_hash": "66650032498ebe2d57834fca16507072237905c9bce70bca8be8eb39666f5cce"
+        },
+        {
+          "key": {
+            "id": 12021
+          },
+          "row_hash": "e2df0ec2ef5ef86c49c1be03bc85ee8d29d2c82f613485c397a48475b1d27486"
+        },
+        {
+          "key": {
+            "id": 14358
+          },
+          "row_hash": "4d77ddf84672c976cbb3d1bae7200af8fe11585b9480510b89819d3d6ff27886"
+        },
+        {
+          "key": {
+            "id": 15134
+          },
+          "row_hash": "02a936de17afbd37e9d33135be86d5998e2e737133ebe337f33333f535562655"
+        },
+        {
+          "key": {
+            "id": 20104
+          },
+          "row_hash": "b3bcba2adb5d4ae2f19bb64145a0071847e46832fb33fd24a817697cf04efe28"
+        },
+        {
+          "key": {
+            "id": 21853
+          },
+          "row_hash": "525856512a86231dbf572267fe7c4c15cde637271942a5d836bc49763d7bf51d"
+        },
+        {
+          "key": {
+            "id": 26410
+          },
+          "row_hash": "37c0168475a14b8237da8b21e5fe4ccc4cbeb9750a82a4679df2f3832d2d6294"
+        },
+        {
+          "key": {
+            "id": 28250
+          },
+          "row_hash": "1877554466bd6e8f19073e00b97f9feb08fb660bc8035aa81f7f983258b36ccd"
+        },
+        {
+          "key": {
+            "id": 29204
+          },
+          "row_hash": "c4066254aedf8ec62c4de966450951e4195220bc75f35a018fc99035bde2e31f"
+        },
+        {
+          "key": {
+            "id": 36282
+          },
+          "row_hash": "75b3cbfb718082acf2b2483084b2347b89413f80e2485ae43716620cebbb673d"
+        },
+        {
+          "key": {
+            "id": 41899
+          },
+          "row_hash": "2675566727ce8b49c4940abe2a2dcf72c74845498b2dbce4a628590c783320fe"
+        },
+        {
+          "key": {
+            "id": 42191
+          },
+          "row_hash": "9fbebe6012673c795f6fc331b1e9dfafcd01a2d12db11a3c334464dcc6a5b1a5"
+        },
+        {
+          "key": {
+            "id": 46352
+          },
+          "row_hash": "0dc9c7463d065fb478de30a1f330330223039c3faa6055c1fcd1743a8203339d"
+        },
+        {
+          "key": {
+            "id": 46787
+          },
+          "row_hash": "0d4b1a73ef1ab36e7469860a317bd318bb147ebd5a2f86f8dcc2b7fb3564fc36"
+        },
+        {
+          "key": {
+            "id": 54077
+          },
+          "row_hash": "9b038fc1c975378f7c753609d147e223eb06bf640907579e48d9cecea63ea606"
+        },
+        {
+          "key": {
+            "id": 56805
+          },
+          "row_hash": "9d4e1a4400833e4772fae390d47402dfc1b9a18cebdb13ec7d7ae865b2a72cd2"
+        },
+        {
+          "key": {
+            "id": 57568
+          },
+          "row_hash": "dc491ad77b5a0825564927c8670a98544f50336d0b4352c8a7635363662ead20"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('collection_log_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "character(8)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "section",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "status",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "source",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "rows",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "error_kind",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "detail",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "started_at",
+            "not_null": false,
+            "type": "timestamp with time zone"
+          },
+          {
+            "default": "now()",
+            "identity": "",
+            "name": "finished_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL finished_at",
+            "name": "collection_log_finished_at_not_null"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "collection_log_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "collection_log_pkey"
+          },
+          {
+            "definition": "NOT NULL section",
+            "name": "collection_log_section_not_null"
+          },
+          {
+            "definition": "CHECK (status = ANY (ARRAY['ok'::text, 'empty'::text, 'error'::text, 'planned_absent'::text]))",
+            "name": "collection_log_status_check"
+          },
+          {
+            "definition": "NOT NULL status",
+            "name": "collection_log_status_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "collection_log_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX collection_log_pkey ON public.collection_log USING btree (id)",
+            "name": "collection_log_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_collection_log_date ON public.collection_log USING btree (trade_date)",
+            "name": "idx_collection_log_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_collection_log_section ON public.collection_log USING btree (section, trade_date)",
+            "name": "idx_collection_log_section"
+          },
+          {
+            "definition": "CREATE INDEX idx_collection_log_status ON public.collection_log USING btree (status)",
+            "name": "idx_collection_log_status"
+          }
+        ]
+      }
+    },
+    "conclusions": {
+      "key_columns": [
+        "subject_type",
+        "subject_code",
+        "trade_date",
+        "conclusion_type"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('conclusions_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "subject_type",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "subject_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "conclusion_type",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "payload",
+            "not_null": true,
+            "type": "jsonb"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "updated_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (subject_type, subject_code, trade_date, conclusion_type)",
+            "name": "conclusions_business_key"
+          },
+          {
+            "definition": "NOT NULL conclusion_type",
+            "name": "conclusions_conclusion_type_not_null"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "conclusions_id_not_null"
+          },
+          {
+            "definition": "NOT NULL payload",
+            "name": "conclusions_payload_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "conclusions_pkey"
+          },
+          {
+            "definition": "NOT NULL subject_code",
+            "name": "conclusions_subject_code_not_null"
+          },
+          {
+            "definition": "NOT NULL subject_type",
+            "name": "conclusions_subject_type_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "conclusions_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX conclusions_business_key ON public.conclusions USING btree (subject_type, subject_code, trade_date, conclusion_type)",
+            "name": "conclusions_business_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX conclusions_pkey ON public.conclusions USING btree (id)",
+            "name": "conclusions_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_conclusions_date ON public.conclusions USING btree (trade_date)",
+            "name": "idx_conclusions_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_conclusions_subject ON public.conclusions USING btree (subject_type, subject_code)",
+            "name": "idx_conclusions_subject"
+          },
+          {
+            "definition": "CREATE INDEX idx_conclusions_type ON public.conclusions USING btree (conclusion_type)",
+            "name": "idx_conclusions_type"
+          }
+        ]
+      }
+    },
+    "index_daily": {
+      "key_columns": [
+        "index_code",
+        "trade_date"
+      ],
+      "key_kind": "business_key",
+      "rows": 39437,
+      "samples": [
+        {
+          "key": {
+            "index_code": "000001",
+            "trade_date": "19980727"
+          },
+          "row_hash": "782e3f06fabba4e212b99a861dfaa1330d53c339fc9a2eace2265be9a054c159"
+        },
+        {
+          "key": {
+            "index_code": "000001",
+            "trade_date": "20110602"
+          },
+          "row_hash": "f1aa00bec1011f74058de63c2322c0c2f6688b88aa362f4320a675252b4eb904"
+        },
+        {
+          "key": {
+            "index_code": "000016",
+            "trade_date": "20080804"
+          },
+          "row_hash": "4ce0cc474cd28c52aa001a31ce935d89de4a3aa45aae6d07be9ba103238e9bba"
+        },
+        {
+          "key": {
+            "index_code": "000016",
+            "trade_date": "20230529"
+          },
+          "row_hash": "7771a877c8053bbd2e13e3dfce22101967f7ae5036aa394c506d9115ff0cc883"
+        },
+        {
+          "key": {
+            "index_code": "000300",
+            "trade_date": "20080122"
+          },
+          "row_hash": "cc79f47e7e41cc3b346e351da78b967abe300e61331b7b33f775ed62862ecdd0"
+        },
+        {
+          "key": {
+            "index_code": "000300",
+            "trade_date": "20140807"
+          },
+          "row_hash": "3005756a6aa8e333cb14c0d1384afd8146ef26a585814afd7e26e6569ca2741b"
+        },
+        {
+          "key": {
+            "index_code": "000300",
+            "trade_date": "20240523"
+          },
+          "row_hash": "0c6a3636f788d3edc530e6d2428a7d0e49301ac4e74c07801c1d812ea0a10695"
+        },
+        {
+          "key": {
+            "index_code": "000688",
+            "trade_date": "20221017"
+          },
+          "row_hash": "318c6a7c056a501eadf9e21154999330fe978ab6f1a9dd5f547140926b6adb01"
+        },
+        {
+          "key": {
+            "index_code": "000688",
+            "trade_date": "20240805"
+          },
+          "row_hash": "68a2cd69b9fa507e324afa6692a043e3d2b2978e49fe8ff7303b303f81c77eab"
+        },
+        {
+          "key": {
+            "index_code": "000905",
+            "trade_date": "20060317"
+          },
+          "row_hash": "7749d14c78472739009a600a6697a4e9c29e5b83f26e9913f5e70dd1c66d48c1"
+        },
+        {
+          "key": {
+            "index_code": "000905",
+            "trade_date": "20130617"
+          },
+          "row_hash": "c200a0bfb7c1c65f649854715a1552dd9ba4e01b85e23ebf1d4adac5efe976f9"
+        },
+        {
+          "key": {
+            "index_code": "000905",
+            "trade_date": "20161123"
+          },
+          "row_hash": "73333c5a59ec4330f0d1a2e987f85a7923c5d2fe14abcad09824f82164cd4055"
+        },
+        {
+          "key": {
+            "index_code": "000905",
+            "trade_date": "20180518"
+          },
+          "row_hash": "a82e72622916bc0ef68e1c8653f10fc693de57596c09a2fa5afcf896136ff217"
+        },
+        {
+          "key": {
+            "index_code": "000905",
+            "trade_date": "20190522"
+          },
+          "row_hash": "0c6cec29e4ae59baab5ec31289e661d796c9a99df3ed0616ed59865f46ce5144"
+        },
+        {
+          "key": {
+            "index_code": "000905",
+            "trade_date": "20260424"
+          },
+          "row_hash": "1bd00cc51eda02b833a000e62eebca06758a2832f4994940cdb9a9c56e7972d8"
+        },
+        {
+          "key": {
+            "index_code": "399001",
+            "trade_date": "19911217"
+          },
+          "row_hash": "3375c2b6ffa854622b08ee46829ff1531c0f67eabae2e4d9479367008fcd89f2"
+        },
+        {
+          "key": {
+            "index_code": "399001",
+            "trade_date": "20140825"
+          },
+          "row_hash": "4bbb236ca81238639ea9e7762f99b2c702dd48aa635abb87b32c9dddcd6bd130"
+        },
+        {
+          "key": {
+            "index_code": "399001",
+            "trade_date": "20240809"
+          },
+          "row_hash": "695fb53242f5c4eded5af98880d814a3eae28ff907ee7b2b2fe5eb2fcaba17b0"
+        },
+        {
+          "key": {
+            "index_code": "399006",
+            "trade_date": "20160310"
+          },
+          "row_hash": "a64c359f01e8a106136e696cadedae976fdc1fc8fc503455729157e9f697f1dd"
+        },
+        {
+          "key": {
+            "index_code": "399006",
+            "trade_date": "20210728"
+          },
+          "row_hash": "be1210e0d7b8eaff96459520f61d1841a9270f7c2860da396a6a647df102edb4"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('index_daily_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "index_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "open",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "high",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "low",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "close",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amplitude",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "turnover_rate",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "source",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "updated_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (index_code, trade_date)",
+            "name": "index_daily_code_date_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "index_daily_id_not_null"
+          },
+          {
+            "definition": "NOT NULL index_code",
+            "name": "index_daily_index_code_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "index_daily_pkey"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "index_daily_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_index_daily_code ON public.index_daily USING btree (index_code)",
+            "name": "idx_index_daily_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_index_daily_date ON public.index_daily USING btree (trade_date)",
+            "name": "idx_index_daily_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX index_daily_code_date_key ON public.index_daily USING btree (index_code, trade_date)",
+            "name": "index_daily_code_date_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX index_daily_pkey ON public.index_daily USING btree (id)",
+            "name": "index_daily_pkey"
+          }
+        ]
+      }
+    },
+    "lhb_basic": {
+      "key_columns": [
+        "trade_date",
+        "stock_code",
+        "lhb_reason"
+      ],
+      "key_kind": "business_key",
+      "rows": 23,
+      "samples": [
+        {
+          "key": {
+            "lhb_reason": "二、有价格涨跌幅限制的日收盘价格跌幅偏离值达到7%的前五只证券",
+            "stock_code": "600180",
+            "trade_date": "20261211"
+          },
+          "row_hash": "dff9331775f8abfbb81f2350cb4ff575eb99315e88eea352c60cd48d1c0da648"
+        },
+        {
+          "key": {
+            "lhb_reason": "四、有价格涨跌幅限制的日换手率达到20%的前五只证券",
+            "stock_code": "600371",
+            "trade_date": "20261211"
+          },
+          "row_hash": "dfd1d0629137db44aac89c3d2f97076369d8697476c3a74358a433ad65161836"
+        },
+        {
+          "key": {
+            "lhb_reason": "四、有价格涨跌幅限制的日换手率达到20%的前五只证券",
+            "stock_code": "600410",
+            "trade_date": "20261211"
+          },
+          "row_hash": "9b5fc4a7900b9fa92f9fd0eafac91054c8dc85f5823b24de67e1a7f1eecda5f8"
+        },
+        {
+          "key": {
+            "lhb_reason": "一、有价格涨跌幅限制的日收盘价格涨幅偏离值达到7%的前五只证券",
+            "stock_code": "600467",
+            "trade_date": "20261211"
+          },
+          "row_hash": "c851e941a09e6b39259cd9ece730b8292a06969116cd4e82674ff01c403e92b9"
+        },
+        {
+          "key": {
+            "lhb_reason": "四、有价格涨跌幅限制的日换手率达到20%的前五只证券",
+            "stock_code": "600467",
+            "trade_date": "20261211"
+          },
+          "row_hash": "940793554c106eb933152dbf159b581f5d4c480a6777274924e0c9c675cc70ee"
+        },
+        {
+          "key": {
+            "lhb_reason": "三、有价格涨跌幅限制的日价格振幅达到15%的前五只证券",
+            "stock_code": "600537",
+            "trade_date": "20261211"
+          },
+          "row_hash": "81f3775466dfaf2fd37ce08b6c34a53961bdf8c112fcfad20a99ea32d7fe804a"
+        },
+        {
+          "key": {
+            "lhb_reason": "一、有价格涨跌幅限制的日收盘价格涨幅偏离值达到7%的前五只证券",
+            "stock_code": "600571",
+            "trade_date": "20261211"
+          },
+          "row_hash": "dcd04b2e2b64a831fd2eff70812a49b488dbdc2cdf8727ab10a8ea49e3c93bc8"
+        },
+        {
+          "key": {
+            "lhb_reason": "一、有价格涨跌幅限制的日收盘价格涨幅偏离值达到7%的前五只证券",
+            "stock_code": "600682",
+            "trade_date": "20261211"
+          },
+          "row_hash": "e5dcd3e2b997db045b5eb678f6a63e88196c68f04da1b805aa6b9df70df04574"
+        },
+        {
+          "key": {
+            "lhb_reason": "一、有价格涨跌幅限制的日收盘价格涨幅偏离值达到7%的前五只证券",
+            "stock_code": "600712",
+            "trade_date": "20261211"
+          },
+          "row_hash": "f6b00bf4fe7573df02ca89db053f7c22d12b5e76a168e8e58743d436897080b4"
+        },
+        {
+          "key": {
+            "lhb_reason": "一、有价格涨跌幅限制的日收盘价格涨幅偏离值达到7%的前五只证券",
+            "stock_code": "600818",
+            "trade_date": "20261211"
+          },
+          "row_hash": "3580c441e851761afb28f81459b6e621f83595fe761650a7449675ae4ac71cb1"
+        },
+        {
+          "key": {
+            "lhb_reason": "二、有价格涨跌幅限制的日收盘价格跌幅偏离值达到7%的前五只证券",
+            "stock_code": "600839",
+            "trade_date": "20261211"
+          },
+          "row_hash": "b602334435afbd8cd9ada6ed2a01006de94bd01ae7b59a1e71fc507709e0a318"
+        },
+        {
+          "key": {
+            "lhb_reason": "三、有价格涨跌幅限制的日价格振幅达到15%的前五只证券",
+            "stock_code": "603040",
+            "trade_date": "20261211"
+          },
+          "row_hash": "c42d1ada64f59a6d8de853f7f819b4d99fa489a8157cf39f005f24611249baa8"
+        },
+        {
+          "key": {
+            "lhb_reason": "三、有价格涨跌幅限制的日价格振幅达到15%的前五只证券",
+            "stock_code": "603191",
+            "trade_date": "20261211"
+          },
+          "row_hash": "77721072c3387c848cb3d6546f599953bb61b147c631eccfc8a9c81f8b4bdcf7"
+        },
+        {
+          "key": {
+            "lhb_reason": "四、有价格涨跌幅限制的日换手率达到20%的前五只证券",
+            "stock_code": "603232",
+            "trade_date": "20261211"
+          },
+          "row_hash": "06c968a8e4e36f3feee402ca34e1e983196d3cd5e3e3b74d09e61eeaa5ad8a72"
+        },
+        {
+          "key": {
+            "lhb_reason": "二、有价格涨跌幅限制的日收盘价格跌幅偏离值达到7%的前五只证券",
+            "stock_code": "603359",
+            "trade_date": "20261211"
+          },
+          "row_hash": "0e55410c7fac06fbb0aca29a8afdee4dbfd4b2eab670731e325f290629f1775b"
+        },
+        {
+          "key": {
+            "lhb_reason": "二、有价格涨跌幅限制的日收盘价格跌幅偏离值达到7%的前五只证券",
+            "stock_code": "603778",
+            "trade_date": "20261211"
+          },
+          "row_hash": "08a6c591e607bdd0a5ec263ffbe24fd6820e5e0d37c7c3a9ee203b8a4100116c"
+        },
+        {
+          "key": {
+            "lhb_reason": "三、有价格涨跌幅限制的日价格振幅达到15%的前五只证券",
+            "stock_code": "603991",
+            "trade_date": "20261211"
+          },
+          "row_hash": "32bc94b34149cd4949dc9d5be0a0b1ca782f1baeffc99be0059dcd6c2ee08b77"
+        },
+        {
+          "key": {
+            "lhb_reason": "当日换手率达到25.98%",
+            "stock_code": "920092",
+            "trade_date": "20261211"
+          },
+          "row_hash": "23e57743c332bf05fc367c46e2e7d0a80b506cda2b73c1c6607238f954161a5e"
+        },
+        {
+          "key": {
+            "lhb_reason": "当日换手率达到41.82%",
+            "stock_code": "920196",
+            "trade_date": "20261211"
+          },
+          "row_hash": "b78b83edab5e99a7475dbeb1340b383da156f9112296f21e64e37280608ba89c"
+        },
+        {
+          "key": {
+            "lhb_reason": "当日换手率达到57.50%",
+            "stock_code": "920309",
+            "trade_date": "20261211"
+          },
+          "row_hash": "89cd0858f5c185cb1ca41f6b319aa96ae603fb4a7cebb6c4933222c2c851d954"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('lhb_basic_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "close_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "turnover_rate",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": "''::text",
+            "identity": "",
+            "name": "lhb_reason",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "net_buy_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "buy_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "sell_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "total_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (trade_date, stock_code, lhb_reason)",
+            "name": "lhb_basic_date_code_reason_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "lhb_basic_id_not_null"
+          },
+          {
+            "definition": "NOT NULL lhb_reason",
+            "name": "lhb_basic_lhb_reason_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "lhb_basic_pkey"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "lhb_basic_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "lhb_basic_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_lhb_basic_code ON public.lhb_basic USING btree (stock_code)",
+            "name": "idx_lhb_basic_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_lhb_basic_date ON public.lhb_basic USING btree (trade_date)",
+            "name": "idx_lhb_basic_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX lhb_basic_date_code_reason_key ON public.lhb_basic USING btree (trade_date, stock_code, lhb_reason)",
+            "name": "lhb_basic_date_code_reason_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX lhb_basic_pkey ON public.lhb_basic USING btree (id)",
+            "name": "lhb_basic_pkey"
+          }
+        ]
+      }
+    },
+    "lhb_stock_detail": {
+      "key_columns": [
+        "id"
+      ],
+      "key_kind": "primary_key",
+      "rows": 140,
+      "samples": [
+        {
+          "key": {
+            "id": 141
+          },
+          "row_hash": "11fd07cdde68ff7e468868fd50c705b1d347b812736a554847931ce20b0ced33"
+        },
+        {
+          "key": {
+            "id": 152
+          },
+          "row_hash": "972c3286dbe080a7fffe3d8a5f3912b389a4aef72601bc7ae3b0b28458a2e6f9"
+        },
+        {
+          "key": {
+            "id": 153
+          },
+          "row_hash": "3ca086385edb0a46f75a86e1c4aa8a8ff39a776dc1684d64a99095f710483fe9"
+        },
+        {
+          "key": {
+            "id": 158
+          },
+          "row_hash": "0b424751ae687b7fa19e0ab1971e0d3ae44c3fbfdffdbc31e005a05b61eb9868"
+        },
+        {
+          "key": {
+            "id": 164
+          },
+          "row_hash": "c1eb6849fc296fcbe4eb4bfff724d7e7beb55834ebf849356aca687cb5227ca9"
+        },
+        {
+          "key": {
+            "id": 167
+          },
+          "row_hash": "613f5d5cacd9f79bbb968c5486282ea2b8006636511ebab4c317508c3040cdce"
+        },
+        {
+          "key": {
+            "id": 168
+          },
+          "row_hash": "4fcfb26ada9e7328a1e6e2e8033002789a5948ab2c7ab4eb1d1bf289e18d06bc"
+        },
+        {
+          "key": {
+            "id": 171
+          },
+          "row_hash": "746ea149dc526bb591707380c60a32d4affd3681f0aea22d6de5879248e75fe4"
+        },
+        {
+          "key": {
+            "id": 180
+          },
+          "row_hash": "47814f41d6f873aef106dea8499bb849417c704c518fd72c928ec9b004de9311"
+        },
+        {
+          "key": {
+            "id": 188
+          },
+          "row_hash": "a994eecefda305f3e6585eb58e86bef5b312c5a3f9a2eb2f9485e131d9e0b31c"
+        },
+        {
+          "key": {
+            "id": 195
+          },
+          "row_hash": "0d199377606a79ac6f26b67a1f09ab5c422415bae04b313cf2350c4260923fb3"
+        },
+        {
+          "key": {
+            "id": 203
+          },
+          "row_hash": "dcb0e773a29a9ec4519237588c9eacca58d4df3b38c16900dd8f76f5bf68469e"
+        },
+        {
+          "key": {
+            "id": 206
+          },
+          "row_hash": "67a08194af4913b897f74a30cdc1a66fad182683811df225fadd377c8318b665"
+        },
+        {
+          "key": {
+            "id": 211
+          },
+          "row_hash": "bb4cd835d3ce24de9675eb5a7307bf159514b2179d119927753295f2238aa8b8"
+        },
+        {
+          "key": {
+            "id": 222
+          },
+          "row_hash": "c8805322f7768dc59bc7e0d1252d69b2f4a4983253d3f19c44d61fe7a0353139"
+        },
+        {
+          "key": {
+            "id": 224
+          },
+          "row_hash": "3d6c28fb0cc0263c9d34ab13ddbba34962144bd561bf26533149f9849ad67dbe"
+        },
+        {
+          "key": {
+            "id": 244
+          },
+          "row_hash": "1ace58a658bf03c17e9c7c57bf222a78b83bc722d2e2727a29d41cb7f4edc696"
+        },
+        {
+          "key": {
+            "id": 247
+          },
+          "row_hash": "7eb8473c0093eba1902115d35545558a377698a77190dece1e74da22f85380b1"
+        },
+        {
+          "key": {
+            "id": 254
+          },
+          "row_hash": "6046c25f6e0911d666f5643d0dc411ef0dc932318e3452a2cd33bdb3f5baba07"
+        },
+        {
+          "key": {
+            "id": 255
+          },
+          "row_hash": "75501d0ee545d026e191a286e03e7e554c5acd8618db895508e2e47fb4cab6de"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('lhb_stock_detail_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "lhb_basic_id",
+            "not_null": true,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "seat_name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "seat_code",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "seat_type",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "buy_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "sell_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "net_buy_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount_percent",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "buy_count_3m",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "sell_count_3m",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL id",
+            "name": "lhb_stock_detail_id_not_null"
+          },
+          {
+            "definition": "FOREIGN KEY (lhb_basic_id) REFERENCES lhb_basic(id) ON DELETE CASCADE",
+            "name": "lhb_stock_detail_lhb_basic_id_fkey"
+          },
+          {
+            "definition": "NOT NULL lhb_basic_id",
+            "name": "lhb_stock_detail_lhb_basic_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "lhb_stock_detail_pkey"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "lhb_stock_detail_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "lhb_stock_detail_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_lhb_detail_basic ON public.lhb_stock_detail USING btree (lhb_basic_id)",
+            "name": "idx_lhb_detail_basic"
+          },
+          {
+            "definition": "CREATE INDEX idx_lhb_detail_date ON public.lhb_stock_detail USING btree (trade_date)",
+            "name": "idx_lhb_detail_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_lhb_detail_seat ON public.lhb_stock_detail USING btree (seat_name)",
+            "name": "idx_lhb_detail_seat"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX lhb_stock_detail_pkey ON public.lhb_stock_detail USING btree (id)",
+            "name": "lhb_stock_detail_pkey"
+          }
+        ]
+      }
+    },
+    "lhb_stock_statistic": {
+      "key_columns": [
+        "trade_date",
+        "stock_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 22,
+      "samples": [
+        {
+          "key": {
+            "stock_code": "600180",
+            "trade_date": "20261211"
+          },
+          "row_hash": "c4eb2dcb46e7b7eb09945cc1b5824578a01525410a955ee3d384b1e1330d5b3f"
+        },
+        {
+          "key": {
+            "stock_code": "600371",
+            "trade_date": "20261211"
+          },
+          "row_hash": "c57e642f1db7fc33d9e0a98955ab8789899b25b2b34efd8a38d7908f2e0fa31d"
+        },
+        {
+          "key": {
+            "stock_code": "600537",
+            "trade_date": "20261211"
+          },
+          "row_hash": "0ab9649925203e2ce3fe5ff9581ab6ee5a2bd19da8448e10af3f7e5e7d84da62"
+        },
+        {
+          "key": {
+            "stock_code": "600571",
+            "trade_date": "20261211"
+          },
+          "row_hash": "ebc0e15b651037c4b0389ea9204506f96c85de1e45b9c2c4141db98e0a51fc57"
+        },
+        {
+          "key": {
+            "stock_code": "600682",
+            "trade_date": "20261211"
+          },
+          "row_hash": "a19a30f16d8d9a6264821f9eafd16306f9ec62fa7bb454e0ad833a552245938d"
+        },
+        {
+          "key": {
+            "stock_code": "600712",
+            "trade_date": "20261211"
+          },
+          "row_hash": "485a69ded07e769f590d241909ab021acb1b5f1989081cae161126f666de7992"
+        },
+        {
+          "key": {
+            "stock_code": "600818",
+            "trade_date": "20261211"
+          },
+          "row_hash": "7343e25148d3fe8dc1c48df91ac1ee4b8485d861add67e14011266d1c22bebc3"
+        },
+        {
+          "key": {
+            "stock_code": "600838",
+            "trade_date": "20261211"
+          },
+          "row_hash": "378b8bfb1d5bff9aef4a730fa3f3d739b9294eba05b7b745da78562552101e03"
+        },
+        {
+          "key": {
+            "stock_code": "600839",
+            "trade_date": "20261211"
+          },
+          "row_hash": "25e6f9997f2efdfeb8d8fde52b600be70e0bcc41b1026d35b2d45476dd7d6405"
+        },
+        {
+          "key": {
+            "stock_code": "603040",
+            "trade_date": "20261211"
+          },
+          "row_hash": "bb64bf3736a6e43cf7e23bebbe0f496b54ade6c1bc3c2bd673b7213defbea34c"
+        },
+        {
+          "key": {
+            "stock_code": "603191",
+            "trade_date": "20261211"
+          },
+          "row_hash": "3118e1cd23b134a4b67358e7cb1de6a16747cc6141253dc4b64dd6547f46ddea"
+        },
+        {
+          "key": {
+            "stock_code": "603232",
+            "trade_date": "20261211"
+          },
+          "row_hash": "25d2a2ad260f7f3f430de9394a160dbfa81e9a1c76f93ba36a896c64467b6d78"
+        },
+        {
+          "key": {
+            "stock_code": "603359",
+            "trade_date": "20261211"
+          },
+          "row_hash": "dbbe71156ef8c03d14c865c8f46750b5b99170b93743f55fe9af422a2cfcc82b"
+        },
+        {
+          "key": {
+            "stock_code": "603778",
+            "trade_date": "20261211"
+          },
+          "row_hash": "95220c857a7899185a45ea0714ed687ef39de63507c3ca98da40b202500b6382"
+        },
+        {
+          "key": {
+            "stock_code": "603838",
+            "trade_date": "20261211"
+          },
+          "row_hash": "e4dc769a065d686d7c395d479dac9efd7495f4173639ad44e86f981fe9e351fd"
+        },
+        {
+          "key": {
+            "stock_code": "603991",
+            "trade_date": "20261211"
+          },
+          "row_hash": "e8d953eb6179ee7e35298f5ee3b80598d7ab92d28825b5f95ca2b879f792232f"
+        },
+        {
+          "key": {
+            "stock_code": "920092",
+            "trade_date": "20261211"
+          },
+          "row_hash": "f1e093210902c37c5d9f493aad4397e306bf1c29c90fcc1b971f941fbdcc1bcf"
+        },
+        {
+          "key": {
+            "stock_code": "920196",
+            "trade_date": "20261211"
+          },
+          "row_hash": "4ad3db5d5e34f7db84df417ae0bec30b043cc3c6fd041e235b0922d05a566cbc"
+        },
+        {
+          "key": {
+            "stock_code": "920298",
+            "trade_date": "20261211"
+          },
+          "row_hash": "16bd426b871d50d988f0e8e47768b1e5b3342ec7cf29c4ab4f714831b389e95b"
+        },
+        {
+          "key": {
+            "stock_code": "920309",
+            "trade_date": "20261211"
+          },
+          "row_hash": "56a8b05be6660884ecc5da00c72ae6f0d53b4bc2ac23b48818ed7cf3ec9a28e9"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('lhb_stock_statistic_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "appear_count_3m",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "buy_amount_3m",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "sell_amount_3m",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "net_buy_3m",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "buy_seat_count",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "sell_seat_count",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "updated_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (trade_date, stock_code)",
+            "name": "lhb_stock_statistic_date_code_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "lhb_stock_statistic_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "lhb_stock_statistic_pkey"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "lhb_stock_statistic_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "lhb_stock_statistic_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_lhb_statistic_code ON public.lhb_stock_statistic USING btree (stock_code)",
+            "name": "idx_lhb_statistic_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_lhb_statistic_date ON public.lhb_stock_statistic USING btree (trade_date)",
+            "name": "idx_lhb_statistic_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX lhb_stock_statistic_date_code_key ON public.lhb_stock_statistic USING btree (trade_date, stock_code)",
+            "name": "lhb_stock_statistic_date_code_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX lhb_stock_statistic_pkey ON public.lhb_stock_statistic USING btree (id)",
+            "name": "lhb_stock_statistic_pkey"
+          }
+        ]
+      }
+    },
+    "lhb_yyb_capital": {
+      "key_columns": [
+        "fetch_date",
+        "seat_name"
+      ],
+      "key_kind": "business_key",
+      "rows": 60,
+      "samples": [
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "世纪证券有限责任公司湖北分公司"
+          },
+          "row_hash": "ebf274f0eba7af22f14ebf3044ff5462547265e0a8ac936e91d92f93d2fd92cd"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "东方证券股份有限公司上海松江区沪亭北路..."
+          },
+          "row_hash": "0154c35aca360e4ea72eeb329f02a52a2d0dd7796bab0c2202a49f25546a0c8f"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "东方财富证券股份有限公司山南香曲东路证..."
+          },
+          "row_hash": "049907aca92584eae1bdaafc4a2447182bdf57250e06cef90a35a384b5a69f08"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "东方财富证券股份有限公司拉萨东环路第一..."
+          },
+          "row_hash": "82be01e65b123539f708b3d206e63584e05251a1357a284b5c091553869fa111"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "东方财富证券股份有限公司拉萨东环路第二..."
+          },
+          "row_hash": "dd01e423c5b402bb701b44655fe5884b891f3e83089322958bc518147eef0226"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "东方财富证券股份有限公司拉萨金融城南环..."
+          },
+          "row_hash": "ff6fc8fc49b87624b3c4ea282ba775463b605d4c23465be21874c954602bab31"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "中信建投证券股份有限公司南通青年中路证..."
+          },
+          "row_hash": "c6c6357d6ae6156174fc5d23fa7ba901f778e13baf001307c8eef9d561f022c1"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "中国中金财富证券有限公司上海分公司"
+          },
+          "row_hash": "26b48bc569dcdb24c61e5a1b8f64f51ea6aba179b4ea72cddd16de8cfaca23be"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "中国银河证券股份有限公司上海浦东新区银..."
+          },
+          "row_hash": "4f8cbbdc59fb4d89afb92e53019403cf511d43c6aa87903872c0c84ca6805b83"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "光大证券股份有限公司东莞南城鸿福路证券..."
+          },
+          "row_hash": "cc91e338e2e575940209fac49f7f5f6edb30d6adc96b9f8fdc7fc34715847256"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "华鑫证券有限责任公司上海徐汇区瑞平路证..."
+          },
+          "row_hash": "eb01dba157d93cd8c04624447b2fa563c678c8175de9c3273c27c0b9006daccf"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "国泰海通证券股份有限公司上海虹口区大连..."
+          },
+          "row_hash": "b19afd4e36a76faa6cc1ff233d3dafec56ad1e551f06500243330c05734d0bd7"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "国泰海通证券股份有限公司天津高新区梅苑..."
+          },
+          "row_hash": "0fdb811acae768c1bf28a7b868cd28d8eedb4f3d663d0ea8a37db045776f74a0"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "国泰海通证券股份有限公司广州东风中路证..."
+          },
+          "row_hash": "82c6577fd6ab4d5a5f12de7773862395250936c5c345fbe8987e4e8e900f6a52"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "国泰海通证券股份有限公司成都天府大道证..."
+          },
+          "row_hash": "e0bdc2db839d44e1689e2966a449d58b56d31055c3a0872b35959f91529c6b72"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "招商证券股份有限公司深圳超总基地深湾二..."
+          },
+          "row_hash": "3eba0b1d26e987bffd47b687ba7ba0423be17f4d7920bd3f8e2e10424d21885d"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "方正证券股份有限公司杭州文二路证券营业部"
+          },
+          "row_hash": "4a59a83f6a50fdf3d1fb73ec1c3f3762e927cf08c880e0ca54599a6c510ff9e9"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "申万宏源证券有限公司上海第二分公司"
+          },
+          "row_hash": "1e524422c261bc50c247ddcbb40ad5bd6c758ddeb34c79d282ff180ba4f28a82"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "粤开证券股份有限公司上海浦东新区浦建路..."
+          },
+          "row_hash": "6bc52dc4cd50b2d7d458eabf18f6ff58a8a7fbdb76359572ff8913bc104b33c8"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "长江证券股份有限公司深圳福华路证券营业部"
+          },
+          "row_hash": "576baf24238ae7a41a95d6f6445e49c0b9159424875cc2ad815920952d4737b9"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('lhb_yyb_capital_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "fetch_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "rank",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "seat_name",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "total_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "buy_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "sell_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "net_buy_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "avg_amount_per_trade",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (fetch_date, seat_name)",
+            "name": "lhb_yyb_capital_date_seat_key"
+          },
+          {
+            "definition": "NOT NULL fetch_date",
+            "name": "lhb_yyb_capital_fetch_date_not_null"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "lhb_yyb_capital_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "lhb_yyb_capital_pkey"
+          },
+          {
+            "definition": "NOT NULL seat_name",
+            "name": "lhb_yyb_capital_seat_name_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_lhb_yyb_capital_date ON public.lhb_yyb_capital USING btree (fetch_date)",
+            "name": "idx_lhb_yyb_capital_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_lhb_yyb_capital_seat ON public.lhb_yyb_capital USING btree (seat_name)",
+            "name": "idx_lhb_yyb_capital_seat"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX lhb_yyb_capital_date_seat_key ON public.lhb_yyb_capital USING btree (fetch_date, seat_name)",
+            "name": "lhb_yyb_capital_date_seat_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX lhb_yyb_capital_pkey ON public.lhb_yyb_capital USING btree (id)",
+            "name": "lhb_yyb_capital_pkey"
+          }
+        ]
+      }
+    },
+    "lhb_yyb_most": {
+      "key_columns": [
+        "fetch_date",
+        "seat_name"
+      ],
+      "key_kind": "business_key",
+      "rows": 38,
+      "samples": [
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "东方证券股份有限公司上海浦东新区银城中..."
+          },
+          "row_hash": "fec75c996810cd6a8b41bbeade1859d617ae2aca476489e0b24a7fb250f2937d"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "东方证券股份有限公司厦门仙岳路证券营业部"
+          },
+          "row_hash": "0631eafe5ed70e01db691d1733cdc699196b6ecca273873477f746fce7c46cbe"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "东方财富证券股份有限公司昌都两江大道证..."
+          },
+          "row_hash": "0ac103f4000d2f404a5cde4e6291d2af3198897ab482ddf682d0634fdc5240c8"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "中信证券（山东）有限责任公司枣庄文化西..."
+          },
+          "row_hash": "c87c1fb14b6bee20c84d42ecf5db13e76740356c0c9064b29d7289d2d689bad3"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "中国中金财富证券有限公司上海分公司"
+          },
+          "row_hash": "cd9f882898adf692673b4f9771048d8c0a2097137eeb37a6bd8837a423c52a2f"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "中国国际金融股份有限公司上海分公司"
+          },
+          "row_hash": "cc9abb01946c8b040412aed7852861ad36dffca17a099e0a4c4fa7feae503e7a"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "中国银河证券股份有限公司上海浦东新区银..."
+          },
+          "row_hash": "fcbd1880f94b022fb874dc1f9fb68b630f65a406e988c988dd86793e5431f7cb"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "中国银河证券股份有限公司广州中山二路证..."
+          },
+          "row_hash": "e4fdecaf54046d4b235bdc3a7054eb7f5d923ef4e18612a5eeb86003f597ddf0"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "中银国际证券股份有限公司上海新华路证券..."
+          },
+          "row_hash": "646b5fa2bb9331db4ab195f99f5b4418d14cb5fe3d349c802b487cc4aa92fd57"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "光大证券股份有限公司东莞南城鸿福路证券..."
+          },
+          "row_hash": "26beac3e62774e6d643475cd5d11880cb72eeea5a085368c2c8bf69a0cd48abd"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "华创证券有限责任公司北京西直门证券营业部"
+          },
+          "row_hash": "cc5c7c3f5e684db48584472ebfbc174acfb16e252262fb4c36dd0f5cb4b973b2"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "华泰证券股份有限公司南京庐山路证券营业部"
+          },
+          "row_hash": "52ebd30ccfb72cf9f79e290920a99746c420a9bff7288987951151d73fcd6fe2"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "华泰证券股份有限公司镇江黄山南路证券营业部"
+          },
+          "row_hash": "20ef66924a939525ffc94843ab0420a22ee4295b18581b5fb94e18e02e033718"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "国泰海通证券股份有限公司上海浦东新区浦..."
+          },
+          "row_hash": "8e4732402abda57bd4c89a363ab0b2946d286464becafcd327a80a4dad9d7b54"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "国泰海通证券股份有限公司上海浦东新区锦..."
+          },
+          "row_hash": "48727f3acd2210d4a7d096cb4506079ec9fb7b95fec05094eb4bdb711cdb2114"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "国泰海通证券股份有限公司上海长宁区江苏..."
+          },
+          "row_hash": "011bee91e55c83950ee26f6d6e5bafd885c93da9ca6a114911af10ec050ac1ac"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "国泰海通证券股份有限公司连云港巨龙南路..."
+          },
+          "row_hash": "7b95950e4c4d85daa74ab7b38dea510b682b778c78c8cbc148ffa39daafe3acd"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "国金证券股份有限公司杭州利一路证券营业部"
+          },
+          "row_hash": "df6eb5bb9810e7d8b8116c53a720cc88ec4944cf7b55abb5cd35bf5b864cc317"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "招商证券股份有限公司深圳超总基地深湾二..."
+          },
+          "row_hash": "12c9acfc3472bb890b8b3c99ed63f6a40c4eb35edcfe25e5bd4891d819f1d85a"
+        },
+        {
+          "key": {
+            "fetch_date": "20261211",
+            "seat_name": "深股通专用"
+          },
+          "row_hash": "ded3b8bebd40dd6d8c39576197f0c01a412d0071d75fd23e635d1addfd0e4c75"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('lhb_yyb_most_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "fetch_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "rank",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "seat_name",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "appear_count",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "buy_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "buy_count",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "sell_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "sell_count",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "net_buy_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (fetch_date, seat_name)",
+            "name": "lhb_yyb_most_date_seat_key"
+          },
+          {
+            "definition": "NOT NULL fetch_date",
+            "name": "lhb_yyb_most_fetch_date_not_null"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "lhb_yyb_most_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "lhb_yyb_most_pkey"
+          },
+          {
+            "definition": "NOT NULL seat_name",
+            "name": "lhb_yyb_most_seat_name_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_lhb_yyb_most_date ON public.lhb_yyb_most USING btree (fetch_date)",
+            "name": "idx_lhb_yyb_most_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_lhb_yyb_most_seat ON public.lhb_yyb_most USING btree (seat_name)",
+            "name": "idx_lhb_yyb_most_seat"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX lhb_yyb_most_date_seat_key ON public.lhb_yyb_most USING btree (fetch_date, seat_name)",
+            "name": "lhb_yyb_most_date_seat_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX lhb_yyb_most_pkey ON public.lhb_yyb_most USING btree (id)",
+            "name": "lhb_yyb_most_pkey"
+          }
+        ]
+      }
+    },
+    "market_boards": {
+      "key_columns": [
+        "trade_date",
+        "board_type",
+        "board_name"
+      ],
+      "key_kind": "business_key",
+      "rows": 569975,
+      "samples": [
+        {
+          "key": {
+            "board_name": "医药生物",
+            "board_type": "industry_l1",
+            "trade_date": "20060804"
+          },
+          "row_hash": "22baaf2e6cff658ba021b3d901bb384e6089abe0b6f330336fec6234ed34d65e"
+        },
+        {
+          "key": {
+            "board_name": "钢铁",
+            "board_type": "industry_l1",
+            "trade_date": "20070606"
+          },
+          "row_hash": "29d484b4e6edf17b0af57fb329518dcd9a889cab574b061e5f70888dadf49a55"
+        },
+        {
+          "key": {
+            "board_name": "社会服务",
+            "board_type": "industry_l1",
+            "trade_date": "20070625"
+          },
+          "row_hash": "5335b369caf7f721a34bb6135d7ef3532495b6a1f55b2c7af8bf0c022ca21dac"
+        },
+        {
+          "key": {
+            "board_name": "农产品加工",
+            "board_type": "industry_l2",
+            "trade_date": "20110610"
+          },
+          "row_hash": "716d2c749e1b063e6738cb02be6b12abd081a68e3c2650c0ced8cf491f7b398b"
+        },
+        {
+          "key": {
+            "board_name": "化学制品",
+            "board_type": "industry_l2",
+            "trade_date": "20130122"
+          },
+          "row_hash": "735e45e18165ae37f0f356c88244d956587f01f3d48ea8c2874472bd8281f908"
+        },
+        {
+          "key": {
+            "board_name": "黑色家电",
+            "board_type": "industry_l2",
+            "trade_date": "20140606"
+          },
+          "row_hash": "e5c149ffdf6adf44a0033199f5efd1b6c4f58b20a30f7fc44a856e98f8401e52"
+        },
+        {
+          "key": {
+            "board_name": "纺织制造",
+            "board_type": "industry_l2",
+            "trade_date": "20141015"
+          },
+          "row_hash": "7e05be0046385d39cd37d6620ce3d5742a7410d1e64bf6a418741105d1d7cf4f"
+        },
+        {
+          "key": {
+            "board_name": "半导体",
+            "board_type": "industry_l2",
+            "trade_date": "20141219"
+          },
+          "row_hash": "d9e90c4f1a18af4454db23c0cb06216255585cb5c074a5b5d65862b04f4f4da1"
+        },
+        {
+          "key": {
+            "board_name": "光学光电子",
+            "board_type": "industry_l2",
+            "trade_date": "20160512"
+          },
+          "row_hash": "7825dc9796232db5f50ba1b32a18fe6e6d653108635a9179ebda41d87ec4b85d"
+        },
+        {
+          "key": {
+            "board_name": "贵金属",
+            "board_type": "industry_l2",
+            "trade_date": "20180608"
+          },
+          "row_hash": "df6b55ca5c7b29b2a02804fbc049cd291f8fd3e551fd8d252dfa87903c7c8731"
+        },
+        {
+          "key": {
+            "board_name": "元件",
+            "board_type": "industry_l2",
+            "trade_date": "20181026"
+          },
+          "row_hash": "b5e883a41d8a6349eedbc261554cb61c1e594cc6dd95f760454c4e5e804ba82a"
+        },
+        {
+          "key": {
+            "board_name": "玻璃玻纤",
+            "board_type": "industry_l2",
+            "trade_date": "20220318"
+          },
+          "row_hash": "5e10c1848115d14171eb581d98aaaaa80e62e815e1b9dc4f2182f723e8461b2f"
+        },
+        {
+          "key": {
+            "board_name": "电力",
+            "board_type": "industry_l2",
+            "trade_date": "20230703"
+          },
+          "row_hash": "2f5e17e9510508ab494244a72e11b9733d72a21673554844752bbf96694c11b3"
+        },
+        {
+          "key": {
+            "board_name": "养殖业",
+            "board_type": "industry_l2",
+            "trade_date": "20240123"
+          },
+          "row_hash": "e9c73623eb5ed4e38c920429df024ee90e6a974043fc48c1ef824f3967afcb70"
+        },
+        {
+          "key": {
+            "board_name": "白酒Ⅱ",
+            "board_type": "industry_l2",
+            "trade_date": "20240308"
+          },
+          "row_hash": "9dd1d76dd2a8bc891d0a549524173b1f4876c09e64c38721fb4d35878f9f5c7f"
+        },
+        {
+          "key": {
+            "board_name": "煤炭",
+            "board_type": "industry_l1",
+            "trade_date": "20240913"
+          },
+          "row_hash": "8373d63d120a241e826ebf5adf8d40faeb9b90de6f4a777affcb7645585b1bb8"
+        },
+        {
+          "key": {
+            "board_name": "种植业",
+            "board_type": "industry_l2",
+            "trade_date": "20250117"
+          },
+          "row_hash": "8f2f8c9c771fac971b8fedc5d108726fb69103a766b90458d540f90d29fb7483"
+        },
+        {
+          "key": {
+            "board_name": "银行",
+            "board_type": "industry_l1",
+            "trade_date": "20250408"
+          },
+          "row_hash": "7bd33932be4c2807f3b4ff3e192f562ece82553eabb5bcf2774329c38e2e2633"
+        },
+        {
+          "key": {
+            "board_name": "航海装备Ⅱ",
+            "board_type": "industry_l2",
+            "trade_date": "20260428"
+          },
+          "row_hash": "9884d2601d84a318e9bc6892f14fb40a2b850dc6effdb023001dbd90a943a27a"
+        },
+        {
+          "key": {
+            "board_name": "油服工程",
+            "board_type": "industry_l2",
+            "trade_date": "20260922"
+          },
+          "row_hash": "2f8981882f951bdbebb98e9d049a0e25509f4859d44286dd1fded9c53e92a695"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('market_boards_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "board_type",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "board_code",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "board_name",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "latest_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amplitude",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "high",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "low",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "open",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pre_close",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume_ratio",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_count",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "leading_stock",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "leading_change",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "source",
+            "not_null": false,
+            "type": "text"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL board_name",
+            "name": "market_boards_board_name_not_null"
+          },
+          {
+            "definition": "NOT NULL board_type",
+            "name": "market_boards_board_type_not_null"
+          },
+          {
+            "definition": "UNIQUE (trade_date, board_type, board_name)",
+            "name": "market_boards_date_type_name_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "market_boards_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "market_boards_pkey"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "market_boards_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_market_boards_date ON public.market_boards USING btree (trade_date)",
+            "name": "idx_market_boards_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_market_boards_name ON public.market_boards USING btree (board_name)",
+            "name": "idx_market_boards_name"
+          },
+          {
+            "definition": "CREATE INDEX idx_market_boards_type ON public.market_boards USING btree (board_type)",
+            "name": "idx_market_boards_type"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX market_boards_date_type_name_key ON public.market_boards USING btree (trade_date, board_type, board_name)",
+            "name": "market_boards_date_type_name_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX market_boards_pkey ON public.market_boards USING btree (id)",
+            "name": "market_boards_pkey"
+          }
+        ]
+      }
+    },
+    "market_indices": {
+      "key_columns": [
+        "trade_date",
+        "index_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('market_indices_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "index_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "index_name",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "latest_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amplitude",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "high",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "low",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "open",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pre_close",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume_ratio",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (trade_date, index_code)",
+            "name": "market_indices_date_code_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "market_indices_id_not_null"
+          },
+          {
+            "definition": "NOT NULL index_code",
+            "name": "market_indices_index_code_not_null"
+          },
+          {
+            "definition": "NOT NULL index_name",
+            "name": "market_indices_index_name_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "market_indices_pkey"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "market_indices_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_market_indices_code ON public.market_indices USING btree (index_code)",
+            "name": "idx_market_indices_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_market_indices_date ON public.market_indices USING btree (trade_date)",
+            "name": "idx_market_indices_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX market_indices_date_code_key ON public.market_indices USING btree (trade_date, index_code)",
+            "name": "market_indices_date_code_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX market_indices_pkey ON public.market_indices USING btree (id)",
+            "name": "market_indices_pkey"
+          }
+        ]
+      }
+    },
+    "market_snapshot": {
+      "key_columns": [
+        "trade_date",
+        "stock_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 5582,
+      "samples": [
+        {
+          "key": {
+            "stock_code": "000055",
+            "trade_date": "20261211"
+          },
+          "row_hash": "59c9d02f53da16b2ded60c97bbe4471ee7637d14d500e5116441aa37bb723a71"
+        },
+        {
+          "key": {
+            "stock_code": "000612",
+            "trade_date": "20261211"
+          },
+          "row_hash": "6adbcc2d6b429008555c9b300e8f3eac2694049910cb98d9288a2c48d8e68355"
+        },
+        {
+          "key": {
+            "stock_code": "001203",
+            "trade_date": "20261211"
+          },
+          "row_hash": "4c4937ec8e08291b4c26a349178cab93121de2d9109618d005ffc568545b8460"
+        },
+        {
+          "key": {
+            "stock_code": "002323",
+            "trade_date": "20261211"
+          },
+          "row_hash": "94f6b062cec36a7fd6af3d270df84c341c44dd63ef297b748a1517b474020c77"
+        },
+        {
+          "key": {
+            "stock_code": "002470",
+            "trade_date": "20261211"
+          },
+          "row_hash": "2f52b100af3b674e6f151efcb43e754265747b363a9630e617571cc45e546c27"
+        },
+        {
+          "key": {
+            "stock_code": "002675",
+            "trade_date": "20261211"
+          },
+          "row_hash": "06714ba7c727de1f93e257f28f8644d40c721db0a060e4656ad8b452459b5dc8"
+        },
+        {
+          "key": {
+            "stock_code": "002866",
+            "trade_date": "20261211"
+          },
+          "row_hash": "30f56cb562e81b9fff56b8c5a3d52096f8fbdf843fd020a607a9632c695f7735"
+        },
+        {
+          "key": {
+            "stock_code": "300659",
+            "trade_date": "20261211"
+          },
+          "row_hash": "dfdbd8c480316aaf26f96125c0bc7488d3cd71c1bd2acda12c644e20bb598052"
+        },
+        {
+          "key": {
+            "stock_code": "300769",
+            "trade_date": "20261211"
+          },
+          "row_hash": "f080893dd74c924a9294ff1f10094adbbc5bfd4c536840d51433bb33b5fda85a"
+        },
+        {
+          "key": {
+            "stock_code": "300996",
+            "trade_date": "20261211"
+          },
+          "row_hash": "463c36e9d04dd0340c737137e78cbed0c2c478b6522098a4a0fc9d6bd2b6a100"
+        },
+        {
+          "key": {
+            "stock_code": "301030",
+            "trade_date": "20261211"
+          },
+          "row_hash": "f9749333d8434576fbab01fc22ea8233118fb50d9f6ea44b48a6d623c7505f75"
+        },
+        {
+          "key": {
+            "stock_code": "600588",
+            "trade_date": "20261211"
+          },
+          "row_hash": "01b34c2e3111390de8c175d275ff0b9fee81e00b86c649902f1d898678cfe9ae"
+        },
+        {
+          "key": {
+            "stock_code": "600684",
+            "trade_date": "20261211"
+          },
+          "row_hash": "d46ee3521cee9c9394f75cd31eca83cc5d6d8a942eed8680426c9383a1a6b737"
+        },
+        {
+          "key": {
+            "stock_code": "600693",
+            "trade_date": "20261211"
+          },
+          "row_hash": "33366d6b5c0772817291869c8dd2afb056e2a96c67d88a7f6c10462a7cc29499"
+        },
+        {
+          "key": {
+            "stock_code": "603299",
+            "trade_date": "20261211"
+          },
+          "row_hash": "b55aba736e2d598dac68db5fed340b6697d6ba0c84a07057a2b0fcae5cc991d1"
+        },
+        {
+          "key": {
+            "stock_code": "603385",
+            "trade_date": "20261211"
+          },
+          "row_hash": "56da23d757e1bc79036e3133792a025fc1ee21e7a1260782467fde86d63a3336"
+        },
+        {
+          "key": {
+            "stock_code": "603648",
+            "trade_date": "20261211"
+          },
+          "row_hash": "836bb883094968abdb1d2f096fe6829403ffe3a2ef7dbeb21886035c965ff6a6"
+        },
+        {
+          "key": {
+            "stock_code": "603929",
+            "trade_date": "20261211"
+          },
+          "row_hash": "5294fc6b8fd7fb6ab17cd26043a58130ac3f58323a730c5427d05ebb100d53d3"
+        },
+        {
+          "key": {
+            "stock_code": "605001",
+            "trade_date": "20261211"
+          },
+          "row_hash": "a1a842bb8462ef2a10b11f335e6835c24e5c46b5c739ce6e32a97ce4fc89b060"
+        },
+        {
+          "key": {
+            "stock_code": "920932",
+            "trade_date": "20261211"
+          },
+          "row_hash": "3fd1f0abd833adf009240d82776ce50b378c1d8c16a8e470f34539991e90f38c"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('market_snapshot_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "latest_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amplitude",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "high",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "low",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "open",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pre_close",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume_ratio",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "turnover_rate",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pe_ratio",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pb_ratio",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "market_cap",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "float_cap",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "source",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (trade_date, stock_code)",
+            "name": "market_snapshot_date_code_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "market_snapshot_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "market_snapshot_pkey"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "market_snapshot_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "market_snapshot_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_market_snapshot_code ON public.market_snapshot USING btree (stock_code)",
+            "name": "idx_market_snapshot_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_market_snapshot_date ON public.market_snapshot USING btree (trade_date)",
+            "name": "idx_market_snapshot_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX market_snapshot_date_code_key ON public.market_snapshot USING btree (trade_date, stock_code)",
+            "name": "market_snapshot_date_code_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX market_snapshot_pkey ON public.market_snapshot USING btree (id)",
+            "name": "market_snapshot_pkey"
+          }
+        ]
+      }
+    },
+    "news_items": {
+      "key_columns": [
+        "news_code",
+        "subject_type",
+        "subject_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('news_items_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "news_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "subject_type",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "subject_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "information_type",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "title",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "content",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "publish_time",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "source",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "url",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "author",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "ins_name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "rating",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "raw",
+            "not_null": true,
+            "type": "jsonb"
+          },
+          {
+            "default": "now()",
+            "identity": "",
+            "name": "fetched_at",
+            "not_null": false,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (news_code, subject_type, subject_code)",
+            "name": "news_items_business_key"
+          },
+          {
+            "definition": "NOT NULL content",
+            "name": "news_items_content_not_null"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "news_items_id_not_null"
+          },
+          {
+            "definition": "NOT NULL information_type",
+            "name": "news_items_information_type_not_null"
+          },
+          {
+            "definition": "NOT NULL news_code",
+            "name": "news_items_news_code_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "news_items_pkey"
+          },
+          {
+            "definition": "NOT NULL publish_time",
+            "name": "news_items_publish_time_not_null"
+          },
+          {
+            "definition": "NOT NULL raw",
+            "name": "news_items_raw_not_null"
+          },
+          {
+            "definition": "NOT NULL subject_code",
+            "name": "news_items_subject_code_not_null"
+          },
+          {
+            "definition": "NOT NULL subject_type",
+            "name": "news_items_subject_type_not_null"
+          },
+          {
+            "definition": "NOT NULL title",
+            "name": "news_items_title_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_news_items_publish_time ON public.news_items USING btree (publish_time)",
+            "name": "idx_news_items_publish_time"
+          },
+          {
+            "definition": "CREATE INDEX idx_news_items_subject ON public.news_items USING btree (subject_type, subject_code)",
+            "name": "idx_news_items_subject"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX news_items_business_key ON public.news_items USING btree (news_code, subject_type, subject_code)",
+            "name": "news_items_business_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX news_items_pkey ON public.news_items USING btree (id)",
+            "name": "news_items_pkey"
+          }
+        ]
+      }
+    },
+    "qfq_backfill_commit": {
+      "key_columns": [
+        "run_id",
+        "stock_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 5280,
+      "samples": [
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "000816"
+          },
+          "row_hash": "9feb9d23c300beddcb916fc4870110cd638294a7fbd97d8b89e834218e7eaef4"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "002414"
+          },
+          "row_hash": "c0e2c27df644aa51cff4e8caab8ecf7419d98d15bacae5ba408e1c3ed2864709"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "002602"
+          },
+          "row_hash": "6701363095af436e801e3c1cff815e6169976f2ee1b1cb0ba186a9bfe0d1f327"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "002725"
+          },
+          "row_hash": "3949d4f6a176533eda9febf0f3c5db5095967cf6b72c61779a651f2a1855a5c0"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "300210"
+          },
+          "row_hash": "f4a5857ff365a53b4251e553fb9ad93f91f535f2bdb255613afc28b50e3160a1"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "300536"
+          },
+          "row_hash": "07d06d447ab3fedaf465adbd85a8c7b1e677faf559c9802d2485afac538b1dde"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "300549"
+          },
+          "row_hash": "d316b161235bff16bebce95b8f72d7de53c85a683b6ec3da81228dd623486eee"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "300556"
+          },
+          "row_hash": "78c6fae4dcb06014b7bbe28eb09d5d9f716de73525a4587584aec6fff6c91aaf"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "300593"
+          },
+          "row_hash": "74922300931c4eca4a93759f9bdec90c63094321b6c2e9a2c8c9234a9153578d"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "301061"
+          },
+          "row_hash": "d8661523afe30948b36fc84302b9aa95aa69f696e0ee4719f1a23adbfe8dd556"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "600727"
+          },
+          "row_hash": "c8db1e3c9e35d3749d909eb4ab6796651b97fd282efd0c5041094e359e722d83"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "601033"
+          },
+          "row_hash": "2c2bf0647d531561da14932c357b88030b63f4eee7cdcf1fdb500d8ce6346696"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "603128"
+          },
+          "row_hash": "67456d64ac4e522dd7300d71e8411a2f2ed38b97496b722efdf66319e1dfc946"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "603196"
+          },
+          "row_hash": "9232f5592afa6fc667c94aa511e7650fcb6a1fa1064c7d0172e312c82e9297f4"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "603310"
+          },
+          "row_hash": "4efc5f4aa6a034906bc6471b1afebe49119f40a9f0475cba6408b68740490920"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "603459"
+          },
+          "row_hash": "5cf6871480447c41dd9dc7f09e8ea426dfa7885387c88d6b9aad5451cefd004e"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "603730"
+          },
+          "row_hash": "bc9a03a4ef74bb86f07be2bc42ccc948138c978665c402245f3a1a56d3f37310"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "688106"
+          },
+          "row_hash": "7faf801d19323e7555a58d0e4463e61e46bf7f6ba1505f4d9d14601318a0cf1f"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261202T032219Z-86f0117b",
+            "stock_code": "688630"
+          },
+          "row_hash": "9c8c818f7712bf25da569957bbb3854f5e6e31dc527058f972b1cdad96ce0424"
+        },
+        {
+          "key": {
+            "run_id": "qfq-20261205T035137Z-8f15916a",
+            "stock_code": "301291"
+          },
+          "row_hash": "7f47fbaf031114df180b094f8e271497d4b4148a0513dce920f69fa65897a424"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "run_id",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "target_hash",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pre_hash",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "window_start",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "window_end",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "rows",
+            "not_null": true,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "first_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "last_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "anchor_date",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "committed_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL committed_at",
+            "name": "qfq_backfill_commit_committed_at_not_null"
+          },
+          {
+            "definition": "NOT NULL first_date",
+            "name": "qfq_backfill_commit_first_date_not_null"
+          },
+          {
+            "definition": "NOT NULL last_date",
+            "name": "qfq_backfill_commit_last_date_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (run_id, stock_code)",
+            "name": "qfq_backfill_commit_pkey"
+          },
+          {
+            "definition": "NOT NULL rows",
+            "name": "qfq_backfill_commit_rows_not_null"
+          },
+          {
+            "definition": "NOT NULL run_id",
+            "name": "qfq_backfill_commit_run_id_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "qfq_backfill_commit_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL target_hash",
+            "name": "qfq_backfill_commit_target_hash_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_qfq_backfill_commit_stock ON public.qfq_backfill_commit USING btree (stock_code)",
+            "name": "idx_qfq_backfill_commit_stock"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX qfq_backfill_commit_pkey ON public.qfq_backfill_commit USING btree (run_id, stock_code)",
+            "name": "qfq_backfill_commit_pkey"
+          }
+        ]
+      }
+    },
+    "stock_daily_qfq": {
+      "key_columns": [
+        "stock_code",
+        "trade_date"
+      ],
+      "key_kind": "business_key",
+      "rows": 13110852,
+      "samples": [
+        {
+          "key": {
+            "stock_code": "000672",
+            "trade_date": "20170227"
+          },
+          "row_hash": "e83092b890be522c236e22186cf66d4bab92d938e4030976e992deb69ba71dc7"
+        },
+        {
+          "key": {
+            "stock_code": "000796",
+            "trade_date": "20201118"
+          },
+          "row_hash": "7cff7274a872443aa4518b1e8c599e6accf257d06f0f7e2e21197d00fd6e55cc"
+        },
+        {
+          "key": {
+            "stock_code": "002001",
+            "trade_date": "20190416"
+          },
+          "row_hash": "bc21442cab2a258da100012275117aeac36d82a6227db116a6a24c362b83e09f"
+        },
+        {
+          "key": {
+            "stock_code": "002605",
+            "trade_date": "20120202"
+          },
+          "row_hash": "cf94abace8ab16a8f5179c86d5c3ff52d84f85a665f7f4c9902af0f4c5395847"
+        },
+        {
+          "key": {
+            "stock_code": "002682",
+            "trade_date": "20180913"
+          },
+          "row_hash": "75c1668983aab7412457b54dd78f76dbc411c382d7cce9aed8a002ceb679c645"
+        },
+        {
+          "key": {
+            "stock_code": "300299",
+            "trade_date": "20190718"
+          },
+          "row_hash": "872f3cbabce27134b2ed2b91749a191114c8973a96d9c867955b2d5f670fce6c"
+        },
+        {
+          "key": {
+            "stock_code": "300519",
+            "trade_date": "20231017"
+          },
+          "row_hash": "c918e084ae34d5b954d9fc47aed8ba2d2d8a6edbca1a8efbc09a63b878dd2bb5"
+        },
+        {
+          "key": {
+            "stock_code": "300528",
+            "trade_date": "20211206"
+          },
+          "row_hash": "96c76353f72d147bcab914087ad7535842a9a7771d14143fecfb757cd6faee8e"
+        },
+        {
+          "key": {
+            "stock_code": "300567",
+            "trade_date": "20190925"
+          },
+          "row_hash": "2934cf71418ab2e457fc15e20178bba27d5e874a91284e97edc715980a6ac3e0"
+        },
+        {
+          "key": {
+            "stock_code": "300697",
+            "trade_date": "20211216"
+          },
+          "row_hash": "832bdb912786215c00ccbf67c319ca854c430965d5f8e35f43420ff139a99e23"
+        },
+        {
+          "key": {
+            "stock_code": "300909",
+            "trade_date": "20251010"
+          },
+          "row_hash": "444e55c2200ad590c0437ececf3ea08d82f407fd16535da9ffccebb3223a6e05"
+        },
+        {
+          "key": {
+            "stock_code": "301083",
+            "trade_date": "20260304"
+          },
+          "row_hash": "65cddc8654a4c2e691644c55ca0b9e5983e51ae8120beade6cdbb73a9cc0164c"
+        },
+        {
+          "key": {
+            "stock_code": "600116",
+            "trade_date": "20250716"
+          },
+          "row_hash": "d2ff3b848422956e0e67332fce59d2765727225cc7cd1013d8880348663d8585"
+        },
+        {
+          "key": {
+            "stock_code": "600535",
+            "trade_date": "20160420"
+          },
+          "row_hash": "8c145ab38337286d199864892c0f1c76b22ab2790ce6bf982f0148ffe0020fb7"
+        },
+        {
+          "key": {
+            "stock_code": "600637",
+            "trade_date": "20220118"
+          },
+          "row_hash": "4f7e239e85aac01f177829617dbb9c14cc2ca73323cdf4ea592b852725c914ed"
+        },
+        {
+          "key": {
+            "stock_code": "600765",
+            "trade_date": "20230607"
+          },
+          "row_hash": "b676d63b6c2052fc106b006a96795d1232296483163266ff8ec57df65fb884f0"
+        },
+        {
+          "key": {
+            "stock_code": "601898",
+            "trade_date": "20211122"
+          },
+          "row_hash": "cda3f9ada832f4dd432649afcd7b6cb14b8f3551c189b1f70f61a7f70e05cf62"
+        },
+        {
+          "key": {
+            "stock_code": "603182",
+            "trade_date": "20250915"
+          },
+          "row_hash": "4573f1e5ef1de2c1e81c1e2fbd17545999d56f94d8f0d3c82ec53614041640fe"
+        },
+        {
+          "key": {
+            "stock_code": "603998",
+            "trade_date": "20240311"
+          },
+          "row_hash": "c95b9266aa78439816ceccdff08a8af342467051d853f03329906b1fc435e26a"
+        },
+        {
+          "key": {
+            "stock_code": "688047",
+            "trade_date": "20230512"
+          },
+          "row_hash": "e8861081b194e74ad191447eac78f07fcfe0804b9dd1e9b339626f634d8845ce"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "open",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "high",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "low",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "close",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "preclose",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": "2",
+            "identity": "",
+            "name": "adjustflag",
+            "not_null": true,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "turnover_rate",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "tradestatus",
+            "not_null": false,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "is_st",
+            "not_null": false,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "value_origin",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "qfq_anchor_date",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "adjustment_status",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "updated_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "CHECK (adjustflag = ANY (ARRAY[2, 3]))",
+            "name": "stock_daily_qfq_adjustflag"
+          },
+          {
+            "definition": "NOT NULL adjustflag",
+            "name": "stock_daily_qfq_adjustflag_not_null"
+          },
+          {
+            "definition": "CHECK (adjustment_status IS NULL OR (adjustment_status = ANY (ARRAY['factor_unverified'::text, 'reanchor_pending'::text])))",
+            "name": "stock_daily_qfq_adjustment_status"
+          },
+          {
+            "definition": "NOT NULL created_at",
+            "name": "stock_daily_qfq_created_at_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (stock_code, trade_date)",
+            "name": "stock_daily_qfq_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "stock_daily_qfq_source_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "stock_daily_qfq_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "stock_daily_qfq_trade_date_not_null"
+          },
+          {
+            "definition": "NOT NULL updated_at",
+            "name": "stock_daily_qfq_updated_at_not_null"
+          },
+          {
+            "definition": "CHECK (value_origin = ANY (ARRAY['upstream_qfq'::text, 'raw_identity'::text, 'local_reanchor'::text]))",
+            "name": "stock_daily_qfq_value_origin"
+          },
+          {
+            "definition": "NOT NULL value_origin",
+            "name": "stock_daily_qfq_value_origin_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_stock_daily_qfq_date ON public.stock_daily_qfq USING btree (trade_date)",
+            "name": "idx_stock_daily_qfq_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_daily_qfq_pkey ON public.stock_daily_qfq USING btree (stock_code, trade_date)",
+            "name": "stock_daily_qfq_pkey"
+          }
+        ]
+      }
+    },
+    "stock_daily_raw": {
+      "key_columns": [
+        "stock_code",
+        "trade_date"
+      ],
+      "key_kind": "business_key",
+      "rows": 26123,
+      "samples": [
+        {
+          "key": {
+            "stock_code": "000402",
+            "trade_date": "20261210"
+          },
+          "row_hash": "3fe3e3058ce2e18c514355521cf01bee0933cdac04ea239fbc00489ca8ab1178"
+        },
+        {
+          "key": {
+            "stock_code": "002160",
+            "trade_date": "20261207"
+          },
+          "row_hash": "eb829b16a0a64df6b23df67d9e1d31c6057e2a35ba0637ca3b85de02261016f2"
+        },
+        {
+          "key": {
+            "stock_code": "002332",
+            "trade_date": "20261210"
+          },
+          "row_hash": "d7473d2fca190ca0e5c2a77bf6025030e5a0daf11bc57745c627be0a5f6110d5"
+        },
+        {
+          "key": {
+            "stock_code": "002653",
+            "trade_date": "20261211"
+          },
+          "row_hash": "6a135195744d952ea7eec46a33b7933a1f36a4fa2a5623c3e8f9429b30bc8afe"
+        },
+        {
+          "key": {
+            "stock_code": "300194",
+            "trade_date": "20261210"
+          },
+          "row_hash": "98703ba9eca082952f1f0c70a50c6613373bd91be80d4b78b486c5204d03a24d"
+        },
+        {
+          "key": {
+            "stock_code": "300222",
+            "trade_date": "20261210"
+          },
+          "row_hash": "52b655414257199f3a00a55556bdc4c0c4cc9aad8fd06816c46379d0b49b8994"
+        },
+        {
+          "key": {
+            "stock_code": "300518",
+            "trade_date": "20261208"
+          },
+          "row_hash": "b0272190a726c89ed86369d08136938b3a2f6f6a0bac0b2e4149b9f97bed9892"
+        },
+        {
+          "key": {
+            "stock_code": "300884",
+            "trade_date": "20261210"
+          },
+          "row_hash": "ca3163e4fe0f0a6874ef7744917f219e814348174f774bb9db2c7bac82958a3d"
+        },
+        {
+          "key": {
+            "stock_code": "300898",
+            "trade_date": "20261210"
+          },
+          "row_hash": "18831d458dd1c02854b3fd4ca635bb7bb6a104d8cdb57e21594a0fca9710c513"
+        },
+        {
+          "key": {
+            "stock_code": "300943",
+            "trade_date": "20261210"
+          },
+          "row_hash": "1bd9160d8584b1ea6f6038c85b459a956bc873e3270141cca74f910b1512bb00"
+        },
+        {
+          "key": {
+            "stock_code": "301148",
+            "trade_date": "20261207"
+          },
+          "row_hash": "26db95afc7051c61ccdd5a974752cb2ceee1b7f2eec88ff3df0338f611d48a3a"
+        },
+        {
+          "key": {
+            "stock_code": "301200",
+            "trade_date": "20261208"
+          },
+          "row_hash": "cd6793c2d2f6ffaba77588964d4c095936e4c7fac2927957192b9ceef6de4077"
+        },
+        {
+          "key": {
+            "stock_code": "301606",
+            "trade_date": "20261210"
+          },
+          "row_hash": "8bb439d6684ae520d176560dd0dc9d9b8aa4776df660502060208c80a0835369"
+        },
+        {
+          "key": {
+            "stock_code": "301689",
+            "trade_date": "20261209"
+          },
+          "row_hash": "f104ea6c658b19afd8a9e450412ab524ed7b6b8c9df6579b78c209ae769e8003"
+        },
+        {
+          "key": {
+            "stock_code": "600033",
+            "trade_date": "20261209"
+          },
+          "row_hash": "e26032dc4c674d18b8f5a9776d21d19ed611ffc333566b9201a4ca3734115c7f"
+        },
+        {
+          "key": {
+            "stock_code": "600502",
+            "trade_date": "20261210"
+          },
+          "row_hash": "1c882d9762cbd27ced95dfe372619064d380b52729c409b052a176119c8eb1a2"
+        },
+        {
+          "key": {
+            "stock_code": "600597",
+            "trade_date": "20261209"
+          },
+          "row_hash": "e2cb1c20579dda619eb58038d003033dac923c7351fb175739c7bc9548ae74fe"
+        },
+        {
+          "key": {
+            "stock_code": "688143",
+            "trade_date": "20261208"
+          },
+          "row_hash": "4567c2f6aaadea026be2cd1707ec6511e37920471f985a91ba1f075b9a2547df"
+        },
+        {
+          "key": {
+            "stock_code": "688182",
+            "trade_date": "20261210"
+          },
+          "row_hash": "1913c4de91b7cfcf9616093dffe541db9718a8a0501d5047d4dcdb37e25e20cd"
+        },
+        {
+          "key": {
+            "stock_code": "688228",
+            "trade_date": "20261211"
+          },
+          "row_hash": "e4f9b3d87af469b3162b5421fcae3821fab2dfb72b4763c7cb42e30625cae7ee"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "open",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "high",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "low",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "close",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "preclose",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amplitude",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_amount",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "turnover_rate",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "tradestatus",
+            "not_null": false,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "updated_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "PRIMARY KEY (stock_code, trade_date)",
+            "name": "stock_daily_raw_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "stock_daily_raw_source_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "stock_daily_raw_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "stock_daily_raw_trade_date_not_null"
+          },
+          {
+            "definition": "NOT NULL updated_at",
+            "name": "stock_daily_raw_updated_at_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_stock_daily_raw_date ON public.stock_daily_raw USING btree (trade_date)",
+            "name": "idx_stock_daily_raw_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_daily_raw_pkey ON public.stock_daily_raw USING btree (stock_code, trade_date)",
+            "name": "stock_daily_raw_pkey"
+          }
+        ]
+      }
+    },
+    "stock_list": {
+      "key_columns": [
+        "stock_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 5583,
+      "samples": [
+        {
+          "key": {
+            "stock_code": "001277"
+          },
+          "row_hash": "67f42c01cbddeaf9586431cb93bfe56f8ee6305ce4b66a7187d733427bbcb3b1"
+        },
+        {
+          "key": {
+            "stock_code": "001358"
+          },
+          "row_hash": "ce6d825a4fc4a45174ec98643182982c5af6e510830af3e6f63c9f70eabf1b68"
+        },
+        {
+          "key": {
+            "stock_code": "002406"
+          },
+          "row_hash": "b6539305b016c10bb88cc876f101186f45c37ba35f6c308a5cbe30a49d4fff44"
+        },
+        {
+          "key": {
+            "stock_code": "002516"
+          },
+          "row_hash": "8fc38cacb4a4d49fb88062042d53e66b7938fe215aded4ddc071ac7b2bb4ec40"
+        },
+        {
+          "key": {
+            "stock_code": "002537"
+          },
+          "row_hash": "be8e40056366475ed8015a1b98f6452135a7f7df77c043ef767ddc47e34e1378"
+        },
+        {
+          "key": {
+            "stock_code": "003030"
+          },
+          "row_hash": "51e87513bddc743da974b5a999d67db914c1ed6d07dbe6608ed0817e8f8c1e33"
+        },
+        {
+          "key": {
+            "stock_code": "300443"
+          },
+          "row_hash": "449d887332f17487903129df1a2bb5fb4035cfdad140643b462449c2fd725cdb"
+        },
+        {
+          "key": {
+            "stock_code": "300806"
+          },
+          "row_hash": "c11b730ba13b22a5d7abea5e9ea0395ce739d5bc6ebc5a4eb2405b6f953cf2eb"
+        },
+        {
+          "key": {
+            "stock_code": "301166"
+          },
+          "row_hash": "38938bf1f724debf9e5240ea2eddb9a23ef6f7c8e8107f76abb4c32ce10a1e0b"
+        },
+        {
+          "key": {
+            "stock_code": "301219"
+          },
+          "row_hash": "695b464f07d88b572672d586c848615237b640fe7ad5667140818c15461eb077"
+        },
+        {
+          "key": {
+            "stock_code": "301325"
+          },
+          "row_hash": "9e1a2f3fadac053b17f431303211e5d918e524e96720f97bb78abc1067d22087"
+        },
+        {
+          "key": {
+            "stock_code": "301556"
+          },
+          "row_hash": "c42cce338d7751ffcf896e21bbe87e5827e773a3247638555836f85cb590d1df"
+        },
+        {
+          "key": {
+            "stock_code": "301569"
+          },
+          "row_hash": "4412beddf248728c5644bc77ccfd1ee6bc3268355184897f0a40c1655d7ae535"
+        },
+        {
+          "key": {
+            "stock_code": "600249"
+          },
+          "row_hash": "3d96d35c79c42df01b449a266f8242de1feb6af663494b2b72a825647af84037"
+        },
+        {
+          "key": {
+            "stock_code": "600455"
+          },
+          "row_hash": "d07548dd40a26cfc507f045d877442fa3c304d44fe2c50d7f45758e4054a2cd6"
+        },
+        {
+          "key": {
+            "stock_code": "600551"
+          },
+          "row_hash": "7e157e371e2556bd14c1fd7b42990ca0346ddc94841793acc7f3b81ac40da192"
+        },
+        {
+          "key": {
+            "stock_code": "603767"
+          },
+          "row_hash": "fe1b8b5557696bbec0bd655431416fd6423f4e85d1d83fda3d533abfb617c8e1"
+        },
+        {
+          "key": {
+            "stock_code": "605300"
+          },
+          "row_hash": "baf438e65a8d920d7bffc536229d0c6422b60b763b87546ccce48946a0d74d1a"
+        },
+        {
+          "key": {
+            "stock_code": "688065"
+          },
+          "row_hash": "caf262087a88f63c7ec1c8b7806934ac5686ca3c4bec200b186b195451faf1c3"
+        },
+        {
+          "key": {
+            "stock_code": "688106"
+          },
+          "row_hash": "6eab73d704b0f187a20f4a4279ba60d6fb825b2d8536b36aef67a344156c183e"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_name",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "source",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "updated_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "PRIMARY KEY (stock_code)",
+            "name": "stock_list_pkey"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "stock_list_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_name",
+            "name": "stock_list_stock_name_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX stock_list_pkey ON public.stock_list USING btree (stock_code)",
+            "name": "stock_list_pkey"
+          }
+        ]
+      }
+    },
+    "stock_qfq_event": {
+      "key_columns": [
+        "stock_code",
+        "ex_date"
+      ],
+      "key_kind": "business_key",
+      "rows": 44,
+      "samples": [
+        {
+          "key": {
+            "ex_date": "20261211",
+            "stock_code": "000753"
+          },
+          "row_hash": "33073901749f9e165f26068dfc35e7774890265d9c1dc9f692b88a590dc0c7b5"
+        },
+        {
+          "key": {
+            "ex_date": "20261208",
+            "stock_code": "001219"
+          },
+          "row_hash": "6c8a17af7d763d7f07ac1a2a7ff6670f7124c8ba20f8d10f94e2dbe01d304439"
+        },
+        {
+          "key": {
+            "ex_date": "20261210",
+            "stock_code": "001282"
+          },
+          "row_hash": "eaa755f530a2c4ac6fb6ff6b4c97f549d62937de2f7dd3bc4ddadef45ec3eb32"
+        },
+        {
+          "key": {
+            "ex_date": "20261211",
+            "stock_code": "002026"
+          },
+          "row_hash": "80e1d86cbdf7f328b6c866e0d47106bad5e513e6d306bb6572effa8a79fe7d51"
+        },
+        {
+          "key": {
+            "ex_date": "20261211",
+            "stock_code": "002438"
+          },
+          "row_hash": "992ae09c5d4ed76f82a6c356b1b7abe5e6fdd075d4b5a12fbca043282ea4e7a0"
+        },
+        {
+          "key": {
+            "ex_date": "20261210",
+            "stock_code": "002518"
+          },
+          "row_hash": "8256d875950d0006d56e0810e9adfaa02b858d18dc6fa0b786de077b2db1309b"
+        },
+        {
+          "key": {
+            "ex_date": "20261209",
+            "stock_code": "002886"
+          },
+          "row_hash": "c2455de3a70e8f2b96032dc956d3141734b1e5bd5e5d2d7d818a855f83251ec3"
+        },
+        {
+          "key": {
+            "ex_date": "20261209",
+            "stock_code": "300124"
+          },
+          "row_hash": "46603e0e825bc700af097adde64637b9799a929bc6224525181428aa86bbf395"
+        },
+        {
+          "key": {
+            "ex_date": "20261210",
+            "stock_code": "300380"
+          },
+          "row_hash": "718e2e997d0cc73a95c3f1582d6e7c9d516f6e2a65a364808c29f57045e64b93"
+        },
+        {
+          "key": {
+            "ex_date": "20261208",
+            "stock_code": "301339"
+          },
+          "row_hash": "cd31072a4172cf76527a9192fa29d67a087bca651aaba07792a612583848fb3d"
+        },
+        {
+          "key": {
+            "ex_date": "20261208",
+            "stock_code": "301366"
+          },
+          "row_hash": "01ea1757e7d3cd33d27f826410d15c9c3d2b0c3ecfc0d60ef26ec72937616012"
+        },
+        {
+          "key": {
+            "ex_date": "20261208",
+            "stock_code": "600502"
+          },
+          "row_hash": "95225d419a38c90acc31df2ad6e4bc43dbba18c91f3836a143bf154c5292e44b"
+        },
+        {
+          "key": {
+            "ex_date": "20261211",
+            "stock_code": "600742"
+          },
+          "row_hash": "727fced6dc1ffb4f25b0e09ef2fee7edd1e8b01b2f1870a05b5fefce3e53fa1d"
+        },
+        {
+          "key": {
+            "ex_date": "20261211",
+            "stock_code": "600827"
+          },
+          "row_hash": "767918734c11ff54efed6bfa95dd084a8ef283ff62420a779d7284163fb8af70"
+        },
+        {
+          "key": {
+            "ex_date": "20261211",
+            "stock_code": "600901"
+          },
+          "row_hash": "0ea98301642c66f26667f461aca4eb894f2a9d396aba6975f91ad35249a37c69"
+        },
+        {
+          "key": {
+            "ex_date": "20261211",
+            "stock_code": "601136"
+          },
+          "row_hash": "e2d368879ef3dc67ecf6362c016381d1d5f4c5e9bdc8db2dba2adcf1c07f36d8"
+        },
+        {
+          "key": {
+            "ex_date": "20261211",
+            "stock_code": "601188"
+          },
+          "row_hash": "1fd9e787d759893e6a29cfa7f5086b532419879a6901117e301ea8b50edc0803"
+        },
+        {
+          "key": {
+            "ex_date": "20261210",
+            "stock_code": "601336"
+          },
+          "row_hash": "88cd544708aa4295c766bc7ac02779b938e76c5de5890ace95a80b33f89d7ed5"
+        },
+        {
+          "key": {
+            "ex_date": "20261211",
+            "stock_code": "601658"
+          },
+          "row_hash": "dba53492547b490e86709089435febc65a773f8550dcef6f137abac11f8d1b2d"
+        },
+        {
+          "key": {
+            "ex_date": "20261208",
+            "stock_code": "688067"
+          },
+          "row_hash": "bc03cb6f4bbfef8a4761eaf632deb71de577fb36a85c4047fd0c111be8f6e60e"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "ex_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "fore_latest",
+            "not_null": true,
+            "type": "numeric"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "event_factor",
+            "not_null": true,
+            "type": "numeric"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL created_at",
+            "name": "stock_qfq_event_created_at_not_null"
+          },
+          {
+            "definition": "NOT NULL event_factor",
+            "name": "stock_qfq_event_event_factor_not_null"
+          },
+          {
+            "definition": "NOT NULL ex_date",
+            "name": "stock_qfq_event_ex_date_not_null"
+          },
+          {
+            "definition": "CHECK (event_factor > 0::numeric)",
+            "name": "stock_qfq_event_factor_positive"
+          },
+          {
+            "definition": "NOT NULL fore_latest",
+            "name": "stock_qfq_event_fore_latest_not_null"
+          },
+          {
+            "definition": "CHECK (fore_latest > 0::numeric)",
+            "name": "stock_qfq_event_fore_latest_positive"
+          },
+          {
+            "definition": "PRIMARY KEY (stock_code, ex_date)",
+            "name": "stock_qfq_event_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "stock_qfq_event_source_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "stock_qfq_event_stock_code_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX stock_qfq_event_pkey ON public.stock_qfq_event USING btree (stock_code, ex_date)",
+            "name": "stock_qfq_event_pkey"
+          }
+        ]
+      }
+    },
+    "strong_stocks": {
+      "key_columns": [
+        "trade_date",
+        "stock_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 3284,
+      "samples": [
+        {
+          "key": {
+            "stock_code": "001358",
+            "trade_date": "20261126"
+          },
+          "row_hash": "1fc5733756abaadc7e8d8e7804ee275eeff7f49a98fc5997f63692159b5d4653"
+        },
+        {
+          "key": {
+            "stock_code": "600227",
+            "trade_date": "20261126"
+          },
+          "row_hash": "a5e59b818dda4198d46a789fbaca668f39a8a331211e215b51368680457ffa9d"
+        },
+        {
+          "key": {
+            "stock_code": "688235",
+            "trade_date": "20261130"
+          },
+          "row_hash": "6ec993483ca06e7aee11daf12bf5fe456267d11c2b048d860df1675ea3c67015"
+        },
+        {
+          "key": {
+            "stock_code": "002165",
+            "trade_date": "20261201"
+          },
+          "row_hash": "f7049d34ae09e100238951dffbab12177f3fd06b50ef1c26bb766dcd3a479ff8"
+        },
+        {
+          "key": {
+            "stock_code": "002368",
+            "trade_date": "20261201"
+          },
+          "row_hash": "2c4b8caca42f925e873781b8f121eb7eac2781d1ac7395d806c5c1aa816c2289"
+        },
+        {
+          "key": {
+            "stock_code": "600589",
+            "trade_date": "20261201"
+          },
+          "row_hash": "554df4b48e0bd79550e5e40b2e7bbcbddf50141beddfffde3ff3d9d454c32906"
+        },
+        {
+          "key": {
+            "stock_code": "000525",
+            "trade_date": "20261203"
+          },
+          "row_hash": "051c885cd1254317315c40ce1624baea5108db330c7eb054cbe2cae440dc8e55"
+        },
+        {
+          "key": {
+            "stock_code": "002069",
+            "trade_date": "20261203"
+          },
+          "row_hash": "55c705d35436c8b86914cd5f2209ef7fd58348cd1d33316f3d3302fb7d65aa84"
+        },
+        {
+          "key": {
+            "stock_code": "002122",
+            "trade_date": "20261203"
+          },
+          "row_hash": "12d6c21be18d341d0d34eadd4ae0b0373d78bcb4f1273525067a98cbb310ba5f"
+        },
+        {
+          "key": {
+            "stock_code": "600535",
+            "trade_date": "20261207"
+          },
+          "row_hash": "9c1c4aa819ee3eaaf7922417622f1c67850713e6b7aa137c45b32a8bbcfc6e44"
+        },
+        {
+          "key": {
+            "stock_code": "603038",
+            "trade_date": "20261208"
+          },
+          "row_hash": "873443f6f1d9d1a55a716c6a6bf2593306bfd1458d1a904b735c6163ad64b192"
+        },
+        {
+          "key": {
+            "stock_code": "002081",
+            "trade_date": "20261209"
+          },
+          "row_hash": "eb69abc9f8f243dd14e591f8413f2eacb7ba825849d077e3682c489eb8b38ac8"
+        },
+        {
+          "key": {
+            "stock_code": "002453",
+            "trade_date": "20261209"
+          },
+          "row_hash": "ce9e96401b85b7fc14a36f562f16e62f1f71d8e24c50864b9837c631fdf869b7"
+        },
+        {
+          "key": {
+            "stock_code": "002849",
+            "trade_date": "20261209"
+          },
+          "row_hash": "ca9ce5bb09d1571b948dcb5b9a30376cb5c20ab9f549b667852c9811dd657c41"
+        },
+        {
+          "key": {
+            "stock_code": "603477",
+            "trade_date": "20261209"
+          },
+          "row_hash": "7c265ef2fbbada65d4aa53925861764c48612718aa0f387fee5bf2bf7f8f028e"
+        },
+        {
+          "key": {
+            "stock_code": "600987",
+            "trade_date": "20261210"
+          },
+          "row_hash": "461b9801102cbe94757168f2fc950be031b4bb7ded046da5bc959b5e6f56b585"
+        },
+        {
+          "key": {
+            "stock_code": "603306",
+            "trade_date": "20261210"
+          },
+          "row_hash": "2ca23e7a71dfe43a88b2df6ce0fb5949ca9408dd13c4904b05e6122ad4b3bac7"
+        },
+        {
+          "key": {
+            "stock_code": "603357",
+            "trade_date": "20261210"
+          },
+          "row_hash": "9d198bcd9041fe26c72083a5d1a420fc5d8c170efc9704b6acfae8ce8e42f802"
+        },
+        {
+          "key": {
+            "stock_code": "002889",
+            "trade_date": "20261211"
+          },
+          "row_hash": "572d1b2bd8937028769847352f62681a3d3ab7d5dec1f1782c2071847f77939c"
+        },
+        {
+          "key": {
+            "stock_code": "300695",
+            "trade_date": "20261211"
+          },
+          "row_hash": "7811a1c07a77dd6be99cd8913468aef6e7fb28a61c7daced0f9a3ae115ab2132"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('strong_stocks_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "latest_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "turnover_rate",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "market_cap",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "consecutive_boards",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "industry",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "reason",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (trade_date, stock_code)",
+            "name": "strong_stocks_date_code_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "strong_stocks_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "strong_stocks_pkey"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "strong_stocks_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "strong_stocks_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_strong_stocks_code ON public.strong_stocks USING btree (stock_code)",
+            "name": "idx_strong_stocks_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_strong_stocks_date ON public.strong_stocks USING btree (trade_date)",
+            "name": "idx_strong_stocks_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX strong_stocks_date_code_key ON public.strong_stocks USING btree (trade_date, stock_code)",
+            "name": "strong_stocks_date_code_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX strong_stocks_pkey ON public.strong_stocks USING btree (id)",
+            "name": "strong_stocks_pkey"
+          }
+        ]
+      }
+    },
+    "sw_board_valuation": {
+      "key_columns": [
+        "trade_date",
+        "board_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "board_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "board_name",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "level",
+            "not_null": true,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "close_index",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "turnover_rate",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pe_ratio",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pb_ratio",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "float_cap",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "dividend_yield",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL board_code",
+            "name": "sw_board_valuation_board_code_not_null"
+          },
+          {
+            "definition": "NOT NULL board_name",
+            "name": "sw_board_valuation_board_name_not_null"
+          },
+          {
+            "definition": "UNIQUE (trade_date, board_code)",
+            "name": "sw_board_valuation_date_code_key"
+          },
+          {
+            "definition": "CHECK (level = ANY (ARRAY[1, 2]))",
+            "name": "sw_board_valuation_level_check"
+          },
+          {
+            "definition": "NOT NULL level",
+            "name": "sw_board_valuation_level_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "sw_board_valuation_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_sw_board_valuation_code ON public.sw_board_valuation USING btree (board_code)",
+            "name": "idx_sw_board_valuation_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_sw_board_valuation_date ON public.sw_board_valuation USING btree (trade_date)",
+            "name": "idx_sw_board_valuation_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX sw_board_valuation_date_code_key ON public.sw_board_valuation USING btree (trade_date, board_code)",
+            "name": "sw_board_valuation_date_code_key"
+          }
+        ]
+      }
+    },
+    "sw_industry_class": {
+      "key_columns": [
+        "source_system",
+        "stock_code",
+        "board_code",
+        "effective_date"
+      ],
+      "key_kind": "business_key",
+      "rows": 12929,
+      "samples": [
+        {
+          "key": {
+            "board_code": "220103",
+            "effective_date": "2000-07-24",
+            "source_system": "sw",
+            "stock_code": "000096"
+          },
+          "row_hash": "7e8fd14f056ab503bc7e5ab25f843162a497f1c16d432ca849eaa9ca5a7bd68a"
+        },
+        {
+          "key": {
+            "board_code": "240101",
+            "effective_date": "1996-11-20",
+            "source_system": "sw",
+            "stock_code": "000630"
+          },
+          "row_hash": "1b093a90877562e323eff8574539fba4263e08eaf7f773182ce90fb37f05cb5c"
+        },
+        {
+          "key": {
+            "board_code": "430101",
+            "effective_date": "2003-05-01",
+            "source_system": "sw",
+            "stock_code": "000760"
+          },
+          "row_hash": "9c40d0d440838e12b07558585143989b39ca6e433292562ffebb056dac39d226"
+        },
+        {
+          "key": {
+            "board_code": "350102",
+            "effective_date": "1998-10-07",
+            "source_system": "sw",
+            "stock_code": "000850"
+          },
+          "row_hash": "1f69af2c77d17349caac7f08f0a9e603421d959833a92243bb815b2bcf32ede3"
+        },
+        {
+          "key": {
+            "board_code": "370102",
+            "effective_date": "2015-07-01",
+            "source_system": "sw",
+            "stock_code": "000908"
+          },
+          "row_hash": "13248fd3ee49fcfceea2a6acfaaffd85cec4330243e62c1d25765607312333ca"
+        },
+        {
+          "key": {
+            "board_code": "720501",
+            "effective_date": "2021-07-30",
+            "source_system": "sw",
+            "stock_code": "002103"
+          },
+          "row_hash": "62dbc38f9e308638c8756ca9e59c6d64435b9b16f752ee6ad5773d2b586208eb"
+        },
+        {
+          "key": {
+            "board_code": "270201",
+            "effective_date": "2007-12-20",
+            "source_system": "sw",
+            "stock_code": "002199"
+          },
+          "row_hash": "10f506a00e393dd78b1167de449ad0f721e02eef9376bfe9e150d3c619e25d70"
+        },
+        {
+          "key": {
+            "board_code": "220307",
+            "effective_date": "2008-06-02",
+            "source_system": "sw",
+            "stock_code": "002217"
+          },
+          "row_hash": "e4c60c8d9d542d2f1c576cc7760100de4e9a3b87f5d7f34e70cb7d6c5a12c19c"
+        },
+        {
+          "key": {
+            "board_code": "470302",
+            "effective_date": "2011-10-10",
+            "source_system": "sw",
+            "stock_code": "002410"
+          },
+          "row_hash": "a4067710259051b3a6a00f115f959257e4244f9aec4e7de8e3c496dc4144fd89"
+        },
+        {
+          "key": {
+            "board_code": "370201",
+            "effective_date": "2017-06-29",
+            "source_system": "sw",
+            "stock_code": "002826"
+          },
+          "row_hash": "4ead64437446a2708c1631d49f0666a9bdf494b1031bf7fb72145629fe4a3ac6"
+        },
+        {
+          "key": {
+            "board_code": "240201",
+            "effective_date": "1997-09-24",
+            "source_system": "sw",
+            "stock_code": "600111"
+          },
+          "row_hash": "85b436baee16b462f17a9f76deb62c760381d348a2efa90176f226798078f72c"
+        },
+        {
+          "key": {
+            "board_code": "630803",
+            "effective_date": "2021-07-30",
+            "source_system": "sw",
+            "stock_code": "600406"
+          },
+          "row_hash": "2ee64ca6974adf6292a15db9f43290540da956e7aca8b599796e0e72b67a334b"
+        },
+        {
+          "key": {
+            "board_code": "370604",
+            "effective_date": "2021-07-30",
+            "source_system": "sw",
+            "stock_code": "600568"
+          },
+          "row_hash": "a74752507f6fb29ce19db870154ac32de570b486167c679123712a4561730616"
+        },
+        {
+          "key": {
+            "board_code": "410102",
+            "effective_date": "2017-06-29",
+            "source_system": "sw",
+            "stock_code": "600886"
+          },
+          "row_hash": "316421e97d906bca8789785900bfbe5e3370ab82c80a9ea0d016bba4ebafb5fe"
+        },
+        {
+          "key": {
+            "board_code": "650101",
+            "effective_date": "2019-06-14",
+            "source_system": "sw",
+            "stock_code": "601698"
+          },
+          "row_hash": "333b9c87efb4f912fe2e4b8fbeb163d41d3df9228b17ea31b310e5c60d73c45e"
+        },
+        {
+          "key": {
+            "board_code": "330302",
+            "effective_date": "2021-07-30",
+            "source_system": "sw",
+            "stock_code": "603355"
+          },
+          "row_hash": "c367dc3314266521b15d0d099cd77731ad50ab24e3e1496ddbc5b5ae80a9a058"
+        },
+        {
+          "key": {
+            "board_code": "270103",
+            "effective_date": "2019-11-09",
+            "source_system": "sw",
+            "stock_code": "688138"
+          },
+          "row_hash": "2fcd21b9de5b1600b613cc0653b7ffbf7780aa9e78ba32948574e087596fc993"
+        },
+        {
+          "key": {
+            "board_code": "370504",
+            "effective_date": "2021-08-20",
+            "source_system": "sw",
+            "stock_code": "688767"
+          },
+          "row_hash": "19b1e21a012b776f11c6bd454aa3e8236cf4128425102248196e5775acefbb1b"
+        },
+        {
+          "key": {
+            "board_code": "270504",
+            "effective_date": "2021-07-30",
+            "source_system": "sw",
+            "stock_code": "920212"
+          },
+          "row_hash": "36ebe49890aab082a767727c7ee23b7aefbdbda1612d5e895e145de46f6bd9be"
+        },
+        {
+          "key": {
+            "board_code": "340702",
+            "effective_date": "2023-10-30",
+            "source_system": "sw",
+            "stock_code": "920786"
+          },
+          "row_hash": "4eab011cc3d08f25e66d406ca64297de2deede1b1077966cafffb02bff4cfa8a"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": "'sw'::text",
+            "identity": "",
+            "name": "source_system",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "board_code",
+            "not_null": true,
+            "type": "character(6)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "effective_date",
+            "not_null": true,
+            "type": "date"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "updated_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL board_code",
+            "name": "sw_industry_class_board_code_not_null"
+          },
+          {
+            "definition": "NOT NULL effective_date",
+            "name": "sw_industry_class_effective_date_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (source_system, stock_code, board_code, effective_date)",
+            "name": "sw_industry_class_pkey"
+          },
+          {
+            "definition": "NOT NULL source_system",
+            "name": "sw_industry_class_source_system_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "sw_industry_class_stock_code_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX sw_industry_class_pkey ON public.sw_industry_class USING btree (source_system, stock_code, board_code, effective_date)",
+            "name": "sw_industry_class_pkey"
+          }
+        ]
+      }
+    },
+    "sw_industry_meta": {
+      "key_columns": [
+        "industry_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 796,
+      "samples": [
+        {
+          "key": {
+            "industry_code": "110400"
+          },
+          "row_hash": "bd082c22f263128169243a35b9e7a5dfe55a860fa36a8662278cc0e1840adc48"
+        },
+        {
+          "key": {
+            "industry_code": "220501"
+          },
+          "row_hash": "6c97dc7d9c3583574583dc7dd013fed2f1a3bbbff0ccc984f61f57c5ccd71041"
+        },
+        {
+          "key": {
+            "industry_code": "220602"
+          },
+          "row_hash": "cdf76005b29b5d6a21a267f0a4a676ab71fbe2377d246b97eef1ed106b07861a"
+        },
+        {
+          "key": {
+            "industry_code": "230102"
+          },
+          "row_hash": "83b1c1b4d2aac83e4718747eaadfa39debdacd1405e49f77e5d6140970b14b4c"
+        },
+        {
+          "key": {
+            "industry_code": "230501"
+          },
+          "row_hash": "7ab0a2af51c5da494b9f78ae59527dc1dd237efea653766e0ef6b8894ee0f67c"
+        },
+        {
+          "key": {
+            "industry_code": "240200"
+          },
+          "row_hash": "4d5028a66fbe54f1c6108f56d287bac24e3f9954eac47269caadb3e1adadafcd"
+        },
+        {
+          "key": {
+            "industry_code": "240203"
+          },
+          "row_hash": "6f3131f9a495b43f9d9b4b03d7c9d04186790e62911d7e5c6770b627dbed0a58"
+        },
+        {
+          "key": {
+            "industry_code": "250100"
+          },
+          "row_hash": "8f624f614cd13f60995ac6d4afadd55218fe92d9291b540b52c5ce99819cba9a"
+        },
+        {
+          "key": {
+            "industry_code": "260403"
+          },
+          "row_hash": "415f57c0a273adffc4a8f65cc05f306ebee87e09c7d17ff3b5234770731337cd"
+        },
+        {
+          "key": {
+            "industry_code": "280600"
+          },
+          "row_hash": "29adaa155b2418e6ae564f3239f9d613a2fd459ddb9676e9f6421a570fa922e6"
+        },
+        {
+          "key": {
+            "industry_code": "340803"
+          },
+          "row_hash": "331d18639b27a33b588f14dc21454cf1e815acb10ff9cf71408256082fbce8cb"
+        },
+        {
+          "key": {
+            "industry_code": "370502"
+          },
+          "row_hash": "36f96bc205e4ec48c7d0832d629d162de47e25a31d2c6de3e9390deba44dba2c"
+        },
+        {
+          "key": {
+            "industry_code": "420803"
+          },
+          "row_hash": "d9123d2edfbd0ac181afdc12469ae0ab7a841ff07ae81a7b9e3d8f90a15f9285"
+        },
+        {
+          "key": {
+            "industry_code": "450602"
+          },
+          "row_hash": "6b82ea1353a32595b36b990b1c57efbd30534b992f2b266ab7e97d1cd246bf2e"
+        },
+        {
+          "key": {
+            "industry_code": "460400"
+          },
+          "row_hash": "eb6830ff88a3138b491e4c46f5b25bcf9bd3a4b7160edf31c1ea744fdb89959d"
+        },
+        {
+          "key": {
+            "industry_code": "470301"
+          },
+          "row_hash": "94676ea3ad97d920c4c72794f6010142c8c842a81f4c1ad6476a3c4fd3446871"
+        },
+        {
+          "key": {
+            "industry_code": "640208"
+          },
+          "row_hash": "d6277c2d0fbdf3055731e0f422c79c0c17fb28688ab0d9e2d86268ef674f0be8"
+        },
+        {
+          "key": {
+            "industry_code": "710000"
+          },
+          "row_hash": "e5e3f35c4ecea1a541722af25efced125af11342f5780650dd61e7933acca33a"
+        },
+        {
+          "key": {
+            "industry_code": "710401"
+          },
+          "row_hash": "8c034312faa97cb8bbebebbca5491655075a2c9c68eca2887a872c13f59665c5"
+        },
+        {
+          "key": {
+            "industry_code": "750302"
+          },
+          "row_hash": "e2ab3eb7628d00b75862967da5cb11f8046b91775f5a728353ca1837b14e79aa"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "industry_code",
+            "not_null": true,
+            "type": "character(6)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "name",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "level",
+            "not_null": true,
+            "type": "smallint"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL industry_code",
+            "name": "sw_industry_meta_industry_code_not_null"
+          },
+          {
+            "definition": "CHECK (level = ANY (ARRAY[1, 2, 3]))",
+            "name": "sw_industry_meta_level_check"
+          },
+          {
+            "definition": "NOT NULL level",
+            "name": "sw_industry_meta_level_not_null"
+          },
+          {
+            "definition": "NOT NULL name",
+            "name": "sw_industry_meta_name_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (industry_code)",
+            "name": "sw_industry_meta_pkey"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX sw_industry_meta_pkey ON public.sw_industry_meta USING btree (industry_code)",
+            "name": "sw_industry_meta_pkey"
+          }
+        ]
+      }
+    },
+    "zt_pool": {
+      "key_columns": [
+        "trade_date",
+        "pool_type",
+        "stock_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 2714,
+      "samples": [
+        {
+          "key": {
+            "pool_type": "dt",
+            "stock_code": "001270",
+            "trade_date": "20261116"
+          },
+          "row_hash": "347198034ddb56bd36d6f43d33b5724a22e976b10fd47648c478403099799307"
+        },
+        {
+          "key": {
+            "pool_type": "dt",
+            "stock_code": "000595",
+            "trade_date": "20261117"
+          },
+          "row_hash": "23d57e5c8f4a91e66a22cdde35d30241d54a4764dd37822789b24274b7be13ba"
+        },
+        {
+          "key": {
+            "pool_type": "zb",
+            "stock_code": "002656",
+            "trade_date": "20261119"
+          },
+          "row_hash": "c5a2a5cf9c3bed24e94ceee76518f0df6b556c95479df3cd3ceffc9bb392ff0a"
+        },
+        {
+          "key": {
+            "pool_type": "zt",
+            "stock_code": "002418",
+            "trade_date": "20261119"
+          },
+          "row_hash": "575c184790808d980affe1dd7e5f67d4042323a88f4edcd7430e92d4eaac4596"
+        },
+        {
+          "key": {
+            "pool_type": "zt",
+            "stock_code": "002584",
+            "trade_date": "20261123"
+          },
+          "row_hash": "60b05e1999c1fd7af22f85880fd75343641ab5560b39a4fd42439460dd33af33"
+        },
+        {
+          "key": {
+            "pool_type": "zt",
+            "stock_code": "301000",
+            "trade_date": "20261123"
+          },
+          "row_hash": "355eb8e11ca00ba1cf2b687b3fb081f1fa2214a5d4e4c6e12bde210370d1a893"
+        },
+        {
+          "key": {
+            "pool_type": "zt",
+            "stock_code": "002708",
+            "trade_date": "20261124"
+          },
+          "row_hash": "4bb241c80921eea72ce1fda32fb75ce79aa7b3b97f7335bc5267478685b9b276"
+        },
+        {
+          "key": {
+            "pool_type": "dt",
+            "stock_code": "603928",
+            "trade_date": "20261125"
+          },
+          "row_hash": "7b4dd1257d61ef6debcb50358dfd385afd81c291cb2a1ef2350e452852e79487"
+        },
+        {
+          "key": {
+            "pool_type": "zt",
+            "stock_code": "003040",
+            "trade_date": "20261126"
+          },
+          "row_hash": "ee5fd2e40dec5fa8771f5a61b8ac1a2d17b301c88c9c4f92e0d2b52d65416d3b"
+        },
+        {
+          "key": {
+            "pool_type": "zt",
+            "stock_code": "600229",
+            "trade_date": "20261126"
+          },
+          "row_hash": "2cd0de32dab544cd14e58f42fec43522979a2fabeca04a3c992669e218dee3ca"
+        },
+        {
+          "key": {
+            "pool_type": "zb",
+            "stock_code": "605507",
+            "trade_date": "20261201"
+          },
+          "row_hash": "2ec3be01820e0b84e51323d55e5ecc656f44922ebb904b43cb9256557d22532b"
+        },
+        {
+          "key": {
+            "pool_type": "zt",
+            "stock_code": "605178",
+            "trade_date": "20261201"
+          },
+          "row_hash": "731bb86e141427a189e19dc1c2631e5101d8d396311ed9dd813bca9836ebf5af"
+        },
+        {
+          "key": {
+            "pool_type": "zt",
+            "stock_code": "600579",
+            "trade_date": "20261203"
+          },
+          "row_hash": "4a7211ba4671c0f7159956363d1abfcdc0391b78bf51dca8f44fe9548f444595"
+        },
+        {
+          "key": {
+            "pool_type": "dt",
+            "stock_code": "002651",
+            "trade_date": "20261204"
+          },
+          "row_hash": "792d63f8464f2e0406594863c8ff37d0233daf9a678128f25d55d09e34e7e00d"
+        },
+        {
+          "key": {
+            "pool_type": "dt",
+            "stock_code": "603738",
+            "trade_date": "20261204"
+          },
+          "row_hash": "2142537e8eaac05f187541ee1b2e33fa7be87dcbfa35144b5ff059811f5fbae1"
+        },
+        {
+          "key": {
+            "pool_type": "zt",
+            "stock_code": "600838",
+            "trade_date": "20261208"
+          },
+          "row_hash": "3c4cc530780e6ed05af948a063a7f439898e92df34d1fba2eaa0674d201c25fb"
+        },
+        {
+          "key": {
+            "pool_type": "dt",
+            "stock_code": "000593",
+            "trade_date": "20261209"
+          },
+          "row_hash": "52e2c0ceb277b5399b40057a2409351c855e71fad9c74f04b7284ea5be8e10cd"
+        },
+        {
+          "key": {
+            "pool_type": "zb",
+            "stock_code": "603031",
+            "trade_date": "20261210"
+          },
+          "row_hash": "edb7317c5759564ab5690dee7defdf9993b762503b74092d0b1d29a3a4edf232"
+        },
+        {
+          "key": {
+            "pool_type": "zt",
+            "stock_code": "603316",
+            "trade_date": "20261210"
+          },
+          "row_hash": "6b987c6cad78edcce4402be5a49179935c53ca1c79e7c2f28b917729c98a2a8c"
+        },
+        {
+          "key": {
+            "pool_type": "dt",
+            "stock_code": "600839",
+            "trade_date": "20261211"
+          },
+          "row_hash": "d941cc413c9283a9558e1adc5106a40dda054b50e8887fdae0a3ec71829b91d1"
+        }
+      ],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('zt_pool_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pool_type",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "latest_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "zt_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "limit_up_time",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "limit_up_type",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "consecutive_boards",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "industry",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "dt_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "zb_info",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "sealed_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "reason_type",
+            "not_null": false,
+            "type": "text"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (trade_date, pool_type, stock_code)",
+            "name": "zt_pool_date_type_code_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "zt_pool_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "zt_pool_pkey"
+          },
+          {
+            "definition": "NOT NULL pool_type",
+            "name": "zt_pool_pool_type_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "zt_pool_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "zt_pool_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_zt_pool_code ON public.zt_pool USING btree (stock_code)",
+            "name": "idx_zt_pool_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_zt_pool_date ON public.zt_pool USING btree (trade_date)",
+            "name": "idx_zt_pool_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_zt_pool_type ON public.zt_pool USING btree (pool_type)",
+            "name": "idx_zt_pool_type"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX zt_pool_date_type_code_key ON public.zt_pool USING btree (trade_date, pool_type, stock_code)",
+            "name": "zt_pool_date_type_code_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX zt_pool_pkey ON public.zt_pool USING btree (id)",
+            "name": "zt_pool_pkey"
+          }
+        ]
+      }
+    }
+  },
+  "upstream_requests": 0
+}

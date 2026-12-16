@@ -15,13 +15,14 @@ by-design 不支持，单次即弃不重试。
 
 import random
 from time import sleep
-from typing import Callable, Sequence
+from typing import Any, Callable, Sequence
 
 from .baostock_errors import BaostockError
 from .adapters.base import (
     BoardAdapter,
     FundamentalsAdapter,
     IndexDailyAdapter,
+    IndexSpotAdapter,
     ListAdapter,
     SnapshotAdapter,
     fetch_failure_kind,
@@ -176,7 +177,7 @@ def fetch_fundamentals_with_fallback(
 
 
 def fetch_section_with_fallback(
-    adapters: Sequence[BoardAdapter],
+    adapters: Sequence[Any],
     section: str,
     trade_date: str,
     max_retries: int = DEFAULT_MAX_RETRIES,
@@ -201,7 +202,7 @@ def fetch_section_with_fallback(
 
 
 def fetch_index_spot_with_fallback(
-    adapters: Sequence[BoardAdapter],
+    adapters: Sequence[IndexSpotAdapter],
     index_code: str,
     max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> dict:

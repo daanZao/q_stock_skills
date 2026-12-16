@@ -313,6 +313,19 @@ class SnapshotAdapter(Protocol):
         ...
 
 
+class IndexSpotAdapter(Protocol):
+    name: str
+
+    def fetch_indices(self, trade_date: str) -> list[dict]: ...
+    def fetch_index_spot(self, index_code: str) -> list[dict]: ...
+
+
+class LhbAdapter(Protocol):
+    name: str
+
+    def fetch_lhb(self, trade_date: str) -> dict: ...
+
+
 class BoardAdapter(Protocol):
     """盘面快照（issue #5）协议：按 section 抓取，trade_date 为 yyyymmdd。
 

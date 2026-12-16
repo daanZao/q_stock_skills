@@ -24,9 +24,9 @@ issue #118（spec #111）：boards 行业维度迁移申万官网（swsresearch.
 - 已完成 editable 安装：`.venv/bin/pip install -e ".[sources,dev]"`；
 - 环境变量 `PG_DSN` 指向目标库（**业务库执行前请阅读下方"回滚方法"**；
   验证/冒烟用测试库，如 `postgresql://localhost/qstock_test_118`）；
-- 数据库表已由 CLI 初始化（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI
+- 数据库表已由 CLI 或空库 `scripts/qstock_schema.sql` 初始化（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI
   固定入口保留自身幂等 schema 保障；幂等建表含 `src/qstock_mcp/sql/018_sw_board_valuation.sql`）；
-  schema 初始化与迁移只经 CLI，MCP 工具不隐式执行 `ensure_schema`。
+  存量库迁移只经 CLI，MCP 工具不隐式执行 `ensure_schema`。
 
 ## 命令
 

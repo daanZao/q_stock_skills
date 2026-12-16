@@ -1,6 +1,8 @@
 # ADR 0018：【已作废】复权影子模型与个股价格读取 expand 接缝
 
-> **状态：已被 [ADR 0021](0021-raw-qfq-event-reanchor.md) 取代（2026-11-20，spec #206）。** 本文只保留旧决策的审计原文，不是现役架构、命令或验收依据。新架构的对外 qfq 服务、数据来源和前向事件处理以 ADR 0021 为准。
+Status: Superseded by ADR 0021
+
+> 本文只保留旧决策的审计原文，不是现役架构、命令或验收依据。新架构的对外 qfq 服务、数据来源和前向事件处理以 [ADR 0021](0021-raw-qfq-event-reanchor.md) 为准。
 
 2026-11-04，issue #158/#159/#160；一手证据见 `docs/research/2026-11-04-adjustment-core-backfill.md`。
 

@@ -17,7 +17,7 @@ issue #116（spec #111）：market_snapshot 承载链迁移为 **腾讯批量报
 
 - 已完成 editable 安装：`.venv/bin/pip install -e ".[sources,dev]"`；
 - 环境变量 `PG_DSN` 指向目标库（写库模式必需；`--check` 不连库）；
-- 数据库表已由 CLI 初始化（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障）；schema 初始化与迁移只经 CLI，MCP 工具不隐式执行 `ensure_schema`。
+- 数据库表已由 CLI 或空库 `scripts/qstock_schema.sql` 初始化（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障）；存量库迁移只经 CLI，MCP 工具不隐式执行 `ensure_schema`。
 
 ## 链路结构与口径
 

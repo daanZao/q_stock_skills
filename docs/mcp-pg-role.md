@@ -9,7 +9,7 @@ SQL 工件不包含明文密码；角色密码由操作者独立设置。工件�
 
 ## 1. 适用场景
 
-- 在目标数据库完成 `qstock-scheduler init`（active schema）后，为 MCP 配置/切换受限账号 `MCP_PG_DSN` 前，准备独立的 PostgreSQL 受限角色。
+- 在目标数据库完成 active schema 后，为 MCP 配置/切换受限账号 `MCP_PG_DSN` 前，准备独立的 PostgreSQL 受限角色。可执行 `qstock-scheduler init`，或先对空库执行 `scripts/qstock_schema.sql`、再执行 CLI 轻量数据初始化。
 - 需要恢复、纠正或收敛 `qstock_mcp` 权限时重跑授权 SQL；重跑会收回额外表/序列/列级授权，并把角色属性规范回固定受限契约。
 - 需要停用或临时收回 MCP 数据库权限时执行回滚 SQL，之后可再次执行授权 SQL 恢复。
 
@@ -88,7 +88,7 @@ WHERE d.defaclobjtype IN ('r', 'S')
 核对要点：
 
 - `current_database()` 与 `EXPECTED_DB` 一致，且当前连接具备创建/规范化角色和管理目标库授权的权限（建议使用超级用户管理员连接）。
-- active schema 的 22 张现役表与 `news_items_id_seq`、`conclusions_id_seq` 序列齐备；缺少对象时先由 CLI 完成 schema 初始化/迁移。
+- active schema 的 22 张现役表与 `news_items_id_seq`、`conclusions_id_seq` 序列齐备；缺少对象时先由 CLI 完成 schema 初始化/迁移，或对空库执行 `scripts/qstock_schema.sql` 后执行 CLI 轻量数据初始化。
 - `qstock_mcp` 若已存在，不能拥有任何对象（包括函数、类型、表/序列/schema/数据库及其他库对象，由 `pg_shdepend` `deptype='o'` 覆盖），也不能属于任何角色成员关系；管理员须先手动转交所有权或 `REVOKE` 成员关系。脚本自身也会再次做对象存在、所有权和成员关系预检并拒绝执行。
 - 默认权限查询非空表示默认权限会向 PUBLIC 或 `qstock_mcp` 授予表/序列权限；脚本会明确报错拒绝，不会静默执行 `ALTER DEFAULT PRIVILEGES`。管理员须先单独撤销对应默认权限后再重跑。
 - 脚本不修改 PUBLIC 共享 ACL。若 PUBLIC 已使 `qstock_mcp` 获得白名单外表/序列/列权限、额外表权限、schema `CREATE`、数据库 `CREATE` 或非 `public` schema 访问，最终有效权限自检会明确报错并整事务回滚；管理员须按第 3 节单独排查并撤销 PUBLIC 授权。

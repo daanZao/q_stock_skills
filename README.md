@@ -2,7 +2,7 @@
 
 **让 AI agent 直接获取 A 股数据、执行分析并沉淀结论。**
 
-一个项目，两类交付：可接入 Claude Code / Kimi Code 等客户端的 **MCP 数据服务**，以及四个可独立加载的 **agent skill**。数据落 PostgreSQL，采集与补录由统一的 `qstock-scheduler` CLI 执行。
+项目核心交付是可接入 Claude Code / Kimi Code 等客户端的 **MCP 数据服务**和统一的 **`qstock-scheduler` CLI**，同时附带四个可独立加载的 **agent skill**。数据落 PostgreSQL，采集与补录由 CLI 执行。`0.1.0rc1` 以 CLI + MCP 为正式验收核心；skill 当前作为 MCP 的集成消费与验证工具，后续继续打磨，不视为四个独立完备产品。
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](pyproject.toml)
 [![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL-336791)](src/qstock_mcp/sql/)
@@ -95,7 +95,17 @@ python3 -m venv .venv
 .venv/bin/qstock-scheduler init
 ```
 
-这一步完成建表和轻量初始化，**不等于全市场历史数据已经就绪**。MCP 不提供 `init_database`，也不执行 DDL；schema 初始化与迁移只经 CLI；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。
+这一步完成建表和轻量初始化，**不等于全市场历史数据已经就绪**。MCP 不提供 `init_database`，也不执行 DDL；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。
+
+独立空库也可以先执行纯 SQL bootstrap，再运行上述 `init` 准备轻量数据：
+
+```bash
+createdb <数据库名>
+psql -d <数据库名> -v ON_ERROR_STOP=1 -f scripts/qstock_schema.sql
+.venv/bin/qstock-scheduler init
+```
+
+`scripts/qstock_schema.sql` 由现役 DDL 生成，只支持空库一次性执行，不支持已有库升级。可用 `QSTOCK_TEST_MAINT_DSN=postgresql://localhost/postgres .venv/bin/python scripts/qstock_schema.py` 重新生成；生成器只创建并销毁随机 `qstock_test_schema_*` 专用库，上游请求为 0。
 
 随后按照 **[首次使用快速引导](docs/first-run.md)** 准备历史数据。全市场 qfq 初始化使用 `qfq-backfill`，首轮默认从 2012 年开始；先用少量股票和独立测试库验证，再按运行工件执行全量初始化与覆盖验收。
 
@@ -155,9 +165,10 @@ python3 -m venv .venv
 ```bash
 .venv/bin/pytest tests/
 .venv/bin/pytest skills/indicator-tools/tests/
+.venv/bin/pytest skills/daily-review/tests/
 ```
 
-外部契约锚点由 `scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json` 与 `tests/test_external_contract.py` 校验（MCP 13 工具名/`inputSchema`、CLI 27 命令集）。自动化测试使用 fake 适配器与 PostgreSQL 测试库；PG 不可达时自动跳过，真实网络抓取不进入自动化测试。真实 live 仅执行门禁指南定义的隔离抽样，不要求真实全市场流程。
+外部契约锚点由 `scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json` 与 `tests/test_external_contract.py` 校验（MCP 13 工具名/`inputSchema`、CLI 27 命令集）。自动化测试使用 fake 适配器与 PostgreSQL 测试库；PG 不可达时自动跳过，真实网络抓取不进入自动化测试。真实 live 仅执行门禁指南定义的隔离抽样，不要求真实全市场流程。RC1 以 CLI + MCP 的完整行为、权限、构建和安装验收为核心；现有 skill 测试是补充集成证据，SEPA 与 limit-up-analysis 不在 #240 新增独立测试套件。
 
 ## 文档导航
 
@@ -166,5 +177,6 @@ python3 -m venv .venv
 - **[项目知识图谱](docs/knowledge-graph.md)**：架构、实体、关键流程与修改入口
 - **专项 CLI 手册**：[daily](docs/daily-source-cli.md) · [index](docs/index-source-cli.md) · [sw-boards](docs/sw-boards-cli.md) · [lhb](docs/lhb-source-cli.md) · [limitpool](docs/limitpool-cli.md) · [snapshot](docs/snapshot-source-cli.md) · [stock-list](docs/stock-list-cli.md) · [parity](docs/parity-cli.md) · [直接数据冻结导出/恢复](docs/direct-delivery-cli.md) · [数据库备份恢复与保真验收](docs/restore-acceptance-cli.md)
 - **[领域词汇](CONTEXT.md)**：统一术语与数据口径
+- **[0.1.0rc1 能力与边界](CHANGELOG.md)**：候选版本的简明发布说明
 - **[架构决策记录](docs/adr/)**：关键设计选择及其原因
 - **[Agent 协作约定](docs/agents/)**：Issue 流程与 triage 标签

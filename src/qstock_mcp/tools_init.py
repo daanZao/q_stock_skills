@@ -33,6 +33,7 @@ from .adapters import (
     DataAdapter,
     FetchError,
     IndexDailyAdapter,
+    ListAdapter,
     SnapshotAdapter,
     default_adapters,
     default_snapshot_adapters,
@@ -74,7 +75,7 @@ MAJOR_INDICES = (
 FULL_HISTORY_START = "19900101"  # 指数日线起点，各源自行截断到上市日
 
 
-def _init_stock_list(conn, adapters: Sequence[DataAdapter]) -> dict:
+def _init_stock_list(conn, adapters: Sequence[ListAdapter]) -> dict:
     today = today_str()
     started = datetime.now(timezone.utc)
     try:
@@ -203,8 +204,9 @@ def init_database(
     index_daily 当日行不落库）。"""
     tool = "init_database"
     params: dict = {}
+    stock_adapters: Sequence[ListAdapter]
     if adapters is None:
-        adapters = default_adapters()
+        stock_adapters = default_adapters()
         if snapshot_adapters is None:
             snapshot_adapters = default_snapshot_adapters()
         if index_adapters is None:
@@ -212,6 +214,7 @@ def init_database(
 
             index_adapters = default_index_daily_adapters()
     else:
+        stock_adapters = adapters
         if snapshot_adapters is None:
             snapshot_adapters = adapters
         if index_adapters is None:
@@ -232,7 +235,7 @@ def init_database(
                 "error": f"数据库建表失败: {e}",
             }
         parts = {
-            "stock_list": _init_stock_list(conn, adapters),
+            "stock_list": _init_stock_list(conn, stock_adapters),
             "market_snapshot": _init_market_snapshot(conn, snapshot_adapters),
             "index_daily": _init_index_daily(conn, index_adapters, now),
         }

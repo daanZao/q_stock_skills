@@ -16,7 +16,7 @@ CLI（qstock-scheduler lhb，手册 docs/lhb-source-cli.md）直调本层，不�
 from datetime import datetime, timezone
 from typing import Sequence
 
-from .adapters import BoardAdapter, default_lhb_adapters, default_lhb_history_adapters
+from .adapters import LhbAdapter, default_lhb_adapters, default_lhb_history_adapters
 from .adapters.lhb_exchange_adapter import ExchangeLhbAdapter
 from .adapters.lhb_ths_adapter import ThsLhbAdapter
 from .adapters._lhb_sina import SinaLhbClient, seat_net
@@ -151,7 +151,7 @@ def _existing_lhb_inputs(
 
 def fetch_lhb_day(
     trade_date: str | None = None,
-    lhb_adapters: Sequence[BoardAdapter] | None = None,
+    lhb_adapters: Sequence[LhbAdapter] | None = None,
     history: bool = False,
     staging_rows: list[dict] | None = None,
     lhb_fallback=None,
@@ -179,7 +179,7 @@ def fetch_lhb_day(
 def _lhb_staging_rows(
     start: str,
     end: str,
-    adapters: Sequence[BoardAdapter],
+    adapters: Sequence[LhbAdapter],
     output: CliOutput,
     lhb_fallback=None,
     existing_rows: dict[str, list[dict]] | None = None,
@@ -234,7 +234,7 @@ def _lhb_staging_rows(
 def fetch_lhb_backfill(
     start: str,
     end: str,
-    lhb_adapters: Sequence[BoardAdapter] | None = None,
+    lhb_adapters: Sequence[LhbAdapter] | None = None,
     fallback: str | None = None,
     lhb_fallback=None,
     force: bool = False,
@@ -260,7 +260,7 @@ def fetch_lhb_backfill(
         if lhb_fallback is None:
             lhb_fallback = ThsLhbAdapter()
     other_markets_fallback = lhb_fallback
-    adapters: Sequence[BoardAdapter]
+    adapters: Sequence[LhbAdapter]
     if lhb_adapters is None:
         adapters = default_lhb_history_adapters(lhb_fallback or ThsLhbAdapter())
     else:

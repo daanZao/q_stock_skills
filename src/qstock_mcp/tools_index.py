@@ -17,7 +17,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Sequence
 
-from .adapters import DataAdapter, default_index_daily_adapters
+from .adapters import IndexDailyAdapter, default_index_daily_adapters
 from .baostock_errors import BaostockError
 from .dates import add_days, is_trading_time, normalize_date, today_str, trading_days_between
 from .db import connect
@@ -59,7 +59,7 @@ def fetch_index_backfill(
     codes: Sequence[str] | str | None = None,
     start: str | None = None,
     end: str | None = None,
-    adapters: Sequence[DataAdapter] | None = None,
+    adapters: Sequence[IndexDailyAdapter] | None = None,
     now=None,
 ) -> dict:
     """指数日线区间抓取落库（固定入口核心）：断档回填与 T+0 当日行补采。

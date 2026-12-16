@@ -28,7 +28,7 @@ issue #114（spec #111）：龙虎榜迁移交易所官方源——深交所 Sho
   子项报明确错误、沪深不受影响）；
 - 环境变量 `PG_DSN` 指向业务库（写库模式必需；`--check` 只需只读连库——
   读取 statistic 自算快照与新浪 ggtj 对照，不落库不落台账）；
-- 数据库表已由 CLI 初始化（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障）；schema 初始化与迁移只经 CLI，MCP 工具不隐式执行 `ensure_schema`。
+- 数据库表已由 CLI 或空库 `scripts/qstock_schema.sql` 初始化（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障）；存量库迁移只经 CLI，MCP 工具不隐式执行 `ensure_schema`。
 
 ## 命令
 

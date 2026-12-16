@@ -17,6 +17,7 @@ import logging
 import re
 import urllib.parse
 import urllib.request
+from typing import Any
 
 from .base import FetchError
 
@@ -125,7 +126,8 @@ def parse_detail(payload) -> dict:
     的 HTML 实体（&nbsp;）与括号代码在此清洗。
     """
     tabs = payload if isinstance(payload, list) else [payload]
-    tab1, tab2 = {}, []
+    tab1: dict[str, Any] = {}
+    tab2: list[dict[str, Any]] = []
     for tab in tabs:
         if not isinstance(tab, dict):
             continue

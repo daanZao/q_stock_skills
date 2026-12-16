@@ -1,8 +1,8 @@
 # 数据库字典
 
-本字典回答五个问题：这张表是什么、从哪里来、谁在读、按什么日期查询、以后如何重新取得或重算。列名、类型和约束以 `src/qstock_mcp/sql/` 为准；本文件不复制整段 DDL。
+本字典回答五个问题：这张表是什么、从哪里来、谁在读、按什么日期查询、以后如何重新取得或重算。迁移真源以 `src/qstock_mcp/sql/` 为准；`scripts/qstock_schema.sql` 是由其生成的空库安装快照，二者通过空库 catalog 对比保持一致。本文件不复制整段 DDL。
 
-> **职责与配置时点（2026-12-16 #238/#239）**：CLI 是唯一市场数据/schema 写方；当前 MCP 恰好 13 工具，只做市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传，已退出 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个旧写工具（核心 `tools_*` 保留供 CLI 调用）。CLI 当前共 27 个命令，新增 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）和 `sw-meta`；`sw-dict`（本地文件或在线）与 `sw-meta` 写路径显式执行 `ensure_schema`。schema 初始化与迁移只经 CLI；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。市场采集与派生只经 CLI。MCP 的 10 个 DB 工具只读受限账号 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），CLI/核心默认 `PG_DSN`；受限角色与验证见 `docs/mcp-pg-role.md`，生产授权未执行。
+> **职责与配置时点（2026-12-16 #238/#239）**：CLI 是唯一市场数据写方；当前 MCP 恰好 13 工具，只做市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传，已退出 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个旧写工具（核心 `tools_*` 保留供 CLI 调用）。CLI 当前共 27 个命令，新增 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）和 `sw-meta`；`sw-dict`（本地文件或在线）与 `sw-meta` 写路径显式执行 `ensure_schema`。轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。市场采集与派生只经 CLI。MCP 的 10 个 DB 工具只读受限账号 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），CLI/核心默认 `PG_DSN`；受限角色与验证见 `docs/mcp-pg-role.md`，生产授权未执行。空库 schema 初始化使用生成型 `scripts/qstock_schema.sql`，存量库迁移仍只经 CLI。
 
 ## 1. 阅读约定
 
@@ -332,6 +332,7 @@
 ## 8. 维护规则
 
 - 新增表、修改业务键/日期轴、改变写方或读方、调整字段来源时，同步本字典和对应 DDL 头注。
+- 修改现役 DDL 时，重新生成空库 schema SQL，并在两个一次性空库分别执行迁移 DDL 与安装快照，按 catalog 对比列、默认值、约束、索引和序列归属；不从带历史对象的业务库直接导出替代。
 - 新增派生结果必须写明输入表、窗口、完整性条件、代码/种子版本，以及从空输入重建和旧表重跑两种行为。
 - 新增“可重取一致”声明必须附真实限定样本证据；否则只记录入口能力和未验证状态。
 - 业务库实测值、行数和 mode 是时点证据，不作为永久定义；报告不得记录真实 DSN 或用户名。
