@@ -29,13 +29,18 @@
 - **大变更 / 批量回补** → 交付固定 CLI 入口 + 操作手册（同上）
 - **测试触库** → 单次处理不超过 100 行；动手前先备好数据还原脚本，结束即还原，不留永久改动
 
-**测试环境 `qstock_test`**：pytest 经维护库 `postgres` 自动创建、每个测试前清空表数据并保留预建 schema（`tests/conftest.py`，可用 `QSTOCK_TEST_PG_DSN` / `QSTOCK_TEST_MAINT_DSN` 覆盖）。CLI 工具与脚本的手工验证直接指向它：
+**数据库角色与生命周期**：
+
+- **`qstock_prod` = 生产库**：业务数据只经上述可重复、可还原的工件写入；测试与专用验收库不得冒充生产验收。
+- **`qstock_test` = 通用测试库**：pytest 经维护库 `postgres` 自动创建，每个测试前清空表数据并保留预建 schema（`tests/conftest.py`，可用 `QSTOCK_TEST_PG_DSN` / `QSTOCK_TEST_MAINT_DSN` 覆盖）；CLI 工具与脚本的手工验证也使用它。
+- **`qstock_test_qfq` = qfq 测试基准库**：qfq 初始化基准窗口为 `20120101`–`20261201`，可用于测试及测试数据产生；2026-12-16 实测库内行范围为 `20120104`–`20261204`，变更仍走固定 CLI 和可复验工件，不随专用测试库销毁。
+- **其他 `qstock_test_*` = 专用测试库**：服务单次或单项验收，使用后可以销毁，不作为共享测试基准。
 
 ```bash
 PG_DSN=postgresql://localhost/qstock_test qstock-scheduler daily --codes 600519 --date 20261020
 ```
 
-对 `qstock_test` 的操作豁免上面的 ≤100 行/还原纪律——该库与业务库隔离，可随时 drop 重建（pytest 会重新供给）。业务库纪律原文不变。
+对 `qstock_test` 的操作豁免上面的 ≤100 行/还原纪律——该库与业务库隔离，可随时 drop 重建（pytest 会重新供给）。业务库与 `qstock_test_qfq` 纪律不变。
 
 ## 文档分工
 

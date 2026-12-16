@@ -231,7 +231,7 @@ def test_restore_baseline_production_requires_source_report(
     _seed_qfq(conn)
     conn.close()
     monkeypatch.setattr(
-        "qstock_mcp.qfq_restore_baseline.database_name", lambda conn: "stock_prod"
+        "qstock_mcp.qfq_restore_baseline.database_name", lambda conn: "qstock_prod"
     )
 
     rc = scheduler.main([

@@ -23,7 +23,7 @@
 > **2026-12-15 #235 一次性入口退役：** `qfq-mixed-import`、`qfq-cutover-acceptance` 和顶层 `qfq-acceptance` 均只保留历史工件与审计说明，不再作为现役入口。`qfq-catchup` 保留，内部外层改名 `qfq_catchup_gate.py`；qfq `direct-export` 只兼容既有冻结链，通用备份恢复后追赶归 #250。退役实现由 #235 交付；下文命令示例只作历史审计，不能作为现役调用说明。
 >
 > **2026-12-16 #250 恢复后追赶实现：** 新增 `qfq-restore-baseline` 只读生成轻量基线，`qfq-catchup` 从基线推导起点并追赶至显式 `end`，支持非空 raw/event、pending/混合隔离、新增股票只处理窗口内数据、历史工件显式迁移及安全 resume。完整契约见 ADR 0021 §1.4，现役命令见 `docs/qfq-catchup-cli.md`；#221 的实际备份恢复与生产全链路验收仍独立进行。
-> **2026-12-16 #221 恢复保真实现与历史演练：** `restore-backup` / `restore-verify` 已交付，历史 `qstock_prod` 的实际隔离恢复通过 22 表定义、360 个固定种子抽样哈希和 8 个真实 stdio MCP 查询，上游请求 0。指定当前库 `stock_prod` 在本机默认 PostgreSQL 中不存在，当前生产验收未执行；历史恢复库的 #250 基线因 `688121` / `688496` 既有 partial 水位被拒绝，未执行追赶。手册 `docs/restore-acceptance-cli.md`，执行报告 `docs/research/2026-12-16-restore-acceptance-221.md`。
+> **2026-12-16 #221 生产恢复保真验收：** `restore-backup` / `restore-verify` 已交付，生产 `qstock_prod` 的实际隔离恢复通过 22 表定义、360 个固定种子抽样哈希和 8 个真实 stdio MCP 查询，上游请求 0，#221 验收完成。恢复库的 #250 基线因 `688121` / `688496` 既有 partial 水位被拒绝，未执行追赶；该门禁不改变恢复保真结论。手册 `docs/restore-acceptance-cli.md`，执行报告 `docs/research/2026-12-16-restore-acceptance-221.md`。
 
 ## 1. 适用场景与边界
 

@@ -353,7 +353,7 @@ def test_catchup_production_rejects_baseline_without_source(
     backup = tmp_path / "backup.dump"
     _make_backup(pg_test, backup)
     monkeypatch.setattr(
-        "qstock_mcp.qfq_catchup_gate.database_name", lambda conn: "stock_prod"
+        "qstock_mcp.qfq_catchup_gate.database_name", lambda conn: "qstock_prod"
     )
     monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
 

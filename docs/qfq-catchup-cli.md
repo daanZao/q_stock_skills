@@ -17,7 +17,7 @@
 ### 2.1 已恢复数据库
 
 ```bash
-export PG_DSN=postgresql://localhost/stock_prod
+export PG_DSN=postgresql://localhost/qstock_prod
 
 .venv/bin/qstock-scheduler qfq-restore-baseline \
   --output files/qfq-restore-250/restore-baseline.json \
@@ -55,13 +55,13 @@ PG_DSN=postgresql://localhost/qstock_test \
 ## 3. 执行有界追赶
 
 ```bash
-export PG_DSN=postgresql://localhost/stock_prod
+export PG_DSN=postgresql://localhost/qstock_prod
 export QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true
 
 .venv/bin/qstock-scheduler qfq-catchup \
   --end 20261211 \
   --report-dir files/qfq-catchup-250_20261205_20261211 \
-  --backup files/qfq-catchup-250_20261205_20261211/backup/stock_prod_before.dump \
+  --backup files/qfq-catchup-250_20261205_20261211/backup/qstock_prod_before.dump \
   --restore-baseline files/qfq-restore-250/restore-baseline.json \
   --max-runtime-seconds 7200
 ```
@@ -86,7 +86,7 @@ export QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true
 .venv/bin/qstock-scheduler qfq-catchup \
   --end 20261211 \
   --report-dir files/qfq-catchup-250_20261205_20261211 \
-  --backup files/qfq-catchup-250_20261205_20261211/backup/stock_prod_before.dump \
+  --backup files/qfq-catchup-250_20261205_20261211/backup/qstock_prod_before.dump \
   --restore-baseline files/qfq-restore-250/restore-baseline.json \
   --max-runtime-seconds 7200 \
   --resume

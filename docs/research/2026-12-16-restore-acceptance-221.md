@@ -1,11 +1,11 @@
-# #221 恢复保真实现与历史 `qstock_prod` 隔离验收
+# #221 生产 `qstock_prod` 备份恢复与隔离验收
 
-2026-12-16。本文记录实际备份、恢复和三级恢复保真检查。结论是：**通用固定入口已实现，历史 `qstock_prod` 的完整备份与隔离恢复通过；Issue 指定的当前库 `stock_prod` 在本机默认 PostgreSQL 中不存在，因此当前生产库验收未执行，#221 保持开放。**
+2026-12-16。本文记录实际备份、恢复和三级恢复保真检查。结论是：**通用固定入口已实现，生产 `qstock_prod` 的完整备份与隔离恢复通过，#221 的备份恢复、表定义、固定种子抽样和 MCP 查询验收全部满足。** 用户同日明确 `qstock_prod` 就是生产库，纠正此前把 `stock_prod` 当作当前生产库的错误前提；原始实测数据与工件哈希继续有效。
 
 ## 1. 预检与执行边界
 
-- 默认维护库 `postgresql://localhost/postgres` 中存在 `qstock_prod`，不存在 `stock_prod`；全局 `PG_DSN` 未设置，未发现另一套当前库连接。
-- 本次来源只读使用历史 `qstock_prod`，目标为新建空库 `qstock_test_restore_221_20261216`。没有改写来源库，也没有创建或处置 `stock_prod`。
+- 来源库为生产 `qstock_prod`。执行时曾因本机不存在 `stock_prod` 而误判验收归属；用户随后明确 `qstock_prod` 的生产库身份，本报告据此纠正结论，不重写任何原始检查结果。
+- 本次备份只读生产 `qstock_prod`，目标为新建空专用测试库 `qstock_test_restore_221_20261216`。没有原地恢复或改写生产源库。
 - 来源 PostgreSQL 18.7，数据库大小 3,245 MB；22 张现役表全部存在。
 - qfq/raw 最大交易日均为 `20261211`，event 最大除权日为 `20261211`，pending 为 0。
 - 备份、恢复、结构比较、抽样和 MCP 查询的上游请求数为 0；没有断点续跑或重新采集。
@@ -95,7 +95,7 @@ PG_DSN=postgresql://localhost/qstock_test_restore_221_20261216 \
 
 这与 #219 已披露的两只当日 partial 股票一致。恢复保真检查证明备份内容被原样恢复，但不能消除来源库既有水位缺口；因此该历史恢复库不能直接进入 #250 追赶。本轮没有放宽门禁、补抓或执行追赶。
 
-## 6. 工件与剩余验收
+## 6. 工件、验收结论与后续边界
 
 原始工件目录：`files/restore-acceptance-221-qstock-prod_20261216/`。
 
@@ -113,4 +113,4 @@ PG_DSN=postgresql://localhost/qstock_test_restore_221_20261216 \
 - `full` skills：indicator-tools 97 passed（0.06 秒），daily-review 16 passed（0.09 秒）。
 - `.venv/bin/mypy src/qstock_mcp/restore_acceptance.py src/qstock_mcp/scheduler.py src/qstock_mcp/qfq_restore_baseline.py` 通过；`git diff --check HEAD` 通过。
 
-剩余生产验收需要操作者先明确并提供 Issue 指定的 `stock_prod`：重新完成预检后，用同一固定入口备份、恢复到独立空库并复核。实际生产重建或旧库处置仍需独立人工确认。
+生产源库 `qstock_prod` 的备份恢复一致性验收已经完成，#221 可关闭。`qstock_test_restore_221_20261216` 属于专用测试库，工件固化后已于 2026-12-16 销毁；生产 `qstock_prod`、通用测试库 `qstock_test` 和 qfq 测试基准库 `qstock_test_qfq` 未受影响。恢复库的 #250 基线失败只说明来源已有两只 partial 股票时不满足追赶前提，不影响本次恢复保真结论；后续如需追赶，必须先处理这些水位缺口并重新通过基线门禁。实际生产重建、原地恢复或旧库处置仍需独立人工确认。

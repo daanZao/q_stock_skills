@@ -208,7 +208,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 - **常用命令**：
 
   ```bash
-  PG_DSN=postgresql://localhost/stock_prod .venv/bin/qstock-scheduler restore-backup --report-dir files/restore-acceptance
+  PG_DSN=postgresql://localhost/qstock_prod .venv/bin/qstock-scheduler restore-backup --report-dir files/restore-acceptance
   PG_DSN=postgresql://localhost/qstock_test_restore .venv/bin/qstock-scheduler restore-verify --report-dir files/restore-acceptance --mcp-server .venv/bin/qstock-mcp
   ```
 

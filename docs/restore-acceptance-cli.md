@@ -16,10 +16,10 @@
 ## 2. 备份源库
 
 ```bash
-export PG_DSN=postgresql://localhost/stock_prod
+export PG_DSN=postgresql://localhost/qstock_prod
 
 .venv/bin/qstock-scheduler restore-backup \
-  --report-dir files/restore-acceptance-221-stock-prod \
+  --report-dir files/restore-acceptance-221-qstock-prod \
   --seed 221 \
   --sample-size 20
 ```
@@ -42,7 +42,7 @@ psql postgresql://localhost/postgres -v ON_ERROR_STOP=1 \
 
 PG_DSN=postgresql://localhost/qstock_test_restore_221 \
   .venv/bin/qstock-scheduler restore-verify \
-  --report-dir files/restore-acceptance-221-stock-prod \
+  --report-dir files/restore-acceptance-221-qstock-prod \
   --mcp-server .venv/bin/qstock-mcp
 ```
 
@@ -70,8 +70,8 @@ PG_DSN=postgresql://localhost/qstock_test_restore_221 \
 ```bash
 PG_DSN=postgresql://localhost/qstock_test_restore_221 \
   .venv/bin/qstock-scheduler qfq-restore-baseline \
-  --output files/restore-acceptance-221-stock-prod/restore-baseline.json \
-  --restore-report files/restore-acceptance-221-stock-prod/restore-report.json
+  --output files/restore-acceptance-221-qstock-prod/restore-baseline.json \
+  --restore-report files/restore-acceptance-221-qstock-prod/restore-report.json
 ```
 
 基线生成只读数据库并绑定恢复报告 SHA256。需要追赶时按 [qfq-catchup 手册](qfq-catchup-cli.md) 显式指定 `--end`、新运行目录和写前备份；本命令自身不请求上游、不追赶数据。
