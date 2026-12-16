@@ -21,7 +21,7 @@
 2026-12-16 十八次修订：#250 已实现 `qfq-restore-baseline`、历史证据显式迁移、恢复后有界追赶和安全 resume。双轴代码评审发现的空交易日窗口、resume 起点与来源复验、legacy family 哈希及真实 CLI 覆盖问题均已修复复核。核心全量 958 项及新增事件幂等 CLI 1 项通过，indicator-tools 97 项、daily-review 16 项通过，7 个相关模块 mypy 与 `git diff --check` 通过；实际生产备份恢复和 #221 全链路未执行。
 2026-12-16 十九次修订：#221 已实现 `restore-backup` / `restore-verify` 和三级恢复保真工件。生产 `qstock_prod` 的 551,374,359 字节备份已恢复到独立空库，22 表定义、13,840,584 行计数、360 个固定种子抽样哈希和 8 个真实 stdio MCP 查询全部通过，上游请求为 0，#221 验收完成。恢复库按 #250 生成基线时如实拒绝 #219 已披露的 `688121` / `688496` partial 水位，不执行追赶；该结果不改变恢复保真结论。最终核心全量 963 项、indicator-tools 97 项、daily-review 16 项通过，相关 mypy 与 `git diff --check` 通过；命令、耗时和证据见 `docs/research/2026-12-16-restore-acceptance-221.md`。
 2026-12-16 二十次修订：用户明确 `qstock_prod` 为生产库，推翻此前使用其他库名的误记；`qstock_test` 为通用测试库，`qstock_test_qfq` 为 qfq 初始化基准窗口 `20120101`–`20261201`、可用于测试和测试数据产生的 qfq 测试基准库（2026-12-16 实测库内行范围 `20120104`–`20261204`），其他 `qstock_test_*` 为使用后可以销毁的专用测试库。根 `AGENTS.md` 与 `CONTEXT.md` 已同步。
-2026-12-16 二十一次修订：#237 移除 MCP 剩余两个导入工具的隐式 `ensure_schema`，schema 初始化与迁移只经 CLI；受限角色工件已交付但生产授权未执行。2026-12-16 #238 起 MCP 为 13 工具（四个市场写工具退出），CLI 27 命令新增 `sw-dict --file`/`sw-meta` 并显式 `ensure_schema`；当前 MCP 仍读 `PG_DSN`。
+2026-12-16 二十一次修订：#237 移除 MCP 剩余两个导入工具的隐式 `ensure_schema`，schema 初始化与迁移只经 CLI；受限角色工件已交付但生产授权未执行。2026-12-16 #238 起 MCP 为 13 工具（四个市场写工具退出），CLI 27 命令新增 `sw-dict --file`/`sw-meta` 并显式 `ensure_schema`；#239 起 MCP 的 10 个 DB 工具只读 `MCP_PG_DSN`（不回退 `PG_DSN`），生产授权未执行。
 
 ## Context
 

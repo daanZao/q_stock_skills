@@ -1,17 +1,24 @@
-"""#237 MCP 受限角色 SQL 工件：在独立 qstock_test_mcp_role_* 库验证真实权限行为。"""
+"""#237/#239 MCP 受限角色与真实 stdio：在独立 qstock_test_mcp_role_* 库验证。"""
 
+from contextlib import contextmanager
+import json
+import os
 from pathlib import Path
 import re
+import sys
 import types
 import uuid
 import warnings
+from unittest.mock import patch
 
 import psycopg2
 from psycopg2 import errors, sql
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT, make_dsn, parse_dsn
 import pytest
 
+from qstock_mcp import scheduler
 from qstock_mcp.db import ensure_schema
+from qstock_mcp.restore_acceptance import _McpStdioClient
 
 from conftest import MAINT_DSN, TEST_DSN
 
@@ -1194,6 +1201,150 @@ def test_public_maintain_exposure_is_rejected_atomically(isolated_db):
         )
         is True
     )
+
+
+MCP_SERVER = Path(sys.executable).with_name("qstock-mcp")
+EXPECTED_MCP_TOOLS = {
+    "baostock_lock",
+    "query_daily_qfq",
+    "query_sw_board_daily",
+    "query_index_daily",
+    "query_snapshot",
+    "query_board_data",
+    "query_collection_log",
+    "get_fundamentals",
+    "mx_query",
+    "mx_search",
+    "query_news",
+    "save_conclusion",
+    "query_conclusions",
+}
+
+
+@contextmanager
+def _spawn_mcp(env: dict[str, str]):
+    assert MCP_SERVER.is_file(), f"缺少真实 MCP 入口: {MCP_SERVER}"
+    proc_env = dict(os.environ)
+    for key in ("PG_DSN", "MCP_PG_DSN", "MX_APIKEY"):
+        proc_env.pop(key, None)
+    proc_env.update(env)
+    with patch.dict(os.environ, proc_env, clear=True):
+        client = _McpStdioClient([str(MCP_SERVER)])
+    try:
+        yield client
+    finally:
+        client.close()
+        assert client._process.poll() is not None
+
+
+def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
+    isolated_db, tmp_path, monkeypatch, capsys
+):
+    _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+    monkeypatch.setenv("PG_DSN", isolated_db.admin_dsn)
+    monkeypatch.delenv("MCP_PG_DSN", raising=False)
+
+    rc = scheduler.main(["sw-meta"])
+    emitted = [
+        json.loads(line)
+        for line in capsys.readouterr().out.splitlines()
+        if line.strip()
+    ]
+    assert rc == 0, emitted
+    assert any(
+        payload.get("job") == "sw-meta" and payload.get("status") == "ok"
+        for payload in emitted
+    )
+
+    lock_dir = tmp_path / "baostock-lock"
+    env = {
+        "MCP_PG_DSN": isolated_db.role_dsn,
+        "MX_QUOTA_FILE": str(tmp_path / "mx-quota.json"),
+        "QSTOCK_BAOSTOCK_LOCK_DIR": str(lock_dir),
+    }
+    called: list[str] = []
+    with _spawn_mcp(env) as client:
+        client.handshake()
+        tools = client._request("tools/list", {})["tools"]
+        tool_names = [tool["name"] for tool in tools]
+        assert len(tool_names) == 13
+        assert set(tool_names) == EXPECTED_MCP_TOOLS
+
+        def call(tool: str, params: dict) -> dict:
+            called.append(tool)
+            return client.call_tool(tool, params)
+
+        daily = call("query_daily_qfq", {"stock_code": "600519", "days": 1})
+        assert daily["status"] == "ok" and daily["count"] == 0
+        sw_board = call("query_sw_board_daily", {"level": 1})
+        assert sw_board["status"] == "ok" and sw_board["count"] == 0
+        index_daily = call("query_index_daily", {"index_code": "000001", "limit": 10})
+        assert index_daily["status"] == "ok" and index_daily["count"] == 0
+        snapshot = call("query_snapshot", {"limit": 1})
+        assert snapshot["status"] == "ok" and snapshot["count"] == 0
+        board = call("query_board_data", {"table": "market_indices"})
+        assert board["status"] == "ok" and board["count"] == 0
+        ledger = call(
+            "query_collection_log",
+            {"section": "sw_industry_meta", "status": "ok", "limit": 10},
+        )
+        assert ledger["status"] == "ok"
+        assert ledger["count"] >= 1
+        assert any(
+            row["section"] == "sw_industry_meta"
+            and row["status"] == "ok"
+            and row["source"] == "seed_csv"
+            for row in ledger["rows"]
+        )
+        news = call("query_news", {"limit": 5})
+        assert news["status"] == "ok" and news["count"] == 0
+
+        first = call("save_conclusion", {
+            "subject_type": "market",
+            "subject_code": "_market",
+            "trade_date": "2026-12-16",
+            "conclusion_type": "daily_review.close",
+            "payload": {"marker": 1},
+        })
+        assert first["status"] == "ok" and first["outcome"] == "inserted"
+        second = call("save_conclusion", {
+            "subject_type": "market",
+            "subject_code": "_market",
+            "trade_date": "2026-12-16",
+            "conclusion_type": "daily_review.close",
+            "payload": {"marker": 2},
+        })
+        assert second["status"] == "ok" and second["outcome"] == "updated"
+        conclusions = call("query_conclusions", {
+            "subject_type": "market",
+            "subject_code": "_market",
+            "trade_date": "2026-12-16",
+            "conclusion_type": "daily_review.close",
+        })
+        assert conclusions["status"] == "ok"
+        assert conclusions["count"] == 1
+        assert conclusions["rows"][0]["payload"] == {"marker": 2}
+
+        mx_search = call("mx_search", {"query": "今日A股市场要闻"})
+        assert mx_search["status"] == "error"
+        assert mx_search["tool"] == "mx_search"
+        assert "MX_APIKEY" in mx_search["error"]
+        mx_query = call("mx_query", {"tool_query": "今日A股市场要闻"})
+        assert mx_query["status"] == "error"
+        assert mx_query["tool"] == "mx_query"
+        assert "MX_APIKEY" in mx_query["error"]
+
+        fundamentals = call("get_fundamentals", {"stock_code": "600519"})
+        assert fundamentals["status"] == "error"
+        assert fundamentals["error_kind"] == "baostock_locked"
+
+        lock_status = call("baostock_lock", {"action": "status"})
+        assert lock_status["status"] == "ok"
+        assert lock_status["action"] == "status"
+        assert lock_status["leased"] is False
+
+    assert len(set(called)) == 13
+    assert set(called) == set(tool_names)
 
 
 def test_sql_artifacts_are_bounded_and_password_free():

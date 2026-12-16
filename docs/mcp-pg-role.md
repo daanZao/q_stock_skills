@@ -1,4 +1,4 @@
-# MCP 受限角色授权操作手册（#237）
+# MCP 受限角色授权操作手册（#237/#239）
 
 本手册对应两个可重复执行的 SQL 工件：
 
@@ -9,7 +9,7 @@ SQL 工件不包含明文密码；角色密码由操作者独立设置。工件�
 
 ## 1. 适用场景
 
-- 在目标数据库完成 `qstock-scheduler init`（active schema）后、由 #239 接入受限账号前，为 MCP 准备独立的 PostgreSQL 受限角色。
+- 在目标数据库完成 `qstock-scheduler init`（active schema）后，为 MCP 配置/切换受限账号 `MCP_PG_DSN` 前，准备独立的 PostgreSQL 受限角色。
 - 需要恢复、纠正或收敛 `qstock_mcp` 权限时重跑授权 SQL；重跑会收回额外表/序列/列级授权，并把角色属性规范回固定受限契约。
 - 需要停用或临时收回 MCP 数据库权限时执行回滚 SQL，之后可再次执行授权 SQL 恢复。
 
@@ -18,7 +18,7 @@ SQL 工件不包含明文密码；角色密码由操作者独立设置。工件�
 硬边界：
 
 - 实现 agent 只在一次性隔离库 `qstock_test_mcp_role_*` 验证，不操作 `qstock_prod` 或 `qstock_test_qfq`。
-- 生产执行、角色密码设置和 #239 账号切换由操作者独立完成；未执行前生产角色和 MCP 连接行为不变。
+- 生产授权执行、角色密码设置和生产 `MCP_PG_DSN` 切换由操作者独立完成；本手册与隔离库测试结果不表示生产已授权或已切换。
 - 测试与演练不得针对 `qstock_prod`、`qstock_test` 或 `qstock_test_qfq` 执行授权/回滚。
 - SQL 使用 `qstock.expected_database` 目标库 guard，并在独立连接执行（脚本自带 `BEGIN`/`COMMIT`，不要复用应用连接或包进其他事务）；`PGOPTIONS` 仅通过单次命令前缀传入。
 - 预检覆盖对象存在、角色成员关系、对象所有权（含函数/类型/其他库对象）和默认权限；授权 SQL 的最终有效权限自检覆盖 PUBLIC ACL 造成的额外权限暴露；任一不符都会在事务内报错回滚，不产生部分授权。
@@ -122,16 +122,16 @@ psql "$ADMIN_DSN"
 
 按提示输入两次密码后退出 psql。后续连接建议通过 `~/.pgpass`、PG service 或外部密钥管理提供密码；不要在命令行、文档或提交中保存明文密码。回滚与重新授权 SQL 不重置该密码。
 
-## 5. `MCP_PG_DSN` 目标配置契约
+## 5. `MCP_PG_DSN` 配置契约（现役，#239）
 
-**当前状态**：当前 MCP 已固定 13 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI）；运行时代码仍读取 `PG_DSN`；本工件不修改运行时代码，也不提前实现 `MCP_PG_DSN` 切换。设置环境变量或仅执行授权 SQL 不会让当前 MCP 改用受限账号；实际切换与行为验收属于 #239。生产授权由操作者独立执行，本手册不表示生产授权已完成。
+**当前状态**：MCP 固定 13 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI）。#239 已接入运行时双 DSN：MCP 的 10 个 DB 工具（`query_daily_qfq`、`query_sw_board_daily`、`query_index_daily`、`query_snapshot`、`query_board_data`、`query_collection_log`、`mx_search`、`query_news`、`save_conclusion`、`query_conclusions`）只在 `MCP_PG_DSN` 作用域内解析连接串，缺失时返回统一配置错误（`status:"error"` + tool/params/error），不回退到 `PG_DSN`；`mx_search` 在调用 MX 上游前先完成该预检。stdio server 启动本身不依赖 PostgreSQL 可达。生产角色授权与生产 `MCP_PG_DSN` 切换由操作者独立执行，未执行前不表示生产已使用受限账号。
 
-**#239 目标契约**：
+**现役契约（#239）**：
 
-- CLI 数据命令继续使用写账号 `PG_DSN`。
-- MCP 使用显式受限账号 `MCP_PG_DSN`，不回退到 `PG_DSN`。缺失或无效时，需要数据库的 MCP 工具应返回清晰配置/连接错误；stdio server 启动本身不依赖数据库可达。
-- 目标 DSN 形态为 `postgresql://qstock_mcp@host:5432/目标库`，密码经 `.pgpass`/service/密钥管理提供，不写入仓库或命令行；示例中不得出现明文密码。
-- #239 完成后，需在隔离库以真实 `MCP_PG_DSN` 验证 13 工具行为与拒绝矩阵；本手册的授权工件是该切换的数据库前提。
+- CLI 数据命令与核心默认使用写账号 `PG_DSN`；CLI 的 27 个命令不变。
+- MCP 使用显式受限账号 `MCP_PG_DSN`，不回退到 `PG_DSN`。缺失时 10 个 DB 工具返回明确配置错误；连接失败沿用统一错误契约；stdio server 启动本身不依赖数据库可达。
+- DSN 形态为 `postgresql://qstock_mcp@host:5432/目标库`，密码经 `.pgpass`/service/密钥管理提供，不写入仓库或命令行；示例中不得出现明文密码。
+- 运行时接入由 `tests/test_mcp_dsn.py` 与 `tests/test_mcp_stdio_dsn.py` 覆盖，授权/回滚矩阵由 `tests/test_mcp_pg_role.py` 在隔离库覆盖；隔离测试均不能替代生产授权与生产只读验证。
 
 ## 6. 允许 / 拒绝矩阵
 
@@ -155,14 +155,17 @@ psql "$ADMIN_DSN"
 自动化测试使用真实 PostgreSQL 权限行为作为接缝，入口：
 
 ```bash
-.venv/bin/pytest -q tests/test_mcp_pg_role.py
+.venv/bin/pytest -q \
+  tests/test_mcp_pg_role.py tests/test_mcp_dsn.py tests/test_mcp_stdio_dsn.py -rs
 ```
 
 - 继续使用项目既有环境变量约定：`QSTOCK_TEST_MAINT_DSN`（维护库）与 `QSTOCK_TEST_PG_DSN`（连接模板）；测试按维护库约定创建并销毁随机 `qstock_test_mcp_role_*` 隔离库。
 - 测试先执行 active schema 初始化，再执行授权 SQL 两次验证收敛；以 `qstock_mcp` 真实连接验证允许的只读查询、`news_items`/`conclusions` 的 INSERT/UPDATE/upsert 与拒绝 DELETE/TRUNCATE/DDL/deny 表/其他写；验证额外授权重跑收回（含非 `public` schema 的表/序列/列级授权）、回滚幂等与 NOLOGIN、回滚后重新授权，以及目标库 guard 和对象/所有权/成员关系预检。
+- `test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface` 先经 CLI `sw-meta` 以 `PG_DSN` 写入，再以受限 `MCP_PG_DSN` 启动真实 stdio MCP，调用全部 13 工具并读回 CLI 台账；数据库空结果按正常契约验收，MX 与基本面只验证预期配置/租约门禁，不访问真实上游。完整证据见 `docs/research/2026-12-16-mcp-restricted-account-239.md`。
 - 测试覆盖 PUBLIC 共享 ACL 暴露（表/序列/列/额外权限/schema `CREATE`/数据库 `CREATE`/非 `public` schema 访问）的原子拒绝、apply/rollback 不修改 PUBLIC ACL、默认权限向 PUBLIC/`qstock_mcp` 授权时拒绝且不产生部分角色创建或授权变更、`pg_shdepend` 发现函数归 `qstock_mcp` 所有时拒绝。
 - 固定 cluster 角色 `qstock_mcp` 若在测试执行前已存在，测试直接 skip 并说明原因，避免修改既有角色；仅当原本不存在时由测试创建并在 finally 清理。
 - 测试不连接、不写入 `qstock_prod` 或 `qstock_test_qfq`。PostgreSQL 不可达或当前 PG 角色权限不足（非超级用户/无法建库或建角色）时按项目规则清晰 skip，不伪造通过。
+- 以上隔离库结果不表示生产角色已授权、密码已设置或生产 MCP 已切换；生产完成需按第 8、10 节由操作者独立验证并留证。
 
 ## 8. 生产只读核验
 
@@ -201,7 +204,7 @@ SELECT
 
 期望结果：属性中仅 `rolcanlogin=true`，其余特权/继承均为 false；`memberships=0`、`owned_objects=0`、`default_acl_exposure=0`；`ro_select=true`、`rw_update=true`，所有 `*_denied` / `deny` 列均为 false。若 `server_version_num >= 170000`，另可只读核验 `has_table_privilege('qstock_mcp', 'public.stock_daily_raw', 'MAINTAIN')` 为 false；PostgreSQL <17 无此权限类型，不执行该查询。
 
-以 MCP 目标账号做只读连接核验（此时密码由 `~/.pgpass` 等提供；切换完成前仍使用实际受限账号连接串）：
+生产授权与密码设置完成后，以 MCP 目标账号做只读连接核验（密码由 `~/.pgpass` 等提供）：
 
 ```bash
 export ROLE_DSN='postgresql://qstock_mcp@host:5432/目标库'
@@ -240,4 +243,23 @@ PGOPTIONS="-c qstock.expected_database=$EXPECTED_DB" \
 ```
 
   授权 SQL 会重新规范化角色属性、收回恢复/迁移带入的目标角色显式授权并按白名单重授权；若恢复库带有使 `qstock_mcp` 获得额外有效权限的 PUBLIC ACL 或向 PUBLIC/`qstock_mcp` 授权的默认权限，脚本会明确拒绝并回滚，管理员须按第 3 节单独处置后再重跑。随后按第 8 节复核只读矩阵，确认 `qstock_mcp` 可登录并仅具备白名单权限。
-- 若先从 #239 切换回旧连接方式或临时停用，可先执行回滚 SQL（`NOLOGIN` 并清空目标库权限）；恢复服务时再按本节重新授权。回滚/重授权均不改动运行时环境变量，#239 的 `MCP_PG_DSN` 切换按该票验收。
+
+### 运行时回滚（#239）
+
+- 当前版本不支持从 `MCP_PG_DSN` 回退到 `PG_DSN`：删除或未配置 `MCP_PG_DSN` 时，MCP 的 10 个 DB 工具会明确返回 `MCP_PG_DSN` 配置错误（`mx_search` 在上游调用前返回），不会改用 `PG_DSN`。
+- 需要退回旧的单 `PG_DSN` 行为时，必须部署旧版本代码并按旧版本配置 `PG_DSN`；仅修改环境变量无法让当前版本回退。
+- 临时停用 MCP 数据库访问可先执行回滚 SQL（`NOLOGIN` 并清空目标库权限）；此时 MCP 以受限角色连接会失败并返回错误。恢复时先按本节重新授权，再恢复 `MCP_PG_DSN` 配置并重启 stdio client。
+- 运行时回滚与 SQL 回滚互不替代；回滚/重授权不改写环境变量，操作者须同步更新 MCP client 配置。
+
+## 10. 生产切换前置与只读验证
+
+以下步骤仅由操作者在生产库执行，顺序执行并留证：
+
+1. **schema 前置**：目标库已完成 `qstock-scheduler init` 及所需迁移，`public` schema 含 22 张现役表与 `news_items_id_seq`、`conclusions_id_seq` 序列齐备（见第 2 节预检）。
+2. **预检**：完成第 2 节全部只读预检（库名 guard、对象、角色成员关系、所有权、默认权限）；任一不符先由管理员处置。
+3. **授权**：按第 3 节在独立连接执行 `scripts/mcp_pg_role.sql`，确认事务提交且自检通过。
+4. **密码**：按第 4 节用 `\password qstock_mcp` 设置口令，通过 `.pgpass`/service/密钥管理提供。
+5. **显式配置 `MCP_PG_DSN`**：为 MCP client 配置 `MCP_PG_DSN=postgresql://qstock_mcp@host:5432/目标库`；CLI 配置保持写账号 `PG_DSN`。两者不要互相替代。
+6. **重启 stdio client**：`qstock-mcp` 为 stdio server，无常驻服务；更新配置后须重启相应 MCP client/新开会话，使新环境变量生效。
+7. **生产只读验证**：按第 8 节用管理员连接复核角色属性/ACL，并用 `qstock_mcp` 做只读连接查询；不执行写入、删除或 DDL 探测。随后以仅配置 `MCP_PG_DSN` 的 stdio MCP 会话执行只读查询，确认工具正常返回；如需验证不回退，可在隔离库/测试环境确认缺失 `MCP_PG_DSN` 时仅配置 `PG_DSN` 返回配置错误，不在生产做故意失败探测。
+8. **完成判据**：上述生产只读检查与真实 MCP 只读查询均通过，且报告记录目标库、授权时间与复核结果；隔离库自动化测试结果不作为生产完成证据。

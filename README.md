@@ -60,7 +60,7 @@ python3 -m venv .venv
     "qstock": {
       "command": "/path/to/q_stock_skills/.venv/bin/qstock-mcp",
       "env": {
-        "PG_DSN": "postgresql://user:pass@host:5432/qstock"
+        "MCP_PG_DSN": "postgresql://qstock_mcp@host:5432/qstock"
       }
     }
   }
@@ -69,16 +69,17 @@ python3 -m venv .venv
 
 把 `command` 换成实际绝对路径，并设置自己的数据库连接串。保存后重启 client。
 
-> 这是 stdio MCP server，由 client 自动拉起，**不需要手动启动常驻服务**。GUI client 不一定继承 shell 环境变量，因此 `PG_DSN` 应写进配置的 `env`。
+> 这是 stdio MCP server，由 client 自动拉起，**不需要手动启动常驻服务**。GUI client 不一定继承 shell 环境变量，因此 `MCP_PG_DSN` 应写进配置的 `env`。
 >
-> 当前运行态（2026-12-16 #238）MCP 仍从 `PG_DSN` 读取连接串；`MCP_PG_DSN` 是 ADR 0022/#239 的目标受限账号配置契约（不回退到 `PG_DSN`），尚未接入运行态。受限角色授权 SQL、回滚与操作手册见 [docs/mcp-pg-role.md](docs/mcp-pg-role.md)；生产角色授权未执行。
+> 当前契约（2026-12-16 #239）：MCP 的 10 个 DB 工具只读 `MCP_PG_DSN`，缺失时返回统一配置错误且不回退到 `PG_DSN`；`mx_search` 在调用 MX 上游前先预检该配置。CLI 与核心默认使用 `PG_DSN`；stdio MCP 启动本身不依赖 PostgreSQL 可达。受限角色授权 SQL、回滚与操作手册见 [docs/mcp-pg-role.md](docs/mcp-pg-role.md)；生产角色授权未执行。
 
 <details>
 <summary>可选环境变量</summary>
 
 | 变量 | 说明 |
 | --- | --- |
-| `MCP_PG_DSN` | 目标契约（#239 尚未接入）：MCP 受限账号连接串，不回退到 `PG_DSN`；当前运行态仍读 `PG_DSN` |
+| `MCP_PG_DSN` | MCP 受限账号连接串：MCP 的 10 个 DB 工具只读该变量，缺失返回统一配置错误，不回退到 `PG_DSN` |
+| `PG_DSN` | CLI/核心写账号连接串；MCP 不读取 |
 | `MX_APIKEY` | 妙想开放平台 apikey，仅 `mx_query` / `mx_search` 需要 |
 | `MX_DAILY_LIMIT` | 妙想工具每日配额，默认 20 |
 | `MX_DAILY_LIMIT_MX_DATA` / `MX_DAILY_LIMIT_MX_SEARCH` | 单工具配额覆盖 |
@@ -161,7 +162,7 @@ python3 -m venv .venv
 ## 文档导航
 
 - **[首次使用与 CLI 手册](docs/first-run.md)**：90 日数据准备、全部调度命令
-- **[MCP 受限角色授权](docs/mcp-pg-role.md)**：受限账号 SQL、回滚、验证与 `MCP_PG_DSN` 目标契约
+- **[MCP 受限角色授权](docs/mcp-pg-role.md)**：受限账号 SQL、回滚、验证与 `MCP_PG_DSN` 现役契约
 - **[项目知识图谱](docs/knowledge-graph.md)**：架构、实体、关键流程与修改入口
 - **专项 CLI 手册**：[daily](docs/daily-source-cli.md) · [index](docs/index-source-cli.md) · [sw-boards](docs/sw-boards-cli.md) · [lhb](docs/lhb-source-cli.md) · [limitpool](docs/limitpool-cli.md) · [snapshot](docs/snapshot-source-cli.md) · [stock-list](docs/stock-list-cli.md) · [parity](docs/parity-cli.md) · [直接数据冻结导出/恢复](docs/direct-delivery-cli.md) · [数据库备份恢复与保真验收](docs/restore-acceptance-cli.md)
 - **[领域词汇](CONTEXT.md)**：统一术语与数据口径

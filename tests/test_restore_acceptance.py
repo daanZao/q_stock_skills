@@ -186,6 +186,7 @@ def test_restore_verify_restores_schema_and_sample_hashes(
     assert scheduler.main(["restore-backup", "--report-dir", str(report_dir)]) == 0
     capsys.readouterr()
     monkeypatch.setenv("PG_DSN", restore_target)
+    monkeypatch.setenv("MCP_PG_DSN", restore_target)
 
     mcp_server = str(Path(sys.executable).with_name("qstock-mcp"))
     rc = scheduler.main([

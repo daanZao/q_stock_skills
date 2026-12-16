@@ -9,7 +9,7 @@ description: 涨停/连板分析编排（收盘后），可单独调用、也是
 
 本技能以复盘为主、可单独调用；每日复盘（daily-review skill）调用本技能并把其摘要编进复盘报告（引用键见"输出形态"节）。
 
-**写方边界（#238 后）**：ADR 0022 已落地——`qstock-scheduler` CLI 是唯一市场数据/schema 写方；MCP 已退出 #237 过渡期的 17 工具与四个市场写工具，当前为 13 工具，只做查询、资讯/业务产物指定读写与无 PG 写入透传，市场数据表无 MCP 写路径。schema 初始化与迁移只经 CLI（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障），MCP 不隐式建表。当前 MCP 运行态仍读 `PG_DSN`；`MCP_PG_DSN` 是 #239 目标受限账号配置契约（`docs/mcp-pg-role.md`），生产授权未执行。历史日期禁一切采集/写 CLI、盘中禁写与既有降级语义不变。
+**写方边界（#238 后）**：ADR 0022 已落地——`qstock-scheduler` CLI 是唯一市场数据/schema 写方；MCP 已退出 #237 过渡期的 17 工具与四个市场写工具，当前为 13 工具，只做查询、资讯/业务产物指定读写与无 PG 写入透传，市场数据表无 MCP 写路径。schema 初始化与迁移只经 CLI（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障），MCP 不隐式建表。MCP 的 10 个 DB 工具只读受限账号 `MCP_PG_DSN`（#239 已实现，缺失返回统一配置错误，不回退 `PG_DSN`），CLI 使用写账号 `PG_DSN`；受限角色与验证见 `docs/mcp-pg-role.md`，生产授权未执行。历史日期禁一切采集/写 CLI、盘中禁写与既有降级语义不变。
 
 **查询与租约边界**：个股历史只使用纯读 `query_daily_qfq`，不触发上游、自愈或写库，不需要 baostock 租约；不得使用旧 `query_daily`、`query_daily_raw` 或 `fetch_daily`。其他仍需租约的 baostock 工具只有在实际调用时才按“先询问用户、确认后 acquire、持有实例显式 release”执行。
 
@@ -56,7 +56,7 @@ description: 涨停/连板分析编排（收盘后），可单独调用、也是
 ## 资讯佐证（龙头点评）
 
 - 先读库：`query_news(subject_type="stock", subject_code=<6 位代码>, start=<近 7 日起>, limit=10)`（按资讯发布时间倒序；`count:0` 属正常，非错误）。
-- 库内不足再搜（可选降级）：`mx_search(query=<问句>, subject_type="stock", subject_code=<代码>)` 搜近期资讯并落库后重读。mx-search 每日配额有限（默认 20 次/日，响应回显 `quota:{skill,used,limit}`）；本地配额触顶（`status:"error"`）、上游日限（code=113）或 `MX_APIKEY`/数据库连接（当前 MCP 读 `PG_DSN`，#239 后为 `MCP_PG_DSN`）未配置时跳过，资讯缺失记入 `data_gaps`，不阻塞分析。
+- 库内不足再搜（可选降级）：`mx_search(query=<问句>, subject_type="stock", subject_code=<代码>)` 搜近期资讯并落库后重读。mx-search 每日配额有限（默认 20 次/日，响应回显 `quota:{skill,used,limit}`）；本地配额触顶（`status:"error"`）、上游日限（code=113）或 `MX_APIKEY`/数据库连接（MCP 读取 `MCP_PG_DSN`，缺失时在 MX 上游前返回配置错误）未配置时跳过，资讯缺失记入 `data_gaps`，不阻塞分析。
 - 引用约定（与 daily-review 一致）：每条引用注明**标题 + 发布时间 + 来源**；`source` 可空，缺失时标"来源未标注"；`url` 可空（有链接附链接，无链接以"标题 + 来源 + 时间"为标识），**不虚构链接**。资讯只作观点佐证，不构成数字来源。
 
 ## 输出形态

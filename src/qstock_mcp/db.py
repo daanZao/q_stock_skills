@@ -1,11 +1,15 @@
 """数据库连接与建表。
 
-连接串只从环境变量 `PG_DSN` 读取，不写死（决策见 docs/adr/0002）。
-connect() 把连接失败收敛为自描述错误字符串（工具层约定：不抛异常）。
+连接串环境变量名由 ContextVar 决定，缺省 `PG_DSN`（决策见 docs/adr/0002）；
+MCP 入口在 `MCP_PG_DSN` 作用域内解析 DSN，不回退到 `PG_DSN`（issue #239）。
+连接串本身不写死。connect() 把连接失败收敛为自描述错误字符串（工具层约定：不抛异常）。
 """
 
 import logging
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from importlib import resources
 from typing import Any
 
@@ -13,16 +17,29 @@ import psycopg2
 
 log = logging.getLogger(__name__)
 
+_DSN_ENV_VAR: ContextVar[str] = ContextVar("qstock_dsn_env_var", default="PG_DSN")
+
 
 class MissingDsnError(RuntimeError):
-    """PG_DSN 未设置。"""
+    """当前作用域对应的 DSN 环境变量未设置。"""
+
+
+@contextmanager
+def use_dsn_env(name: str) -> Iterator[None]:
+    """在当前上下文临时切换读取的 DSN 环境变量名，退出时恢复。"""
+    token = _DSN_ENV_VAR.set(name)
+    try:
+        yield
+    finally:
+        _DSN_ENV_VAR.reset(token)
 
 
 def get_dsn() -> str:
-    dsn = os.environ.get("PG_DSN")
+    name = _DSN_ENV_VAR.get()
+    dsn = os.environ.get(name)
     if not dsn:
         raise MissingDsnError(
-            "环境变量 PG_DSN 未设置：请配置 PostgreSQL 连接串，"
+            f"环境变量 {name} 未设置：请配置 PostgreSQL 连接串，"
             "例如 postgresql://localhost/qstock"
         )
     return dsn

@@ -9,6 +9,8 @@ from typing import Any, Callable
 from mcp.server.mcpserver import MCPServer
 
 from .baostock_lease import LeaseContext, use_lease_context
+from .db import MissingDsnError, get_dsn, use_dsn_env
+from .output import error as _error
 
 from . import (
     tools_baostock,
@@ -43,6 +45,20 @@ def _run_baostock_tool(
         locked = tools_baostock.require_mcp_data_lease(tool, params)
         if locked is not None:
             return locked
+        return operation()
+
+
+MCP_DSN_ENV = "MCP_PG_DSN"
+
+
+def _run_db_tool(
+    tool: str, params: dict, operation: Callable[[], dict]
+) -> dict:
+    with use_dsn_env(MCP_DSN_ENV):
+        try:
+            get_dsn()
+        except MissingDsnError as exc:
+            return _error(tool, params, str(exc))
         return operation()
 
 
@@ -89,7 +105,13 @@ def query_daily_qfq(
     empty_kind=outside_qfq_universe 和具体排除原因，不表示普通空数据或全市场失败；
     已有 opt-in qfq 行时正常查询。
     """
-    return tools_daily.query_daily_qfq(stock_code, days=days, start=start, end=end)
+    return _run_db_tool(
+        "query_daily_qfq",
+        {"stock_code": stock_code, "days": days, "start": start, "end": end},
+        lambda: tools_daily.query_daily_qfq(
+            stock_code, days=days, start=start, end=end
+        ),
+    )
 
 
 @mcp.tool()
@@ -107,7 +129,13 @@ def query_sw_board_daily(
     trade_date 缺省取 qfq 最新交易日；level 1=一级 / 2=二级；industry_code 支持
     2/4 位前缀或 6 位完整码。空结果 count:0 非错误。
     """
-    return tools_sw_board.query_sw_board_daily(trade_date, level, industry_code)
+    return _run_db_tool(
+        "query_sw_board_daily",
+        {"trade_date": trade_date, "level": level, "industry_code": industry_code},
+        lambda: tools_sw_board.query_sw_board_daily(
+            trade_date, level, industry_code
+        ),
+    )
 
 
 @mcp.tool()
@@ -124,7 +152,18 @@ def query_index_daily(
     qstock-scheduler init 轻量初始化写入全历史。start/end 为闭区间（yyyymmdd 或
     yyyy-mm-dd），缺省不限；空结果返回 count:0（非错误）。
     """
-    return tools_init.query_index_daily(index_code, start=start, end=end, limit=limit)
+    return _run_db_tool(
+        "query_index_daily",
+        {
+            "index_code": index_code,
+            "start": start,
+            "end": end,
+            "limit": limit,
+        },
+        lambda: tools_init.query_index_daily(
+            index_code, start=start, end=end, limit=limit
+        ),
+    )
 
 
 @mcp.tool()
@@ -146,8 +185,20 @@ def query_snapshot(
     行字段与整表查询一致（不裁剪列）；order_by 必须配 limit，单独 limit 按 stock_code
     升序截断。不提供通用 offset 分页。不传新参数时行为与整表查询一致。
     """
-    return tools_snapshot.query_snapshot(
-        trade_date, stock_code, aggregate, order_by, order, limit
+    params: dict = {"trade_date": trade_date, "stock_code": stock_code}
+    if aggregate is not None:
+        params["aggregate"] = aggregate
+    if order_by is not None:
+        params["order_by"] = order_by
+        params["order"] = order
+    if limit is not None:
+        params["limit"] = limit
+    return _run_db_tool(
+        "query_snapshot",
+        params,
+        lambda: tools_snapshot.query_snapshot(
+            trade_date, stock_code, aggregate, order_by, order, limit
+        ),
     )
 
 
@@ -161,7 +212,11 @@ def query_board_data(
     lhb_stock_detail/lhb_stock_statistic/lhb_yyb_capital/lhb_yyb_most。
     code 为各表业务代码（指数代码/板块名称/股票代码/营业部名称）。
     """
-    return tools_board.query_board_data(table, trade_date, code)
+    return _run_db_tool(
+        "query_board_data",
+        {"table": table, "trade_date": trade_date, "code": code},
+        lambda: tools_board.query_board_data(table, trade_date, code),
+    )
 
 
 @mcp.tool()
@@ -179,7 +234,18 @@ def query_collection_log(
     明细摘要）。trade_date: yyyymmdd 或 yyyy-mm-dd；section 如 boards/zt_pool/
     stock_daily_raw/market_snapshot；limit 缺省 100、上限 500。空结果 count:0 非错误。
     """
-    return tools_ledger.query_collection_log(trade_date, section, status, limit)
+    return _run_db_tool(
+        "query_collection_log",
+        {
+            "trade_date": trade_date,
+            "section": section,
+            "status": status,
+            "limit": limit,
+        },
+        lambda: tools_ledger.query_collection_log(
+            trade_date, section, status, limit
+        ),
+    )
 
 
 @mcp.tool()
@@ -218,15 +284,23 @@ def mx_search(
 ) -> dict:
     """妙想 mx-search 资讯搜索并落库（proxy 能力面）：搜索新闻/公告/研报等资讯，按 news_code 去重后写入 news_items 表（业务键 (news_code, subject_type, subject_code)，重复调用幂等 upsert，报告 inserted/updated/skipped 计数）。
 
-    需要环境变量 MX_APIKEY 与 PG_DSN，未配置返回 status:"error" 与明确原因。
+    需要环境变量 MX_APIKEY 与 MCP_PG_DSN，未配置返回 status:"error" 与明确原因。
     subject 缺省大盘级（market/_market）；个股资讯传 subject_type="stock" +
     subject_code=6 位代码，同一资讯可挂多个 subject。本地每日配额独立于
     mx_query：默认上限 20 次/日（MX_DAILY_LIMIT 通用覆盖，
     MX_DAILY_LIMIT_MX_SEARCH 单 skill 覆盖），触顶不调上游；每次响应回显
     quota:{skill,used,limit}；上游业务码非 0 走统一 error 契约，绝不伪造数据。
     """
-    return tools_mx.mx_search(
-        query, subject_type=subject_type, subject_code=subject_code
+    return _run_db_tool(
+        "mx_search",
+        {
+            "query": query,
+            "subject_type": subject_type,
+            "subject_code": subject_code,
+        },
+        lambda: tools_mx.mx_search(
+            query, subject_type=subject_type, subject_code=subject_code
+        ),
     )
 
 
@@ -245,12 +319,22 @@ def query_news(
     start/end 为闭区间（yyyymmdd 或 yyyy-mm-dd，按东八区整日计），缺省不限。
     空结果返回 count:0（非错误）。
     """
-    return tools_mx.query_news(
-        subject_type=subject_type,
-        subject_code=subject_code,
-        start=start,
-        end=end,
-        limit=limit,
+    return _run_db_tool(
+        "query_news",
+        {
+            "subject_type": subject_type,
+            "subject_code": subject_code,
+            "start": start,
+            "end": end,
+            "limit": limit,
+        },
+        lambda: tools_mx.query_news(
+            subject_type=subject_type,
+            subject_code=subject_code,
+            start=start,
+            end=end,
+            limit=limit,
+        ),
     )
 
 
@@ -268,8 +352,17 @@ def save_conclusion(
     subject_type: market | stock；market 级结论 subject_code 用 '_market'。
     trade_date: yyyymmdd 或 yyyy-mm-dd；conclusion_type 如 daily_review.close / sepa.stage。
     """
-    return tools_conclusions.save_conclusion(
-        subject_type, subject_code, trade_date, conclusion_type, payload
+    return _run_db_tool(
+        "save_conclusion",
+        {
+            "subject_type": subject_type,
+            "subject_code": subject_code,
+            "trade_date": trade_date,
+            "conclusion_type": conclusion_type,
+        },
+        lambda: tools_conclusions.save_conclusion(
+            subject_type, subject_code, trade_date, conclusion_type, payload
+        ),
     )
 
 
@@ -281,8 +374,17 @@ def query_conclusions(
     conclusion_type: str | None = None,
 ) -> dict:
     """库内结论查询：按 subject_type / subject_code / trade_date / conclusion_type 任意组合过滤，全部缺省返回全表。日期格式 yyyymmdd 或 yyyy-mm-dd。"""
-    return tools_conclusions.query_conclusions(
-        subject_type, subject_code, trade_date, conclusion_type
+    return _run_db_tool(
+        "query_conclusions",
+        {
+            "subject_type": subject_type,
+            "subject_code": subject_code,
+            "trade_date": trade_date,
+            "conclusion_type": conclusion_type,
+        },
+        lambda: tools_conclusions.query_conclusions(
+            subject_type, subject_code, trade_date, conclusion_type
+        ),
     )
 
 

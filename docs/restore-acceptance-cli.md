@@ -10,8 +10,8 @@
 - 恢复目标必须是已创建、没有 public 表的空库，且不能与源库相同。示例使用 `qstock_test*` 隔离库；非测试库恢复还须显式设置 `QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true`，实际生产操作另行确认。
 - `pg_dump`、`pg_restore` 与目标 PostgreSQL 大版本一致。工具从 `PATH` 或 Postgres.app 的 PostgreSQL 18 路径定位。
 - 备份连接使用 `REPEATABLE READ` 只读事务和 `pg_export_snapshot()`；`pg_dump --snapshot` 与表定义、抽样查询读取同一数据库版本。备份期间仍应避免源库写入，以便把报告水位与业务停服窗口对应。
-- CLI 的 DSN 只从 `PG_DSN` 读取。报告记录库名、库身份哈希和备份哈希，不记录 DSN 或用户名。
-- 当前运行态（2026-12-16 #238）`restore-verify` 拉起的 stdio MCP 会话也继承 `PG_DSN`；当前 MCP 固定 13 工具（四写工具已退出），#239 目标是 MCP 受限账号 `MCP_PG_DSN`（不回退到 `PG_DSN`）。本验收不创建或授权生产角色，生产角色授权未执行；受限角色 SQL、回滚与验证见 [MCP 受限角色授权](mcp-pg-role.md)。
+- CLI 的 DSN 只从 `PG_DSN` 读取；报告记录库名、库身份哈希和备份哈希，不记录 DSN 或用户名。
+- `restore-verify` 不自动派生 DSN：操作者须分别显式提供 `PG_DSN` 给 CLI（连接恢复目标库）与 `MCP_PG_DSN` 给其拉起的子 stdio MCP（子进程继承环境变量）。MCP 固定 13 工具，其中 10 个 DB 工具只读 `MCP_PG_DSN`（缺失返回统一配置错误，不回退到 `PG_DSN`），`mx_search` 在 MX 上游前预检；stdio 启动不依赖 PG。本验收不创建或授权生产角色，生产角色授权未执行；受限角色 SQL、回滚与验证见 [MCP 受限角色授权](mcp-pg-role.md)。
 - `pg_restore` 使用 `--single-transaction --exit-on-error --no-owner --no-privileges`。失败时目标恢复整体回滚；重试须换一个新的空库。
 
 ## 2. 备份源库
@@ -42,10 +42,13 @@ psql postgresql://localhost/postgres -v ON_ERROR_STOP=1 \
   -c 'CREATE DATABASE qstock_test_restore_221'
 
 PG_DSN=postgresql://localhost/qstock_test_restore_221 \
+MCP_PG_DSN=postgresql://localhost/qstock_test_restore_221 \
   .venv/bin/qstock-scheduler restore-verify \
   --report-dir files/restore-acceptance-221-qstock-prod \
   --mcp-server .venv/bin/qstock-mcp
 ```
+
+`PG_DSN` 供 CLI 连接恢复目标库，`MCP_PG_DSN` 供其拉起的 stdio MCP 查询同一目标库；两者需分别显式给出，不会自动从一方派生。示例使用同一隔离库的本机连接；生产切换时 MCP 侧应显式配置受限账号 `MCP_PG_DSN`，且生产角色授权未执行前不得把本验收当作生产授权完成。
 
 `restore-verify` 依次执行：
 

@@ -39,7 +39,7 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 
 把 `PG_DSN` 中的用户、密码、主机和库名换成实际值。后续命令都在仓库根目录、同一个 shell 中执行；如果另开终端，需要重新设置 `PG_DSN`。
 
-> CLI 始终使用写账号 `PG_DSN`。当前（2026-12-16 #237）MCP 运行态仍读 `PG_DSN`；目标（#239）为独立受限账号 `MCP_PG_DSN`（不回退到 `PG_DSN`），当前只是配置契约。受限角色 SQL、回滚与验证见 [MCP 受限角色授权](mcp-pg-role.md)，生产授权未执行。
+> CLI 与核心默认使用写账号 `PG_DSN`。MCP 的 10 个 DB 工具只读独立受限账号 `MCP_PG_DSN`（#239 已实现），缺失时返回统一配置错误且不回退到 `PG_DSN`；`mx_search` 在 MX 上游前先预检该配置；stdio 启动不依赖 PostgreSQL。受限角色 SQL、回滚与验证见 [MCP 受限角色授权](mcp-pg-role.md)，生产授权未执行。
 
 **成功标志**：`.venv/bin/qstock-scheduler --help` 能显示命令列表。
 
@@ -169,7 +169,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 ### 通用规则
 
 - 命令格式为 `qstock-scheduler <子命令> [参数]`；本章示例使用仓库内的 `.venv/bin/qstock-scheduler`。
-- 写库命令依赖 `PG_DSN`。日期使用 `YYYYMMDD`；`--trading-days N` 按 A 股交易日历计算，不是 N 个自然日。
+- 写库命令依赖 `PG_DSN`；MCP 的 DB 工具依赖显式 `MCP_PG_DSN`（不回退 `PG_DSN`）。日期使用 `YYYYMMDD`；`--trading-days N` 按 A 股交易日历计算，不是 N 个自然日。
 - stdout 输出最终结构化 JSON，进度和日志输出到 stderr。通常退出码 0 表示成功，1 表示执行失败或验收有缺口，2 表示参数解析错误；对拍命令的差异语义见对应专项手册。
 - 写库操作按业务键幂等，可重复执行；采集台账为 append-only 审计记录。幂等不等于可撤销，覆盖旧值前仍需备份。
 - **baostock 使用实例租约**（ADR 0019/#173）：CLI 数据命令首次实际抓取时自动申请、命令结束自动释放；MCP 由 agent 获得用户确认后显式申请。锁冲突返回 `baostock_locked`，不静默换源；崩溃残留确认 stale 后用 `release --force`。详见 [baostock 实例租约](baostock-lease.md)。
@@ -212,10 +212,12 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 
   ```bash
   PG_DSN=postgresql://localhost/qstock_prod .venv/bin/qstock-scheduler restore-backup --report-dir files/restore-acceptance
-  PG_DSN=postgresql://localhost/qstock_test_restore .venv/bin/qstock-scheduler restore-verify --report-dir files/restore-acceptance --mcp-server .venv/bin/qstock-mcp
+  PG_DSN=postgresql://localhost/qstock_test_restore \
+  MCP_PG_DSN=postgresql://localhost/qstock_test_restore \
+    .venv/bin/qstock-scheduler restore-verify --report-dir files/restore-acceptance --mcp-server .venv/bin/qstock-mcp
   ```
 
-- **结果判断**：核对 22 张现役表定义、固定种子抽样键与整行哈希、8 个保留数据库查询接口的真实 stdio MCP 响应；只有 `restore-report.json` 为 `status="ok"` 才可生成 #250 恢复基线。全程上游请求数为 0。当前 MCP 会话仍继承 `PG_DSN`（#239 后改用 `MCP_PG_DSN`）；恢复保真验收不执行生产角色授权。
+- **结果判断**：核对 22 张现役表定义、固定种子抽样键与整行哈希、8 个保留数据库查询接口的真实 stdio MCP 响应；只有 `restore-report.json` 为 `status="ok"` 才可生成 #250 恢复基线。全程上游请求数为 0。`restore-verify` 不自动派生 DSN，操作者须分别显式提供 `PG_DSN` 给 CLI 与 `MCP_PG_DSN` 给其子 stdio MCP（子进程继承环境）；恢复保真验收不执行生产角色授权。
 - **详细手册**：[数据库备份恢复与恢复保真检查](restore-acceptance-cli.md)。
 
 #### `daily`：个股 raw 单日三源对拍
