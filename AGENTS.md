@@ -1,10 +1,11 @@
 # q_stock_skills
 
-证券数据 MCP 服务 + agent skill 家族。核心交付物是 `src/qstock_mcp` 的 stdio MCP server（`server.py` 只做 17 个工具的薄包装，逻辑全在 `tools_*` 核心层；MCP 实例显式租约入口 `baostock_lock` 见 ADR 0019），数据落 PostgreSQL 独立库，`skills/` 下是交付给外部 agent 的 skill（indicator-tools / sepa / daily-review / limit-up-analysis）。
+证券数据 MCP 服务 + agent skill 家族。核心交付物是 `src/qstock_mcp` 的 stdio MCP server（`server.py` 只做 13 个工具的薄包装，逻辑全在 `tools_*` 核心层；MCP 实例显式租约入口 `baostock_lock` 见 ADR 0019），数据落 PostgreSQL 独立库，`skills/` 下是交付给外部 agent 的 skill（indicator-tools / sepa / daily-review / limit-up-analysis）。
 
 ## Commands
 
 - 核心层测试：`.venv/bin/pytest tests/`（打 `tools_*` 层，fake 适配器 + 真实 PG 测试库，PG 不可达自动 skip）
+- 外部契约校验：`.venv/bin/pytest tests/test_external_contract.py`（快照 `docs/contracts/qstock-external-contract.json`；脚本 `scripts/qstock_external_contract.py capture/verify`）
 - indicator-tools 脚本测试：`.venv/bin/pytest skills/indicator-tools/tests/`
 
 ## 数据源与性能纪律

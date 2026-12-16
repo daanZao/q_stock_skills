@@ -1,15 +1,15 @@
 ---
 name: daily-review
-description: 每日复盘编排（午市/全天），市场级总结。当用户请求每日复盘/收盘复盘/午市复盘时使用；经 MCP 查询做数据就绪检查，agent 生成复盘结论与 markdown 报告，结论经 save_conclusion 落库（daily_review.close / daily_review.midday），报告由本 skill 落盘、路径记入结论 payload；核心数据上游不可达（三态契约）时中止复盘并落异常报告（files/daily_review_<date>_anomaly.md）；采集第四态 planned_absent（已定方向待接线的 section 占位缺席）非故障——不触发中止线、不进异常报告误报、按"计划缺席"降级出报；申万板块当日只读官网 current、历史只读官网 trend，缺失披露不转自算；个股历史只读 query_daily_qfq；涨停/连板章节经 limit-up-analysis 子技能，指数历史经 query_index_daily，相关性矩阵、量价判定与偏离值累计经 indicator-tools 管道（corr/vol_price/deviation）计算。
+description: 每日复盘编排（午市/全天），市场级总结。当用户请求每日复盘/收盘复盘/午市复盘时使用；当日盘面/快照/指数历史缺失经 qstock-scheduler 固定 CLI 补采后经 MCP 查询消费，历史模式禁一切采集/写 CLI、盘中禁写；agent 生成复盘结论与 markdown 报告，结论经 save_conclusion 落库（daily_review.close / daily_review.midday），报告由本 skill 落盘、路径记入结论 payload；核心数据上游不可达（三态契约）时中止复盘并落异常报告（files/daily_review_<date>_anomaly.md）；采集第四态 planned_absent（已定方向待接线的 section 占位缺席）非故障——不触发中止线、不进异常报告误报、按"计划缺席"降级出报；申万板块当日只读官网 current、历史只读官网 trend，缺失披露不转自算；个股历史只读 query_daily_qfq；涨停/连板章节经 limit-up-analysis 子技能，指数历史经 query_index_daily，相关性矩阵、量价判定与偏离值累计经 indicator-tools 管道（corr/vol_price/deviation）计算。
 ---
 
 # 每日复盘
 
-收盘后（午市或全天）基于当日盘面数据做的市场级总结（术语见 `CONTEXT.md`）。本 skill 为每日复盘编排的 agent skill，**轻脚本、重编排**：编排逻辑在本文件，agent 自身即 LLM，复盘结论与 markdown 报告由 agent 手写生成，不调外部 LLM API。数据一律来自 MCP 工具（盘面/快照经 `query_board_data`、`query_snapshot`、`fetch_board_snapshot`、`fetch_market_snapshot`，指数历史经 `query_index_daily`，资讯经 `mx_search`、`query_news`），不直接访问数据库；相关性矩阵、量价判定与偏离值累计经 indicator-tools 管道（`corr` / `vol_price` / `deviation`，指标目录见 `skills/indicator-tools/SKILL.md`）计算，agent 不得手算这些数字；涨停/连板章节由 limit-up-analysis 子技能承担（见 `skills/limit-up-analysis/SKILL.md`），其晋级率/梯队数字只认其落库结论 `limit_up.close`。结论经 `save_conclusion` 落库（通用结论表，见 ADR 0003 `docs/adr/0003-generic-conclusions-table.md`）；markdown 报告不走 MCP，由本 skill 落盘，路径记入结论 payload。
+收盘后（午市或全天）基于当日盘面数据做的市场级总结（术语见 `CONTEXT.md`）。本 skill 为每日复盘编排的 agent skill，**轻脚本、重编排**：编排逻辑在本文件，agent 自身即 LLM，复盘结论与 markdown 报告由 agent 手写生成，不调外部 LLM API。数据查询一律经 MCP 查询工具（盘面/快照经 `query_board_data`、`query_snapshot`，指数历史经 `query_index_daily`，资讯经 `mx_search`、`query_news`），不直接访问数据库；当日缺失补采只经 `qstock-scheduler` 固定 CLI 写入后经 MCP 重查（映射见"当日补采固定入口"），MCP 不做市场写入；相关性矩阵、量价判定与偏离值累计经 indicator-tools 管道（`corr` / `vol_price` / `deviation`，指标目录见 `skills/indicator-tools/SKILL.md`）计算，agent 不得手算这些数字；涨停/连板章节由 limit-up-analysis 子技能承担（见 `skills/limit-up-analysis/SKILL.md`），其晋级率/梯队数字只认其落库结论 `limit_up.close`。结论经 `save_conclusion` 落库（通用结论表，见 ADR 0003 `docs/adr/0003-generic-conclusions-table.md`）；markdown 报告不走 MCP，由本 skill 落盘，路径记入结论 payload。
 
-**当前与目标（#236/#237）**：ADR 0022 的目标是 CLI 唯一市场数据/schema 写方，MCP 最终 13 工具只做查询、资讯/业务产物指定读写与无 PG 写入透传；#237 时点 MCP 仍为 17 工具，保留 `fetch_board_snapshot`、`fetch_market_snapshot` 等四个过渡写工具，两个导入工具已不再隐式执行 `ensure_schema`。#238 才删除这些写工具并把本 skill 的补抓/补数迁到 `qstock-scheduler` CLI 采集后经 MCP 查询；下文数据就绪步骤中的 MCP 补抓属于当前过渡路径，不代表目标写方。schema 初始化与迁移只经 CLI（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障），MCP 工具不隐式建表。当前 MCP 运行态仍读 `PG_DSN`；`MCP_PG_DSN` 是 #239 目标受限账号配置契约（`docs/mcp-pg-role.md`），生产授权未执行。历史模式禁 fetch、盘中禁写与各级降级语义在两阶段均不变。
+**写方边界（#238 后）**：ADR 0022 已落地——`qstock-scheduler` CLI 是唯一市场数据/schema 写方；MCP 已退出 #237 过渡期的 17 工具与四个市场写工具，当前为 13 工具，只做查询、资讯/业务产物指定读写与无 PG 写入透传，市场数据表无 MCP 写路径。schema 初始化与迁移只经 CLI（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障），MCP 不隐式建表。当前 MCP 运行态仍读 `PG_DSN`；`MCP_PG_DSN` 是 #239 目标受限账号配置契约（`docs/mcp-pg-role.md`），生产授权未执行。历史模式禁一切采集/写 CLI、盘中禁写与各级降级语义不变。
 
-**查询与租约边界**：个股历史只使用纯读 `query_daily_qfq`，不接受 `adj`，不触发上游、自愈或写库，不需要 baostock 租约；不得使用旧 `query_daily`、`query_daily_raw` 或 `fetch_daily`。其他仍需租约的 baostock 工具只有在实际调用时才先询问用户、确认后 acquire，并由持有实例显式 release。历史模式仍禁用一切 fetch，不得为绕过租约或补齐 qfq 而补抓。
+**查询与租约边界**：个股历史只使用纯读 `query_daily_qfq`，不接受 `adj`，不触发上游、自愈或写库，不需要 baostock 租约；不得使用旧 `query_daily`、`query_daily_raw` 或 `fetch_daily`。其他仍需租约的 baostock 工具只有在实际调用时才先询问用户、确认后 acquire，并由持有实例显式 release。历史模式禁用一切采集/写 CLI 与 `mx_search`，不得为绕过租约或补齐 qfq 而补抓。
 
 ## 触发与模式
 
@@ -19,24 +19,41 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 - 结论类型与模式一一对应：`daily_review.close` / `daily_review.midday`；subject 固定为 `subject_type="market"`、`subject_code="_market"`。
 - 同日两个模式各自独立成行（业务键含 conclusion_type），同日同模式重复跑为 upsert，不产生重复结论；close 不覆盖 midday。
 
+## 当日补采固定入口（仅当日收盘后；历史模式与盘中禁用）
+
+历史模式（`trade_date` < 今日）与交易时段（含午市/盘中）**禁用一切采集/写 CLI**。本表只用于当日收盘后的缺失补采：CLI 只写库，每次补采后按对应 MCP 查询重查。
+
+| 缺失对象 | 固定 CLI（`<D>`＝复盘日 `yyyymmdd`） | 完成条件（MCP 重查） |
+| --- | --- | --- |
+| `market_snapshot` | `qstock-scheduler snapshot --date <D>` | `query_snapshot(trade_date=<D>, aggregate="breadth,amount")` 上涨+下跌+平盘家数 > 0 |
+| `boards`（`market_boards`） | `qstock-scheduler sw-boards --date <D>` | `query_board_data("market_boards", trade_date=<D>)` `count>0` |
+| `zt_pool` + `strong_stocks` | `qstock-scheduler limitpool --date <D>`（THS 低频：当日已采集自动跳过，封禁当日勿重试） | `query_board_data("zt_pool", <D>)` / `query_board_data("strong_stocks", <D>)` `count>0` |
+| `indices`（`market_indices`） | `qstock-scheduler close --date <D>`（固定重跑五 section；按业务键幂等，其他段也会执行并保留结果） | `query_board_data("market_indices", <D>, code="000001")` `count>0` |
+| `lhb`（可选，非核心） | `qstock-scheduler lhb --date <D>` | `query_board_data("lhb_basic", <D>)` 有行即用，缺失不阻断 |
+| 指数历史 `index_daily` | `qstock-scheduler index --date <D>`（缺更早窗口时 `--codes <code> --start <首缺日> --end <D>`） | 逐指数 `query_index_daily(index_code, limit=60)` 重查、缺口收敛即完成；仍缺按缺失降级 |
+
+- 优先用对应单段 CLI 重试缺失分段；仅 `indices` 盘面缺失使用固定五 section 的 `close`，接受其幂等整批执行。已落库 section 按业务键幂等保留。
+- `snapshot --date` 依赖主源日期时间戳；主源失败走无日期兜底源会被 `date_mismatch` 拒收，改用无参 `qstock-scheduler snapshot`（仅当日）按 `docs/snapshot-source-cli.md` 重试。
+- **退出码不作为单独中止依据**：按 CLI 输出 JSON 的 section 状态与采集台账判定；`close` 可因可选 `lhb` 段 error 返回 exit 1，核心 sections（`indices`/`boards`/`zt_pool`/`strong_stocks`）与所需段正常即继续；`lhb` error 仅记 `data_gaps`，不触发核心中止线。
+
 ## 编排流程（按顺序执行）
 
 1. **确定交易日与模式**：先取当前日期时间，判断今日是否处于交易日交易时段——工作日 9:30–15:00（含午间休市）一律视为交易时段；周末与节假日为非交易日。**必须询问用户复盘哪一天，不得静默默认当日**。**若当前处于交易时段（或当日收盘数据尚未就绪），当日复盘不可执行**：明确提示用户只能选前一交易日或更早——盘中执行会拉取未完结的盘中 bar，污染指标与数据库。**收盘前（含以 midday 名义）不得对当日执行 close 内容**；midday 模式仅限午市时段（约 11:30–13:00 前后）对当日的盘中复盘。15:00 后的当日复盘仍须经步骤 2 数据就绪检查兜底。`trade_date` 格式 `yyyymmdd`。
-   - **历史模式（`trade_date` < 今日）**：**禁用一切 fetch 步骤**（`fetch_board_snapshot`/`fetch_market_snapshot`/`qstock-scheduler init`/`mx_search` 一律不调；服务端防线（issue #78）只是第二道防线，skill 侧自觉不触发）——历史日期的缺失是既定事实，补抓只会污染或徒劳。就绪检查改为**读采集台账归因**（步骤 2 历史分支）；历史复盘可对缺失维度降级出报（见判定线），绝不补数。
+   - **历史模式（`trade_date` < 今日）**：**禁用一切采集/写 CLI 与 `mx_search`**（`qstock-scheduler` 的 `init`/`close`/`snapshot`/`sw-boards`/`limitpool`/`lhb`/`index`/`backfill`/`morning`/`qfq-*` 等任何写库命令一律不调；服务端防线（issue #78）只是第二道防线，skill 侧自觉不触发；MCP 不提供市场写工具）——历史日期的缺失是既定事实，补抓只会污染或徒劳。就绪检查改为**读采集台账归因**（步骤 2 历史分支）；历史复盘可对缺失维度降级出报（见判定线），绝不补数。
    - **判定线（历史模式）**：核心 section（`market_boards`/`zt_pool`/`strong_stocks`/`market_indices`/`market_snapshot`）经台账归因判为**永久缺失**（未采集/采集失败，非上游无数据）≥ 2 项时，**开工前提示用户确认是否仍出报**（默认继续，用户可否决）；< 2 项直接降级出报，报告显著标注 + `data_gaps` 全列。**第四态 `planned_absent`（计划缺席）不计入本条判定**——计划缺席是已定方向的迁移占位（非故障、非未采集），相关维度按"计划缺席"降级出报即可。
 2. **数据就绪检查**：
-   - **历史模式分支（`trade_date` < 今日，先读台账后探测）**：逐核心 section 调 `query_collection_log(trade_date=<复盘日>, section=<台账 section 名>)` 归因——台账 section 名用采集词汇（`boards`/`zt_pool`/`strong_stocks`/`indices`/`market_snapshot`，分别对应表 `market_boards`/`zt_pool`/`strong_stocks`/`market_indices`/`market_snapshot`）——`count=0`（无台账行）= **未采集**；末行 `status=error` = **采集失败**；`status=empty` = **上游确认无数据**（正常空数据，走降级规则）；`status=ok` = 就绪；`status=planned_absent` = **计划缺席**（第四态：已定方向待接线的迁移占位，收盘后批每日落占位台账，非故障非未采集）——判定「计划缺席」，对应维度按降级规则出报、不计入"永久缺失"判定线，表述与"未采集/采集失败"严格区分（不得混用）。"未采集/采集失败"表述为"**未采集（非正常空数据）**"并进 `data_gaps`，与"上游确认无数据"严格区分（不得混用）；台账启用日（20261017）之前的日期恒无台账行，归因写"台账启用前，采集情况不可考"，按"未采集"同等进 `data_gaps`（第四态启用前的日期同理：无 planned_absent 行不臆断）。归因后逐表查行数确认（同下方当日模式的探测法，纯查询不 fetch）。**历史模式不调下方补抓/轮询/重试。**
+   - **历史模式分支（`trade_date` < 今日，先读台账后探测）**：逐核心 section 调 `query_collection_log(trade_date=<复盘日>, section=<台账 section 名>)` 归因——台账 section 名用采集词汇（`boards`/`zt_pool`/`strong_stocks`/`indices`/`market_snapshot`，分别对应表 `market_boards`/`zt_pool`/`strong_stocks`/`market_indices`/`market_snapshot`）——`count=0`（无台账行）= **未采集**；末行 `status=error` = **采集失败**；`status=empty` = **上游确认无数据**（正常空数据，走降级规则）；`status=ok` = 就绪；`status=planned_absent` = **计划缺席**（第四态：已定方向待接线的迁移占位，收盘后批每日落占位台账，非故障非未采集）——判定「计划缺席」，对应维度按降级规则出报、不计入"永久缺失"判定线，表述与"未采集/采集失败"严格区分（不得混用）。"未采集/采集失败"表述为"**未采集（非正常空数据）**"并进 `data_gaps`，与"上游确认无数据"严格区分（不得混用）；台账启用日（20261017）之前的日期恒无台账行，归因写"台账启用前，采集情况不可考"，按"未采集"同等进 `data_gaps`（第四态启用前的日期同理：无 planned_absent 行不臆断）。归因后逐表查行数确认（同下方当日模式的探测法，纯查询不 fetch）。**历史模式不调任何补采 CLI、轮询或重试。**
    - 当日模式逐表查行数——
    - 核心 section（任一 `count=0` 即数据不全）：`market_boards` / `zt_pool` / `strong_stocks` 经 `query_board_data(table, trade_date)`；`market_indices` 整表必超结果预算，探测用单 code `query_board_data(table="market_indices", trade_date=<当日>, code="000001")`（`count>0` 即该 section 就绪，7 指数逐个取在步骤 3）；`market_snapshot` 经 `query_snapshot(trade_date=<当日>, aggregate="breadth,amount")` 探测（上涨+下跌+平盘家数 > 0 即就绪，结果同时是第一节广度/成交额数据源，复用不重查）。
    - 可选：`lhb_basic` 经 `query_board_data("lhb_basic", trade_date)`。
-   - 核心缺失先补抓后重查（**仅当日模式**；历史模式禁 fetch，见步骤 1）：`fetch_board_snapshot(trade_date, sections=<缺失 section 逗号分隔>)`（sections 取值 `indices,boards,zt_pool,strong_stocks,lhb`）、`fetch_market_snapshot(trade_date)`。**当前过渡**：这两个是 #238 前仍保留的 MCP 写工具；目标改为 `qstock-scheduler` CLI 采集/补数后经 MCP 重查。
-   - **防竞态轮询**：抓取调用超时或报错后不得立即以 `count=0` 判缺失——server 端可能仍在落库（20261014 取证：超时调用约两分钟后同表 0→71 行）。按默认 **5s × 6 次**轮询重查缺失表，期间转正即继续；轮询结束仍为 0 才判缺失，区分"0 行"与"抓取进行中"。
-   - **分段重试**：重试只用 `sections` 参数抓失败分段（单段 30s 内可返回），不整把重抓——已落库 section 幂等保留，重抓浪费上游调用。分段重试仍 `status=error` → 按三态中止线处理。
-   - **boards 当日缺失判定线**：`market_boards` 经补抓、防竞态轮询与分段重试后仍 `count=0`，且 boards 段非 `status=error`（error 走下方三态中止线）→ 判「boards 当日缺失」，板块轮动节按官网 current 缺口披露，见"板块节缺口：申万官网行情"节；不得切换申万自算口径。
-   - **三态判定与中止线**（三态契约见 ADR 0007）：补抓/分段重试后，任一核心 section `status=error`，或 `fetch_market_snapshot` 返回 `status=error`（`error_kind` 为 `upstream_unreachable` 或 `fetch_failed`）→ 进入"故障中止分支"（见下节），落异常报告、今日无复盘。`no_data_for_date`（上游正常响应但当日无数据，如非交易日/盘后未发布）与 `empty_ok`（查询条件合理的空集）为正常语义非失败，按"数据缺失红线"的降级规则继续，绝不触发中止。
-   - **第四态 `planned_absent`（计划缺席，非故障非空数据）**：补抓响应中某 section `status="planned_absent"`（`note` 含缺席原因）= 该 section 已定方向待接线、迁移占位——**不触发中止线、不进异常报告、不按缺失红线降级**：对应维度按"计划缺席"出报（报告"数据就绪台账"节判定列记「计划缺席」、`data_gaps` 注明占位原因与已定方向，不记"未采集/采集失败"）；分段重试**跳过** planned_absent 的 section（重试只会得到同样的占位响应）。当前 planned_absent 清单以 `fetch_board_snapshot` 响应与采集台账（`status=planned_absent` 行）为准。
-   - `lhb_basic` 为 0 不阻断（lhb 永不进核心集）：close 模式仅记 warning（龙虎榜盘后发布，可能尚未更新），midday 模式属预期内。lhb 段 `status=error`（三态结构化错误）与"未发布"（`rows:0 + empty_kind=no_data_for_date + note`）可区分：前者记入 `data_gaps`，后者属正常语义。
-   - 指数历史（相关性/量价复盘的前置）：7 个主要指数逐个 `query_index_daily(index_code, limit=60)`（000001/399001/399006/000300/000016/000905/000688），`count<60` 的指数标注出来。指数日线属 `qstock-scheduler init` 轻量初始化部分，缺失时可经该 CLI 命令补齐后重查；仍缺则归因与量价复盘的相关性维度降级，列入 `data_gaps`，不阻断其余复盘。
+   - 核心缺失先补采后重查（**仅当日模式**）：按"当日补采固定入口"选择对应 CLI，写入后用 MCP 重查；历史模式禁一切采集/写 CLI、盘中禁写，见步骤 1。
+   - **防竞态轮询**：CLI 补采调用超时或报错后不得立即以 `count=0` 判缺失——CLI/服务端可能仍在落库（20261014 取证：超时调用约两分钟后同表 0→71 行）。按默认 **5s × 6 次**轮询重查缺失表，期间转正即继续；轮询结束仍为 0 才判缺失，区分"0 行"与"抓取进行中"。
+   - **分段重试**：优先用"当日补采固定入口"中对应缺失 section 的单段 CLI，避免整把重抓；`indices` 盘面缺失例外，只能经固定五 section 的 `close` 幂等整批执行。分段重试后仍 `status=error`（按 CLI 输出 JSON/台账）→ 按三态中止线处理（可选 lhb 除外）。
+   - **boards 当日缺失判定线**：`market_boards` 经 `sw-boards` 补采、防竞态轮询与分段重试后仍 `count=0`，且 boards 段非 `status=error`（error 走下方三态中止线）→ 判「boards 当日缺失」，板块轮动节按官网 current 缺口披露，见"板块节缺口：申万官网行情"节；不得切换申万自算口径。
+   - **三态判定与中止线**（三态契约见 ADR 0007）：补采/分段重试后，CLI 输出 JSON 或采集台账中任一核心 section `status=error`（`error_kind` 为 `upstream_unreachable` 或 `fetch_failed`），或 `snapshot` 结果 `status=error` → 进入"故障中止分支"（见下节），落异常报告、今日无复盘。**不单独以 CLI 退出码判定**：`close` 可因可选 `lhb` 段 error 返回 exit 1，核心 sections 正常时继续，lhb error 只记 `data_gaps`。`no_data_for_date`（上游正常响应但当日无数据，如非交易日/盘后未发布）与 `empty_ok`（查询条件合理的空集）为正常语义非失败，按"数据缺失红线"的降级规则继续，绝不触发中止。
+   - **第四态 `planned_absent`（计划缺席，非故障非空数据）**：CLI 响应或采集台账中某 section `status="planned_absent"`（`note` 含缺席原因）= 该 section 已定方向待接线、迁移占位——**不触发中止线、不进异常报告、不按缺失红线降级**：对应维度按"计划缺席"出报（报告"数据就绪台账"节判定列记「计划缺席」、`data_gaps` 注明占位原因与已定方向，不记"未采集/采集失败"）；分段重试**跳过** planned_absent 的 section（重试只会得到同样的占位响应）。当前 planned_absent 清单以 CLI 响应（`close`/`sw-boards` 等 sections）与采集台账（`status=planned_absent` 行）为准。
+   - `lhb_basic` 为 0 不阻断（lhb 永不进核心集）：close 模式仅记 warning（龙虎榜盘后发布，可能尚未更新），midday 模式属预期内；当日模式需要时可用 `qstock-scheduler lhb --date <D>` 补采后重查，历史模式与盘中不改用 CLI。lhb 段 `status=error`（三态结构化错误）与"未发布"（`empty_kind=no_data_for_date` + note）可区分：前者记入 `data_gaps`，后者属正常语义。
+   - 指数历史（相关性/量价复盘的前置）：7 个主要指数逐个 `query_index_daily(index_code, limit=60)`（000001/399001/399006/000300/000016/000905/000688），`count<60` 的指数标注出来。当日模式缺失时可经 `qstock-scheduler index --date <当日>`（缺更早窗口时 `--codes <code> --start <首缺日> --end <当日>`）补齐后经 MCP 重查；历史模式禁用一切采集/写 CLI、不得补齐；仍缺则归因与量价复盘的相关性维度降级，列入 `data_gaps`，不阻断其余复盘。
    - 资讯搜索落库（可选）：就绪检查后 `mx_search(query=<资讯问句>)` 搜近期资讯并落库 `news_items`——大盘级用缺省 subject（`market`/`_market`，如"今日A股市场要闻"），焦点个股传 `subject_type="stock"` + `subject_code=<6 位代码>`。mx-search 配额与 mx-data **独立计数**（默认各 20 次/日，响应回显 `quota:{skill,used,limit}`），单次返回上限约 15 条（响应内重复条目落库前已按 news_code 去重）；本地配额触顶（`status:"error"`，不调上游）、上游自身日限（code=113）或 `MX_APIKEY`/数据库连接（当前 MCP 读 `PG_DSN`，#239 后为 `MCP_PG_DSN`）未配置时跳过本步，资讯缺失记入 `data_gaps`，不阻塞复盘。
 3. **读数**：`query_board_data` 取各核心表当日行——`market_indices` **逐 code 取**，7 大指数（000001/000016/000300/000688/000905/399001/399006）各一次 `query_board_data(table="market_indices", trade_date=<当日>, code=<指数代码>)`（整表千余行必超工具结果预算，禁止整表拉；indices 段抓取含 7 指数白名单定点补漏，正常应全命中，缺 code 记入 `data_gaps`、报告对应列标"—"）；`market_boards` / `zt_pool` / `strong_stocks` 整表取，超结果预算时走落盘通道（见下）。`market_snapshot` **不整表拉**（全市场约 5900 行、约 3MB）——广度与成交额走 server 聚合 `query_snapshot(trade_date=<当日>, aggregate="breadth,amount")`（就绪检查已取则复用），成交额前 75 走排序取前 N `query_snapshot(trade_date=<当日>, order_by="amount", limit=75)`（`order` 缺省 desc，行字段与整表一致，约 50KB 内）；聚合/topN 不可用（旧版 server）时走**落盘通道**（stdio JSON-RPC 驱动同一 MCP server 的 tools/call，结果落盘后本地取数，仍走 MCP 工具层、不直连数据库）：
    ```bash
@@ -79,7 +96,7 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 
 ## 故障中止分支与异常报告
 
-**触发线**：步骤 2 补抓/分段重试后，任一核心 section（`indices`/`boards`/`zt_pool`/`strong_stocks`）`status=error`，或 `fetch_market_snapshot` 返回 `status=error`（`error_kind` 为 `upstream_unreachable` 或 `fetch_failed`，三态契约见 ADR 0007）。第四态 `planned_absent` **不在触发线内**——计划缺席非故障，失败 section 清单不得收录 planned_absent 的 section（见模板末"计划缺席（非故障）"节）。
+**触发线**：步骤 2 补采/分段重试后，CLI 输出 JSON 或采集台账中任一核心 section（`indices`/`boards`/`zt_pool`/`strong_stocks`）`status=error`，或 `market_snapshot` 补采结果 `status=error`（`error_kind` 为 `upstream_unreachable` 或 `fetch_failed`，三态契约见 ADR 0007）。**不以 CLI 退出码单独判定**：`close` 可因可选 `lhb` 段 error 返回 exit 1 而核心 sections 正常，此时不触发中止，只在 `data_gaps` 记录 lhb。第四态 `planned_absent` **不在触发线内**——计划缺席非故障，失败 section 清单不得收录 planned_absent 的 section（见模板末"计划缺席（非故障）"节）。
 
 **动作（顺序执行）**：
 
@@ -98,7 +115,7 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 
 ## 失败 section 清单
 
-| section / 表 | 三态分类 | 工具报错 |
+| section / 表 | 三态分类 | CLI / 工具报错 |
 |---|---|---|
 | <boards> | upstream_unreachable | <工具返回的 error 串> |
 | <market_snapshot> | upstream_unreachable | <...> |
@@ -126,7 +143,7 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 
 ## 已落库部分
 
-<本次已成功 section 与行数；已落库数据保留，恢复后经 sections 参数分段幂等补抓缺失分段，不必整把重抓>
+<本次已成功 section 与行数；已落库数据保留，恢复后经对应固定 CLI 分段幂等补采缺失分段，不必整把重抓>
 
 ## 计划缺席（非故障，不触发中止）
 
@@ -137,9 +154,9 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 
 **唯一正式口径**：板块轮动节只消费申万官网发布指数——当日 current、历史 trend。`query_sw_board_daily` 的 `sw_amount_weighted` 是研究/诊断口径，与官网指数的对齐尚未经 #228 证明；本 skill 任何日期都不得调用或引用其数值，不得以"口径断交"为由把另一套算法写入正式报告。
 
-**当日 current 缺失**：步骤 2 判定为非故障空数据后，板块轮动节整节按缺口处理，不填替代数值，`data_gaps` 记录缺失表、日期和台账归因；总论不写板块主线方向，可写"板块节数据缺口"。其余数据就绪的章节照常出报；boards 段 `status=error` 仍走故障中止分支，不在本节降级。
+**当日 current 缺失**：步骤 2 经 `sw-boards` 补采后判定为非故障空数据时，板块轮动节整节按缺口处理，不填替代数值，`data_gaps` 记录缺失表、日期和台账归因；总论不写板块主线方向，可写"板块节数据缺口"。其余数据就绪的章节照常出报；boards 段 `status=error` 仍走故障中止分支，不在本节降级。
 
-**历史 trend 缺失**：逐日披露缺日。当日 current 行齐全时当日栏可正常出数；5/10 日窗口含缺日的行业，对应栏标"—"并入 `data_gaps`，不得跳过缺日改用较短窗口冒充 5/10 日，也不得把 current/trend 与任何自算结果拼成同一序列。历史模式继续零 fetch，只按台账归因。
+**历史 trend 缺失**：逐日披露缺日。当日 current 行齐全时当日栏可正常出数；5/10 日窗口含缺日的行业，对应栏标"—"并入 `data_gaps`，不得跳过缺日改用较短窗口冒充 5/10 日，也不得把 current/trend 与任何自算结果拼成同一序列。历史模式禁用一切采集/写 CLI，只按台账归因。
 
 **结构性不提供字段**：官网 current/trend 不提供涨跌平家数、成分覆盖、成分数或停牌剔除统计，报告不设这些栏目，不用自算补入，也不把它们列为官网字段缺口。板块表只保留代码、名称、当日涨跌、5 日、10 日、成交额等官网实际提供或可由其历史行计算的字段。
 
@@ -153,7 +170,7 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 
 0. **总体立场**（≤5 行摘要）：递进结构——大盘一句话 → 分类指数一句话 → 板块主线一句话 → 一句归因推论。涨跌停家数、连板梯队、龙虎榜等细节**不进总论**。
 1. **一、指数表现**：`market_indices` 七指数合并单表（收盘点位 / 涨跌幅 / 振幅 / 量比 / 成交额 / **20 日涨跌** / **20 日区间位置**——区间上下沿与今日所处位置，经 `query_index_daily` 60 日序列与 chg/rolling 管道）；**涨跌家数**（全市场及分市场、环比昨日）与**两市成交额及环比**并入本节（`market_snapshot` 聚合）。
-2. **二、板块轮动**：`market_boards` 申万官网双级行业表（board_type=industry_l1 一级 31 / industry_l2 二级 124，issue #118 东财口径退役）带**当日 + 5 日 + 10 日涨跌**（当日 current、历史 trend，chg 管道口径，见步骤 3"板块历史"）；current/trend 缺失按"板块节缺口"规则披露，不消费自算。抓取响应的 `planned_absent_fields` 已机器可读声明申万不发布的三字段（主力资金净流入/量比/领涨股，永久弃用口径）——本节不设对应栏目、不入 `data_gaps`、列恒 NULL 不表述为缺口；涨跌平家数、成分覆盖和停牌统计同样因官网结构性不提供而不设栏目；**概念板块强度栏目已永久退役**（issue #119 准入闸未过，#106 弃用方案定稿）：整栏不设、不入 `data_gaps`（弃用面非数据缺口）。
+2. **二、板块轮动**：`market_boards` 申万官网双级行业表（board_type=industry_l1 一级 31 / industry_l2 二级 124，issue #118 东财口径退役）带**当日 + 5 日 + 10 日涨跌**（当日 current、历史 trend，chg 管道口径，见步骤 3"板块历史"）；current/trend 缺失按"板块节缺口"规则披露，不消费自算。`sw-boards`/`close` 响应的 `planned_absent_fields` 已机器可读声明申万不发布的三字段（主力资金净流入/量比/领涨股，永久弃用口径）——本节不设对应栏目、不入 `data_gaps`、列恒 NULL 不表述为缺口；涨跌平家数、成分覆盖和停牌统计同样因官网结构性不提供而不设栏目；**概念板块强度栏目已永久退役**（issue #119 准入闸未过，#106 弃用方案定稿）：整栏不设、不入 `data_gaps`（弃用面非数据缺口）。
 3. **三、涨停/连板与龙虎榜**：close 模式引用 limit-up-analysis 子技能的 `limit_up.close` 结论——`summary`、连板梯队、晋级率、归因三维、龙头点评原样引用并注明来源；midday 模式降级为 `zt_pool` 结构统计（涨停/跌停/炸板家数、连板高度、炸板率（口径见"口径附注"））；`strong_stocks` 入选理由聚类两种模式均保留。**涨停/跌停/炸板率与封板节奏为全报告唯一出处**。**严重异动监控（仅 close 模式）**：连板股 10/30 日偏离值累计（deviation 管道输出）与临近阈值预警（达交易所阈值 80% 即预警）；**高标躲异动回调时提示观察同题材后排承接**（题材以 `reason_type` 为准，一两句提示，不展开）。**龙虎榜并入本节**：`lhb_basic` 净买卖前列、`lhb_stock_statistic` 近三月常客、`lhb_yyb_capital` / `lhb_yyb_most` 席位动向，与情绪结构交叉阅读；数据缺失则标注，不强行展开。
 4. **四、成交额前 75 结构分析**：口径为 `query_snapshot` 当日快照按成交额（`amount`）降序前 75（`order_by="amount", limit=75`，落盘通道备用，见步骤 3）。**行业聚类分一级/二级两档**——"前 75 中 X 行业占 N 只、合计成交 Y 亿"（行业归属经申万成分字典 `sw_industry_class` point-in-time 归属换口径，一级按行业码前 2 位、二级按前 4 位，与 boards 主口径同源）；**概念强度栏目已随概念板块永久退役**（issue #119，同第二节，不设栏目、不入 `data_gaps`）；结合热门股对其指数的影响因子（成交额占两市比例、经 corr 与所属指数的 20 日相关性）；异常放量、量价背离标注保留。定性分析为主；完整 75 只名单放报告附录表格。无法确认归属的个股单列"归属未确认"，不得凭记忆归类。
 5. **五、归因与量价复盘**：
@@ -169,7 +186,7 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 - **振幅口径**：`market_indices.amplitude` 与 `index_daily.amplitude` 字段存在但长期为 null（无来源）。报告中需要振幅时按**派生口径**自算并注明"（派生）"：振幅 =（当日最高 − 当日最低）÷ 昨收 × 100%（经 20261013 创业板指数据交叉验证：派生 4.6885% ≈ 东财口径 4.69%）。字段为 null 属现状，不报错不入 `data_gaps`；派生所需 high/low/pre_close 同行为 null 时该栏标"—"。
 - **资金流字段永久弃用**（issue #113，spec #111/#102）：板块/概念维度的主力资金净流入等资金流字段为永久弃用面——已从采集清单删除（无任何抓取/落库路径），报告不设该栏目、`data_gaps` 不列、不降级表述；历史报告中该栏目为弃用前产物。类似弃用面（整 section）从采集清单删除后同样不得出现在任何报告/落库尝试中。
 - **概念维度永久退役**（issue #119，spec #111；调研 #106）：概念板块维度（概念强度栏目、前 75 概念聚类、个股概念归属）为永久弃用面——THS 概念成分端点准入闸实测未过（q.10jqka.com.cn 成分分页端点对本机 IP 级封禁，带有效 hexin-v + Referer 首请求即 403 Nginx forbidden，2026-10-20/10-25 两次独立实测同结论），按 #106 弃用方案定稿。报告不设概念栏目、`data_gaps` 不列（弃用面非数据缺口）、不按缺失降级；存量 market_boards 概念行与成分字典 'em' 体系行保留只读，不参与任何计算；领涨股/成分交叉命中无自算来源，一并弃用。
-- **申万板块口径与三字段缺席**（issue #118，spec #111）：boards 行业维度主口径为申万官网双级（board_type=industry_l1 一级 31 / industry_l2 二级 124），历史经 `backfill --source sw` 深至 1999；申万不发布的量比/领涨股/资金流三字段按 planned_absent 语义处理——`fetch_board_snapshot` 响应 `planned_absent_fields` 与采集台账 detail 机器可读声明，列恒 NULL，不设栏目、不入 `data_gaps`、不表述为数据缺口；板块估值维度（换手率/PE/PB/流通市值/股息率）为 T+1（次晨批落 `sw_board_valuation`），收盘版报告不消费、次日修订版可用。
+- **申万板块口径与三字段缺席**（issue #118，spec #111）：boards 行业维度主口径为申万官网双级（board_type=industry_l1 一级 31 / industry_l2 二级 124），历史经 `backfill --source sw` 深至 1999；申万不发布的量比/领涨股/资金流三字段按 planned_absent 语义处理——`sw-boards`/`close` 响应 `planned_absent_fields` 与采集台账 detail 机器可读声明，列恒 NULL，不设栏目、不入 `data_gaps`、不表述为数据缺口；板块估值维度（换手率/PE/PB/流通市值/股息率）为 T+1（次晨批落 `sw_board_valuation`），收盘版报告不消费、次日修订版可用。
 - **炸板率**（单点定义）：炸板率 = 炸板家数 ÷（涨停家数 + 炸板家数）。全报告唯一数值出处在涨停/连板节，其他节引用结论不复述。
 - **corr 序列末日剔除**：corr 输入序列末日早于 `trade_date` 的（该标的当日无有效数据），剔除该序列并在矩阵旁标注覆盖率（如"4/7"）；与"行数不足 20/60 窗口剔除"同属剔除规则，分别注明原因。
 
@@ -198,7 +215,7 @@ payload 结构由本 skill 约定（server 不校验，见 ADR 0003），建议�
 
 ## 报告格式
 
-固定章节：标题 `## <yyyymmdd> 每日复盘（收盘）` / `## <yyyymmdd> 每日复盘（午市）`（含日期与时点）→ **总体立场**（≤5 行摘要，递进：大盘→分类指数→板块主线→一句归因推论，无论据无细节数字）→ 一、指数表现（七指数合并单表 + 涨跌家数与两市成交额）→ 二、板块轮动（申万一级+二级行业当日/5 日/10 日涨跌；概念强度栏目已退役不设）→ 三、涨停/连板与龙虎榜（close 模式注明"本节梯队与晋级率引自 limit_up.close 结论"；午市为 zt_pool 结构统计；含严重异动监控与龙虎榜资金）→ 四、成交额前 75 结构 → 五、归因与量价复盘 → 六、风险提示（仅增量）→ 数据缺口（逐条列出缺失维度及其对结论的影响）→ **数据就绪台账**（各核心表/section 一行：count / 判定（就绪·未采集·采集失败·上游确认无数据·计划缺席）/ 归因（台账 source、error_kind、planned_absent 原因或"台账启用前不可考"）；历史模式此节为台账归因的落盘记录，当日模式记录探测与补抓结果）→ 附录：成交额前 75 完整名单（表格：代码/名称/成交额/涨跌幅/行业归属/与所属指数 20 日相关性，缺失列标"—"）→ 末尾注明数据来源表与快照时点。引用资讯按上节约定随文标注。**数据点唯一出处**：炸板率/涨跌停家数只在第三节，成交额环比只在第一节，各节引用结论不复述数字。
+固定章节：标题 `## <yyyymmdd> 每日复盘（收盘）` / `## <yyyymmdd> 每日复盘（午市）`（含日期与时点）→ **总体立场**（≤5 行摘要，递进：大盘→分类指数→板块主线→一句归因推论，无论据无细节数字）→ 一、指数表现（七指数合并单表 + 涨跌家数与两市成交额）→ 二、板块轮动（申万一级+二级行业当日/5 日/10 日涨跌；概念强度栏目已退役不设）→ 三、涨停/连板与龙虎榜（close 模式注明"本节梯队与晋级率引自 limit_up.close 结论"；午市为 zt_pool 结构统计；含严重异动监控与龙虎榜资金）→ 四、成交额前 75 结构 → 五、归因与量价复盘 → 六、风险提示（仅增量）→ 数据缺口（逐条列出缺失维度及其对结论的影响）→ **数据就绪台账**（各核心表/section 一行：count / 判定（就绪·未采集·采集失败·上游确认无数据·计划缺席）/ 归因（台账 source、error_kind、planned_absent 原因或"台账启用前不可考"）；历史模式此节为台账归因的落盘记录，当日模式记录探测与补采结果）→ 附录：成交额前 75 完整名单（表格：代码/名称/成交额/涨跌幅/行业归属/与所属指数 20 日相关性，缺失列标"—"）→ 末尾注明数据来源表与快照时点。引用资讯按上节约定随文标注。**数据点唯一出处**：炸板率/涨跌停家数只在第三节，成交额环比只在第一节，各节引用结论不复述数字。
 
 ## 数据缺失红线
 
@@ -211,13 +228,13 @@ payload 结构由本 skill 约定（server 不校验，见 ADR 0003），建议�
 - **指数历史缺失降级**：某指数 `query_index_daily` 行数不足 20/60 日窗口时，该指数从对应 corr 矩阵剔除并在矩阵旁标注；不足 7 个指数时矩阵按可得子集出，注明覆盖率。
 - **前 75 个股序列部分缺失**：单股 `query_daily_qfq` 失败或行数不足时，该股从相关性与量价标注中剔除、名单表格对应列标"—"，聚类的"合计成交"仍以快照为准（快照在则名单在），覆盖率在报告中注明。
 - **归因只定性**：`market_boards` 无板块权重，指数涨跌归因只做"领涨/领跌板块 + 板块内涨停家数"的定性表述，不得编造板块对指数点数的贡献值。
-- **故障即中止，空数据才降级**：核心 section 或 `market_snapshot` 抓取 `status=error`（三态分类 `upstream_unreachable` / `fetch_failed`，ADR 0007）时进入故障中止分支——落异常报告、今日无复盘，不得降级出报。本节其余降级规则（标"—"、入 `data_gaps`、维度降级继续）仅适用于**正常空数据**（`no_data_for_date` 上游正常响应但当日无数据、`empty_ok` 查询条件合理的空集），故障场景不适用。
+- **故障即中止，空数据才降级**：核心 section 或 `market_snapshot` 补采 `status=error`（三态分类 `upstream_unreachable` / `fetch_failed`，ADR 0007）时进入故障中止分支——落异常报告、今日无复盘，不得降级出报；判定按 CLI 输出 JSON/台账的 section 状态，不单独以退出码为准（可选 lhb error 不触发核心中止）。本节其余降级规则（标"—"、入 `data_gaps`、维度降级继续）仅适用于**正常空数据**（`no_data_for_date` 上游正常响应但当日无数据、`empty_ok` 查询条件合理的空集），故障场景不适用。
 - **落库失败即中止**：`save_conclusion` 失败时向用户报告失败，不算复盘完成。
-- **不绕过工具直写数据库**：工具入口失败（含上游脏数据撞键、落库缺陷）时记入 `data_gaps` 并向用户报告缺陷、等待修复后重跑；不得 import 仓库内部函数直连数据库写入——直写会绕过 schema 约束与工具层语义，且让缺陷隐形。
+- **不绕过固定入口直写数据库**：CLI 或 MCP 入口失败（含上游脏数据撞键、落库缺陷）时记入 `data_gaps` 并向用户报告缺陷、等待修复后重跑；不得 import 仓库内部函数直连数据库写入——直写会绕过 schema 约束与入口层语义，且让缺陷隐形。
 
 ## 调度配置
 
-本技能**不内置调度**；本节是给用户自行安装定时任务的现成配置，按需选用其一。定时触发等价于手动触发 close 模式——交易日判断与数据就绪检查由技能自身流程兜底（核心缺失先补抓后重查、故障即中止，见"编排流程""故障中止分支"与"数据缺失红线"），调度侧无需判断交易日、无需等数据就绪。样例按收盘后 15:45 唤起给出；**数据最全的复盘窗口是 19:30 之后**（THS 涨停池与 baostock 复权此时均已就绪，见"触发与模式"），追求完整涨停/连板章节可把下方时刻改为 19:35 之后。
+本技能**不内置调度**；本节是给用户自行安装定时任务的现成配置，按需选用其一。定时触发等价于手动触发 close 模式——交易日判断与数据就绪检查由技能自身流程兜底（核心缺失经固定 CLI 补采后重查、故障即中止，见"编排流程""故障中止分支"与"数据缺失红线"），调度侧无需判断交易日、无需等数据就绪。样例按收盘后 15:45 唤起给出；**数据最全的复盘窗口是 19:30 之后**（THS 涨停池与 baostock 复权此时均已就绪，见"触发与模式"），追求完整涨停/连板章节可把下方时刻改为 19:35 之后。
 
 ### macOS launchd
 

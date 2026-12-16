@@ -33,10 +33,15 @@
                              单段重跑/冒烟）；--check 三方位对拍（申万官网
                              vs 库内落库行 vs 库内自算，不落库），--limit
                              只对拍前 N 个板块（冒烟用）。
-  sw-dict [--url U]          申万成分字典在线刷新（issue #118）：官网分类
-                             xls 直链下载 → 解析 → 清空重载 'sw' 体系
-                             （含北交所归属），复用 import_board_classification
-                             事务语义，幂等可重复。
+  sw-dict [--url U | --file PATH]
+                             申万成分字典导入（#118/#238）：缺省或 --url 走
+                             官网分类 xls 直链下载刷新；--file 直接导入本地
+                             xls 文件（固定 source_system='sw'）；两者互斥，
+                             均调用 import_board_classification 事务语义，
+                             幂等可重复。
+  sw-meta                    申万行业名称表（sw_industry_meta）种子导入
+                             （#74/#238）：内置 CSV 种子按 industry_code
+                             幂等 upsert，不碰成分变更史。
   daily --check --codes A,B [--date D]
                              个股 raw 日线单日对拍（issue #234）：逐源直取
                              腾讯→新浪→baostock 不复权行情做字段级比较，固定
@@ -115,7 +120,7 @@ from .baostock_lease import BaostockLease, LeaseContext, use_lease_context
 from .cli_output import CliOutput
 from .daily_parity import compare_daily_sources
 from .dates import normalize_date, today_str, trading_day_window
-from .db import connect
+from .db import connect, ensure_schema
 from .fetch_chain import (
     AllSourcesFailed,
     aggregate_error_kind,
@@ -671,12 +676,50 @@ def cmd_sw_boards(
     return 0 if not failed else 1
 
 
-def cmd_sw_dict(url: str | None = None) -> int:
-    """申万成分字典在线刷新（issue #118）：官网分类 xls → 清空重载 'sw'。"""
-    from .tools_init import refresh_sw_dict
+def _ensure_schema_for_write(job: str) -> bool:
+    """CLI 写路径显式幂等建表保障（ADR 0022）；失败 emit error 并返回 False。"""
+    conn, err = connect()
+    if err:
+        _emit({"status": "error", "job": job, "error": err})
+        return False
+    try:
+        ensure_schema(conn)
+    except Exception as e:  # noqa: BLE001 - CLI 层收敛为自描述错误
+        _emit({
+            "status": "error",
+            "job": job,
+            "error": f"数据库建表失败: {e}",
+        })
+        return False
+    finally:
+        conn.close()
+    return True
 
-    result = refresh_sw_dict(url=url)
+
+def cmd_sw_dict(url: str | None = None, file_path: str | None = None) -> int:
+    """申万成分字典导入（#118/#238）：本地文件或官网分类 xls 清空重载 'sw'。"""
+    if not _ensure_schema_for_write("sw-dict"):
+        return 1
+    if file_path is not None:
+        from .tools_init import import_board_classification
+
+        result = import_board_classification("sw", file_path)
+    else:
+        from .tools_init import refresh_sw_dict
+
+        result = refresh_sw_dict(url=url)
     _emit({"job": "sw-dict", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_sw_meta() -> int:
+    """申万行业名称表种子导入（#74/#238）幂等 upsert。"""
+    from .tools_init import import_sw_industry_meta
+
+    if not _ensure_schema_for_write("sw-meta"):
+        return 1
+    result = import_sw_industry_meta()
+    _emit({"job": "sw-meta", **result})
     return 0 if result.get("status") == "ok" else 1
 
 
@@ -1279,9 +1322,14 @@ def _main(argv: list[str] | None = None,
     p_sw_boards.add_argument("--limit", type=int, default=None,
                              help="只对拍前 N 个板块（按官网清单序，冒烟用；抓取模式忽略）")
     p_sw_dict = sub.add_parser(
-        "sw-dict", help="申万成分字典在线刷新：官网分类 xls 清空重载 'sw' 体系")
-    p_sw_dict.add_argument("--url", default=None,
-                           help="分类 xls 直链，缺省申万官网 SwClass2021 文件")
+        "sw-dict", help="申万成分字典导入：本地文件或官网分类 xls 清空重载 'sw' 体系")
+    sw_dict_source = p_sw_dict.add_mutually_exclusive_group()
+    sw_dict_source.add_argument("--url", default=None,
+                                help="分类 xls 直链，缺省申万官网 SwClass2021 文件")
+    sw_dict_source.add_argument("--file", dest="file_path", default=None,
+                                help="本地分类 xls 文件路径（固定 source_system='sw'）")
+    sub.add_parser(
+        "sw-meta", help="申万行业名称表种子导入：内置 CSV 按 industry_code 幂等 upsert")
     p_daily = sub.add_parser(
         "daily", help="个股 raw 日线：单日三源对拍（--check，固定 adj=none）")
     p_daily.add_argument("--check", action="store_true", required=True,
@@ -1508,7 +1556,9 @@ def _main(argv: list[str] | None = None,
                 adapters=adapters,
             )
         if args.command == "sw-dict":
-            return cmd_sw_dict(url=args.url)
+            return cmd_sw_dict(url=args.url, file_path=args.file_path)
+        if args.command == "sw-meta":
+            return cmd_sw_meta()
         if args.command == "fundamentals":
             return cmd_fundamentals(
                 codes_arg=args.codes,

@@ -7,11 +7,11 @@
 ### 项目定位
 
 **MCP 数据服务**:
-本项目的核心交付物：一个 MCP server，作为旧 B/S 分析系统 Server 端的替代品，直接向 AI agent 提供市场数据查询、透传、资讯与分析结论持久化能力。市场数据与 schema 的生产写方统一为 CLI，MCP 不执行市场数据写入或 DDL；资讯与业务产物是指定的可写例外。这是 ADR 0022 的目标边界；2026-12-16 #237 时点当前 MCP 仍为 17 工具，#238 前保留四个市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`），目标 13 工具由 #238 收敛。
+本项目的核心交付物：一个 MCP server，作为旧 B/S 分析系统 Server 端的替代品，直接向 AI agent 提供市场数据查询、透传、资讯与分析结论持久化能力。市场数据与 schema 的生产写方统一为 CLI，MCP 不执行市场数据写入或 DDL；资讯与业务产物是指定的可写例外。2026-12-16 #238 起当前 MCP 恰好为 ADR 0022 的 13 工具（市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传）；四个旧市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）已退出 MCP 工具面，核心逻辑保留供 CLI 调用。
 _Avoid_: 后端、B/S 服务
 
 **CLI 写库 / MCP 消费**:
-市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。schema 初始化与迁移只经 CLI；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。目标配置契约（#239）：MCP 使用独立受限 `MCP_PG_DSN`（不回退到 `PG_DSN`），CLI 使用 `PG_DSN`；当前运行态 MCP 仍读 `PG_DSN`，`MCP_PG_DSN` 仅为已交付配置契约，生产授权未执行。两端入口与测试各自独立，共同能力只经显式共享核心复用，表结构是两端共同契约。
+市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。市场采集与派生只经 CLI（当前 27 个命令，含 `sw-dict --file PATH`/在线 `sw-dict` 与 `sw-meta`，相关写路径显式执行 `ensure_schema`）。schema 初始化与迁移只经 CLI；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。目标配置契约（#239）：MCP 使用独立受限 `MCP_PG_DSN`（不回退到 `PG_DSN`），CLI 使用 `PG_DSN`；当前运行态 MCP 仍读 `PG_DSN`，`MCP_PG_DSN` 仅为已交付配置契约，生产授权未执行。两端入口与测试各自独立，共同能力只经显式共享核心复用，表结构是两端共同契约。
 _Avoid_: MCP 市场数据写入、MCP 初始化、MCP DDL、MCP 与 CLI 共用写账号、CLI/MCP 互相依赖
 
 **生产库**:
@@ -45,7 +45,7 @@ _Avoid_: 旧测试节点清单、内部函数 import 清单、只记录 commit S
 ### MCP 数据服务的五个能力面
 
 **抓取（fetch）**:
-执行 web 数据源接口获取证券数据，多源 fallback（按能力面定序；个股日线内部采集为 baostock 优先、替代源只补单票 raw，全市场快照为 腾讯批量报价 → 腾讯 rank 榜单 → 新浪直连，见 `docs/knowledge-graph.md`）。公共 MCP 不提供个股日线抓取入口。
+执行 web 数据源接口获取证券数据，多源 fallback（按能力面定序；个股日线内部采集为 baostock 优先、替代源只补单票 raw，全市场快照为 腾讯批量报价 → 腾讯 rank 榜单 → 新浪直连，见 `docs/knowledge-graph.md`）。市场数据采集与派生只经 CLI，MCP 不提供市场写工具或个股日线抓取入口；技能当日补采经固定 CLI 写入后经 MCP 重查。
 _Avoid_: 爬虫
 
 **抓取三态错误契约**:
@@ -53,7 +53,7 @@ _Avoid_: 爬虫
 _Avoid_: 抓取失败（不加限定时）
 
 **核心 section**:
-`fetch_board_snapshot` 盘面 section 中必须可用的显式子集（indices/boards/zt_pool/strong_stocks；lhb 及未来新增 section 默认非核心，入核心集是被记录的决策）。任一核心 section 因 `upstream_unreachable` 失败 → 工具整体 error 并携带 per-section 明细；中途失败不回滚，可用 `sections` 参数分段幂等重试。
+核心函数 `tools_board.fetch_board_snapshot`（由 CLI `close`/`limitpool`/`sw-boards` 调用）盘面 section 中必须可用的显式子集（indices/boards/zt_pool/strong_stocks；lhb 及未来新增 section 默认非核心，入核心集是被记录的决策）。任一核心 section 因 `upstream_unreachable` 失败 → 该次采集整体 error 并携带 per-section 明细；中途失败不回滚，可用 `sections` 参数分段幂等重试（CLI 对应分段命令）。
 _Avoid_: 必需 section、关键 section
 
 **规格化落库（ingest）**:
@@ -95,7 +95,7 @@ _Avoid_: 元（库内金额口径）
 _Avoid_: 手（库内成交量口径）
 
 **成分字典**:
-板块成分归属的库内真源表（stock × 板块 × 生效日期）。现内容为申万行业分类变更史（`qstock-scheduler sw-dict` 在线刷新，issue #118：申万官网分类 xls 直链下载、以文件为准清空重载 'sw' 体系，含北交所归属；手工导入入口 import_board_classification 仍保留）；source_system 体系列（'sw'/'em' 等）中 'em' 为东财概念成分预留，其写路径已随概念维度退役摘除（issue #119），存量行保留只读。point-in-time 归属 = 生效日期 ≤ 当日的最新行。
+板块成分归属的库内真源表（stock × 板块 × 生效日期）。现内容为申万行业分类变更史（`qstock-scheduler sw-dict` 在线刷新，issue #118：申万官网分类 xls 直链下载、以文件为准清空重载 'sw' 体系，含北交所归属；本地文件导入为 `qstock-scheduler sw-dict --file PATH`，与 `--url` 互斥且固定 'sw'，复用核心函数 `import_board_classification` 事务语义，不再作为 MCP 工具）；source_system 体系列（'sw'/'em' 等）中 'em' 为东财概念成分预留，其写路径已随概念维度退役摘除（issue #119），存量行保留只读。point-in-time 归属 = 生效日期 ≤ 当日的最新行。
 _Avoid_: 板块映射表
 
 **自算板块行情**:
@@ -107,7 +107,7 @@ strong_stocks 的库内派生产出口径（issue #120/#215，ADR 0012/0021）�
 _Avoid_: 强势股抓取、单分支冒充完整结果
 
 **采集台账**:
-一切写库动作（fetch/init/调度/手动补抓）的 append-only 审计表 `collection_log`：每次采集动作落一行（交易日/section/status/来源/行数/error_kind/起止时间），全历史保留。status 词表 = 采集结果三态 ok/empty/error + 编排第四态 planned_absent（计划缺席）。就绪检查先读台账：无行=未采集、empty=上游确认无数据、error=采集失败、planned_absent=计划缺席（迁移占位，非故障非未采集），表述不得混用。低频纪律的"每日一次"守卫也读台账（当日已 ok/empty 即跳过上游，issue #120）。内部日线以 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 采集和 qfq 初始化/追加；事件防重、提交断点和 pending 以业务表及运行工件为判据，不用台账代替事务状态。
+一切写库动作（CLI 采集/初始化/调度/手动补抓/导入）的 append-only 审计表 `collection_log`：每次采集动作落一行（交易日/section/status/来源/行数/error_kind/起止时间），全历史保留。status 词表 = 采集结果三态 ok/empty/error + 编排第四态 planned_absent（计划缺席）。就绪检查先读台账：无行=未采集、empty=上游确认无数据、error=采集失败、planned_absent=计划缺席（迁移占位，非故障非未采集），表述不得混用。低频纪律的"每日一次"守卫也读台账（当日已 ok/empty 即跳过上游，issue #120）。内部日线以 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 采集和 qfq 初始化/追加；事件防重、提交断点和 pending 以业务表及运行工件为判据，不用台账代替事务状态。
 _Avoid_: 采集日志、抓取记录
 
 **计划缺席（planned_absent）**:

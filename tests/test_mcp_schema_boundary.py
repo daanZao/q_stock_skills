@@ -1,29 +1,47 @@
-"""公共 MCP 入口的 schema 边界（issue #237）。
+"""公共 MCP 工具面与 schema 边界（issue #237、#238，ADR 0022）。
 
-从空 public schema 调用 MCP 工具时，import_board_classification 与
-import_sw_industry_meta 不得隐式建表；schema 由 CLI `qstock-scheduler init`
-准备。两工具返回自描述 error，且 public schema 仍无表。
+MCP 只保留 13 个查询/透传/资讯与结论工具；四个市场写入口
+（import_board_classification、import_sw_industry_meta、
+fetch_market_snapshot、fetch_board_snapshot）不在公共工具面，且列出或
+调用 MCP 工具不会隐式创建或修改 public schema。schema 初始化与迁移由 CLI 负责。
 """
 
 import asyncio
-import json
-from pathlib import Path
 
 import psycopg2
+import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from qstock_mcp import server
 
 from conftest import reset_test_schema
 
-SAMPLE = (
-    Path(__file__).resolve().parent / "fixtures" / "StockClassifyUse_stock.xls"
-)
+ADR0022_TOOLS = {
+    "query_daily_qfq",
+    "query_index_daily",
+    "query_sw_board_daily",
+    "query_snapshot",
+    "query_board_data",
+    "query_collection_log",
+    "mx_search",
+    "query_news",
+    "save_conclusion",
+    "query_conclusions",
+    "get_fundamentals",
+    "mx_query",
+    "baostock_lock",
+}
+REMOVED_WRITE_TOOLS = {
+    "import_board_classification",
+    "import_sw_industry_meta",
+    "fetch_market_snapshot",
+    "fetch_board_snapshot",
+}
 
 
-def _call_mcp_tool(name: str, arguments: dict) -> dict:
-    result = asyncio.run(server.mcp.call_tool(name, arguments))
-    assert result.content, "MCP 工具调用必须返回自描述内容"
-    return json.loads(result.content[0].text)
+def _tool_names() -> set[str]:
+    tools = asyncio.run(server.mcp.list_tools())
+    return {tool.name for tool in tools}
 
 
 def _public_tables(dsn: str) -> list[str]:
@@ -39,35 +57,24 @@ def _public_tables(dsn: str) -> list[str]:
         conn.close()
 
 
-def test_import_board_classification_does_not_create_schema(pg_test):
+def test_mcp_public_tool_surface_is_exactly_adr0022_thirteen():
+    names = _tool_names()
+
+    assert names == ADR0022_TOOLS
+
+
+def test_removed_mcp_write_tools_are_absent_and_rejected_without_schema_change(
+    pg_test,
+):
     reset_test_schema(pg_test)
     assert _public_tables(pg_test) == []
 
-    result = _call_mcp_tool(
-        "import_board_classification",
-        {"source_system": "sw", "file_path": str(SAMPLE)},
-    )
+    names = _tool_names()
+    assert names == ADR0022_TOOLS
 
-    assert result["status"] == "error"
-    assert result["tool"] == "import_board_classification"
-    assert result["params"] == {
-        "source_system": "sw",
-        "file_path": str(SAMPLE),
-    }
-    assert result["error"]
-    assert "PG_DSN" not in result["error"]
-    assert _public_tables(pg_test) == []
+    for tool_name in sorted(REMOVED_WRITE_TOOLS):
+        assert tool_name not in names
+        with pytest.raises(ToolError, match=f"Unknown tool: {tool_name}"):
+            asyncio.run(server.mcp.call_tool(tool_name, {}))
 
-
-def test_import_sw_industry_meta_does_not_create_schema(pg_test):
-    reset_test_schema(pg_test)
-    assert _public_tables(pg_test) == []
-
-    result = _call_mcp_tool("import_sw_industry_meta", {})
-
-    assert result["status"] == "error"
-    assert result["tool"] == "import_sw_industry_meta"
-    assert result["params"] == {}
-    assert result["error"]
-    assert "PG_DSN" not in result["error"]
     assert _public_tables(pg_test) == []

@@ -93,27 +93,6 @@ def query_daily_qfq(
 
 
 @mcp.tool()
-def import_board_classification(source_system: str, file_path: str) -> dict:
-    """以文件为准清空重载成分字典（init 能力面）：事务内删除该 source_system 全部成分行后按文件重载（文件含全历史变更，陈旧行不残留），重复调用幂等。
-
-    source_system 本期仅支持 'sw'（申万行业；多体系化为东财概念预留）。
-    file_path 为申万分类 .xls 文件路径（表头：股票代码/计入日期/行业代码/更新日期；
-    股票代码自动补零至 6 位）。文件缺失或格式错误走统一 error 契约。
-    """
-    return tools_init.import_board_classification(source_system, file_path)
-
-
-@mcp.tool()
-def import_sw_industry_meta() -> dict:
-    """申万行业名称表种子导入（init 能力面）：仓库内置 CSV 种子按 industry_code 幂等 upsert 到 sw_industry_meta，重复调用行数不变。
-
-    只动行业名称表，不碰成分变更史（sw_industry_class）；名称修正即改种子
-    后重新调用。返回 {"status": "ok", "rows": 写入行数}。
-    """
-    return tools_init.import_sw_industry_meta()
-
-
-@mcp.tool()
 def query_sw_board_daily(
     trade_date: str | None = None,
     level: int = 1,
@@ -149,18 +128,6 @@ def query_index_daily(
 
 
 @mcp.tool()
-def fetch_market_snapshot(trade_date: str | None = None) -> dict:
-    """抓取全市场快照（约 5000+ 只 A 股）并落库：单次调用，腾讯批量报价 → 腾讯 rank 榜单 → 新浪直连 fallback（issue #116），按 (trade_date, stock_code) 幂等 upsert。
-
-    API 返回的最新交易日优先于传入的 trade_date（yyyymmdd 或 yyyy-mm-dd）。
-    错误三态（ADR 0007）：全源失败时 error_kind=upstream_unreachable（连接级故障，
-    带 retry_advice 与逐源 attempted_sources 明细）或 fetch_failed；上游正常响应但
-    该日期无数据返回 status ok + empty_kind=no_data_for_date（非失败）。
-    """
-    return tools_snapshot.fetch_market_snapshot(trade_date)
-
-
-@mcp.tool()
 def query_snapshot(
     trade_date: str | None = None,
     stock_code: str | None = None,
@@ -182,21 +149,6 @@ def query_snapshot(
     return tools_snapshot.query_snapshot(
         trade_date, stock_code, aggregate, order_by, order, limit
     )
-
-
-@mcp.tool()
-def fetch_board_snapshot(trade_date: str | None = None, sections: str | None = None) -> dict:
-    """抓取盘面快照并落库：指数/板块/涨跌停池/强势股/龙虎榜五 section 独立抓取、独立 commit（中途失败不回滚，按 trade_date 幂等，可用 sections 分段重试）。
-
-    trade_date: yyyymmdd 或 yyyy-mm-dd，缺省今天；sections: 逗号分隔子集
-    （可选 indices,boards,zt_pool,strong_stocks,lhb），缺省全量。
-    核心 section（indices/boards/zt_pool/strong_stocks，ADR 0007 三态契约）因上游不可达
-    失败 → 整体 error（error_kind=upstream_unreachable + retry_advice + per-section
-    成败/行数/逐源明细）；lhb 永不进核心集。盘中龙虎榜无数据返回
-    rows:0 + note + empty_kind=no_data_for_date（盘后发布，非失败）；lhb 抓取失败返回
-    status error + error_kind + attempted_sources，与"未发布"可区分。
-    """
-    return tools_board.fetch_board_snapshot(trade_date, sections)
 
 
 @mcp.tool()

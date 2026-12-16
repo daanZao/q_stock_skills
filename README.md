@@ -28,7 +28,7 @@
 
 市场数据与 schema 的生产写方是 `qstock-scheduler`；MCP 消费库内数据。资讯与业务产物是指定的 MCP 写例外，职责决策见 ADR 0022。
 
-当前过渡（2026-12-16 #237）：MCP 仍为 17 工具，保留 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个市场写工具，目标 13 工具由 #238 删除后实现；两个导入工具自 #237 起不再隐式执行 `ensure_schema`。
+当前边界（2026-12-16 #238）：MCP 恰好 13 个工具，已退出 #237 时点保留的四个市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）；市场数据与派生只经 `qstock-scheduler` CLI 写入，CLI 共 27 个命令，含 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）与 `sw-meta` 导入命令。`mx_search`/`save_conclusion` 保留为指定写例外。外部契约快照见 [docs/contracts/qstock-external-contract.json](docs/contracts/qstock-external-contract.json)，生成/校验脚本为 `scripts/qstock_external_contract.py`（capture/verify），黑盒测试为 `tests/test_external_contract.py`。
 
 ### Agent skill
 
@@ -71,7 +71,7 @@ python3 -m venv .venv
 
 > 这是 stdio MCP server，由 client 自动拉起，**不需要手动启动常驻服务**。GUI client 不一定继承 shell 环境变量，因此 `PG_DSN` 应写进配置的 `env`。
 >
-> 当前运行态（2026-12-16 #237）MCP 仍从 `PG_DSN` 读取连接串；`MCP_PG_DSN` 是 ADR 0022/#239 的目标受限账号配置契约（不回退到 `PG_DSN`），尚未接入运行态。受限角色授权 SQL、回滚与操作手册见 [docs/mcp-pg-role.md](docs/mcp-pg-role.md)；生产角色授权未执行。
+> 当前运行态（2026-12-16 #238）MCP 仍从 `PG_DSN` 读取连接串；`MCP_PG_DSN` 是 ADR 0022/#239 的目标受限账号配置契约（不回退到 `PG_DSN`），尚未接入运行态。受限角色授权 SQL、回滚与操作手册见 [docs/mcp-pg-role.md](docs/mcp-pg-role.md)；生产角色授权未执行。
 
 <details>
 <summary>可选环境变量</summary>
@@ -111,6 +111,8 @@ python3 -m venv .venv
 | 单票 raw 三源对拍（不写库） | `qstock-scheduler daily --check --codes 600519,000001 --date 20261023` |
 | 指数日线回补 | `qstock-scheduler index --trading-days 90` |
 | 申万板块历史回补 | `qstock-scheduler backfill --source sw --trading-days 90 --force` |
+| 申万成分字典导入（本地文件／官网在线） | `qstock-scheduler sw-dict --file <分类 xls>` 或 `qstock-scheduler sw-dict` |
+| 申万行业名称表种子导入 | `qstock-scheduler sw-meta` |
 | 龙虎榜历史回补 | `qstock-scheduler lhb --trading-days 90` |
 | 历史覆盖核验 | `qstock-scheduler coverage --trading-days 90` |
 
@@ -154,7 +156,7 @@ python3 -m venv .venv
 .venv/bin/pytest skills/indicator-tools/tests/
 ```
 
-自动化测试使用 fake 适配器与 PostgreSQL 测试库；PG 不可达时自动跳过，真实网络抓取不进入自动化测试。真实 live 仅执行门禁指南定义的隔离抽样，不要求真实全市场流程。
+外部契约锚点由 `scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json` 与 `tests/test_external_contract.py` 校验（MCP 13 工具名/`inputSchema`、CLI 27 命令集）。自动化测试使用 fake 适配器与 PostgreSQL 测试库；PG 不可达时自动跳过，真实网络抓取不进入自动化测试。真实 live 仅执行门禁指南定义的隔离抽样，不要求真实全市场流程。
 
 ## 文档导航
 

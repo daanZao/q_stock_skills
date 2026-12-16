@@ -4,7 +4,7 @@
 strong_stocks 的固定采集入口（spec #111 交付形态：一次开发、可重复运行、
 可挂定时任务）。实现与口径决策见 `docs/adr/0012`。
 
-> 职责时点（2026-12-16 #237）：CLI 是市场数据与 schema 的固定写入口；当前 MCP 的 `fetch_board_snapshot` 是 #238 前的过渡写工具，目标 13 工具下 MCP 只做查询（ADR 0022）。
+> 职责时点（2026-12-16 #238）：CLI 是市场数据与 schema 的固定写入口；MCP 已固定 13 工具、只做查询（ADR 0022），原 MCP 写工具 `fetch_board_snapshot` 已退出。
 
 ## 适用场景
 

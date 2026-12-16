@@ -51,7 +51,7 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 .venv/bin/qstock-scheduler init
 ```
 
-该命令完成建表和轻量初始化，不采集或写入个股 raw/qfq。MCP 不提供 `init_database`，也不执行 DDL；schema 初始化与迁移只经 CLI；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。当前 MCP 仍为 17 工具（四个市场写工具待 #238 退出，目标 13 工具）。全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
+该命令完成建表和轻量初始化，不采集或写入个股 raw/qfq。MCP 不提供 `init_database`，也不执行 DDL；schema 初始化与迁移只经 CLI；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。当前 MCP 固定 13 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI）。CLI 当前共 27 个子命令，外部契约快照见 `docs/contracts/qstock-external-contract.json`。全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
 
 **成功标志**：返回 `status="ok"`，且 `parts.stock_list.status="ok"`。如果返回 `partial_error`，查看 `failed_parts` 和各 part 的错误，修正后重试；不要继续跑全量任务。
 
@@ -174,6 +174,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 - 写库操作按业务键幂等，可重复执行；采集台账为 append-only 审计记录。幂等不等于可撤销，覆盖旧值前仍需备份。
 - **baostock 使用实例租约**（ADR 0019/#173）：CLI 数据命令首次实际抓取时自动申请、命令结束自动释放；MCP 由 agent 获得用户确认后显式申请。锁冲突返回 `baostock_locked`，不静默换源；崩溃残留确认 stale 后用 `release --force`。详见 [baostock 实例租约](baostock-lease.md)。
 - `--check`、`--verify`、`--probe`、`parity` 和 `coverage` 不执行写库抓取，但部分命令会读数据库或直接请求上游。
+- **外部契约校验**：MCP 工具名与 wire inputSchema、CLI 命令集合的基线快照位于 `docs/contracts/qstock-external-contract.json`；改动 MCP 或 CLI 入口后执行 `python scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json`，一致退出 0、有差异退出 1。
 
 ### 初始化与历史数据
 
@@ -346,18 +347,32 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 - **结果判断**：抓取模式检查 `status` 和 boards section；对拍差异是核验结果，具体语义见专项手册。
 - **详细手册**：[申万板块 CLI](sw-boards-cli.md)。
 
-#### `sw-dict`：在线刷新申万成分字典
+#### `sw-dict`：申万成分字典导入（在线刷新 / 本地文件）
 
-- **写库**：是，以申万官网分类文件为准清空重载 `sw` 体系。
+- **写库**：是，以分类 xls 文件为准清空重载 `sw` 体系（固定 `source_system='sw'`）；写库前显式幂等 `ensure_schema`。
 - **常用命令**：
 
   ```bash
   .venv/bin/qstock-scheduler sw-dict
   .venv/bin/qstock-scheduler sw-dict --url '<分类 xls 直链>'
+  .venv/bin/qstock-scheduler sw-dict --file /path/to/StockClassifyUse_stock.xls
   ```
 
-- **关键参数**：`--url` 指定分类 xls 直链，缺省使用申万官网文件。这是成分字典维护命令，不是板块行情回补命令。
+- **关键参数**：`--url` 指定分类 xls 直链，`--file` 直接导入本地 xls；两者互斥，缺省（都不传）走在线默认 URL。这是成分字典维护/回滚命令，不是板块行情回补命令。stdout 输出 JSON，退出码 0 成功 / 1 失败 / 2 参数错误。
 - **结果判断**：检查 `status` 和导入结果；失败时不要继续依赖新字典做自算板块验收。
+- **详细手册**：[申万板块 CLI](sw-boards-cli.md)。
+
+#### `sw-meta`：申万行业名称表种子导入
+
+- **写库**：是，读取内置 CSV 种子按 `industry_code` 幂等 upsert `sw_industry_meta`，不碰 `sw_industry_class` 成分变更史；写库前显式幂等 `ensure_schema`。
+- **常用命令**：
+
+  ```bash
+  .venv/bin/qstock-scheduler sw-meta
+  ```
+
+- **关键参数**：无参数；种子随仓库内置（`src/qstock_mcp/data/sw_industry_meta.csv`），重复执行行数不变。名称修正流程为改种子 CSV 后重跑本命令。stdout 输出 JSON，退出码 0 成功 / 1 失败 / 2 参数错误。
+- **结果判断**：检查 `status` 与 `rows`。
 - **详细手册**：[申万板块 CLI](sw-boards-cli.md)。
 
 #### `limitpool`：涨停池采集与强势股自算

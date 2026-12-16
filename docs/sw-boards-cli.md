@@ -1,4 +1,4 @@
-# 申万 boards 固定入口操作手册（`qstock-scheduler sw-boards / backfill --source sw / sw-dict`）
+# 申万 boards 固定入口操作手册（`qstock-scheduler sw-boards / backfill --source sw / sw-dict / sw-meta`）
 
 issue #118（spec #111）：boards 行业维度迁移申万官网（swsresearch.com），一级
 （31）+二级（124）双级口径。本手册是该能力的固定 CLI 入口说明——抓取、历史
@@ -15,6 +15,8 @@ issue #118（spec #111）：boards 行业维度迁移申万官网（swsresearch.
 | 最近 90 个交易日整窗刷新 | `backfill --source sw --trading-days 90 --force`（成功台账不跳过） |
 | 对拍验证（官网 vs 库内 vs 自算） | `sw-boards --date <日> --check [--level 1\|2\|all] [--limit N]` |
 | 成分字典在线刷新（含北交所归属） | `sw-dict`（申万不定期维护，建议周频） |
+| 成分字典回滚/离线导入（本地备份 xls） | `sw-dict --file <本地 xls>`（与 `--url` 互斥，固定 `source_system='sw'`） |
+| 行业名称表种子导入/修正 | `sw-meta`（无参数，内置 CSV 种子按 `industry_code` 幂等 upsert） |
 | 每日估值维度例行入库 | `morning`（申万分析报表 sw_board_valuation part，T+1） |
 
 ## 前置条件
@@ -49,12 +51,21 @@ qstock-scheduler sw-boards --date 20261023 --check --level all --limit 10
 #      vs 库内自算 query_sw_board_daily；mismatches 列落库差异（对拍产出
 #      非失败），官网抓取失败才 exit 1
 
-# 4. 成分字典在线刷新
+# 4. 成分字典导入（在线刷新 / 本地文件回滚）
 qstock-scheduler sw-dict
-#    → 官网分类 xls 直链下载 → 解析 → 事务内清空重载 'sw' 体系
-#      （与 import_board_classification 同一入口语义，重复执行幂等）
+#    → 缺省走在线默认 URL：官网分类 xls 直链下载 → 解析 → 事务内清空重载
+#      'sw' 体系（与核心函数 tools_init.import_board_classification 同一入口语义，重复执行幂等）
+qstock-scheduler sw-dict --file /path/to/StockClassifyUse_stock.xls
+#    → 直接导入本地分类 xls（固定 source_system='sw'，不触网；回滚/离线用）；
+#      --url 与 --file 互斥，缺省（两者都不传）走在线默认 URL；
+#      在线、--url、--file 三种路径都先显式幂等 ensure_schema
 
-# 5. 次晨批估值维度（T+1，随 morning 例行）
+# 5. 行业名称表种子导入
+qstock-scheduler sw-meta
+#    → 无参数；读取内置 CSV 种子按 industry_code 幂等 upsert sw_industry_meta，
+#      不碰成分变更史 sw_industry_class；写库前先显式幂等 ensure_schema
+
+# 6. 次晨批估值维度（T+1，随 morning 例行）
 qstock-scheduler morning --date 20261023
 #    → sw_board_valuation part：申万每日分析报表（换手率/PE/PB/流通市值/
 #      股息率）按 (trade_date, board_code) 幂等落库
@@ -81,6 +92,9 @@ qstock-scheduler morning --date 20261023
 - 三字段废弃：申万官网不发布 主力资金净流入/量比/领涨股——响应
   `planned_absent_fields` 与采集台账 detail 机器可读声明（issue #118，
   #113 第四态语义），列恒 NULL，日报/复盘不设对应栏目、不入 data_gaps。
+- `sw-dict` / `sw-meta` 输出与退出码：stdout 只输出 JSON（含 `job`、`status`），
+  exit 0 成功、1 失败、2 参数错误（如 `sw-dict --url` 与 `--file` 同时传入）；
+  两者写库前都先显式幂等 `ensure_schema`。
 - 估值维度为 T+1：当日收盘后 `sw-boards` 快照行不含估值，次晨批
   `morning` 落 `sw_board_valuation` 后按 `(trade_date, board_code)` 互查。
 - 板块 5/10 日涨跌：回补完成后 market_boards 申万行历史深至 1999，
@@ -93,6 +107,7 @@ qstock-scheduler morning --date 20261023
 | 收盘后批（含 boards 段） | 每交易日收盘后 | `qstock-scheduler close` |
 | 次晨批（含估值维度） | 每交易日开盘前 | `qstock-scheduler morning` |
 | 成分字典刷新 | 每周一次 | `qstock-scheduler sw-dict` |
+| 名称种子导入/修正 | 初始化或改种子 CSV 后按需 | `qstock-scheduler sw-meta` |
 | 历史回补巡检 | 按需（断点续跑幂等） | `qstock-scheduler backfill --source sw` |
 
 launchd/cron 安装样例见 `docs/scheduler-launchd.md`；出报时点与数据源就绪
@@ -112,9 +127,15 @@ launchd/cron 安装样例见 `docs/scheduler-launchd.md`；出报时点与数据
 - **估值行（sw_board_valuation）**：
   `DELETE FROM sw_board_valuation WHERE trade_date = :day;`
 - **成分字典（sw_industry_class 'sw' 体系）**：sw-dict 为"以文件为准清空
-  重载"——回滚需保留旧文件副本，重导旧文件即恢复：
-  `import_board_classification(source_system='sw', file_path=<旧文件>)`。
-  当前该导入入口仍是 #238 前的过渡 MCP 工具（#237 起不隐式 `ensure_schema`，调用前须已由 CLI 初始化 schema）；#238 目标改为 CLI 固定入口。
+  重载"——回滚需保留旧本地 xls 备份，重导旧文件即恢复（固定 CLI 入口，
+  写库前显式幂等 `ensure_schema`；原 MCP `import_board_classification` 已于
+  #238 退出）：
+  ```bash
+  qstock-scheduler sw-dict --file /path/to/StockClassifyUse_stock.xls
+  ```
+- **行业名称表（sw_industry_meta）**：`sw-meta` 按 `industry_code` 幂等 upsert，
+  不碰成分变更史；修正种子 CSV 后重跑 `qstock-scheduler sw-meta` 即恢复
+  （原 MCP `import_sw_industry_meta` 已于 #238 退出）。
 - **整体**：以上表均为新增列/新增表之外的行级数据，DROP 表不是回滚手段；
   迁移为一次性断代（东财口径与申万口径不混排比较），回滚=删除申万行并
   按旧口径重采（东财链路退役后旧口径不可再采，决策见 spec #111）。

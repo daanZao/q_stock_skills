@@ -124,7 +124,7 @@ psql "$ADMIN_DSN"
 
 ## 5. `MCP_PG_DSN` 目标配置契约
 
-**当前状态**：运行时代码仍读取 `PG_DSN`；本工件不修改运行时代码，也不提前实现 `MCP_PG_DSN` 切换。设置环境变量或仅执行授权 SQL 不会让当前 MCP 改用受限账号；实际切换与行为验收属于 #239。
+**当前状态**：当前 MCP 已固定 13 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI）；运行时代码仍读取 `PG_DSN`；本工件不修改运行时代码，也不提前实现 `MCP_PG_DSN` 切换。设置环境变量或仅执行授权 SQL 不会让当前 MCP 改用受限账号；实际切换与行为验收属于 #239。生产授权由操作者独立执行，本手册不表示生产授权已完成。
 
 **#239 目标契约**：
 

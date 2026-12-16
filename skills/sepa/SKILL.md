@@ -1,11 +1,11 @@
 ---
 name: sepa
-description: SEPA（Specific Entry Point Analysis，Minervini 超级绩效）分析方法论。当用户请求对个股做 SEPA 分析/趋势模板检查/VCP 入场点评估，或对三源选股结论做妙想 mx-data 抽样验证时使用；经 MCP query_daily_qfq + indicator-tools 管道获取指标、get_fundamentals 获取基本面，产出覆盖趋势、基本面、入场点、风险排查的结构化结论，验证结论落 sepa.mx_verified。
+description: SEPA（Specific Entry Point Analysis，Minervini 超级绩效）分析方法论。当用户请求对个股做 SEPA 分析/趋势模板检查/VCP 入场点评估，或对三源选股结论做妙想 mx-data 抽样验证时使用；经 MCP query_daily_qfq + indicator-tools 管道获取指标、get_fundamentals 获取基本面，产出覆盖趋势、基本面、入场点、风险排查的结构化结论，验证结论落 sepa.mx_verified；缺数据不自动补抓，仅提示用户用固定 CLI 补齐后重跑。
 ---
 
 # SEPA 方法论
 
-Minervini SEPA 框架的 A 股分析指引。本 skill 为方法论 skill，主体是**判断逻辑**；指标计算一律调用 `indicator-tools`（工具函数 skill，不内嵌实现），数据一律来自 MCP 工具（`query_daily_qfq`、`get_fundamentals`），不直接访问数据库。`query_daily_qfq` 输出结构为跨仓库稳定契约，见 ADR 0001（`docs/adr/0001-mcp-server-boundary.md`）。
+Minervini SEPA 框架的 A 股分析指引。本 skill 为方法论 skill，主体是**判断逻辑**；指标计算一律调用 `indicator-tools`（工具函数 skill，不内嵌实现），数据查询一律来自 MCP 工具（`query_daily_qfq`、`get_fundamentals`），不直接访问数据库。本 skill 不调用任何采集/写 CLI；数据缺失时不自动补抓，仅在结论中提示用户可用固定 CLI 补齐后重跑（见"数据补齐（可选，由用户执行）"）。`query_daily_qfq` 输出结构为跨仓库稳定契约，见 ADR 0001（`docs/adr/0001-mcp-server-boundary.md`）。
 
 **查询与租约边界**：`query_daily_qfq` 为纯读固定 qfq，不触发上游、自愈或写库，不需要 baostock 租约，不得改用旧 `query_daily`、`query_daily_raw` 或 `fetch_daily`。`get_fundamentals` 等仍需租约的 baostock 相关工具无锁时返回 `baostock_locked`；只有实际调用这些工具时才先询问用户，确认后 acquire，并由持有实例显式 release。
 
@@ -13,7 +13,7 @@ Minervini SEPA 框架的 A 股分析指引。本 skill 为方法论 skill，主�
 
 ## 输入契约（取数链路）
 
-1. **日线数据**：MCP `query_daily_qfq(stock_code, days=400)`（固定前复权，无 `adj` 参数；需 ≥250 个交易日以覆盖 200 日线与 52 周窗口；400 根同时保证 EMA 收敛）。OHLC/preclose 为 10 位小数字符串，直接交给 indicator-tools 处理。查询只读现有数据，缺数据不自动补抓。**`count < 250` 时明确报告数据缺口并终止，不硬算**；`status != ok` 时保留 `error_kind` 并如实转述，不拿旧数据充数。`error_kind=mixed_adjustflag` 表示整窗不可用，不能按行过滤后继续。`empty_kind=outside_qfq_universe`（如北交所）表示默认 Universe 外，不是普通空数据或全市场失败，同样终止本股分析。`adjustment_pending=true` 时必须在报告中列出 `pending_event_dates`、事件原因说明和涉及价格行的 `value_origin` / `qfq_anchor_date`；pending 不等于当日及之后新行错误，但受影响历史结论须降低置信度，不得静默忽略。
+1. **日线数据**：MCP `query_daily_qfq(stock_code, days=400)`（固定前复权，无 `adj` 参数；需 ≥250 个交易日以覆盖 200 日线与 52 周窗口；400 根同时保证 EMA 收敛）。OHLC/preclose 为 10 位小数字符串，直接交给 indicator-tools 处理。查询只读现有数据，缺数据不自动补抓（用户可选 CLI 指引见"数据补齐"节）。**`count < 250` 时明确报告数据缺口并终止，不硬算**；`status != ok` 时保留 `error_kind` 并如实转述，不拿旧数据充数。`error_kind=mixed_adjustflag` 表示整窗不可用，不能按行过滤后继续。`empty_kind=outside_qfq_universe`（如北交所）表示默认 Universe 外，不是普通空数据或全市场失败，同样终止本股分析。`adjustment_pending=true` 时必须在报告中列出 `pending_event_dates`、事件原因说明和涉及价格行的 `value_origin` / `qfq_anchor_date`；pending 不等于当日及之后新行错误，但受影响历史结论须降低置信度，不得静默忽略。
 2. **指标结果**：将 `query_daily_qfq` 的 JSON 输出作为 stdin 管道给 `indicator-tools` 的 `scripts/indicators.py`（指标口径与边界规则见该 skill，此处不重复）：
    - `ma --periods 5,10,20,50,150,200`（趋势模板、均线排列）
    - `macd`（动量辅助：0 轴上方运行、死叉次数）
@@ -82,6 +82,17 @@ Stage 1/3/4 或 200 日线走平向下：**一票否决，输出"放弃"并终�
 **数据缺失红线**：关键数据（日线、基本面）无法获得时，结论中明确标注缺失项及其对结论可信度的影响，不得编造数据补齐分析。
 
 **结论持久化（可选）**：最终结论可经 MCP `save_conclusion(subject_type="stock", subject_code=<代码>, trade_date=<交易日>, conclusion_type="sepa.full", payload=<结论 JSON>)` 落库；payload 结构由本 skill 自行约定，同键重复写入为 upsert。妙想验证结论落 `sepa.mx_verified`，见下节。
+
+## 数据补齐（可选，由用户执行）
+
+**agent 不自动补数**：本 skill 只查询与判断。发现缺数据时在结论与数据缺口声明中说明缺什么，并提示用户可用下列固定 CLI 补齐；命令由用户另行执行，补齐后再由用户要求重跑本 skill。agent 不得自行调用这些写库 CLI，也不得因 `insufficient_data` 或 `count < 250` 自动重试补采。
+
+- **个股 qfq 日线**：
+  - 日常增量：`qstock-scheduler morning`（次晨批权威 raw 与 qfq 追加，缺省前一交易日）
+  - 恢复基线后有界追赶：`qstock-scheduler qfq-catchup --end <yyyymmdd> --report-dir <dir> --backup <dump> --restore-baseline <restore-baseline.json>`（恢复基线、生产授权与写前备份见 `docs/qfq-catchup-cli.md`）
+  - 单票完整恢复：`qstock-scheduler qfq-refresh --code <股票代码> --end <yyyymmdd> --reason <人工原因> --report-dir <dir>`（生产另需 `--backup-dir`、`--max-runtime-seconds` 与生产写入授权，见 `docs/qfq-cli-design.md` 与 `docs/baostock-lease.md`）
+- **指数历史基线**：`qstock-scheduler index --codes <index_code> --start <起始日> --end <截止日>`（或 `--date <yyyymmdd>` 补单日；补齐后经 `query_index_daily` 重查）
+- **基本面**：`qstock-scheduler fundamentals --codes <股票代码>` 仅做基本面透传链路巡检与状态报告，不落库、不写缓存；E 维度仍按 `get_fundamentals` 查询结果计分或标注缺失。
 
 ## 妙想验证（三源选股后的抽样复核，可选）
 
