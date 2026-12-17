@@ -12,11 +12,16 @@ from .db import connect
 from .qfq_backfill import (
     _is_test_database,
     _write_json,
+    business_hash,
     codes_sha256,
     database_name,
     db_identity,
 )
-from .repository import select_all_qfq_pending, select_qfq_mixed_window
+from .repository import (
+    select_all_qfq_pending,
+    select_qfq_business_rows,
+    select_qfq_mixed_window,
+)
 
 
 def _table_state(conn, table: str, date_column: str) -> dict[str, Any]:
@@ -24,6 +29,65 @@ def _table_state(conn, table: str, date_column: str) -> dict[str, Any]:
         cur.execute(f"SELECT count(*), max({date_column}) FROM {table}")
         rows, max_date = cur.fetchone()
     return {"rows": rows, "max_date": max_date}
+
+
+def _verified_commit_lag(
+    conn,
+    item: dict[str, Any],
+    baseline_date: str,
+    pending_codes: set[str],
+    mixed_codes: set[str],
+) -> dict[str, Any] | None:
+    code = item["stock_code"]
+    max_date = item["max_date"]
+    if max_date >= baseline_date or code in pending_codes or code in mixed_codes:
+        return None
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT run_id, target_hash, rows, first_date, last_date, anchor_date,"
+            " window_start, window_end FROM qfq_backfill_commit"
+            " WHERE stock_code=%s ORDER BY committed_at DESC, run_id DESC LIMIT 1",
+            (code,),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return None
+    commit = dict(zip(
+        (
+            "run_id", "target_hash", "rows", "first_date", "last_date",
+            "anchor_date", "window_start", "window_end",
+        ),
+        row,
+    ))
+    window_start = commit["window_start"]
+    window_end = commit["window_end"]
+    if (
+        window_start is None
+        or window_end is None
+        or window_start > window_end
+        or window_end < baseline_date
+        or commit["last_date"] != max_date
+        or commit["anchor_date"] != max_date
+    ):
+        return None
+    rows = select_qfq_business_rows(conn, code, window_start, window_end)
+    if (
+        not rows
+        or commit["rows"] != len(rows)
+        or commit["first_date"] != rows[0]["trade_date"]
+        or commit["last_date"] != rows[-1]["trade_date"]
+        or commit["target_hash"] != business_hash(rows)
+    ):
+        return None
+    return {
+        "stock_code": code,
+        "max_date": max_date,
+        "evidence_class": "verified_commit_lag",
+        "run_id": commit["run_id"],
+        "window_start": window_start,
+        "window_end": window_end,
+        "target_hash": commit["target_hash"],
+    }
 
 
 def _snapshot(conn) -> dict[str, Any]:
@@ -47,8 +111,20 @@ def _snapshot(conn) -> dict[str, Any]:
         window = select_qfq_mixed_window(conn, code, "00000000", tables["qfq"]["max_date"])
         if window is not None:
             mixed.append({"stock_code": code, **window})
+    pending = select_all_qfq_pending(conn)
+    pending_codes = {item["stock_code"] for item in pending}
+    mixed_codes = {item["stock_code"] for item in mixed}
+    watermark_lags = [
+        lag
+        for item in watermarks
+        if tables["qfq"]["max_date"] is not None
+        for lag in [_verified_commit_lag(
+            conn, item, tables["qfq"]["max_date"], pending_codes, mixed_codes
+        )]
+        if lag is not None
+    ]
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "status": "ok",
         "db_identity": db_identity(conn),
         "baseline_date": tables["qfq"]["max_date"],
@@ -59,7 +135,8 @@ def _snapshot(conn) -> dict[str, Any]:
             "codes_sha256": codes_sha256(codes),
         },
         "stock_watermarks": watermarks,
-        "pending": select_all_qfq_pending(conn),
+        "watermark_lags": watermark_lags,
+        "pending": pending,
         "mixed_quarantine": mixed,
     }
 
@@ -69,6 +146,9 @@ def _alignment_failures(baseline: dict[str, Any]) -> list[dict[str, Any]]:
     if baseline_date is None:
         return [{"error_kind": "qfq_empty"}]
     failures = []
+    verified_lag_codes = {
+        item["stock_code"] for item in baseline.get("watermark_lags", [])
+    }
     raw = baseline["tables"]["raw"]
     if raw["rows"] and raw["max_date"] != baseline_date:
         failures.append({
@@ -77,7 +157,10 @@ def _alignment_failures(baseline: dict[str, Any]) -> list[dict[str, Any]]:
             "actual": raw["max_date"],
         })
     for item in baseline["stock_watermarks"]:
-        if item["max_date"] != baseline_date:
+        if (
+            item["max_date"] != baseline_date
+            and item["stock_code"] not in verified_lag_codes
+        ):
             failures.append({
                 "error_kind": "qfq_stock_watermark_mismatch",
                 "stock_code": item["stock_code"],
@@ -168,6 +251,7 @@ def verify_restore_baseline(
         "tables",
         "universe",
         "stock_watermarks",
+        "watermark_lags",
         "pending",
         "mixed_quarantine",
     )

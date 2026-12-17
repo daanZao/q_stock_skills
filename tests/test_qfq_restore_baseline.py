@@ -2,11 +2,16 @@ import hashlib
 import json
 
 import psycopg2
+import pytest
 
 from qstock_mcp import scheduler
-from qstock_mcp.qfq_backfill import codes_sha256
+from qstock_mcp.qfq_backfill import business_hash, codes_sha256
 from qstock_mcp.qfq_restore_baseline import load_restore_baseline
-from qstock_mcp.repository import insert_qfq_commit, replace_daily_qfq
+from qstock_mcp.repository import (
+    insert_qfq_commit,
+    replace_daily_qfq,
+    select_qfq_business_rows,
+)
 
 
 def _seed_qfq(conn, code="600519", day="20240103"):
@@ -27,6 +32,23 @@ def _seed_qfq(conn, code="600519", day="20240103"):
         "isST": 0,
     }], "baostock")
 
+
+def _record_refresh_commit(conn, code, *, window_start, window_end, run_id):
+    rows = select_qfq_business_rows(conn, code, window_start, window_end)
+    with conn.cursor() as cur:
+        insert_qfq_commit(
+            cur,
+            run_id=run_id,
+            stock_code=code,
+            target_hash=business_hash(rows),
+            pre_hash=None,
+            rows=len(rows),
+            first_date=rows[0]["trade_date"],
+            last_date=rows[-1]["trade_date"],
+            anchor_date=rows[-1]["trade_date"],
+            window_start=window_start,
+            window_end=window_end,
+        )
 
 def test_restore_baseline_cli_reads_aligned_restored_database(pg_test, tmp_path, capsys):
     conn = psycopg2.connect(pg_test)
@@ -56,7 +78,7 @@ def test_restore_baseline_cli_reads_aligned_restored_database(pg_test, tmp_path,
     assert payload["status"] == "ok"
     assert payload["job"] == "qfq-restore-baseline"
     baseline = json.loads(output.read_text())
-    assert baseline["schema_version"] == 1
+    assert baseline["schema_version"] == 2
     assert baseline["status"] == "ok"
     assert baseline["baseline_date"] == "20240103"
     assert baseline["universe"] == {
@@ -72,6 +94,7 @@ def test_restore_baseline_cli_reads_aligned_restored_database(pg_test, tmp_path,
     assert baseline["stock_watermarks"] == [
         {"stock_code": "600519", "max_date": "20240103"},
     ]
+    assert baseline["watermark_lags"] == []
     assert baseline["pending"] == []
     assert baseline["mixed_quarantine"] == []
 
@@ -247,6 +270,91 @@ def test_restore_baseline_rejects_per_stock_qfq_lag(pg_test, tmp_path, capsys):
     conn = psycopg2.connect(pg_test)
     _seed_qfq(conn, code="600519", day="20240103")
     _seed_qfq(conn, code="000001", day="20240102")
+    conn.close()
+
+    rc = scheduler.main([
+        "qfq-restore-baseline", "--output", str(tmp_path / "restore-baseline.json"),
+    ])
+
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    assert payload["error_kind"] == "baseline_misaligned"
+    assert payload["failures"] == [{
+        "error_kind": "qfq_stock_watermark_mismatch",
+        "stock_code": "000001",
+        "expected": "20240103",
+        "actual": "20240102",
+    }]
+
+
+
+def test_restore_baseline_accepts_verified_commit_lag(pg_test, tmp_path, capsys):
+    conn = psycopg2.connect(pg_test)
+    _seed_qfq(conn, code="600519", day="20240103")
+    _seed_qfq(conn, code="000001", day="20240102")
+    _record_refresh_commit(
+        conn,
+        "000001",
+        window_start="20240101",
+        window_end="20240103",
+        run_id="refresh-000001",
+    )
+    expected_hash = business_hash(
+        select_qfq_business_rows(conn, "000001", "20240101", "20240103")
+    )
+    conn.commit()
+    conn.close()
+    output = tmp_path / "restore-baseline.json"
+
+    rc = scheduler.main(["qfq-restore-baseline", "--output", str(output)])
+
+    payload = json.loads(capsys.readouterr().out)
+    assert rc == 0, payload
+    baseline = json.loads(output.read_text())
+    assert baseline["schema_version"] == 2
+    assert baseline["watermark_lags"] == [{
+        "stock_code": "000001",
+        "max_date": "20240102",
+        "evidence_class": "verified_commit_lag",
+        "run_id": "refresh-000001",
+        "window_start": "20240101",
+        "window_end": "20240103",
+        "target_hash": expected_hash,
+    }]
+
+@pytest.mark.parametrize("invalid_evidence", ["hash", "window", "pending", "mixed"])
+def test_restore_baseline_rejects_unverified_commit_lag(
+    pg_test, tmp_path, capsys, invalid_evidence
+):
+    conn = psycopg2.connect(pg_test)
+    _seed_qfq(conn, code="600519", day="20240103")
+    _seed_qfq(conn, code="000001", day="20240102")
+    if invalid_evidence == "pending":
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE stock_daily_qfq SET adjustment_status='factor_unverified'"
+                " WHERE stock_code='000001'"
+            )
+    elif invalid_evidence == "mixed":
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE stock_daily_qfq SET adjustflag=3 WHERE stock_code='000001'"
+            )
+    window_end = "20240102" if invalid_evidence == "window" else "20240103"
+    _record_refresh_commit(
+        conn,
+        "000001",
+        window_start="20240101",
+        window_end=window_end,
+        run_id="refresh-000001",
+    )
+    if invalid_evidence == "hash":
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE qfq_backfill_commit SET target_hash='tampered'"
+                " WHERE stock_code='000001'"
+            )
+    conn.commit()
     conn.close()
 
     rc = scheduler.main([

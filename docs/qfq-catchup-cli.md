@@ -32,14 +32,16 @@ PG_DSN=postgresql://localhost/qstock_test \
   --output files/qfq-restore-250-test/restore-baseline.json
 ```
 
-工件记录格式版本、恢复库身份、来源报告路径与哈希、基线日、qfq/raw/event 行数与最大日期、Universe、逐票 qfq 最新交易日、pending 和混合隔离清单。它不计算逐票或全表内容哈希。
+工件记录格式版本、恢复库身份、来源报告路径与哈希、基线日、qfq/raw/event 行数与最大日期、Universe、逐票 qfq 最新交易日、已验证提交水位、pending 和混合隔离清单。它不计算逐票或全表内容哈希。
 
 设 `T=max(stock_daily_qfq.trade_date)`：
 
-- 非空 raw 最大交易日必须等于 `T`；各股票 qfq 最新交易日必须对齐到 `T`。
+- 非空 raw 最大交易日必须等于 `T`；各股票 qfq 最新交易日默认必须等于 `T`。
+- #253 允许证据充分的 `verified_commit_lag`：最新提交台账窗口覆盖 `T`，last/anchor 等于实际水位，行数、首末日和当前窗口业务行哈希一致，且该票无 pending、无混合隔离。符合例外的股票进入 `watermark_lags`，参与首轮复验和基线 SHA256。
+- 已验证提交水位只表示完整上游响应止于该日，不表示停牌/退市原因已查明，也不表示历史完整；coverage 缺口仍需披露。无台账、窗口不足、哈希或行元数据不符时仍返回 `qfq_stock_watermark_mismatch`。
 - event 最大日期可以早于 `T`，但不得存在晚于 `T` 的事件。
 - 空 raw/event 作为显式空状态记录。
-- qfq 为空、qfq/raw 不对齐或事件越过 `T` 时，输出失败基线和原因，退出 1，不形成可追赶输入。
+- qfq 为空、raw/qfq 不对齐、未证明的逐票水位落后或事件越过 `T` 时，输出失败基线和原因，退出 1，不形成可追赶输入。
 
 ### 2.2 显式迁移历史冻结证据
 
@@ -66,7 +68,7 @@ export QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true
   --max-runtime-seconds 7200
 ```
 
-起点取基线日 `T` 的下一自然日，再按现有交易日逻辑展开；`--end` 必填。非法、空或反向窗口退出 1。首轮重新查询数据库并比对基线、来源证据和恢复库身份，不匹配时零上游、零写入停止。
+起点取基线日 `T` 的下一自然日，再按现有交易日逻辑展开；`--end` 必填。非法、空或反向窗口退出 1。首轮重新查询数据库并比对基线、已验证提交水位、来源证据和恢复库身份，不匹配时零上游、零写入停止。
 
 逐日处理：
 
@@ -99,6 +101,7 @@ export QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true
 ## 5. 输出、回滚与验证
 
 - `restore-baseline.json`：恢复点事实、来源证据、pending/混合隔离和检查结论。
+- `watermark_lags` 内嵌于基线：逐票记录 `verified_commit_lag`、实际水位、提交 run_id、窗口和 target_hash；只允许继续有界追赶，不抹除 coverage 缺口。
 - `incremental-manifest.json`：首轮基线与运行身份、窗口、Universe 和新增股票。
 - `incremental-summary.json`：逐日追加、新增股票、隔离、事件、未解决 pending、失败、请求估算和 resume 跳过情况。
 - CLI 最终 JSON：本轮状态、追加数、新增初始化数、事件数、请求估算和报告目录。

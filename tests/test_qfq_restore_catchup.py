@@ -6,8 +6,13 @@ import psycopg2
 
 from qstock_mcp import scheduler
 from qstock_mcp.adapters import FetchError
+from qstock_mcp.qfq_backfill import business_hash
 from qstock_mcp.qfq_restore_baseline import generate_restore_baseline
-from qstock_mcp.repository import insert_qfq_commit, replace_daily_qfq
+from qstock_mcp.repository import (
+    insert_qfq_commit,
+    replace_daily_qfq,
+    select_qfq_business_rows,
+)
 
 
 class _RestoreCatchupAdapter:
@@ -71,6 +76,42 @@ def _make_backup(dsn, path):
         check=True,
         capture_output=True,
     )
+
+def _seed_stock(conn, code, day):
+    replace_daily_qfq(conn, code, "20240101", day, [{
+        "stock_code": code,
+        "trade_date": day,
+        "open": 10,
+        "high": 11,
+        "low": 9,
+        "close": 10,
+        "preclose": 9.5,
+        "volume": 100,
+        "amount": 1000,
+        "adjustflag": 2,
+        "turnover_rate": 1,
+        "tradestatus": 1,
+        "change_percent": 0.5,
+        "isST": 0,
+    }], "baostock")
+
+
+def _record_verified_lag(conn, code="000001"):
+    rows = select_qfq_business_rows(conn, code, "20240101", "20240103")
+    with conn.cursor() as cur:
+        insert_qfq_commit(
+            cur,
+            run_id=f"refresh-{code}",
+            stock_code=code,
+            target_hash=business_hash(rows),
+            pre_hash=None,
+            rows=len(rows),
+            first_date=rows[0]["trade_date"],
+            last_date=rows[-1]["trade_date"],
+            anchor_date=rows[-1]["trade_date"],
+            window_start="20240101",
+            window_end="20240103",
+        )
 
 
 def _run_catchup_cli(monkeypatch, capsys, adapter, *args):
@@ -147,6 +188,76 @@ def test_catchup_cli_derives_window_and_limits_new_stock_to_window(
     assert manifest["end"] == "20240104"
     assert manifest["restore_baseline"] == str(baseline)
     assert manifest["new_stock_codes"] == ["000603"]
+
+
+def test_catchup_accepts_verified_lag_and_preserves_expected_absent_probe(
+    pg_test, tmp_path, monkeypatch, capsys
+):
+    conn = psycopg2.connect(pg_test)
+    _seed_stock(conn, "600519", "20240103")
+    _seed_stock(conn, "000001", "20240102")
+    _record_verified_lag(conn)
+    conn.commit()
+    conn.close()
+    baseline = tmp_path / "restore-baseline.json"
+    assert generate_restore_baseline(output=str(baseline))["status"] == "ok"
+    backup = tmp_path / "backup.dump"
+    _make_backup(pg_test, backup)
+    adapter = _RestoreCatchupAdapter()
+
+    rc, payload = _run_catchup_cli(
+        monkeypatch,
+        capsys,
+        adapter,
+        "qfq-catchup",
+        "--end", "20240104",
+        "--report-dir", str(tmp_path / "catchup"),
+        "--backup", str(backup),
+        "--restore-baseline", str(baseline),
+    )
+
+    assert rc == 0, payload
+    manifest = json.loads((tmp_path / "catchup" / "incremental-manifest.json").read_text())
+    assert manifest["start"] == "20240104"
+    summary = json.loads((tmp_path / "catchup" / "incremental-summary.json").read_text())
+    assert summary["days"][0]["expected_absent"] == ["000001"]
+    assert adapter.raw_calls == ["20240104"]
+
+
+def test_catchup_rejects_tampered_verified_lag_before_upstream(
+    pg_test, tmp_path, monkeypatch, capsys
+):
+    conn = psycopg2.connect(pg_test)
+    _seed_stock(conn, "600519", "20240103")
+    _seed_stock(conn, "000001", "20240102")
+    _record_verified_lag(conn)
+    conn.commit()
+    conn.close()
+    baseline = tmp_path / "restore-baseline.json"
+    assert generate_restore_baseline(output=str(baseline))["status"] == "ok"
+    stored = json.loads(baseline.read_text())
+    stored["watermark_lags"][0]["run_id"] = "forged"
+    baseline.write_text(json.dumps(stored))
+    backup = tmp_path / "backup.dump"
+    _make_backup(pg_test, backup)
+    adapter = _RestoreCatchupAdapter()
+
+    rc, payload = _run_catchup_cli(
+        monkeypatch,
+        capsys,
+        adapter,
+        "qfq-catchup",
+        "--end", "20240104",
+        "--report-dir", str(tmp_path / "catchup"),
+        "--backup", str(backup),
+        "--restore-baseline", str(baseline),
+    )
+
+    assert rc == 1
+    assert payload["error_kind"] == "restore_baseline_mismatch"
+    assert payload["requests"] == 0
+    assert adapter.raw_calls == []
+    assert adapter.init_calls == []
 
 
 def test_catchup_rejects_tampered_baseline_before_upstream(
