@@ -322,7 +322,10 @@ def test_restore_baseline_accepts_verified_commit_lag(pg_test, tmp_path, capsys)
         "target_hash": expected_hash,
     }]
 
-@pytest.mark.parametrize("invalid_evidence", ["hash", "window", "pending", "mixed"])
+@pytest.mark.parametrize("invalid_evidence", [
+    "hash", "window", "pending", "mixed", "rows", "first", "last",
+    "anchor", "latest", "null_window", "reverse_window",
+])
 def test_restore_baseline_rejects_unverified_commit_lag(
     pg_test, tmp_path, capsys, invalid_evidence
 ):
@@ -348,11 +351,29 @@ def test_restore_baseline_rejects_unverified_commit_lag(
         window_end=window_end,
         run_id="refresh-000001",
     )
-    if invalid_evidence == "hash":
+    if invalid_evidence == "latest":
+        _record_refresh_commit(
+            conn,
+            "000001",
+            window_start="20240101",
+            window_end="20240102",
+            run_id="zz-latest-invalid",
+        )
+    mutations = {
+        "hash": ("target_hash", "tampered"),
+        "rows": ("rows", 2),
+        "first": ("first_date", "20240101"),
+        "last": ("last_date", "20240101"),
+        "anchor": ("anchor_date", "20240101"),
+        "null_window": ("window_start", None),
+        "reverse_window": ("window_start", "20240104"),
+    }
+    if invalid_evidence in mutations:
+        column, value = mutations[invalid_evidence]
         with conn.cursor() as cur:
             cur.execute(
-                "UPDATE qfq_backfill_commit SET target_hash='tampered'"
-                " WHERE stock_code='000001'"
+                f"UPDATE qfq_backfill_commit SET {column}=%s WHERE stock_code='000001'",
+                (value,),
             )
     conn.commit()
     conn.close()

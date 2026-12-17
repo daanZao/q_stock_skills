@@ -214,6 +214,12 @@ def load_restore_baseline(
             "error": f"恢复基线不可读: {exc}",
             "error_kind": "restore_baseline_required",
         }
+    if stored.get("schema_version") != 2:
+        return {
+            "status": "error",
+            "error": "恢复基线格式版本不受支持，请用 qfq-restore-baseline 重新生成 schema 2",
+            "error_kind": "restore_baseline_version_unsupported",
+        }
     if require_source and not stored.get("source"):
         return {
             "status": "error",

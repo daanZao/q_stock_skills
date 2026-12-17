@@ -110,6 +110,7 @@ def run_incremental_acceptance(
         "appended": 0, "new_initialized": 0, "expected_quarantined": 0,
         "applied_events": 0, "requests": 0, "requests_estimated": True,
         "resumed": resume, "skipped_days": 0, "days": [], "failures": [],
+        "watermark_lags": [],
     }
     successful_days = {
         day["trade_date"]: day
@@ -213,6 +214,7 @@ def run_incremental_acceptance(
             resumed=resume,
             new_stock_start=start,
         )
+        summary["watermark_lags"] = baseline.get("watermark_lags", [])
         unresolved_pending = [
             item for item in select_all_qfq_pending(conn)
             if item["event_date"] <= end
@@ -233,6 +235,7 @@ def run_incremental_acceptance(
             "appended": summary["appended"],
             "new_initialized": summary["new_initialized"],
             "expected_quarantined": summary["expected_quarantined"],
+            "watermark_lags": summary["watermark_lags"],
             "applied_events": summary["applied_events"],
             "requests": summary["requests"],
             "report_dir": str(output),

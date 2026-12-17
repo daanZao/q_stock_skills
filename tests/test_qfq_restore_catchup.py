@@ -3,6 +3,7 @@ import shutil
 import subprocess
 
 import psycopg2
+import pytest
 
 from qstock_mcp import scheduler
 from qstock_mcp.adapters import FetchError
@@ -221,11 +222,32 @@ def test_catchup_accepts_verified_lag_and_preserves_expected_absent_probe(
     assert manifest["start"] == "20240104"
     summary = json.loads((tmp_path / "catchup" / "incremental-summary.json").read_text())
     assert summary["days"][0]["expected_absent"] == ["000001"]
+    assert payload["watermark_lags"][0]["stock_code"] == "000001"
+    assert summary["watermark_lags"][0]["stock_code"] == "000001"
+    tampered = json.loads(baseline.read_text())
+    tampered["watermark_lags"][0]["run_id"] = "forged-resume"
+    baseline.write_text(json.dumps(tampered))
+    rc, resume_payload = _run_catchup_cli(
+        monkeypatch,
+        capsys,
+        adapter,
+        "qfq-catchup",
+        "--end", "20240104",
+        "--report-dir", str(tmp_path / "catchup"),
+        "--backup", str(backup),
+        "--restore-baseline", str(baseline),
+        "--resume",
+    )
+    assert rc == 1
+    assert resume_payload["error_kind"] == "resume_manifest_mismatch"
+    assert resume_payload["requests"] == 0
+    assert adapter.raw_calls == ["20240104"]
     assert adapter.raw_calls == ["20240104"]
 
 
+@pytest.mark.parametrize("tamper", ["run_id", "schema_version"])
 def test_catchup_rejects_tampered_verified_lag_before_upstream(
-    pg_test, tmp_path, monkeypatch, capsys
+    pg_test, tmp_path, monkeypatch, capsys, tamper
 ):
     conn = psycopg2.connect(pg_test)
     _seed_stock(conn, "600519", "20240103")
@@ -236,7 +258,10 @@ def test_catchup_rejects_tampered_verified_lag_before_upstream(
     baseline = tmp_path / "restore-baseline.json"
     assert generate_restore_baseline(output=str(baseline))["status"] == "ok"
     stored = json.loads(baseline.read_text())
-    stored["watermark_lags"][0]["run_id"] = "forged"
+    if tamper == "run_id":
+        stored["watermark_lags"][0]["run_id"] = "forged"
+    else:
+        stored["schema_version"] = 1
     baseline.write_text(json.dumps(stored))
     backup = tmp_path / "backup.dump"
     _make_backup(pg_test, backup)
@@ -254,7 +279,11 @@ def test_catchup_rejects_tampered_verified_lag_before_upstream(
     )
 
     assert rc == 1
-    assert payload["error_kind"] == "restore_baseline_mismatch"
+    expected_error = (
+        "restore_baseline_mismatch" if tamper == "run_id"
+        else "restore_baseline_version_unsupported"
+    )
+    assert payload["error_kind"] == expected_error
     assert payload["requests"] == 0
     assert adapter.raw_calls == []
     assert adapter.init_calls == []

@@ -34,6 +34,8 @@ PG_DSN=postgresql://localhost/qstock_test \
 
 工件记录格式版本、恢复库身份、来源报告路径与哈希、基线日、qfq/raw/event 行数与最大日期、Universe、逐票 qfq 最新交易日、已验证提交水位、pending 和混合隔离清单。它不计算逐票或全表内容哈希。
 
+当前基线格式为 schema 2。#250 生成的 schema 1 不含 `watermark_lags`，首轮追赶和 resume 均返回 `restore_baseline_version_unsupported`；必须对当前库重新运行只读 `qfq-restore-baseline`，不得手工补字段。
+
 设 `T=max(stock_daily_qfq.trade_date)`：
 
 - 非空 raw 最大交易日必须等于 `T`；各股票 qfq 最新交易日默认必须等于 `T`。

@@ -2,7 +2,7 @@
 -- 承载：qfq-backfill 的 committing 断点判据及 #223 direct-restore；#226 qfq-mixed-import 仅留历史台账。每股票一行，与 stock_daily_qfq
 -- 的窗口替换同事务写入；write-before=target 的内容幂等场景靠本表区分
 -- “已提交但本地标记缺失”和“未提交”。
--- 读方：qfq-backfill resume/恢复矩阵、历史 #226 混合窗口查询/重锚隔离判据及 #223 direct-export/restore 信任链。
+-- 读方：qfq-backfill resume/恢复矩阵、历史 #226 混合窗口查询/重锚隔离判据、#223 direct-export/restore 信任链及 #253 恢复基线的已验证提交水位互证。
 -- collection_log 仍是 append-only 审计，不承担断点判据。
 CREATE TABLE IF NOT EXISTS qfq_backfill_commit (
     run_id       text NOT NULL,
