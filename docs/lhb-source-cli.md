@@ -173,7 +173,10 @@ fetch/backfill 模式 JSON 示例：
   buy/sell/net 的上游元/万元/亿元与普通行 `day_amount` 均统一为万元；累计行
   `day_amount` 置 null，`turnover_rate` 无独立
   实际值时恒 null。异常 HTML、业务键重复、日期错位或双源失败时当日失败并
-  保留旧数据，staging 不继续也不写窗外表。
+  保留旧数据，staging 不继续也不写窗外表。**历史链不请求营业部两榜**
+  （`include_yyb=False`，issue #266）：这两表只有当前快照语义、上游无日期参数，
+  历史回溯与统计前置 staging 都不写它们，历史路径不发起该请求，也不把其瞬时
+  失败计入 staging/历史日错误；单日 `lhb --date` / `close` 仍按原口径写两榜。
 
 ## 落库与回滚
 

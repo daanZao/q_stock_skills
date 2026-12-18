@@ -183,11 +183,20 @@ def default_lhb_adapters() -> list[LhbAdapter]:
 
 
 def default_lhb_history_adapters(ths=None) -> list[LhbAdapter]:
-    """历史回溯专用：深圳同花顺主采，沪深北官方保留失败补缺能力。"""
+    """历史回溯专用：深圳同花顺主采，沪深北官方保留失败补缺能力。
+
+    两个营业部榜（`lhb_yyb_capital`/`lhb_yyb_most`）只有当前快照语义、上游无
+    日期参数，历史回溯与统计前置 staging 都不写（docs/lhb-source-cli.md「链序」），
+    故历史链显式 `include_yyb=False`：不做无效上游请求，也不让 yyb 瞬时失败把
+    staging/历史日判成 partial_error（#266）。单日 close / lhb --date 仍由
+    `default_lhb_adapters()` 默认开启。
+    """
     from .lhb_exchange_adapter import ExchangeLhbAdapter
     from .lhb_ths_adapter import ThsLhbAdapter
 
-    return [ExchangeLhbAdapter(szse_primary=ths or ThsLhbAdapter())]
+    return [
+        ExchangeLhbAdapter(szse_primary=ths or ThsLhbAdapter(), include_yyb=False)
+    ]
 
 
 def default_boards_adapters() -> list[BoardAdapter]:

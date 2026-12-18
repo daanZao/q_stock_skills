@@ -588,3 +588,27 @@ def test_all_basic_failure_keeps_szse_primary_metadata_on_error(monkeypatch):
         "requested": "ths_fake", "source": "exchange", "rows": 0,
         "error": "同花顺封禁",
     }
+
+
+def test_history_adapter_skips_yyb_requests(monkeypatch):
+    """#266：历史链 `include_yyb=False` 不请求营业部两榜（上游无日期参数、
+    历史任务不写），返回空 yyb 列表且不因 yyb 产生 errors。"""
+    _patch_markets(monkeypatch)
+
+    def _boom():
+        raise AssertionError("历史链不应请求营业部两榜")
+
+    monkeypatch.setattr(mod, "import_akshare", _boom)
+    out = ExchangeLhbAdapter(
+        pause_s=0.0, clock=lambda _s: None, include_yyb=False
+    ).fetch_lhb(TODAY)
+    assert out["lhb_yyb_capital"] == [] and out["lhb_yyb_most"] == []
+    assert out["lhb_basic"] and "errors" not in out
+
+
+def test_history_adapters_disable_yyb_single_day_keeps_it():
+    """#266：default_lhb_history_adapters 关闭 yyb，单日默认链保持开启。"""
+    from qstock_mcp.adapters import default_lhb_adapters, default_lhb_history_adapters
+
+    assert default_lhb_history_adapters()[0]._include_yyb is False
+    assert default_lhb_adapters()[0]._include_yyb is True

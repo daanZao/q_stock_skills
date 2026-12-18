@@ -123,18 +123,24 @@ def _market_or_none(stock_code: str) -> str | None:
 class ExchangeLhbAdapter:
     """沪深北交易所官方龙虎榜适配器（BoardAdapter.fetch_lhb 契约）。
 
-    返回 lhb_basic + 沪深 lhb_stock_detail + 两个 yyb 子表；
+    返回 lhb_basic + 沪深 lhb_stock_detail + 两个 yyb 子表（`include_yyb=False`
+    时跳过两个 yyb 子表，见 `default_lhb_history_adapters`）；
     lhb_stock_statistic 由库内自算，不在本适配器抓取范围。
     """
 
     name = "exchange"
 
     def __init__(
-        self, *, pause_s: float = DETAIL_PAUSE_S, clock=time.sleep, szse_primary=None
+        self, *, pause_s: float = DETAIL_PAUSE_S, clock=time.sleep, szse_primary=None,
+        include_yyb: bool = True,
     ):
         self._pause = pause_s
         self._clock = clock
         self._szse_primary = szse_primary
+        # yyb 两表只有当前快照语义、上游无日期参数，历史回溯与统计前置 staging
+        # 不写它们（docs/lhb-source-cli.md「链序」）；历史链置 False，既不做无效
+        # 上游请求，也不让 yyb 瞬时失败把 staging/历史日判成 partial_error（#266）。
+        self._include_yyb = include_yyb
 
     # ---------------------------------------------------------------- 入口
 
@@ -155,10 +161,13 @@ class ExchangeLhbAdapter:
             result.update(getattr(e, "source_meta", {}))
             result["lhb_basic"] = []
             result["lhb_stock_detail"] = []
-        for table, fn in [
+        result["lhb_yyb_capital"] = []
+        result["lhb_yyb_most"] = []
+        yyb_items = [
             ("lhb_yyb_capital", self._fetch_yyb_capital),
             ("lhb_yyb_most", self._fetch_yyb_most),
-        ]:
+        ] if self._include_yyb else []
+        for table, fn in yyb_items:
             try:
                 result[table] = fn(trade_date)
             except Exception as e:  # noqa: BLE001 - 单子项失败不拖垮其他
