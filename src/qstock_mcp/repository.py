@@ -1137,7 +1137,11 @@ def upsert_board_history(conn, rows: list[dict], source: str) -> int:
 
 
 # 可查询的盘面表 → (日期列, 代码列)；表名/列名为内部常量。lhb_stock_detail 无业务
-# 唯一键（忠于 appdb），仅随父表存在，供查询。
+# 唯一键（忠于 appdb），仅随父表存在，供查询。sw_industry_class 为成分字典
+# （issue #256）：日期列 effective_date 是生效日而非快照日，查询走 point-in-time
+# 分支（effective_date <= trade_date 取每股最新），不走本表的等值日期查询。
+SW_INDUSTRY_CLASS_TABLE = "sw_industry_class"
+SW_CLASS_SOURCE_SYSTEM = "sw"
 BOARD_QUERY_TABLES: dict[str, tuple[str, str]] = {
     "market_indices": ("trade_date", "index_code"),
     "market_boards": ("trade_date", "board_name"),
@@ -1149,6 +1153,7 @@ BOARD_QUERY_TABLES: dict[str, tuple[str, str]] = {
     "lhb_stock_statistic": ("trade_date", "stock_code"),
     "lhb_yyb_capital": ("fetch_date", "seat_name"),
     "lhb_yyb_most": ("fetch_date", "seat_name"),
+    SW_INDUSTRY_CLASS_TABLE: ("effective_date", "stock_code"),
 }
 
 
@@ -1222,6 +1227,50 @@ def select_board_rows(
             {k: v for k, v in zip(cols, row) if k not in _INTERNAL_COLS}
             for row in cur.fetchall()
         ]
+
+
+# 申万成分字典 point-in-time 归属（issue #256）：每股在 as_of 当日生效的最新一行
+# （effective_date <= as_of 取最大），一级 = 行业码前 2 位 + '0000'、二级 = 前 4 位
+# + '00'（与 derived_replay 自算聚合同一口径）；名称取自 sw_industry_meta，缺码为
+# NULL 不伪造。只读 'sw' 体系，'em' 留档行不参与（概念维度已退役 #119）。
+_SW_CLASS_AS_OF_SQL = """
+WITH pit AS (
+    SELECT DISTINCT ON (stock_code) stock_code, board_code, effective_date
+    FROM sw_industry_class
+    WHERE source_system = %s AND effective_date <= to_date(%s, 'YYYYMMDD')
+    {code_filter}
+    -- 同股同生效日多 board_code（业务键允许）时以 board_code 降序定序，保证结果确定
+    ORDER BY stock_code, effective_date DESC, board_code DESC
+)
+SELECT p.stock_code,
+       p.board_code,
+       to_char(p.effective_date, 'YYYYMMDD') AS effective_date,
+       substr(p.board_code, 1, 2) || '0000' AS level1_code,
+       m1.name AS level1_name,
+       substr(p.board_code, 1, 4) || '00' AS level2_code,
+       m2.name AS level2_name
+FROM pit p
+LEFT JOIN sw_industry_meta m1
+    ON m1.industry_code = substr(p.board_code, 1, 2) || '0000'
+LEFT JOIN sw_industry_meta m2
+    ON m2.industry_code = substr(p.board_code, 1, 4) || '00'
+ORDER BY p.stock_code
+"""
+
+
+def select_sw_industry_class_as_of(
+    conn, as_of: str, stock_code: str | None = None
+) -> list[dict]:
+    """按 as_of（yyyymmdd）取每股申万 point-in-time 归属；只读 'sw' 体系。"""
+    code_filter, args = "", [SW_CLASS_SOURCE_SYSTEM, as_of]
+    if stock_code is not None:
+        code_filter = "AND stock_code = %s"
+        args.append(stock_code)
+    sql = _SW_CLASS_AS_OF_SQL.format(code_filter=code_filter)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        cols = [d.name for d in cur.description]
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
 
 
 # ---------------------------------------------------------------- 结论存储（issue #7）

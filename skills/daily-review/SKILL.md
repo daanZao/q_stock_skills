@@ -36,7 +36,26 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 - `snapshot --date` 依赖主源日期时间戳；主源失败走无日期兜底源会被 `date_mismatch` 拒收，改用无参 `qstock-scheduler snapshot`（仅当日）按 `docs/snapshot-source-cli.md` 重试。
 - **退出码不作为单独中止依据**：按 CLI 输出 JSON 的 section 状态与采集台账判定；`close` 可因可选 `lhb` 段 error 返回 exit 1，核心 sections（`indices`/`boards`/`zt_pool`/`strong_stocks`）与所需段正常即继续；`lhb` error 仅记 `data_gaps`，不触发核心中止线。
 
+## 批量 runner（单 MCP 会话，issue #255）
+
+复盘取数与指标计算由 `skills/daily-review/scripts/review_runner.py` 一次完成——**单次启动、单个 MCP stdio 会话内串行**，把复盘从约 30 个 agent 回合压到 3–5 个回合；下文 9 步的语义、口径与降级规则完全不变：
+
+```bash
+python skills/daily-review/scripts/review_runner.py --trade-date <yyyymmdd> --mode close \
+    --out /tmp/qstock_review_<yyyymmdd> [--server .venv/bin/qstock-mcp] \
+    [--step-timeout 60] [--total-timeout 900] [--top 75] [--board-days 11]
+```
+
+- **覆盖**：就绪探测（`query_collection_log` + 核心表 + `query_snapshot` 聚合）→ 7 指数 60 根（`query_index_daily` 显式 `end=<trade_date>`）→ 7 个 `market_indices` → 前 75（`query_snapshot order_by="amount", limit=75`）与前一交易日聚合（成交额环比）→ 11 个有数据交易日的 `market_boards` → 龙虎榜四表 → 75 只 `query_daily_qfq`（显式 `start/end`）→ 75 只 `sw_industry_class` point-in-time 归属 → indicator-tools 管道（指数 20/60 日 corr、指数 `chg(20)`/`rolling_max|min(20)` 区间位置、上证 `vol_price`、前 75 `vol_price` 与个股-所属指数 20 日 corr、板块 5/10 日 `chg`）。
+- **产物**：`<out>/summary.json`（机器可读汇总 + 分步 `elapsed_s`/`requests`/`failures` + 数据就绪台账 + `data_gaps`）与 `<out>/render.md`（已渲染表格）；stdout 只打印小摘要（产物路径、总耗时、缺口/失败计数），大 JSON 不进入 agent 上下文。agent 读这两个文件写报告与结论。
+- **超时/挂起**：单次 MCP 调用受 `--step-timeout`（缺省 60s）、整轮受 `--total-timeout`（缺省 900s）约束；超时立即中止并写 `status=timeout` 摘要，**退出码 1**（不允许静默挂起）；传输出错同样 exit 1，参数错误 exit 2。
+- **失败降级**：单股/单表失败记 `failures` 与 `data_gaps` 后继续（退出码仍 0）；`outside_qfq_universe`、`mixed_adjustflag`、板块窗口不足、历史根数不足等逐条进 `data_gaps`，与"普通空数据"严格区分。
+- **只读边界**：runner 只调用 MCP 只读查询工具，不调 CLI、不写库、不新增 MCP 工具；当日模式与历史模式走同一批只读调用（历史模式禁一切采集/写 CLI、盘中禁写仍由步骤 1/2 把关）。
+- **兜底通道**：`scripts/mcp_dump.py` 保留为单工具大结果落盘/本地聚合的备用通道（runner 不可用或只需单表时使用）。
+- **失败处置**：runner 退出 1 或 `status != ok` 时按"数据缺失红线"处理——不得用其他口径补齐，缺口如实进报告与结论 `data_gaps`。
+
 ## 编排流程（按顺序执行）
+**执行方式**：步骤 2–4 与步骤 5 的 corr/chg/vol_price/rolling 指标经上文「批量 runner」一次脚本调用完成（产出的 `summary.json` / `render.md` 即读数与指标结果）；**连板股 deviation 输入不在 runner 内**（`limit_up.close` 梯队的 10/30 日偏离值仍按步骤 5 逐股组装 `deviation` 输入）。9 步语义、判定线与降级规则不变；runner 不可用（退出 1 或 `status != ok`）时按本节逐条查询执行，并如实记录缺口。
 
 1. **确定交易日与模式**：先取当前日期时间，判断今日是否处于交易日交易时段——工作日 9:30–15:00（含午间休市）一律视为交易时段；周末与节假日为非交易日。**必须询问用户复盘哪一天，不得静默默认当日**。**若当前处于交易时段（或当日收盘数据尚未就绪），当日复盘不可执行**：明确提示用户只能选前一交易日或更早——盘中执行会拉取未完结的盘中 bar，污染指标与数据库。**收盘前（含以 midday 名义）不得对当日执行 close 内容**；midday 模式仅限午市时段（约 11:30–13:00 前后）对当日的盘中复盘。15:00 后的当日复盘仍须经步骤 2 数据就绪检查兜底。`trade_date` 格式 `yyyymmdd`。
    - **历史模式（`trade_date` < 今日）**：**禁用一切采集/写 CLI 与 `mx_search`**（`qstock-scheduler` 的 `init`/`close`/`snapshot`/`sw-boards`/`limitpool`/`lhb`/`index`/`backfill`/`morning`/`qfq-*` 等任何写库命令一律不调；服务端防线（issue #78）只是第二道防线，skill 侧自觉不触发；MCP 不提供市场写工具）——历史日期的缺失是既定事实，补抓只会污染或徒劳。就绪检查改为**读采集台账归因**（步骤 2 历史分支）；历史复盘可对缺失维度降级出报（见判定线），绝不补数。
@@ -61,9 +80,10 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
        --params '{"trade_date": "<yyyymmdd>"}' \
        --out /tmp/qstock_<yyyymmdd>/snapshot.json --local-aggregate breadth,amount
    ```
-   server 路径缺省 `.venv/bin/qstock-mcp`（`--server` 可覆盖）；广度/成交额取 stdout 聚合，前 75 从落盘 rows 按 `amount` 降序本地取。lhb 各表有数据则一并取（`lhb_basic` / `lhb_stock_statistic` / `lhb_yyb_capital` / `lhb_yyb_most`）。**取数纪律：所有历史序列取数以 `trade_date` 为上限**——`query_daily_qfq` 显式传 `end=<trade_date>`（否则 `end` 缺省为执行日，执行日晚于复盘日时会把执行日盘中行带进序列末点）；`query_index_daily` 无 end 参数，取回后按 `≤ trade_date` 截断再喂管道。近期资讯经 `query_news` 读库（按资讯发布时间倒序）：大盘级 `query_news(subject_type="market", subject_code="_market", start=<近 7 日起>, limit=10)`，焦点个股按 `subject_type="stock"` + `subject_code` 同法读取；`count:0`（库内无资讯）属正常，非错误。新增块的取数路径：
+   server 路径缺省 `.venv/bin/qstock-mcp`（`--server` 可覆盖）；广度/成交额取 stdout 聚合，前 75 从落盘 rows 按 `amount` 降序本地取。lhb 各表有数据则一并取（`lhb_basic` / `lhb_stock_statistic` / `lhb_yyb_capital` / `lhb_yyb_most`）。**取数纪律：所有历史序列取数以 `trade_date` 为上限**——`query_daily_qfq` 显式传 `end=<trade_date>`（否则 `end` 缺省为执行日，执行日晚于复盘日时会把执行日盘中行带进序列末点）；`query_index_daily` 支持 `start`/`end`/`limit`，显式传 `end=<trade_date>`（runner 即如此），取回后仍按 `≤ trade_date` 过滤兜底再喂管道。近期资讯经 `query_news` 读库（按资讯发布时间倒序）：大盘级 `query_news(subject_type="market", subject_code="_market", start=<近 7 日起>, limit=10)`，焦点个股按 `subject_type="stock"` + `subject_code` 同法读取；`count:0`（库内无资讯）属正常，非错误。新增块的取数路径：
    - **指数历史**：就绪检查已逐指数取回 60 根（`query_index_daily(index_code, limit=60)`，rows 按 trade_date 升序，含 OHLCV/amount/turnover_rate/amplitude/change_percent），直接复用，不重复查询。
    - **成交额前 75 名单**：`query_snapshot(trade_date=<当日>, order_by="amount", limit=75)` 排序取前 75（落盘通道备用：从落盘 rows 本地按 `amount` 降序取）；名单（代码/名称/成交额/涨跌幅）即报告附录表格的数据源。
+   - **前 75 行业归属（申万成分字典，issue #256）**：逐股 `query_board_data(table="sw_industry_class", trade_date=<当日>, code=<6 位代码>)` 取 point-in-time 归属（`effective_date <= trade_date` 取该股最新生效行，只读 'sw' 体系），返回 `level1_code`/`level1_name`（行业码前 2 位）与 `level2_code`/`level2_name`（前 4 位）及 `effective_date`（归属生效日，供报告注明换口径基准）。`count=0`（字典无该股归属）或名称为 null 时该股按"归属未确认"单列，不得凭记忆归类、不得改用其他口径凑数；字典查询失败或整批缺失记入 `data_gaps`。**归属是每股一次查询（前 75 即 75 次调用）**，整表拉会超结果预算（返回体量超 50KB 服务端从 `stock_code` 序末尾截断并带 `truncated`）。
    - **前 75 个股历史序列**：逐股 `query_daily_qfq(stock_code, start=<trade_date 前推约 90 自然日>, end=<trade_date>)`（明确接受 75 次调用——热门股成交对其指数/板块影响大，是重要因子）；**历史场景一律用 start/end 显式区间**（`days` 与 `start/end` 互斥，且 `days` 以执行日为锚，历史复盘会带进执行日后的序列）。OHLC/preclose 的 10 位小数字符串直接交给指标管道。`error_kind=mixed_adjustflag` 为整窗不可用，`empty_kind=outside_qfq_universe` 为默认 Universe 外（北交所等），分别记录，不得写成普通空数据；单股其他查询失败或行数不足时记入 `data_gaps` 并从相关个股分析中剔除，不中断其余个股。`adjustment_pending=true` 时保留 `pending_event_dates`、note 和涉及行的 `value_origin`/`qfq_anchor_date`，不得误述为当日价格错误。
    - **两市成交额环比基准**：`query_snapshot(<前一交易日>, aggregate="breadth,amount")` 取昨日聚合（前一交易日探测法与 limit-up-analysis 同：自然日回溯，最多 5 个自然日，命中上涨+下跌+平盘家数 > 0 即停）；环比 = 当日 `total_amount` ÷ 昨日 `total_amount` - 1。
    - **板块历史（板块 5/10 日涨跌前置）**：`query_board_data("market_boards", trade_date=<逐日>)` 逐日取回最近 11 个交易日的全部板块行（**不加 code 过滤**，每日一次调用、本地按板块名过滤；前一交易日探测法同上；单日全板块行约 155 行，远低于结果预算）。只消费申万官网 `board_type=industry_l1/industry_l2` 行：当日为 current，历史为 `backfill --source sw` 的 trend。窗口内 trend 缺日必须逐日列入 `data_gaps`，受影响行业的 5/10 日栏标"—"，不得跳过缺日凑足窗口，也不得调用 `query_sw_board_daily` 或拼接自算结果。存量东财口径行（industry/concept，source 为 NULL/'push2his'）不参与本节计算。
@@ -172,7 +192,7 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 1. **一、指数表现**：`market_indices` 七指数合并单表（收盘点位 / 涨跌幅 / 振幅 / 量比 / 成交额 / **20 日涨跌** / **20 日区间位置**——区间上下沿与今日所处位置，经 `query_index_daily` 60 日序列与 chg/rolling 管道）；**涨跌家数**（全市场及分市场、环比昨日）与**两市成交额及环比**并入本节（`market_snapshot` 聚合）。
 2. **二、板块轮动**：`market_boards` 申万官网双级行业表（board_type=industry_l1 一级 31 / industry_l2 二级 124，issue #118 东财口径退役）带**当日 + 5 日 + 10 日涨跌**（当日 current、历史 trend，chg 管道口径，见步骤 3"板块历史"）；current/trend 缺失按"板块节缺口"规则披露，不消费自算。`sw-boards`/`close` 响应的 `planned_absent_fields` 已机器可读声明申万不发布的三字段（主力资金净流入/量比/领涨股，永久弃用口径）——本节不设对应栏目、不入 `data_gaps`、列恒 NULL 不表述为缺口；涨跌平家数、成分覆盖和停牌统计同样因官网结构性不提供而不设栏目；**概念板块强度栏目已永久退役**（issue #119 准入闸未过，#106 弃用方案定稿）：整栏不设、不入 `data_gaps`（弃用面非数据缺口）。
 3. **三、涨停/连板与龙虎榜**：close 模式引用 limit-up-analysis 子技能的 `limit_up.close` 结论——`summary`、连板梯队、晋级率、归因三维、龙头点评原样引用并注明来源；midday 模式降级为 `zt_pool` 结构统计（涨停/跌停/炸板家数、连板高度、炸板率（口径见"口径附注"））；`strong_stocks` 入选理由聚类两种模式均保留。**涨停/跌停/炸板率与封板节奏为全报告唯一出处**。**严重异动监控（仅 close 模式）**：连板股 10/30 日偏离值累计（deviation 管道输出）与临近阈值预警（达交易所阈值 80% 即预警）；**高标躲异动回调时提示观察同题材后排承接**（题材以 `reason_type` 为准，一两句提示，不展开）。**龙虎榜并入本节**：`lhb_basic` 净买卖前列、`lhb_stock_statistic` 近三月常客、`lhb_yyb_capital` / `lhb_yyb_most` 席位动向，与情绪结构交叉阅读；数据缺失则标注，不强行展开。
-4. **四、成交额前 75 结构分析**：口径为 `query_snapshot` 当日快照按成交额（`amount`）降序前 75（`order_by="amount", limit=75`，落盘通道备用，见步骤 3）。**行业聚类分一级/二级两档**——"前 75 中 X 行业占 N 只、合计成交 Y 亿"（行业归属经申万成分字典 `sw_industry_class` point-in-time 归属换口径，一级按行业码前 2 位、二级按前 4 位，与 boards 主口径同源）；**概念强度栏目已随概念板块永久退役**（issue #119，同第二节，不设栏目、不入 `data_gaps`）；结合热门股对其指数的影响因子（成交额占两市比例、经 corr 与所属指数的 20 日相关性）；异常放量、量价背离标注保留。定性分析为主；完整 75 只名单放报告附录表格。无法确认归属的个股单列"归属未确认"，不得凭记忆归类。
+4. **四、成交额前 75 结构分析**：口径为 `query_snapshot` 当日快照按成交额（`amount`）降序前 75（`order_by="amount", limit=75`，落盘通道备用，见步骤 3）。**行业聚类分一级/二级两档**——"前 75 中 X 行业占 N 只、合计成交 Y 亿"（行业归属经 `query_board_data(table="sw_industry_class", trade_date=<当日>, code=<6 位代码>)` 取申万成分字典 point-in-time 归属，用返回的 `level1_code`/`level1_name`（行业码前 2 位）与 `level2_code`/`level2_name`（前 4 位）分两档聚类，与 boards 主口径同源；`effective_date` 为归属生效日）；**概念强度栏目已随概念板块永久退役**（issue #119，同第二节，不设栏目、不入 `data_gaps`）；结合热门股对其指数的影响因子（成交额占两市比例、经 corr 与所属指数的 20 日相关性）；异常放量、量价背离标注保留。定性分析为主；完整 75 只名单放报告附录表格。无法确认归属的个股单列"归属未确认"，不得凭记忆归类。
 5. **五、归因与量价复盘**：
    - **相关性**：7 个主要指数两两相关性矩阵（20 日/60 日，corr 输出），看市场共振/分化；前 75 个股与所属指数的 20 日相关性，识别跟涨指数还是独立行情。
    - **量价**：大盘以上证指数日线喂 vol_price，得当日成交额环比与量价形态（放量上涨/缩量上涨等）及 `divergence` 判定，与两市成交额环比印证；前 75 中异常放量个股标注。

@@ -36,6 +36,10 @@ class DumpError(Exception):
     """传输/工具错误（exit 1）。"""
 
 
+class DumpTimeoutError(DumpError):
+    """等待 server 响应超时（挂起检测用；与工具返回的 isError 区分）。"""
+
+
 def market_bucket(stock_code: str) -> str:
     """分市场口径（与 server 一致）：6 开头沪市，4/8/9 开头北交所，其余深市。"""
     if stock_code.startswith("6"):
@@ -108,12 +112,13 @@ class McpStdioClient:
         self._proc.stdin.write((json.dumps(message) + "\n").encode("utf-8"))
         self._proc.stdin.flush()
 
-    def _readline(self) -> str:
+    def _readline(self, timeout: float | None = None) -> str:
         assert self._proc.stdout is not None
+        limit = self._timeout if timeout is None else timeout
         while b"\n" not in self._buf:
-            ready, _, _ = select.select([self._proc.stdout], [], [], self._timeout)
+            ready, _, _ = select.select([self._proc.stdout], [], [], limit)
             if not ready:
-                raise DumpError(f"等待 server 响应超时（{self._timeout}s）")
+                raise DumpTimeoutError(f"等待 server 响应超时（{limit}s）")
             chunk = os.read(self._proc.stdout.fileno(), 65536)
             if not chunk:
                 raise DumpError(f"server 异常退出（exit {self._proc.poll()}），无响应")
@@ -121,10 +126,12 @@ class McpStdioClient:
         line, self._buf = self._buf.split(b"\n", 1)
         return line.decode("utf-8")
 
-    def _read_response(self, request_id: int) -> dict:
+    def _read_response(
+        self, request_id: int, timeout: float | None = None
+    ) -> dict:
         """读到 id 匹配的响应为止（跳过 server 通知）；超时或 server 退出报错。"""
         while True:
-            line = self._readline().strip()
+            line = self._readline(timeout).strip()
             if not line:
                 continue
             try:
@@ -136,10 +143,12 @@ class McpStdioClient:
                     raise DumpError(f"JSON-RPC 错误: {message['error']}")
                 return message.get("result", {})
 
-    def _request(self, method: str, params: dict) -> dict:
+    def _request(
+        self, method: str, params: dict, timeout: float | None = None
+    ) -> dict:
         self._next_id += 1
         self._send({"jsonrpc": "2.0", "id": self._next_id, "method": method, "params": params})
-        return self._read_response(self._next_id)
+        return self._read_response(self._next_id, timeout)
 
     def handshake(self) -> None:
         self._request(
@@ -152,9 +161,17 @@ class McpStdioClient:
         )
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
-    def call_tool(self, tool: str, params: dict) -> dict:
-        """tools/call → 解析 content 首个 text 为工具返回 JSON；isError 报 DumpError。"""
-        result = self._request("tools/call", {"name": tool, "arguments": params})
+    def call_tool(
+        self, tool: str, params: dict, timeout: float | None = None
+    ) -> dict:
+        """tools/call → 解析 content 首个 text 为工具返回 JSON；isError 报 DumpError。
+
+        timeout 为该次等待上限（缺省用构造时的 self._timeout）；批量 runner
+        按步骤设定单步超时，用于挂起检测。
+        """
+        result = self._request(
+            "tools/call", {"name": tool, "arguments": params}, timeout
+        )
         texts = [c.get("text", "") for c in result.get("content", []) if c.get("type") == "text"]
         if result.get("isError"):
             raise DumpError(f"工具返回错误: {texts[0] if texts else result}")

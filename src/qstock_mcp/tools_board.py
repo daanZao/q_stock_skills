@@ -91,11 +91,18 @@ from .fetch_chain import (
     fetch_index_spot_with_fallback,
     fetch_section_with_fallback,
 )
-from .ledger import already_collected, record_collection, summarize_attempted
+from .ledger import (
+    already_collected,
+    record_collection,
+    summarize_attempted,
+    truncate_rows_to_bytes,
+)
 from .output import error as _error
 from .repository import (
     BOARD_QUERY_TABLES,
     BOARD_SECTION_TABLES,
+    SW_CLASS_SOURCE_SYSTEM,
+    SW_INDUSTRY_CLASS_TABLE,
     recompute_lhb_statistic,
     replace_lhb_basic_day,
     replace_lhb_details_day,
@@ -103,6 +110,8 @@ from .repository import (
     select_complete_lhb_detail_parent_keys,
     select_latest_board_date,
     select_lhb_statistic,
+    select_sw_dict_as_of,
+    select_sw_industry_class_as_of,
     upsert_board_rows,
     upsert_lhb_day,
 )
@@ -989,14 +998,57 @@ def fetch_board_snapshot(
     return {"status": "ok", **payload}
 
 
+def _sw_industry_class_query(
+    conn, tool: str, params: dict, as_of: str | None, code: str | None
+) -> dict:
+    """申万成分字典 point-in-time 归属查询（issue #256）。
+
+    as_of 缺省取字典 max(effective_date)；按 effective_date <= as_of 取每股最新
+    归属，一级/二级由行业码前缀派生、名称取自 sw_industry_meta。返回体量沿用
+    采集台账的 50KB 硬上限，超限从 stock_code 序末尾截断并带 truncated 标记。
+    """
+    rows = (
+        select_sw_industry_class_as_of(conn, as_of, code)
+        if as_of is not None
+        else []
+    )
+    rows, truncated = truncate_rows_to_bytes(rows)
+    out: dict = {
+        "status": "ok",
+        "tool": tool,
+        "params": params,
+        "table": SW_INDUSTRY_CLASS_TABLE,
+        "trade_date": as_of,
+        "basis": "point_in_time",
+        "source_system": SW_CLASS_SOURCE_SYSTEM,
+        "count": len(rows),
+        "rows": rows,
+        "note": (
+            "sw_industry_class 仅读 'sw' 体系：按 effective_date <= trade_date 取"
+            "每股最新归属（point-in-time）；一级 = 行业码前 2 位 + 0000、二级 = 前 4 位"
+            " + 00，名称取自 sw_industry_meta，缺码为 null。字典无该股归属时不出行，"
+            "按归属未确认处理，不伪造。"
+        ),
+    }
+    if truncated:
+        out["truncated"] = True
+        out["note"] += (
+            " 返回体量超 50KB，已从 stock_code 序末尾截断；请用 code 过滤缩小范围。"
+        )
+    return out
+
+
 def query_board_data(
     table: str,
     trade_date: str | None = None,
     code: str | None = None,
 ) -> dict:
-    """库内盘面数据查询：按表/日期/代码过滤；日期缺省取该表库内最新日期。
+    """库内盘面/成分数据查询：按表/日期/代码过滤；日期缺省取该表库内最新日期。
 
     lhb_yyb_* 两表的日期列为 fetch_date（抓取日语义），参数仍叫 trade_date。
+    sw_industry_class（issue #256）为成分字典表：trade_date 是 point-in-time
+    生效日上限（effective_date <= trade_date 取每股最新归属），缺省取字典
+    max(effective_date)；code 为该表 stock_code。
     """
     tool = "query_board_data"
     params = {"table": table, "trade_date": trade_date, "code": code}
@@ -1016,6 +1068,9 @@ def query_board_data(
     if err:
         return _error(tool, params, err)
     try:
+        if table == SW_INDUSTRY_CLASS_TABLE:
+            as_of = trade_date if trade_date is not None else select_sw_dict_as_of(conn)
+            return _sw_industry_class_query(conn, tool, params, as_of, code)
         if trade_date is None:
             trade_date = select_latest_board_date(conn, table, date_col)
         rows = (

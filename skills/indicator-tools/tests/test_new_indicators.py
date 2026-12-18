@@ -329,13 +329,41 @@ class TestPromote:
         assert out["promote_rate"] == 0.0
         assert out["ladder"] == {}
 
-    def test_yesterday_empty_insufficient_exit_0(self, monkeypatch, capsys):
+    def test_yesterday_empty_ladder_only_insufficient_exit_0(self, monkeypatch, capsys):
+        """昨日无连板（含昨日 zt_pool 缺失）：晋级率维度降级，今日梯队照常产出（#257）。"""
         rc, out = _run(monkeypatch, capsys, _promote_payload(
             yesterday=[],
-            today=[("600001", 1)],
+            today=[("600001", 1), ("600002", 3), ("600003", 3)],
         ), "--indicator", "promote")
         assert rc == 0
         assert out["status"] == "insufficient_data"
+        assert out["indicator"] == "promote"
+        assert out["missing_yesterday"] is True
+        assert out["promote_rate"] is None
+        assert out["promoted"] is None and out["failed"] is None
+        assert out["yesterday"] == {"trade_date": "2026-01-08", "count": 0}
+        assert out["today"] == {"trade_date": "2026-01-09", "count": 3}
+        assert out["ladder"] == {"1": 1, "3": 2}
+        assert out["ladder_detail"] == {"1": ["600001"], "3": ["600002", "600003"]}
+        assert "晋级率无意义" in out["message"]
+
+    def test_yesterday_empty_today_empty_ladder_empty(self, monkeypatch, capsys):
+        rc, out = _run(monkeypatch, capsys, _promote_payload(
+            yesterday=[], today=[],
+        ), "--indicator", "promote")
+        assert rc == 0
+        assert out["status"] == "insufficient_data"
+        assert out["missing_yesterday"] is True
+        assert out["promote_rate"] is None
+        assert out["ladder"] == {} and out["ladder_detail"] == {}
+
+    def test_ok_has_no_missing_yesterday_marker(self, monkeypatch, capsys):
+        rc, out = _run(monkeypatch, capsys, _promote_payload(
+            yesterday=[("600001", 2)], today=[("600001", 3)],
+        ), "--indicator", "promote")
+        assert rc == 0
+        assert out["status"] == "ok"
+        assert "missing_yesterday" not in out
 
     def test_missing_leg_exit_1(self, monkeypatch, capsys):
         payload = _promote_payload([("600001", 1)], [])

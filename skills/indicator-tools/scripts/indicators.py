@@ -616,8 +616,12 @@ def run_promote(args, params) -> int:
     {"yesterday": {"trade_date", "boards": [{stock_code, limit_count}]}, "today": {...}}。
 
     口径：yesterday.boards 应只含昨日连板股（limit_count >= 2，由调用方筛选），
-    today.boards 为今日全部涨停股（首板不影响晋级判定）；昨日无连板股时报
-    insufficient_data（晋级率无意义，非错误）。"""
+    today.boards 为今日全部涨停股（首板不影响晋级判定）。
+
+    昨日无连板股（含昨日 zt_pool 缺失）时只降级晋级率维度：promote_rate /
+    promoted / failed 为 null 并标 missing_yesterday，status=insufficient_data
+    （exit 0，晋级率无意义非错误）；ladder / ladder_detail 仍按 today.boards
+    正常产出（今日无涨停时为空对象），今日梯队链不受昨日缺失影响（issue #257）。"""
     try:
         payload = _read_payload()
         days = {}
@@ -643,21 +647,29 @@ def run_promote(args, params) -> int:
         return 1
 
     yesterday, today = days["yesterday"], days["today"]
-    if not yesterday["boards"]:
-        emit({"status": "insufficient_data", "indicator": "promote",
-              "required_length": 1, "available_length": 0,
-              "message": "昨日无连板股，晋级率无意义"})
-        return 0
-
-    today_codes = {c for c, _ in today["boards"]}
-    promoted = [c for c, _ in yesterday["boards"] if c in today_codes]
-    failed = [c for c, _ in yesterday["boards"] if c not in today_codes]
     ladder: dict[str, int] = {}
     ladder_detail: dict[str, list] = {}
     for c, lc in sorted(today["boards"], key=lambda x: x[1]):
         k = str(lc)
         ladder[k] = ladder.get(k, 0) + 1
         ladder_detail.setdefault(k, []).append(c)
+
+    if not yesterday["boards"]:
+        emit({"status": "insufficient_data", "indicator": "promote",
+              "params": {},
+              "required_length": 1, "available_length": 0,
+              "missing_yesterday": True,
+              "message": "昨日无连板股，晋级率无意义；ladder 仍按今日涨停池输出",
+              "yesterday": {"trade_date": yesterday["trade_date"], "count": 0},
+              "today": {"trade_date": today["trade_date"],
+                        "count": len(today["boards"])},
+              "promote_rate": None, "promoted": None, "failed": None,
+              "ladder": ladder, "ladder_detail": ladder_detail})
+        return 0
+
+    today_codes = {c for c, _ in today["boards"]}
+    promoted = [c for c, _ in yesterday["boards"] if c in today_codes]
+    failed = [c for c, _ in yesterday["boards"] if c not in today_codes]
 
     emit({"status": "ok", "indicator": "promote", "params": {},
           "yesterday": {"trade_date": yesterday["trade_date"],

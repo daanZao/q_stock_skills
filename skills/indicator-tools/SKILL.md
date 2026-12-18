@@ -125,7 +125,7 @@ description: 证券指标计算与序列数学工具（MA/MACD/BOLL/RSI/窗口�
 
 ### promote — 晋级率与连板梯队
 
-- **计算方法**：`promote_rate = 昨日连板股中今日仍涨停（出现在 today.boards）的家数 / 昨日连板家数 * 100`；`ladder` 为今日各连板高度（`limit_count`）的家数分布，`ladder_detail` 给出各高度的具体代码。昨日连板为空时晋级率无意义，报 `insufficient_data`（exit 0）；今日为空则 `promote_rate=0`、`ladder={}`。
+- **计算方法**：`promote_rate = 昨日连板股中今日仍涨停（出现在 today.boards）的家数 / 昨日连板家数 * 100`；`ladder` 为今日各连板高度（`limit_count`）的家数分布，`ladder_detail` 给出各高度的具体代码。**昨日连板为空（含昨日 zt_pool 缺失）时只降级晋级率维度**：`status=insufficient_data`（exit 0）+ `missing_yesterday=true`、`promote_rate`/`promoted`/`failed` 为 `null` 并附 `message` 原因；**`ladder`/`ladder_detail` 仍按 `today.boards` 正常产出**（今日无涨停时为空对象），今日梯队链不因昨日缺失而丢失（issue #257）。今日为空而昨日非空则 `promote_rate=0`、`ladder={}`。
 - **使用方法**：`--indicator promote`。输入为昨日/今日两个交易日的连板数据：**`yesterday.boards` 只含昨日连板股（`limit_count >= 2`，由调用方从涨停池中筛出，首板不进分母）；`today.boards` 为今日全部涨停股**（是否晋级只看今日仍涨停，与今日几板无关）：
 
 ```json
@@ -134,7 +134,7 @@ description: 证券指标计算与序列数学工具（MA/MACD/BOLL/RSI/窗口�
  "today":     {"trade_date": "...", "boards": [{"stock_code": "600001", "limit_count": 3}]}}
 ```
 
-`stock_code` 须为非空字符串、`limit_count` 须为正整数，否则 exit 1。输出含 `promote_rate`（%，4 位小数）、`promoted`/`failed`（晋级/断板代码列表，保持昨日输入顺序）、`ladder`/`ladder_detail`。
+`stock_code` 须为非空字符串、`limit_count` 须为正整数，否则 exit 1。输出含 `promote_rate`（%，4 位小数）、`promoted`/`failed`（晋级/断板代码列表，保持昨日输入顺序）、`ladder`/`ladder_detail`；`status=ok` 时 `missing_yesterday` 字段不出现。
 
 ### deviation — 个股对基准的偏离值窗口累计（严重异动监控口径）
 

@@ -213,6 +213,7 @@
 
 - **含义/键**：股票到行业的生效日期变更史，键 `(source_system, stock_code, board_code, effective_date)`。
 - **何时写/来源**：CLI `sw-dict --file PATH` 固定文件导入（与 `--url` 互斥，固定 `sw`，经核心函数 `import_board_classification`），或 CLI `sw-dict` 下载申万当前 xls 后按 source_system 整体替换；两条写路径均显式执行 `ensure_schema`。自算板块和行业归属读取 point-in-time 版本；#223 `direct-export/reference` 只冻结 sw 体系，`direct-restore` 在空目标恢复。
+- **读方**：`query_board_data(table="sw_industry_class", trade_date, code)`（#256，MCP 只读查询面；`effective_date <= trade_date` 取每股最新，只读 'sw' 体系，一级/二级由行业码前 2/4 位派生、名称取自 `sw_industry_meta`）、自算板块 `query_sw_board_daily` 与 #223 `direct-export/reference`。
 - **字段来源**：sw 来自申万 xls，代码和日期经本地映射；em 为退役留档。
 - **获取边界**：固定同一文件可确定重放并清陈旧行；在线 URL 只提供当前发布版本，不能恢复过去某次文件版本。
 

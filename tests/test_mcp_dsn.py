@@ -231,3 +231,24 @@ def test_mx_search_description_declares_mcp_pg_dsn():
     tool = next(tool for tool in tools if tool.name == "mx_search")
 
     assert "MCP_PG_DSN" in (tool.description or "")
+
+
+def test_sw_industry_class_query_uses_mcp_pg_dsn_scope(monkeypatch):
+    """#256：query_board_data 的 sw_industry_class 分支同样只读 MCP_PG_DSN。"""
+    monkeypatch.delenv("MCP_PG_DSN", raising=False)
+    monkeypatch.setenv(
+        "PG_DSN", "postgresql://127.0.0.1:1/pg_dsn_should_not_be_used"
+    )
+
+    out = server.query_board_data("sw_industry_class", trade_date="20261217",
+                                  code="600519")
+
+    assert set(out) == {"status", "tool", "params", "error"}
+    assert out["status"] == "error"
+    assert out["tool"] == "query_board_data"
+    assert out["params"] == {
+        "table": "sw_industry_class",
+        "trade_date": "20261217",
+        "code": "600519",
+    }
+    assert "MCP_PG_DSN" in out["error"]

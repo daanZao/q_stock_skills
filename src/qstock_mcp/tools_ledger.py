@@ -6,16 +6,14 @@ tests/test_collection_log.py）。台账为 append-only 审计表（sql/013）�
 硬上限双重约束输出（超限从最旧行起截断并带 truncated 标记）。
 """
 
-import json
-
 from .dates import normalize_date
 from .db import connect
 from .ledger import (
     DEFAULT_LOG_LIMIT,
     LEDGER_STATUSES,
-    MAX_LOG_BYTES,
     MAX_LOG_LIMIT,
     select_collection_log,
+    truncate_rows_to_bytes,
 )
 from .output import error as _error
 
@@ -60,10 +58,8 @@ def query_collection_log(
     finally:
         conn.close()
     # 契约 ≤50KB：超限从最旧行起截断（列表按完成时间倒序，尾部最旧）
-    truncated = False
-    while rows and len(json.dumps(rows, ensure_ascii=False).encode()) > MAX_LOG_BYTES:
-        rows.pop()
-        truncated = True
+    # 契约 ≤50KB：超限从最旧行起截断（列表按完成时间倒序，尾部最旧）
+    rows, truncated = truncate_rows_to_bytes(rows)
     out = {
         "status": "ok",
         "tool": tool,

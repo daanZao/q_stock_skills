@@ -27,7 +27,7 @@ description: 涨停/连板分析编排（收盘后），可单独调用、也是
    - 关键：`strong_stocks` 经 `query_board_data("strong_stocks", trade_date)`，`market_snapshot` 经 `query_snapshot(trade_date)`，`market_boards` 经 `query_board_data("market_boards", trade_date)`（分别支撑入选理由聚类、大小票/业绩粗分、行业背景参考——现仅申万行业口径，概念维度已退役 issue #119）。strong_stocks 现为**库内自算**（固定 qfq 的 60 日新高 ∪ 近 10 日多次涨停，`reason` 为规则文本）：当日为 empty 且采集记录为 no_data_for_date 时，说明 qfq/zt_pool 必需输入未就绪，不当作上游故障，也不得调用公共日线工具补数。由操作者经固定 CLI 补齐后再重跑 `qstock-scheduler limitpool --date <当日>`：日常用 `qstock-scheduler morning`，恢复基线后追赶用 `qstock-scheduler qfq-catchup`，单票恢复用 `qstock-scheduler qfq-refresh`（参数与前置见对应手册）；agent 不自动补数。未完成前将受影响分支列入 `data_gaps`。多次涨停分支只依赖 zt_pool；60 日新高分支受相关历史 pending 或混合窗口隔离影响，二者不得混述为当日价格错误，也不得缺一分支就把另一部分标成完整并集。
    - 当日缺失先补采后重查（**仅 `trade_date` = 今日且收盘后非交易时段**；历史日期与盘中禁一切采集/写 CLI，见步骤 1）：`zt_pool` + `strong_stocks` → `qstock-scheduler limitpool --date <当日>`；`market_snapshot` → `qstock-scheduler snapshot --date <当日>`；`market_boards` → `qstock-scheduler sw-boards --date <当日>`。写入后用 `query_board_data` / `query_snapshot` 重查，仍缺则列入 `data_gaps`、对应归因维度降级。CLI 退出码不单独作为中止依据，按输出 JSON 的 section 状态与采集台账判定；`snapshot --date` 走无日期兜底源被 `date_mismatch` 拒收时按 `docs/snapshot-source-cli.md` 改无参当日重试。
    - **核心数据 `zt_pool` 全缺且当日补采失败时中止分析**，向用户明确报告缺失范围与失败原因，不得基于残缺数据生成涨停结论。zt_pool 补采只经 `limitpool` 并遵守 THS 低频纪律：当日已采集即自动跳过上游请求、池间 20s 长退避；封禁（`error_kind=upstream_unreachable`）当日勿重试，可用 `qstock-scheduler limitpool --probe` 只做页面级封禁探测（不落库、不消耗 dataapi 配额）。历史日期缺失不补采，按既有降级/中止规则处理。
-3. **昨日 zt_pool 同查**（晋级率输入）：取前一交易日的 `zt_pool`。前一交易日以自然日回溯逐个探测（周末/节假日自然跳过，最多回溯 5 个自然日，命中 `count>0` 即停）。昨日数据缺失（含当日补采失败；历史日期不补采）时：今日梯队照常分析，晋级率维度降级并在 `data_gaps` 标注"无昨日涨停池，晋级率不可算"。
+3. **昨日 zt_pool 同查**（晋级率输入）：取前一交易日的 `zt_pool`。前一交易日以自然日回溯逐个探测（周末/节假日自然跳过，最多回溯 5 个自然日，命中 `count>0` 即停）。昨日数据缺失（含当日补采失败；历史日期不补采）时：**promote 输入照常组装（`yesterday.boards` 传空数组）**，今日梯队（`ladder`/`ladder_detail`）仍由 promote 管道产出并进入后续龙头链，仅晋级率维度降级（`promote_rate`/`promoted`/`failed` 为 null、`missing_yesterday=true`）并在 `data_gaps` 标注"无昨日涨停池，晋级率不可算"。
 4. **组装 promote 输入，经管道算晋级率与梯队**：
    - 口径：**晋级率分母只含昨日连板股**——昨日 `zt_pool` 行筛 `pool_type="zt"` 且 `consecutive_boards >= 2`（首板稀释分母，不进昨日输入）；**今日 boards 取当日全部涨停股**（`pool_type="zt"`，含首板——是否晋级只看今日仍涨停，与今日几板无关）。组装：
      ```json
@@ -40,8 +40,8 @@ description: 涨停/连板分析编排（收盘后），可单独调用、也是
      ```bash
      <promote 输入 JSON> | python skills/indicator-tools/scripts/indicators.py --indicator promote
      ```
-   - 退出码语义：0 = ok / insufficient_data（昨日无连板股时晋级率无意义，如实标注，不算错误）；1 = 输入错误（修正输入后重试）；2 = 参数错误。
-   - 采信输出：`promote_rate`（昨日连板股中今日仍涨停家数 / 昨日连板家数 × 100，%）、`promoted`/`failed`（晋级/断板代码列表）、`ladder`（今日各连板高度家数）、`ladder_detail`（各高度的代码分布）。**这些数字只取管道输出，agent 不得自行计算或改写**。
+   - 退出码语义：0 = ok / insufficient_data（昨日无连板股或昨日涨停池缺失时晋级率无意义，如实标注，不算错误）；1 = 输入错误（修正输入后重试）；2 = 参数错误。
+   - 采信输出：`promote_rate`（昨日连板股中今日仍涨停家数 / 昨日连板家数 × 100，%）、`promoted`/`failed`（晋级/断板代码列表）、`ladder`（今日各连板高度家数）、`ladder_detail`（各高度的代码分布）。**这些数字只取管道输出，agent 不得自行计算或改写**。`status=insufficient_data` + `missing_yesterday=true` 时晋级率三字段为 null，**但 `ladder`/`ladder_detail` 仍有效**，步骤 6 的最高板/龙头链照常执行（不得因晋级率降级把整个梯队链置 null）。
 5. **涨停归因三维度**（口径见下节，均由 agent 基于查询结果聚类/统计）。
 6. **连板龙头逐一分析**：取 `ladder_detail` 中最高板个股（`ladder` 最大键对应的代码列表），逐只列出代码/名称/连板数/涨停时间（`limit_up_time`）/**封单额（`sealed_amount`，万元）**/板型（`limit_up_type`）/题材（`reason_type` + `strong_stocks.reason`；概念维度已退役（issue #119）不再有"命中概念板块"路，`industry` 列 THS 无行业字段恒 null，题材归因以 `reason_type` 为主），结合资讯写点评（资讯取法与引用约定见下节）。一般涨停股（非最高板）不逐个分析。
 7. **结论落库**：`save_conclusion(subject_type="market", subject_code="_market", trade_date=<yyyymmdd>, conclusion_type="limit_up.close", payload=<结论 JSON>)`。**返回 `status != "ok"` 即中止**，向用户报告失败原因——不产生"分析了但没存下"的假象，落库成功才算分析完成。
@@ -49,7 +49,7 @@ description: 涨停/连板分析编排（收盘后），可单独调用、也是
 
 ## 涨停归因三维度
 
-1. **板块聚类**：两路信息交叉——`zt_pool.reason_type`（涨停原因题材聚类，THS 源承载，主路）；`strong_stocks.reason`（入选理由聚类，取强势股池与涨停池的代码交集后按 reason 关键词归类；自算口径下为"60日新高/多次涨停"规则文本，聚类价值有限，如实标注）。可选增强：涨停股 × 申万行业归属交叉（经成分字典 `sw_industry_class` point-in-time 换口径，行业级背景参考，非概念级）。**概念板块交叉命中已随概念维度退役**（issue #119，THS 概念成分准入闸未过、无成分字典自算来源），不再作为一路；东财链路时代的 `zt_pool.industry` 行业聚类在 THS 源下同样不可用（该列恒 null）。互相印证得出当日涨停主线板块/题材。
+1. **板块聚类**：两路信息交叉——`zt_pool.reason_type`（涨停原因题材聚类，THS 源承载，主路）；`strong_stocks.reason`（入选理由聚类，取强势股池与涨停池的代码交集后按 reason 关键词归类；自算口径下为"60日新高/多次涨停"规则文本，聚类价值有限，如实标注）。可选增强：涨停股 × 申万行业归属交叉（经 `query_board_data(table="sw_industry_class", trade_date=<当日>, code=<6 位代码>)` 取成分字典 point-in-time 归属，行业级背景参考，非概念级；`count=0` 归"归属未确认"）。**概念板块交叉命中已随概念维度退役**（issue #119，THS 概念成分准入闸未过、无成分字典自算来源），不再作为一路；东财链路时代的 `zt_pool.industry` 行业聚类在 THS 源下同样不可用（该列恒 null）。互相印证得出当日涨停主线板块/题材。
 2. **大小票划分**：以 `stock_code` + `trade_date` 关联当日 `market_snapshot`（快照约 5000+ 行，覆盖全部涨停股），取 `market_cap`（总市值）/ `float_cap`（流通市值）。按总市值分档：小票 <100 亿、中票 100–500 亿、大票 ≥500 亿（阈值为本 skill 约定口径，报告中注明）。快照中查不到的个股标注"快照未覆盖"，不猜测市值。
 3. **业绩/题材粗分（启发式）**：取 `market_snapshot.pe_ratio`——PE 为负（亏损）或畸高（如 >100）粗分为题材/亏损股，其余粗分为业绩股。**报告中必须注明这是基于单日 PE 的启发式粗分**，不构成基本面判断；PE 缺失的个股标注"PE 缺失"单列，不计入任一类。
 
@@ -74,7 +74,7 @@ payload 结构由本 skill 约定（server 不校验，见 ADR 0003），字段�
 
 - `summary`（一句话摘要，供 daily-review 直接引用）
 - `ladder` / `ladder_detail`（今日连板高度家数与代码分布，原样取自 promote 输出）
-- `promote_rate`（晋级率 %，原样取自 promote 输出；昨日数据缺失时为 null）
+- `promote_rate`（晋级率 %，原样取自 promote 输出；昨日数据缺失/无连板股时为 null，并在 `data_gaps` 标注原因；此时 `ladder`/`ladder_detail` 仍为有效值）
 - `promoted` / `failed`（晋级/断板代码列表，原样取自 promote 输出）
 - `attribution`（归因三维汇总：`sectors` 主线板块/题材、`size_split` 大小票家数分布、`earnings_theme_split` 业绩/题材粗分家数，各自注明口径）
 - `leaders`（龙头列表：每只含 `stock_code`/`stock_name`/`limit_count`（连板数）/`limit_up_time`/`sealed_amount`（封单额，万元，可 null）/`limit_up_type`（板型，可 null）/`theme`/`comment`（点评）/引用资讯）
@@ -83,7 +83,7 @@ payload 结构由本 skill 约定（server 不校验，见 ADR 0003），字段�
 ## 数据缺失红线
 
 - **数据缺失不编造**：某维度数据缺失时，在结论 `data_gaps` 与对话文本中标注，该维度降级为定性描述或直接缺省，不得编造家数、晋级率、市值或点评依据。
-- **晋级率/梯队只认管道输出**：`promote_rate`、`ladder`、`ladder_detail`、`promoted`、`failed` 一律取自 indicator-tools promote 指标输出，agent 不得手算；管道返回 `insufficient_data` 时如实标注，不得用其他口径凑数。
+- **晋级率/梯队只认管道输出**：`promote_rate`、`ladder`、`ladder_detail`、`promoted`、`failed` 一律取自 indicator-tools promote 指标输出，agent 不得手算；管道返回 `insufficient_data` 时如实标注，不得用其他口径凑数。`missing_yesterday=true` 只降级晋级率三字段（为 null），`ladder`/`ladder_detail` 仍按今日涨停池产出，必须照常编入梯队与龙头链。
 - **停牌表述**：连板股历史序列中停牌交易日的占位行（`query_daily_qfq` 行带 `suspended=true`/`suspended_basis`，词汇见 CONTEXT.md"停牌占位行"）由 indicator-tools 管道入口自动剔除（剔除明细见响应 `excluded_suspended`），无需手工预处理；文本表述统一为"停牌"（不写"无数据"）。
 - **核心数据全缺即中止**：`zt_pool` 当日数据全缺且当日补采失败时（历史日期缺失不补采），中止分析并向用户报告缺失范围与失败原因；关键数据（strong_stocks / market_snapshot / market_boards / 昨日 zt_pool）部分缺失时标注缺失维度后继续。
 - **落库失败即中止**：`save_conclusion` 失败时向用户报告失败，不算分析完成。

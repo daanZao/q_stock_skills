@@ -206,11 +206,16 @@ def query_snapshot(
 def query_board_data(
     table: str, trade_date: str | None = None, code: str | None = None
 ) -> dict:
-    """库内盘面数据查询：按表/日期/代码过滤；日期缺省取该表库内最新日期。
+    """库内盘面/成分数据查询：按表/日期/代码过滤；日期缺省取该表库内最新日期。
 
-    table 可选：market_indices/market_boards/zt_pool/strong_stocks/lhb_basic/
-    lhb_stock_detail/lhb_stock_statistic/lhb_yyb_capital/lhb_yyb_most。
-    code 为各表业务代码（指数代码/板块名称/股票代码/营业部名称）。
+    table 可选：market_indices/market_boards/sw_board_valuation/zt_pool/strong_stocks/
+    lhb_basic/lhb_stock_detail/lhb_stock_statistic/lhb_yyb_capital/lhb_yyb_most/
+    sw_industry_class。code 为各表业务代码（指数代码/板块名称/股票代码/营业部名称）。
+    sw_industry_class 为申万成分字典（只读 'sw' 体系）：trade_date 为 point-in-time
+    生效日上限（effective_date <= trade_date 取每股最新归属，缺省取字典最新生效日），
+    code 为 stock_code；返回 stock_code/board_code/effective_date 与一级（行业码前 2 位）
+    二级（前 4 位）行业代码/名称，名称取自 sw_industry_meta，缺码为 null；字典无该股
+    归属时不出行（归属未确认，非错误）。返回体量超 50KB 从末尾截断并带 truncated 标记。
     """
     return _run_db_tool(
         "query_board_data",

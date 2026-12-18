@@ -1,7 +1,7 @@
 """query_board_data 接缝测试：真实 PG 测试库，数据经 fetch_board_snapshot 落入（issue #5）。
 
 覆盖：按表/日期/代码过滤、日期缺省取库内最新、lhb_yyb_* 的 fetch_date 语义、
-未知表与坏日期参数错误。
+sw_industry_class point-in-time 归属（issue #256）、未知表与坏日期参数错误。
 
 日期口径（issue #78 服务端防线）：boards/indices 为实时语义 section，历史日期
 拒收——经 fetch 的落库种子一律用当日日期；需要历史日期的种子（最新日期缺省
@@ -96,3 +96,130 @@ def test_query_rejects_bad_date_param(pg_test):
     _init(pg_test)
     result = query_board_data(table="zt_pool", trade_date="2024-13-45")
     assert result["status"] == "error"
+
+
+# ------------------------------------------------- sw_industry_class（issue #256）
+
+class _SeededSwClass:
+    """写入 sw 成分字典与名称表种子（直写测试库，属测试夹具非生产路径）。"""
+
+    def __init__(self, dsn):
+        self.dsn = dsn
+
+    def __call__(self, classes, meta=()):
+        from psycopg2.extras import execute_values
+
+        conn = psycopg2.connect(self.dsn)
+        with conn.cursor() as cur:
+            if meta:
+                execute_values(
+                    cur,
+                    "INSERT INTO sw_industry_meta (industry_code, name, level)"
+                    " VALUES %s",
+                    list(meta),
+                )
+            if classes:
+                execute_values(
+                    cur,
+                    "INSERT INTO sw_industry_class"
+                    " (source_system, stock_code, board_code, effective_date)"
+                    " VALUES %s",
+                    list(classes),
+                )
+        conn.commit()
+        conn.close()
+
+
+def test_sw_class_point_in_time_and_level_names(pg_test):
+    _init(pg_test)
+    _SeededSwClass(pg_test)(
+        [
+            ("sw", "600519", "110101", "20200101"),  # 三级码：一级 110000 / 二级 110100
+            ("sw", "600519", "220100", "20240101"),  # 换口径：最新生效日 20240101
+            ("sw", "000001", "480100", "20240101"),
+        ],
+        meta=[("110000", "农林牧渔", 1), ("110100", "种植业", 2),
+              ("220000", "基础化工", 1), ("220100", "化学原料", 2),
+              ("480000", "银行", 1), ("480100", "银行Ⅱ", 2)],
+    )
+
+    # point-in-time：20230101 当日 600519 仍归 110101（edition 20200101）
+    early = query_board_data(table="sw_industry_class", trade_date="20230101",
+                             code="600519")
+    assert early["status"] == "ok"
+    assert early["table"] == "sw_industry_class"
+    assert early["basis"] == "point_in_time"
+    assert early["source_system"] == "sw"
+    assert early["count"] == 1
+    row = early["rows"][0]
+    assert row["stock_code"] == "600519"
+    assert row["board_code"] == "110101"
+    assert row["effective_date"] == "20200101"
+    assert row["level1_code"] == "110000" and row["level1_name"] == "农林牧渔"
+    assert row["level2_code"] == "110100" and row["level2_name"] == "种植业"
+
+    # 换口径后：同一股票返回 20240101 生效的新行业
+    later = query_board_data(table="sw_industry_class", trade_date="20240101",
+                             code="600519")
+    new = later["rows"][0]
+    assert new["board_code"] == "220100"
+    assert new["effective_date"] == "20240101"
+    assert new["level1_code"] == "220000" and new["level1_name"] == "基础化工"
+    assert new["level2_code"] == "220100" and new["level2_name"] == "化学原料"
+
+
+def test_sw_class_unmatched_and_out_of_scope_codes(pg_test):
+    _init(pg_test)
+    _SeededSwClass(pg_test)(
+        [
+            ("sw", "600519", "110101", "20200101"),
+            ("em", "600520", "110101", "20200101"),  # em 留档不参与
+        ],
+    )
+    # 字典无该股归属（Universe 外）→ count 0 非错误
+    result = query_board_data(table="sw_industry_class", trade_date="20240101",
+                              code="999999")
+    assert result["status"] == "ok"
+    assert result["count"] == 0 and result["rows"] == []
+    # em 体系行不返回
+    em = query_board_data(table="sw_industry_class", trade_date="20240101",
+                          code="600520")
+    assert em["count"] == 0
+    # 生效日前无任何行 → count 0
+    before = query_board_data(table="sw_industry_class", trade_date="20190101")
+    assert before["count"] == 0
+    assert before["trade_date"] == "20190101"
+
+
+def test_sw_class_defaults_to_latest_effective_date_and_missing_names(pg_test):
+    _init(pg_test)
+    _SeededSwClass(pg_test)(
+        [("sw", "600519", "480100", "20240101"),
+         ("sw", "600520", "110101", "20220101")],
+    )
+    result = query_board_data(table="sw_industry_class")
+    assert result["status"] == "ok"
+    assert result["trade_date"] == "20240101"  # 缺省取字典 max(effective_date)
+    assert result["count"] == 2
+    codes = [r["stock_code"] for r in result["rows"]]
+    assert codes == sorted(codes)  # stock_code 升序，截断点稳定
+    # 名称表缺码 → 名称 null（不伪造），代码仍由行业码前缀派生
+    row = next(r for r in result["rows"] if r["stock_code"] == "600519")
+    assert row["level1_code"] == "480000" and row["level1_name"] is None
+    assert row["level2_code"] == "480100" and row["level2_name"] is None
+
+
+def test_sw_class_truncates_over_result_budget(pg_test):
+    _init(pg_test)
+    _SeededSwClass(pg_test)(
+        [("sw", f"{600000 + i:06d}", "480100", "20240101") for i in range(600)],
+    )
+    result = query_board_data(table="sw_industry_class", trade_date="20240101")
+    assert result["status"] == "ok"
+    assert result.get("truncated") is True
+    assert "截断" in result["note"]
+    assert result["count"] == len(result["rows"])
+    assert 0 < result["count"] < 600
+    # 截断从 stock_code 序末尾开始，保留的是最小的一段
+    assert result["rows"][0]["stock_code"] == "600000"
+    assert result["rows"][-1]["stock_code"] < "600599"
