@@ -1,6 +1,7 @@
 # Changelog
 
-## 0.1.0rc1
+## v0.1.0-alpha
+> 对应 `main` 发布标签 `v0.1.0-alpha`（prerelease）；打包版本位与 ADR `Baseline:` 仍为 `0.1.0rc1`，见 [发布标签规约](docs/release-tags.md)。
 
 > 发布候选基线，验收已通过。本页只描述候选版本的当前能力和边界，不回顾开发历史。
 
