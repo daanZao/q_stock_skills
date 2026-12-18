@@ -241,7 +241,7 @@ def run_daily_qfq_increment(
         )
         days = [row[0] for row in cur.fetchall()] if start == end else []
     if not days:
-        from .dates import trading_days_between
+        from qstock_core.utils.dates import trading_days_between
 
         days = trading_days_between(start, end)
 

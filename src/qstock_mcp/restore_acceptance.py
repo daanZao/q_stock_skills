@@ -17,7 +17,7 @@ from typing import Any
 from psycopg2 import sql
 
 from .db import connect, get_dsn, list_tables
-from .pg_tools import pg_tool, validate_backup
+from qstock_core.utils.pg_tools import pg_tool, validate_backup
 from .qfq_backfill import _is_test_database, _write_json, database_name, db_identity
 from .runtime_policy import is_production_enabled
 

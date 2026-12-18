@@ -22,7 +22,7 @@ from .adapters import (
 )
 from .adapters.base import INDEX_FIELDS
 from .daily_parity import _within_tolerance
-from .output import error as _error
+from qstock_core.domain.output import error as _error
 from .tools_init import MAJOR_INDICES
 
 # 对拍容差（比较函数 _within_tolerance 复用 daily_parity，同 tools_lhb 先例；

@@ -15,10 +15,10 @@ import logging
 from typing import Any, Callable, Protocol
 
 from .db import connect
-from .dates import normalize_date
+from qstock_core.utils.dates import normalize_date
 from .mx_client import MXError, MxClient
 from .mx_quota import MxQuota
-from .output import error as _error
+from qstock_core.domain.output import error as _error
 from .repository import select_news_items, upsert_news_items
 
 log = logging.getLogger(__name__)

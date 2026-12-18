@@ -148,7 +148,7 @@ def test_fetch_sw_board_valuation_day_defaults_to_last_closed_trading_day(
     pg_test, monkeypatch
 ):
     monkeypatch.setattr(
-        "qstock_mcp.dates.last_closed_trading_day", lambda: TARGET
+        "qstock_core.utils.dates.last_closed_trading_day", lambda: TARGET
     )
     result = fetch_sw_board_valuation_day(sw_adapters=[FakeSwBoardsAdapter()])
     assert result["trade_date"] == TARGET

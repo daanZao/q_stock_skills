@@ -10,7 +10,7 @@ from mcp.server.mcpserver import MCPServer
 
 from .baostock_lease import LeaseContext, use_lease_context
 from .db import MissingDsnError, get_dsn, use_dsn_env
-from .output import error as _error
+from qstock_core.domain.output import error as _error
 
 from . import (
     tools_baostock,

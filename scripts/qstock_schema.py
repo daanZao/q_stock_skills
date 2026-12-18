@@ -10,7 +10,7 @@ from psycopg2 import sql
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT, make_dsn
 
 from qstock_mcp.db import ensure_schema, list_tables
-from qstock_mcp.pg_tools import pg_tool
+from qstock_core.utils.pg_tools import pg_tool
 
 
 HEADER = """-- qstock active schema for empty PostgreSQL databases.

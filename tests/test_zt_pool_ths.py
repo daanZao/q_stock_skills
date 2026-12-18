@@ -18,7 +18,7 @@ from qstock_mcp import scheduler
 from qstock_mcp.adapters import FetchError
 from qstock_mcp.adapters import ths_adapter
 from qstock_mcp.adapters.base import ZT_POOL_FIELDS
-from qstock_mcp.dates import trading_day_window, trading_days_between
+from qstock_core.utils.dates import trading_day_window, trading_days_between
 from qstock_mcp.db import ensure_schema
 from qstock_mcp.ledger import record_collection, select_collection_log
 from qstock_mcp.repository import upsert_board_rows

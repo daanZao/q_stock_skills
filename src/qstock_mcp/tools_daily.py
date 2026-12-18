@@ -25,10 +25,10 @@ from .adapters import (
 )
 from .adapters._bse_codes import normalize_stock_code
 from .baostock_errors import BaostockError
-from .dates import resolve_range
+from qstock_core.utils.dates import resolve_range
 from .db import connect
 from .ledger import record_collection
-from .output import error as _error
+from qstock_core.domain.output import error as _error
 from .qfq_backfill import (
     lock_qfq_stock,
     lock_qfq_stock_session,

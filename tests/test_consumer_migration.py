@@ -6,7 +6,7 @@ import psycopg2
 import pytest
 from psycopg2.extras import execute_values
 
-from qstock_mcp.dates import trading_day_window, trading_days_between
+from qstock_core.utils.dates import trading_day_window, trading_days_between
 from qstock_mcp.ledger import record_collection
 from qstock_mcp.tools_board import fetch_board_snapshot
 from qstock_mcp.tools_coverage import verify_history_coverage

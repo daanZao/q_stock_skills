@@ -6,7 +6,7 @@ import psycopg2
 
 from qstock_mcp import scheduler
 from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
-from qstock_mcp.dates import trading_day_window, trading_days_between
+from qstock_core.utils.dates import trading_day_window, trading_days_between
 from qstock_mcp.qfq_backfill import FIELDS
 from fakes import (
     FakeInitAdapter, FakeSwBoardsAdapter, SW_BOARD_LIST, _sw_history_row,

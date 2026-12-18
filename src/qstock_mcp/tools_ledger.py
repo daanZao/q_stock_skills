@@ -6,7 +6,7 @@ tests/test_collection_log.py）。台账为 append-only 审计表（sql/013）�
 硬上限双重约束输出（超限从最旧行起截断并带 truncated 标记）。
 """
 
-from .dates import normalize_date
+from qstock_core.utils.dates import normalize_date
 from .db import connect
 from .ledger import (
     DEFAULT_LOG_LIMIT,
@@ -15,7 +15,7 @@ from .ledger import (
     select_collection_log,
     truncate_rows_to_bytes,
 )
-from .output import error as _error
+from qstock_core.domain.output import error as _error
 
 
 def query_collection_log(

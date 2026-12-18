@@ -25,7 +25,7 @@ from .adapters import (
 )
 from .adapters.base import SNAPSHOT_FIELDS
 from .daily_parity import _within_tolerance
-from .output import error as _error
+from qstock_core.domain.output import error as _error
 
 # 对拍容差（比较函数 _within_tolerance 复用 daily_parity，同 tools_lhb 先例；
 # 本表字段集为快照面超集，不下放 daily_parity）

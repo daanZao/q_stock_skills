@@ -41,10 +41,10 @@ import psycopg2  # type: ignore[import-untyped]
 from psycopg2.extras import execute_values  # type: ignore[import-untyped]
 
 from .adapters.base import STRONG_FIELDS
-from .dates import normalize_date, trading_day_window, trading_days_between
+from qstock_core.utils.dates import normalize_date, trading_day_window, trading_days_between
 from .db import get_dsn
 from .ledger import already_collected, record_collection
-from .pg_tools import validate_backup
+from qstock_core.utils.pg_tools import validate_backup
 from .qfq_backfill import database_name
 from .repository import select_stock_list_snapshot
 from .runtime_policy import is_production_enabled

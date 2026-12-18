@@ -119,7 +119,7 @@ from .baostock_errors import BaostockError
 from .baostock_lease import BaostockLease, LeaseContext, use_lease_context
 from .cli_output import CliOutput
 from .daily_parity import compare_daily_sources
-from .dates import normalize_date, today_str, trading_day_window
+from qstock_core.utils.dates import normalize_date, today_str, trading_day_window
 from .db import connect, ensure_schema
 from .fetch_chain import (
     AllSourcesFailed,
@@ -127,7 +127,7 @@ from .fetch_chain import (
     fetch_stock_list_with_fallback,
 )
 from .ledger import record_collection, summarize_attempted
-from .output import aggregate_batch_status
+from qstock_core.domain.output import aggregate_batch_status
 from .direct_delivery import run_direct_export, run_direct_restore
 from .derived_replay import run_derived_replay
 from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill

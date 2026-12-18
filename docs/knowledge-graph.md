@@ -123,13 +123,14 @@ flowchart LR
 
 ### MCP server 入口与公共层
 
+- **`qstock_core`（共享核心，#241）**：跨 CLI/MCP 的能力按 `domain`（业务契约）/ `read_model`（只读查询）/ `runtime`（有状态运行时）/ `utils`（确定性函数）分放；依赖方向只能是入口 import core，门禁 `tests/test_core_import_boundaries.py`。已迁入 `domain/output.py`、`domain/deprecations.py`、`utils/dates.py`、`utils/pg_tools.py`。
 - **`server.py`**：stdio MCP server，当前恰好 13 个工具只做薄包装（#238 已退出 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个市场写工具，核心逻辑保留在 `tools_*`），核心逻辑全在 `tools_*` 模块（`src/qstock_mcp/server.py:1-5`）；数据库连接按工具调用建立，启动不依赖 PG 可达（`server.py:4`）；10 个 DB 工具经 `_run_db_tool` 在 `MCP_PG_DSN` 作用域预检 DSN（缺失统一 error、不回退 `PG_DSN`），`mx_search` 上游调用前完成该预检。#220 已删除旧公共 `query_daily`、`query_daily_raw`、`fetch_daily`，个股日线只暴露纯读 `query_daily_qfq`。外部工具面与 CLI 27 命令由 `docs/contracts/qstock-external-contract.json` 锚定，`scripts/qstock_external_contract.py capture/verify` 生成/校验，黑盒测试 `tests/test_external_contract.py`。入口 `qstock-mcp = qstock_mcp.server:main`（`pyproject.toml:17`）。
-- **`output.py`**：统一错误输出契约——`status:"error"` + 工具名 + 参数回显 + 原因，工具层不抛异常（`output.py:4-6`、`db.py:31-41`）。
+- **`output.py`**（`qstock_core/domain/output.py`）：统一错误输出契约——`status:"error"` + 工具名 + 参数回显 + 原因，工具层不抛异常（`output.py:4-6`、`db.py:31-41`）。
 - **`tools_baostock.py`（issue #170/#173）**：baostock 实例租约的 MCP/CLI 共用核心层——`baostock_lock` 动作分发、实例归属与代际参数校验、结构化错误转换；MCP 另有相关数据工具的入口门禁。`server.py` 只做薄包装，`scheduler.py` 复用同一函数并加 `job` 字段。CLI 公开动作仅 status/stale force；MCP acquire 由 agent 经用户确认后调用，release 关闭本进程已有 `BaostockApi` 会话。
 - **`cli_output.py`**：业务无关的 CLI 输出类 `CliOutput`，统一最终 JSON、stderr 四列日志与可注入时钟的双阈值阶段进度（issue #136）；`scheduler._emit` 共用 JSON 出口，`lhb` 首个完整接入 staging/backfill/fetch/check 日志，其他子命令不新增进度。
-- **`dates.py`**：日期统一 `yyyymmdd`（接受 `yyyy-mm-dd`）；`days` 按交易日≈自然日 7/5 加 buffer 换算区间，宁多抓不少抓，换算落点是非交易日时 start 向前对齐到最近交易日（周末 + `_MARKET_CLOSURES` 已知休市表，issue #51）（`dates.py:62-73`、`dates.py:75-97`）。`is_trading_time`/`today_str`：交易时段判定（交易日 09:30–15:00 东八区），盘中禁写防线（issue #78）的判定内核，时钟可注入。`trading_day_window` 为 CLI 的 `--trading-days N` 生成含截止日在内的 N 个交易日闭区间，缺省截止最近已收盘交易日。
+- **`dates.py`**（`qstock_core/utils/dates.py`）：日期统一 `yyyymmdd`（接受 `yyyy-mm-dd`）；`days` 按交易日≈自然日 7/5 加 buffer 换算区间，宁多抓不少抓，换算落点是非交易日时 start 向前对齐到最近交易日（周末 + `_MARKET_CLOSURES` 已知休市表，issue #51）（`dates.py:62-73`、`dates.py:75-97`）。`is_trading_time`/`today_str`：交易时段判定（交易日 09:30–15:00 东八区），盘中禁写防线（issue #78）的判定内核，时钟可注入。`trading_day_window` 为 CLI 的 `--trading-days N` 生成含截止日在内的 N 个交易日闭区间，缺省截止最近已收盘交易日。
 - **`db.py`**：DSN 环境变量名由 ContextVar 决定，缺省 `PG_DSN`（CLI/核心）；`use_dsn_env("MCP_PG_DSN")` 将作用域切换到受限配置，MCP 10 个 DB 工具只读 `MCP_PG_DSN` 且不回退 `PG_DSN`（issue #239）。`ensure_schema` 幂等执行 `src/qstock_mcp/sql/*.sql` 全部 DDL（`db.py:21-28`、`db.py:44-54`），由 CLI 初始化/迁移路径（如 `qstock-scheduler init`、`qfq-backfill` 等，现役 CLI 固定入口保留自身幂等 schema 保障）调用；MCP 不执行。`scripts/qstock_schema.py` 在随机 `qstock_test_schema_*` 空库执行现役 DDL，经 pg_dump 规范化生成 `scripts/qstock_schema.sql` 一次性安装快照；该脚本不是旧库迁移入口，`tests/test_schema_script.py` 以两个空库验证 22 表 catalog 和 14 序列归属等价。
-- **`runtime_policy.py` / `pg_tools.py`**（#246）：生产写开关与增量默认 7200 秒的单一来源；PostgreSQL 工具定位及 `pg_restore --list` 备份验证供追赶和派生共用，不再跨模块导入私有 `_pg_tool`。
+- **`runtime_policy.py` / `pg_tools.py`**（#246；`pg_tools.py` 已迁 `qstock_core/utils/pg_tools.py`）：生产写开关与增量默认 7200 秒的单一来源；PostgreSQL 工具定位及 `pg_restore --list` 备份验证供追赶和派生共用，不再跨模块导入私有 `_pg_tool`。
 
 ### 五个能力面（核心层 = 第一测试接缝，测试注入 fake 适配器 + 真实 PG 测试库）
 

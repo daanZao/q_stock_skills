@@ -9,7 +9,7 @@ FakeSnapshotAdapter 记录调用次数、按脚本成败。
 from datetime import datetime, timedelta
 
 from qstock_mcp.adapters import FetchError
-from qstock_mcp.dates import is_trading_day
+from qstock_core.utils.dates import is_trading_day
 from qstock_mcp.mx_client import MXError
 
 

@@ -19,7 +19,7 @@ from typing import Sequence
 
 from .adapters import IndexDailyAdapter, default_index_daily_adapters
 from .baostock_errors import BaostockError
-from .dates import add_days, is_trading_time, normalize_date, today_str, trading_days_between
+from qstock_core.utils.dates import add_days, is_trading_time, normalize_date, today_str, trading_days_between
 from .db import connect
 from .fetch_chain import (
     AllSourcesFailed,

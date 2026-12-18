@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Sequence
 
 from .adapters import default_qfq_event_adapters
-from .dates import is_trading_day
+from qstock_core.utils.dates import is_trading_day
 from .db import connect
 from .qfq_backfill import _adapter_result, _write_json, validate_qfq_payload
 from .repository import select_daily_raw_fixed, select_qfq_business_rows

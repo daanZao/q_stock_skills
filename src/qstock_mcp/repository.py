@@ -28,7 +28,7 @@ from .adapters.base import (
     STRONG_FIELDS,
     ZT_POOL_FIELDS,
 )
-from .dates import add_days
+from qstock_core.utils.dates import add_days
 
 log = logging.getLogger(__name__)
 
