@@ -10,7 +10,7 @@ issue #118（spec #111）：boards 行业维度迁移申万官网（swsresearch.
 | 场景 | 命令要点 |
 | --- | --- |
 | 收盘后抓当日申万双级板块快照 | `sw-boards --date <当日>`（收盘后调用=当日收盘截面） |
-| 迁移初始化：板块历史回补至 1999 | `backfill --source sw`（全量，155 板块逐只 trend 全历史） |
+| 迁移初始化：板块历史回补 | `backfill --source sw`（155 板块逐只 trend 历史日线；深度取决于上游当前能力，见上游实测口径条） |
 | 补一段历史窗口 / 修订某天 | `backfill --source sw --start <起> --end <止>` |
 | 最近 90 个交易日整窗刷新 | `backfill --source sw --trading-days 90 --force`（成功台账不跳过） |
 | 对拍验证（官网 vs 库内 vs 自算） | `sw-boards --date <日> --check [--level 1\|2\|all] [--limit N]` |
@@ -37,7 +37,7 @@ qstock-scheduler sw-boards --date 20261023
 #      响应 boards.planned_absent_fields 机器可读声明申万不发布的三字段
 #      （资金流/量比/领涨股，第四态废弃口径，不报故障）
 
-# 2. 板块历史回补（申万官网 trend，一次调用=单指数全历史，1999 起）
+# 2. 板块历史回补（申万官网 trend，一次调用=单指数历史日线；实测深度见上游口径条）
 qstock-scheduler backfill --source sw                          # 全量 19990101~前一交易日
 qstock-scheduler backfill --source sw --start 20260901 --end 20261023   # 指定窗口
 #    → 回补行 source='swsresearch'，与实时采集行（NULL）区分；
@@ -97,8 +97,15 @@ qstock-scheduler morning --date 20261023
   两者写库前都先显式幂等 `ensure_schema`。
 - 估值维度为 T+1：当日收盘后 `sw-boards` 快照行不含估值，次晨批
   `morning` 落 `sw_board_valuation` 后按 `(trade_date, board_code)` 互查。
-- 板块 5/10 日涨跌：回补完成后 market_boards 申万行历史深至 1999，
-  不再受"自落库日起积累"限制（daily-review 按申万口径行计算）。
+- 板块 5/10 日涨跌：回补后 market_boards 申万行历史深度取决于上游 trend 当前能力
+  （2026-12-18 实测 2014-02-21 起 3,096 条；#223 工件 2026-12-09 曾拿到 1999-12-30
+  起全历史），不再受"自落库日起积累"限制（daily-review 按申万口径行计算），但上游
+  缺日（实测 2026-12-02、2026-12-07）重抓不回来，按缺口披露。
+- 上游实测口径（#261，2026-12-18，样本 801770/801010）：trend 单指数 3,096 条、
+  首日 2014-02-21；缺 2026-12-02、2026-12-07（801010 另缺 12-04）；发布晚于
+  D+1 深夜（12-11 23:41 取 12-10 全空、12-18 可得）。回补只落官网实际返回的行，
+  缺日不插值、不用 current 回看补齐；「全量重跑」不是重刷早期历史的手段。见
+  `docs/research/2026-12-18-sw-trend-upstream-depth-261.md`。
 
 ## 定时任务建议
 

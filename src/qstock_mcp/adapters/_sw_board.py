@@ -102,7 +102,11 @@ def map_sw_current_rows(records: list[dict], level: int) -> list[dict]:
 def map_sw_trend_rows(
     records: list[dict], level: int, board_code: str, board_name: str
 ) -> list[dict]:
-    """trend 接口（指数全历史 K 线，1999 起，T+1）→ market_boards 历史回补行。
+    """trend 接口（指数历史日线）→ market_boards 历史回补行。
+
+    上游口径按实际返回落库，不补造缺日：2026-12-18 实测深度 2014-02-21 起 3,096
+    条，缺 2026-12-02、2026-12-07（#261 研究记录 docs/research/
+    2026-12-18-sw-trend-upstream-depth-261.md）。
 
     行自带 bargaindate（逐日 trade_date）；markup（涨跌幅%）/hike（涨跌额）
     接口直给，不派生；振幅由 (最高−最低)/昨收 派生——昨收取上一行收盘
