@@ -177,7 +177,7 @@ psql -d <数据库名> -v ON_ERROR_STOP=1 -f scripts/qstock_schema.sql
 - **[项目知识图谱](docs/knowledge-graph.md)**：架构、实体、关键流程与修改入口
 - **专项 CLI 手册**：[daily](docs/daily-source-cli.md) · [index](docs/index-source-cli.md) · [sw-boards](docs/sw-boards-cli.md) · [lhb](docs/lhb-source-cli.md) · [limitpool](docs/limitpool-cli.md) · [snapshot](docs/snapshot-source-cli.md) · [stock-list](docs/stock-list-cli.md) · [parity](docs/parity-cli.md) · [直接数据冻结导出/恢复](docs/direct-delivery-cli.md) · [数据库备份恢复与保真验收](docs/restore-acceptance-cli.md)
 - **[领域词汇](CONTEXT.md)**：统一术语与数据口径
-- **[v0.1.0-alpha 能力与边界](CHANGELOG.md)**：已发布基线的简明能力与边界说明
+- **[v0.1.0-alpha 能力与边界](CHANGELOG.md)**：发布基线的简明能力与边界说明
 - **[发布标签规约](docs/release-tags.md)**：`main` 发布 tag 带 `v`、开发分支阶段 tag 数字开头
 - **[0.1.0rc1 验收记录](docs/research/2026-12-17-rc1-release-240.md)**：候选提交、工件哈希、测试与恢复证据（历史记录，沿用版本号位）
 - **[架构决策记录](docs/adr/)**：关键设计选择及其原因
