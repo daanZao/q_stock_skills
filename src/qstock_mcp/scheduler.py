@@ -15,10 +15,10 @@
                              status=planned_absent、不计失败、不影响退出码。
                              lhb section 走专用链（交易所官方单源，issue #114/
                              #121；新浪互补校验走 lhb --check 对拍）。
-  morning [--date YYYYMMDD]  次晨批：baostock 一把抓前一交易日全市场日线
-                             + 7 大指数尾行补漏 + 申万板块分析报表估值维度
-                             （sw_board_valuation part，issue #118，T+1），
-                             默认目标日为前一交易日。
+  morning [--date YYYYMMDD]  次晨批：baostock 一把抓前一交易日全市场 raw
+                             + 已初始化股票追加 qfq 与前向事件处理（#161/#233）
+                             + 7 大指数尾行补漏 + 申万板块分析报表估值维度。
+                             默认目标日为前一交易日；仅全部校验通过才 verified。
   backfill [--start D] [--end D] [--source sw]
                              板块历史回补（issue #121 定稿申万单源）：申万官网
                              trend 指数全历史回补申万双级口径行（issue #118，
@@ -33,16 +33,20 @@
                              单段重跑/冒烟）；--check 三方位对拍（申万官网
                              vs 库内落库行 vs 库内自算，不落库），--limit
                              只对拍前 N 个板块（冒烟用）。
-  sw-dict [--url U]          申万成分字典在线刷新（issue #118）：官网分类
-                             xls 直链下载 → 解析 → 清空重载 'sw' 体系
-                             （含北交所归属），复用 import_board_classification
-                             事务语义，幂等可重复。
-  daily [--codes A,B] [--all] [--limit N] [--date D | --start D --end D]
-        [--adj qfq|hfq|none] [--check] [--throttle SEC]
-                             个股日线固定入口（issue #112，spec #111）：
-                             默认走 腾讯→新浪→baostock fallback 链抓取落库；
-                             --check 三源直取对拍（不落库）。--all 从
-                             stock_list 取全市场（建议配 --throttle 1 避风控）。
+  sw-dict [--url U | --file PATH]
+                             申万成分字典导入（#118/#238）：缺省或 --url 走
+                             官网分类 xls 直链下载刷新；--file 直接导入本地
+                             xls 文件（固定 source_system='sw'）；两者互斥，
+                             均调用 import_board_classification 事务语义，
+                             幂等可重复。
+  sw-meta                    申万行业名称表（sw_industry_meta）种子导入
+                             （#74/#238）：内置 CSV 种子按 industry_code
+                             幂等 upsert，不碰成分变更史。
+  daily --check --codes A,B [--date D]
+                             个股 raw 日线单日对拍（issue #234）：逐源直取
+                             腾讯→新浪→baostock 不复权行情做字段级比较，固定
+                             adj=none，不读写数据库业务表；--check 与 --codes
+                             必填，--date 缺省当日。
   fundamentals --codes A,B   基本面透传固定入口（issue #115，spec #111）：
                              逐 code 走 get_fundamentals 链（akshare→baostock，
                              估值走百度股市通、base_info planned_absent）出
@@ -61,11 +65,8 @@
                              龙虎榜固定入口：单日实时抓取；历史仅 basic/statistic，
                              深圳同花顺主采、完整官方日保留，--force 整窗重抓；
                              staging 优先复用库内数据（ADR 0016）。
-  coverage [--start D --end D | --trading-days N]
-                             历史分析窗口覆盖核验，纯读不触发抓取。
-  live-sample [--seed N] [--end D] [--throttle SEC]
-                             隔离库代表股 90 日 + 板块成分全集 10 日抽样；
-                             固定种子、异常每组最多补抽一次（issue #134）。
+  coverage [--start D --end D | --trading-days N] [--adj qfq|none]
+                             历史分析窗口覆盖核验，纯读不触发抓取；缺省 qfq，none=raw。
   limitpool [--date D] [--probe]
                              涨停池固定入口（issue #120，spec #111）：zt_pool
                              三池经同花顺涨停揭秘低频纪律抓取落库（每日每池
@@ -87,6 +88,18 @@
                              （清单链健康巡检/冒烟）；--check 逐源独立抓取互证
                              （行数/代码集合差集/北交所覆盖），不落库；手册见
                              docs/stock-list-cli.md。
+  baostock-lock status
+                release --force
+                             baostock 实例租约（issue #173，ADR 0019）：数据命令
+                             首次实际抓取时自动 acquire，整个命令复用并在 finally
+                             关会话、release。公开锁命令仅 status 与人工确认 stale
+                             后的 force；status 显示 entry/PID/instance_id、持有者、
+                             token 与预算。锁操作不登录、不查询 baostock。
+                             详见 docs/baostock-lease.md。
+  restore-backup --report-dir D [--seed N] [--sample-size N]
+  restore-verify --report-dir D [--mcp-server CMD]
+                             #221 数据库备份、空库恢复与三级恢复保真检查；
+                             详见 docs/restore-acceptance-cli.md。
 
 退出码：0 = 全部 section/part 成功（含 empty 无数据，非故障）；1 = 任一
 section/part 失败或输入非法（失败明细在 stdout JSON）；2 = 参数错误
@@ -96,15 +109,18 @@ section/part 失败或输入非法（失败明细在 stdout JSON）；2 = 参数
 import argparse
 import logging
 import sys
-import time
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Sequence
 
 from .adapters import BoardAdapter, SnapshotAdapter
+from .baostock_api import BaostockApi
+from .baostock_errors import BaostockError
+from .baostock_lease import BaostockLease, LeaseContext, use_lease_context
 from .cli_output import CliOutput
 from .daily_parity import compare_daily_sources
 from .dates import normalize_date, today_str, trading_day_window
-from .db import connect
+from .db import connect, ensure_schema
 from .fetch_chain import (
     AllSourcesFailed,
     aggregate_error_kind,
@@ -112,27 +128,80 @@ from .fetch_chain import (
 )
 from .ledger import record_collection, summarize_attempted
 from .output import aggregate_batch_status
+from .direct_delivery import run_direct_export, run_direct_restore
+from .derived_replay import run_derived_replay
+from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
+from .qfq_catchup_gate import run_incremental_acceptance
+from .qfq_refresh import run_qfq_refresh
+from .qfq_restore_baseline import generate_restore_baseline
+from .restore_acceptance import run_restore_backup, run_restore_verify
 from .parity_acceptance import run_parity_acceptance
-from .repository import select_stock_codes, upsert_stock_list
+from .repository import select_all_qfq_pending, upsert_stock_list
+from .runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
 from .snapshot_parity import compare_snapshot_sources
 from .stock_list_parity import compare_stock_list_sources
 from .sw_board_parity import compare_sw_board_sources
 from .tools_backfill import fetch_sw_boards_backfill
+from .tools_baostock import (
+    BAOSTOCK_BATCH_STOP_ERRORS,
+    BAOSTOCK_ERROR_FIELDS,
+    baostock_error,
+    baostock_lock,
+)
 from .tools_board import fetch_board_snapshot
 from .tools_coverage import verify_history_coverage
-from .tools_daily import fetch_daily
+from .tools_init import init_database
 from .tools_lhb import compare_lhb_sources, fetch_lhb_backfill, fetch_lhb_day
-from .tools_live_sample import run_live_sample
 from .tools_morning import fetch_morning_batch
 from .tools_snapshot import fetch_market_snapshot
 
 CLOSE_SECTIONS = ("indices", "boards", "zt_pool", "strong_stocks", "lhb")
 
 cli_output = CliOutput()
+_EMIT_CAPTURE: ContextVar[list[dict] | None] = ContextVar(
+    "qstock_cli_emit_capture", default=None
+)
 
 
 def _emit(payload: dict) -> None:
-    cli_output.emit(payload)
+    captured = _EMIT_CAPTURE.get()
+    if captured is None:
+        cli_output.emit(payload)
+    else:
+        captured.append(payload)
+
+
+def cmd_baostock_lock(
+    action: str,
+    *,
+    owner: str | None = None,
+    reason: str | None = None,
+    force: bool = False,
+    command: str | None = None,
+) -> int:
+    """baostock 显式租约：只读写本地文件，无活动会话时不触 baostock。"""
+    payload = baostock_lock(
+        action,
+        owner=owner,
+        reason=reason,
+        force=force,
+        command=command,
+    )
+    payload["job"] = "baostock-lock"
+    payload.setdefault("action", action)
+    _emit(payload)
+    return 0 if payload.get("status") == "ok" else 1
+
+
+def cmd_init(*, adapters=None, snapshot_adapters=None, index_adapters=None) -> int:
+    """首次安装与轻量初始化：schema、股票清单、快照和主要指数日线。"""
+    result = init_database(
+        adapters=adapters,
+        snapshot_adapters=snapshot_adapters,
+        index_adapters=index_adapters,
+    )
+    _emit({"job": "init", **result})
+    return 0 if result.get("status") == "ok" else 1
 
 
 def cmd_close(date_arg: str | None,
@@ -152,6 +221,23 @@ def cmd_close(date_arg: str | None,
         name for name, section in result["sections"].items()
         if name == "lhb" and section.get("detail_status") in ("partial", "missing")
     ]
+    pending: dict = {"count": 0, "items": []}
+    conn, db_err = connect()
+    if db_err:
+        pending = {
+            "count": None, "items": [], "status": "error", "error": db_err,
+        }
+    else:
+        try:
+            pending_items = select_all_qfq_pending(conn)
+            pending = {"count": len(pending_items), "items": pending_items}
+        except Exception as exc:
+            pending = {
+                "count": None, "items": [], "status": "error",
+                "error": f"qfq pending 查询失败: {exc}",
+            }
+        finally:
+            conn.close()
     out = {
         "status": "ok" if not failed else "error",
         "job": "close",
@@ -159,6 +245,7 @@ def cmd_close(date_arg: str | None,
         "sections": result["sections"],
         "failed_sections": failed,
         "partial_sections": partial,
+        "adjustment_pending": pending,
     }
     if failed and result.get("error"):
         out["error"] = result["error"]
@@ -169,8 +256,7 @@ def cmd_close(date_arg: str | None,
 
 
 def cmd_morning(date_arg: str | None) -> int:
-    """次晨批：全市场日线 + 指数尾行补漏。任一部分 error 时 exit 1
-    （partial_error 也算失败——调度侧需要感知）。"""
+    """次晨批：内部 raw + 日常 qfq 增量、指数与申万估值。失败时 exit 1。"""
     result = fetch_morning_batch(trade_date=date_arg)
     out = {"job": "morning", **result}
     _emit(out)
@@ -206,6 +292,277 @@ def cmd_backfill(
     }
     _emit(out)
     return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_qfq_backfill(
+    *,
+    all_market: bool = False,
+    codes: str | None = None,
+    start: str = "20120101",
+    end: str | None = None,
+    report_dir: str | None = None,
+    throttle: float | None = None,
+    max_runtime_seconds: int | None = None,
+    limit: int | None = None,
+    resume: bool = False,
+    backup_dir: str | None = None,
+    migrate_throttle: bool = False,
+) -> int:
+    """qfq 全市场初始化/续跑（issue #211，ADR 0021）。"""
+    tool = "qfq-backfill"
+    code_list = [part.strip() for part in (codes or "").split(",") if part.strip()]
+    if resume:
+        if (
+            all_market or code_list or limit is not None
+            or end is not None or start != "20120101"
+            or throttle is not None or backup_dir is not None
+        ):
+            _emit({"status": "error", "job": tool,
+                   "error": "--resume 只能配 --report-dir；运行参数从 manifest 读取"})
+            return 2
+        if not report_dir:
+            _emit({"status": "error", "job": tool,
+                   "error": "--resume 必须提供 --report-dir"})
+            return 2
+    else:
+        if bool(all_market) == bool(code_list):
+            _emit({"status": "error", "job": tool,
+                   "error": "必须且只能选择 --all 或 --codes"})
+            return 2
+        if limit is not None and limit <= 0:
+            _emit({"status": "error", "job": tool, "error": "--limit 必须为正整数"})
+            return 2
+    result = run_qfq_backfill(
+        all_market=all_market,
+        codes=code_list or None,
+        start=start,
+        end=end,
+        report_dir=report_dir,
+        throttle=throttle,
+        max_runtime_seconds=max_runtime_seconds,
+        limit=limit,
+        resume=resume,
+        backup_dir=backup_dir,
+        budget_provider=lambda: BaostockApi.get().budget.snapshot(),
+        migrate_throttle=migrate_throttle,
+    )
+    _emit(result)
+    if result.get("status") == "ok":
+        return 0
+    if result.get("error_kind") == "invalid_args":
+        return 2
+    return 1
+
+
+def cmd_restore_backup(*, report_dir: str, seed: int, sample_size: int) -> int:
+    result = run_restore_backup(
+        report_dir=report_dir, seed=seed, sample_size=sample_size,
+    )
+    _emit({"job": "restore-backup", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_restore_verify(*, report_dir: str, mcp_server: str) -> int:
+    result = run_restore_verify(report_dir=report_dir, mcp_server=mcp_server)
+    _emit({"job": "restore-verify", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_qfq_restore_baseline(
+    *,
+    output: str,
+    restore_report: str | None,
+    acceptance_report: str | None,
+    source_manifest: str | None,
+) -> int:
+    result = generate_restore_baseline(
+        output=output,
+        restore_report=restore_report,
+        acceptance_report=acceptance_report,
+        source_manifest=source_manifest,
+    )
+    _emit({"job": "qfq-restore-baseline", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_qfq_catchup(
+    *,
+    start: str | None,
+    end: str,
+    report_dir: str,
+    backup_path: str,
+    restore_baseline: str | None,
+    acceptance_report: str | None,
+    source_manifest: str | None,
+    max_runtime_seconds: int | None,
+    resume: bool = False,
+) -> int:
+    """#250 从已复验恢复基线执行有界追赶。"""
+    if start is not None or acceptance_report is not None or source_manifest is not None:
+        _emit({
+            "status": "error", "job": "qfq-catchup",
+            "error": "固定冻结基线参数已停用；请用 qfq-restore-baseline 显式迁移后改传 --restore-baseline，起点由基线推导",
+            "error_kind": "legacy_baseline_migration_required",
+        })
+        return 1
+    if restore_baseline is None:
+        _emit({
+            "status": "error", "job": "qfq-catchup",
+            "error": "必须提供 --restore-baseline",
+            "error_kind": "restore_baseline_required",
+        })
+        return 1
+    result = run_incremental_acceptance(
+        end=end,
+        report_dir=report_dir,
+        backup_path=backup_path,
+        restore_baseline=restore_baseline,
+        prerequisites_ok=True,
+        max_runtime_seconds=max_runtime_seconds,
+        allow_production=True,
+        resume=resume,
+    )
+    _emit({"job": "qfq-catchup", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_qfq_refresh(
+    *,
+    code: str | None = None,
+    end: str | None = None,
+    reason: str | None = None,
+    start: str = "20120101",
+    report_dir: str | None = None,
+    throttle: float | None = None,
+    max_runtime_seconds: int | None = None,
+    resume: bool = False,
+    backup_dir: str | None = None,
+) -> int:
+    """人工单票 qfq 恢复（issue #214，ADR 0021）。"""
+    tool = "qfq-refresh"
+    if resume:
+        if (
+            code or reason or end is not None or start != "20120101"
+            or throttle is not None or backup_dir is not None
+        ):
+            _emit({"status": "error", "job": tool,
+                   "error": "--resume 只能配 --report-dir；运行参数从 manifest 读取"})
+            return 2
+        if not report_dir:
+            _emit({"status": "error", "job": tool,
+                   "error": "--resume 必须提供 --report-dir"})
+            return 2
+    elif not code or not reason:
+        _emit({"status": "error", "job": tool,
+               "error": "新建 refresh 必须提供 --code 和 --reason"})
+        return 2
+    result = run_qfq_refresh(
+        code=code or "", end=end, reason=reason, start=start,
+        report_dir=report_dir, throttle=throttle,
+        max_runtime_seconds=max_runtime_seconds, resume=resume,
+        backup_dir=backup_dir,
+        budget_provider=lambda: BaostockApi.get().budget.snapshot(),
+    )
+    _emit(result)
+    if result.get("status") == "ok":
+        return 0
+    if result.get("error_kind") == "invalid_args":
+        return 2
+    return 1
+
+
+def cmd_qfq_restore(*, backup: str, dry_run: bool = False) -> int:
+    """从 qfq-backfill 逻辑备份恢复 stock_daily_qfq（issue #211）。"""
+    from pathlib import Path
+
+    from .db import connect
+    from .qfq_backfill import _is_test_database, database_name
+    from .qfq_backup import restore_qfq
+    from .runtime_policy import is_production_enabled
+
+    tool = "qfq-restore"
+    path = Path(backup)
+    if path.is_dir():
+        candidates = sorted(path.glob("qfq_backup_*.json.gz"))
+        if len(candidates) != 1:
+            _emit({
+                "status": "error", "job": tool,
+                "error": "备份目录必须恰好包含一个 qfq_backup_*.json.gz；请显式指定文件",
+            })
+            return 2
+        path = candidates[0]
+    conn, err = connect()
+    if err:
+        _emit({"status": "error", "job": tool, "error": err})
+        return 1
+    try:
+        db = database_name(conn)
+        if not _is_test_database(db) and not is_production_enabled():
+            _emit({
+                "status": "error", "job": tool,
+                "error": f"目标库 {db} 不是 qstock_test*，且未设置 "
+                         "QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true；零写入退出",
+            })
+            return 1
+        result = restore_qfq(conn, path, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        _emit({"status": "error", "job": tool,
+               "error": f"{type(exc).__name__}: {exc}"})
+        return 1
+    finally:
+        conn.close()
+    _emit({"job": tool, **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_direct_export(
+    *,
+    family: str,
+    report_dir: str,
+    lineage_reports: list[str],
+    acceptance_report: str | None,
+    start: str | None,
+    end: str | None,
+    allow_partial: bool,
+) -> int:
+    """直接接口数据结果冻结导出（issue #223）。"""
+    result = run_direct_export(
+        family=family, report_dir=report_dir, lineage_reports=lineage_reports,
+        acceptance_report=acceptance_report, start=start, end=end,
+        allow_partial=allow_partial,
+    )
+    _emit(result)
+    if result.get("status") == "ok":
+        return 0
+    return 2 if result.get("error_kind") == "invalid_args" else 1
+
+
+def cmd_direct_restore(*, family: str, report_dir: str, dry_run: bool, allow_partial: bool) -> int:
+    """独立核验并恢复直接数据冻结产物（issue #223）。"""
+    result = run_direct_restore(
+        family=family, report_dir=report_dir, dry_run=dry_run,
+        allow_partial=allow_partial,
+    )
+    _emit(result)
+    if result.get("status") == "ok":
+        return 0
+    return 2 if result.get("error_kind") == "invalid_args" else 1
+
+
+def cmd_derived_replay(
+    *, start: str, end: str, force: bool, report_dir: str | None,
+    input_manifest: str | None, export: bool, backup_path: str | None = None,
+) -> int:
+    """固定口径派生重放、机检与工件导出（issue #224/#218）。"""
+    result = run_derived_replay(
+        start=start, end=end, force=force, report_dir=report_dir,
+        input_manifest=input_manifest, export=export, allow_production=True,
+        backup_path=backup_path,
+    )
+    _emit(result)
+    if result.get("status") == "ok":
+        return 0
+    return 2 if result.get("error_kind") == "invalid_args" else 1
 
 
 def cmd_lhb(
@@ -280,16 +637,29 @@ def cmd_sw_boards(
     level: str = "1",
     limit: int | None = None,
     adapters: Sequence[BoardAdapter] | None = None,
+    valuation: bool = False,
 ) -> int:
-    """申万板块固定入口（issue #118）：快照落库 / 三方位对拍。
+    """申万板块固定入口（issue #118）：快照落库 / 三方位对拍 / 报表估值维度。
 
     默认（fetch）：抓申万双级实时快照落 market_boards（收盘后调用即当日
     收盘截面，收盘后批 boards 段同链——申万官网单源，东财已退出 boards 链）；
     --check：申万官网 vs 库内落库行 vs 库内自算逐板块字段级对拍，不落库
-    （差异列于报告非失败；official 抓取失败才 exit 1）。
+    （差异列于报告非失败；official 抓取失败才 exit 1）；
+    --valuation：申万每日分析报表（T+1，估值维度）**单日**落 sw_board_valuation
+    与台账（逐日切片规避跨日 1000 行防呆截断，issue #274）。
     """
     tool = "sw-boards"
     lv: int | str = int(level) if str(level).isdigit() else level
+    if valuation:
+        if check:
+            _emit({"status": "error", "job": tool,
+                   "error": "--valuation 与 --check 不可同时使用"})
+            return 2
+        from .tools_morning import fetch_sw_board_valuation_day
+
+        result = fetch_sw_board_valuation_day(date_arg)
+        _emit({"job": tool, "mode": "valuation", **result})
+        return 0 if result.get("status") in ("ok", "empty") else 1
     if check:
         result = compare_sw_board_sources(
             trade_date=date_arg, level=lv, limit=limit, adapters=adapters
@@ -319,12 +689,50 @@ def cmd_sw_boards(
     return 0 if not failed else 1
 
 
-def cmd_sw_dict(url: str | None = None) -> int:
-    """申万成分字典在线刷新（issue #118）：官网分类 xls → 清空重载 'sw'。"""
-    from .tools_init import refresh_sw_dict
+def _ensure_schema_for_write(job: str) -> bool:
+    """CLI 写路径显式幂等建表保障（ADR 0022）；失败 emit error 并返回 False。"""
+    conn, err = connect()
+    if err:
+        _emit({"status": "error", "job": job, "error": err})
+        return False
+    try:
+        ensure_schema(conn)
+    except Exception as e:  # noqa: BLE001 - CLI 层收敛为自描述错误
+        _emit({
+            "status": "error",
+            "job": job,
+            "error": f"数据库建表失败: {e}",
+        })
+        return False
+    finally:
+        conn.close()
+    return True
 
-    result = refresh_sw_dict(url=url)
+
+def cmd_sw_dict(url: str | None = None, file_path: str | None = None) -> int:
+    """申万成分字典导入（#118/#238）：本地文件或官网分类 xls 清空重载 'sw'。"""
+    if not _ensure_schema_for_write("sw-dict"):
+        return 1
+    if file_path is not None:
+        from .tools_init import import_board_classification
+
+        result = import_board_classification("sw", file_path)
+    else:
+        from .tools_init import refresh_sw_dict
+
+        result = refresh_sw_dict(url=url)
     _emit({"job": "sw-dict", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_sw_meta() -> int:
+    """申万行业名称表种子导入（#74/#238）幂等 upsert。"""
+    from .tools_init import import_sw_industry_meta
+
+    if not _ensure_schema_for_write("sw-meta"):
+        return 1
+    result = import_sw_industry_meta()
+    _emit({"job": "sw-meta", **result})
     return 0 if result.get("status") == "ok" else 1
 
 
@@ -374,105 +782,27 @@ def _daily_range(
 
 def cmd_daily(
     codes_arg: str | None = None,
-    all_codes: bool = False,
-    limit: int | None = None,
     date_arg: str | None = None,
-    start_arg: str | None = None,
-    end_arg: str | None = None,
-    adj: str = "qfq",
     check: bool = False,
-    throttle: float | None = None,
-    trading_days: int | None = None,
-    force: bool = False,
     daily_adapters: Sequence | None = None,
 ) -> int:
-    """个股日线固定入口（issue #112）：抓取落库 / 三源对拍。
-
-    - 默认（fetch）：逐 code 走 腾讯→新浪→baostock fallback 链落库；
-    - --check：逐源直取结束日 bar 做字段级对拍，不落库；
-    - --all：从 stock_list 取全市场，缺省按 1 秒/只节流（腾讯连接级限速实测）。
-    """
+    """个股 raw 日线单日对拍：固定 adj=none，不读写数据库业务表。"""
     tool = "daily"
-    rng, err = _daily_range(date_arg, start_arg, end_arg, trading_days)
-    if err:
-        _emit({"status": "error", "job": tool, "error": err})
+    if not check:
+        _emit({"status": "error", "job": tool,
+               "error": "--check 为必填参数"})
         return 1
-    assert rng is not None
-    start, end = rng
     codes = _parse_codes(codes_arg)
-    if codes and all_codes:
+    if not codes:
         _emit({"status": "error", "job": tool,
-               "error": "--codes 与 --all 互斥"})
+               "error": "需要 --codes 指定标的（逗号分隔）"})
         return 1
-    if not codes and not all_codes:
-        _emit({"status": "error", "job": tool,
-               "error": "需要 --codes 或 --all 指定标的"})
-        return 1
-    if all_codes:
-        conn, db_err = connect()
-        if db_err:
-            _emit({"status": "error", "job": tool, "error": db_err})
-            return 1
-        try:
-            codes = select_stock_codes(conn)
-        finally:
-            conn.close()
-        if limit is not None:
-            codes = codes[:limit]
-        if not codes:
-            _emit({"status": "error", "job": tool,
-                   "error": "股票清单为空（先运行 qstock-mcp init 或 init_database）"})
-            return 1
-    if check:
-        result = compare_daily_sources(
-            codes, end, adj=adj, adapters=daily_adapters
-        )
-        _emit({"job": tool, "mode": "check", **result})
-        return 0 if result.get("status") == "ok" else 1
-    pause = throttle if throttle is not None else (1.0 if all_codes else 0.0)
-    results: list[dict] = []
-    for i, code in enumerate(codes):
-        raw = fetch_daily(
-            code, start=start, end=end, adj=adj, adapters=daily_adapters, force=force
-        )
-        entry: dict = {"stock_code": code, "status": raw.get("status")}
-        if raw.get("status") == "ok":
-            segments = raw.get("segments", [])
-            entry["source"] = (
-                ",".join(sorted({s["source"] for s in segments}))
-                if segments
-                else None
-            )
-            entry["rows_upserted"] = raw.get("rows_upserted", 0)
-            entry["data_range"] = raw.get("data_range")
-            if not segments:
-                entry["note"] = "区间内无缺口，零抓取"
-            elif raw.get("note"):
-                entry["note"] = raw["note"]
-        else:
-            entry["error"] = raw.get("error")
-            if raw.get("attempted_sources"):
-                entry["attempted_sources"] = raw["attempted_sources"]
-        results.append(entry)
-        if pause and i < len(codes) - 1:
-            time.sleep(pause)
-    succeeded = sum(1 for r in results if r["status"] == "ok")
-    failed = len(results) - succeeded
-    status = aggregate_batch_status(len(results), failed)
-    _emit({
-        "status": status,
-        "job": tool,
-        "mode": "fetch",
-        "range": {"start": start, "end": end},
-        "adj": adj,
-        "trading_days": trading_days,
-        "force": force,
-        "total": len(results),
-        "succeeded": succeeded,
-        "failed": failed,
-        "results": results,
-    })
-    return 0 if status == "ok" else 1
+    trade_date = date_arg or today_str()
+    result = compare_daily_sources(
+        codes, trade_date, adapters=daily_adapters
+    )
+    _emit({"job": tool, "mode": "check", **result})
+    return 0 if result.get("status") == "ok" else 1
 
 
 def cmd_fundamentals(
@@ -494,6 +824,7 @@ def cmd_fundamentals(
     from .tools_fundamentals import get_fundamentals
 
     results: list[dict] = []
+    fatal_error = None
     for code in codes:
         raw = get_fundamentals(code, adapters=fundamentals_adapters)
         entry: dict = {"stock_code": code, "status": raw.get("status")}
@@ -509,20 +840,31 @@ def cmd_fundamentals(
         else:
             entry["error"] = raw.get("error")
             entry["planned_absent"] = raw.get("planned_absent") or {}
+            for key in BAOSTOCK_ERROR_FIELDS:
+                if key in raw:
+                    entry[key] = raw[key]
             if raw.get("attempted_sources"):
                 entry["attempted_sources"] = raw["attempted_sources"]
         results.append(entry)
+        if raw.get("error_kind") in BAOSTOCK_BATCH_STOP_ERRORS:
+            fatal_error = raw
+            break
     succeeded = sum(1 for r in results if r["status"] == "ok")
     failed = len(results) - succeeded
     status = aggregate_batch_status(len(results), failed)
-    _emit({
+    out = {
         "status": status,
         "job": tool,
         "total": len(results),
         "succeeded": succeeded,
         "failed": failed,
         "results": results,
-    })
+    }
+    if fatal_error is not None:
+        for key in BAOSTOCK_ERROR_FIELDS:
+            if key in fatal_error:
+                out[key] = fatal_error[key]
+    _emit(out)
     return 0 if status == "ok" else 1
 
 
@@ -562,6 +904,8 @@ def cmd_coverage(
     start_arg: str | None = None,
     end_arg: str | None = None,
     trading_days: int | None = None,
+    adj: str = "qfq",
+    sections: str | None = None,
 ) -> int:
     """历史分析窗口只读覆盖核验。"""
     tool = "coverage"
@@ -578,36 +922,11 @@ def cmd_coverage(
     except ValueError as e:
         _emit({"status": "error", "job": tool, "error": str(e)})
         return 1
-    result = verify_history_coverage(start, end)
-    _emit({"job": tool, "mode": "verify", "trading_days": trading_days, **result})
-    return 0 if result.get("status") == "ok" else 1
-
-
-def cmd_live_sample(
-    seed: int,
-    end: str | None,
-    throttle: float,
-    daily_adapters: Sequence | None = None,
-    list_adapters: Sequence | None = None,
-    sw_adapters: Sequence | None = None,
-) -> int:
-    """隔离库代表股与板块成分全集 live 抽样验收（issue #134）。"""
-    if throttle < 0:
-        _emit({
-            "status": "error",
-            "job": "live-sample",
-            "error": "--throttle 不能为负数",
-        })
-        return 1
-    result = run_live_sample(
-        seed=seed,
-        end=end,
-        daily_adapters=daily_adapters,
-        list_adapters=list_adapters,
-        sw_adapters=sw_adapters,
-        throttle=throttle,
+    result = verify_history_coverage(
+        start, end, adj=adj,
+        sections=[s.strip() for s in sections.split(",")] if sections else None,
     )
-    _emit({"job": "live-sample", "mode": "live", **result})
+    _emit({"job": tool, "mode": "verify", "trading_days": trading_days, **result})
     return 0 if result.get("status") == "ok" else 1
 
 
@@ -781,6 +1100,27 @@ def cmd_stock_list(
         conn.close()
 
 
+def _cleanup_cli_lease(context: LeaseContext) -> dict | None:
+    if not context.auto_acquired:
+        return None
+    errors = []
+    try:
+        BaostockApi.reset_instance()
+    except Exception as exc:
+        errors.append(f"关闭 baostock 会话失败: {type(exc).__name__}: {exc}")
+    try:
+        BaostockLease(identity=context.identity).release()
+    except Exception as exc:
+        errors.append(f"释放 baostock 实例租约失败: {type(exc).__name__}: {exc}")
+    if not errors:
+        return None
+    return {
+        "error_kind": "baostock_cleanup_error",
+        "error": "；".join(errors),
+        "note": "数据结果保留；请 status 核对锁状态，确认持有进程终止后才可 force",
+    }
+
+
 def main(argv: list[str] | None = None,
          adapters: Sequence[BoardAdapter] | None = None,
          daily_adapters: Sequence | None = None,
@@ -789,10 +1129,68 @@ def main(argv: list[str] | None = None,
          index_adapters: Sequence | None = None,
          lhb_adapters: Sequence[BoardAdapter] | None = None,
          list_adapters: Sequence | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    context = LeaseContext.create(
+        "cli", "qstock-scheduler " + " ".join(raw_argv)
+    )
+    emitted: list[dict] = []
+    qfq_budget = None
+    capture_token = _EMIT_CAPTURE.set(emitted)
+    try:
+        with use_lease_context(context):
+            try:
+                rc = _main(
+                    argv,
+                    adapters=adapters,
+                    daily_adapters=daily_adapters,
+                    fundamentals_adapters=fundamentals_adapters,
+                    snapshot_adapters=snapshot_adapters,
+                    index_adapters=index_adapters,
+                    lhb_adapters=lhb_adapters,
+                    list_adapters=list_adapters,
+                )
+            finally:
+                if raw_argv[:1] in (["qfq-backfill"], ["qfq-refresh"]) and any(
+                    isinstance(payload.get("summary"), dict) for payload in emitted
+                ):
+                    qfq_budget = BaostockApi.get().budget
+                cleanup = _cleanup_cli_lease(context)
+    finally:
+        _EMIT_CAPTURE.reset(capture_token)
+    if qfq_budget is not None:
+        budget_after = qfq_budget.snapshot().get("total")
+        for payload in emitted:
+            if payload.get("job") in ("qfq-backfill", "qfq-refresh"):
+                finalize_qfq_backfill_cleanup(payload, budget_after=budget_after)
+    if cleanup:
+        if not emitted:
+            emitted.append({"job": raw_argv[0] if raw_argv else "unknown"})
+        for payload in emitted:
+            if rc == 0:
+                payload.update(cleanup)
+                payload["status"] = "error"
+            else:
+                payload["cleanup_warning"] = cleanup
+        rc = 1
+    for payload in emitted:
+        cli_output.emit(payload)
+    return rc
+
+
+def _main(argv: list[str] | None = None,
+          adapters: Sequence[BoardAdapter] | None = None,
+          daily_adapters: Sequence | None = None,
+          fundamentals_adapters: Sequence | None = None,
+          snapshot_adapters: Sequence[SnapshotAdapter] | None = None,
+          index_adapters: Sequence | None = None,
+          lhb_adapters: Sequence[BoardAdapter] | None = None,
+          list_adapters: Sequence | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="qstock-scheduler",
         description="调度 CLI：定时批采集（直调 tools_* 核心层，不经 MCP）")
     sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser(
+        "init", help="首次安装与轻量初始化：schema、股票清单、快照和主要指数日线")
     p_close = sub.add_parser(
         "close", help="收盘后批：盘面五 section 快照采集并落台账")
     p_close.add_argument("--date", default=None,
@@ -813,6 +1211,123 @@ def main(argv: list[str] | None = None,
                             help="最近 N 个交易日；可用 --end 指定截止日")
     p_backfill.add_argument("--force", action="store_true",
                             help="忽略同窗口成功台账，整窗重抓并覆盖同键记录")
+    p_qfq = sub.add_parser(
+        "qfq-backfill",
+        help="qfq 全市场初始化/断点续跑（issue #211，ADR 0021）")
+    p_qfq.add_argument("--all", action="store_true", dest="all_market",
+                       help="沪深 A 股 Universe（排除北交所 4/8/9）；与 --codes 互斥")
+    p_qfq.add_argument("--codes", default=None,
+                       help="显式代码子集，仅 qstock_test*；与 --all 互斥")
+    p_qfq.add_argument("--start", default="20120101",
+                       help="起始日，缺省 20120101；生产另允许 20050101 全历史扩展")
+    p_qfq.add_argument("--end", default=None,
+                       help="固定截止日；当日仅收盘后（15:00 起）允许")
+    p_qfq.add_argument("--report-dir", default=None,
+                       help="运行工件目录；resume 必填")
+    p_qfq.add_argument("--throttle", type=float, default=None,
+                       help="显式固定协议间隔秒；缺省随机 50–888ms")
+    p_qfq.add_argument("--max-runtime-seconds", type=int, default=None,
+                       help="到期后不再开始新股票，当前事务完成后退出")
+    p_qfq.add_argument("--limit", type=int, default=None,
+                       help="仅 qstock_test*；结果恒为 limited/partial")
+    p_qfq.add_argument("--resume", action="store_true",
+                       help="从同一 manifest 续跑")
+    p_qfq.add_argument("--migrate-throttle", action="store_true",
+                       help="显式将旧固定节流策略迁移为 #225 默认随机策略")
+    p_qfq.add_argument("--backup-dir", default=None,
+                       help="写前逻辑备份目录；生产必填")
+    p_restore_backup = sub.add_parser(
+        "restore-backup", help="备份数据库并固化表定义与固定种子抽样（issue #221）")
+    p_restore_backup.add_argument("--report-dir", required=True)
+    p_restore_backup.add_argument("--seed", type=int, default=221)
+    p_restore_backup.add_argument("--sample-size", type=int, default=20)
+    p_restore_verify = sub.add_parser(
+        "restore-verify", help="恢复到空隔离库并执行恢复保真检查（issue #221）")
+    p_restore_verify.add_argument("--report-dir", required=True)
+    p_restore_verify.add_argument("--mcp-server", default="qstock-mcp")
+    p_qfq_restore_baseline = sub.add_parser(
+        "qfq-restore-baseline", help="只读生成恢复后 qfq 追赶基线（issue #250）")
+    p_qfq_restore_baseline.add_argument("--output", required=True)
+    p_qfq_restore_baseline.add_argument("--restore-report", default=None)
+    p_qfq_restore_baseline.add_argument("--acceptance-report", default=None)
+    p_qfq_restore_baseline.add_argument("--source-manifest", default=None)
+    p_qfq_catchup = sub.add_parser(
+        "qfq-catchup", help="恢复基线后的 raw/qfq/事件有界追赶（issue #250）")
+    p_qfq_catchup.add_argument("--start", default=None, help=argparse.SUPPRESS)
+    p_qfq_catchup.add_argument("--end", required=True)
+    p_qfq_catchup.add_argument("--report-dir", required=True)
+    p_qfq_catchup.add_argument("--backup", required=True, dest="backup_path")
+    p_qfq_catchup.add_argument("--restore-baseline", default=None,
+                               help="qfq-restore-baseline 生成的 restore-baseline.json")
+    p_qfq_catchup.add_argument("--acceptance-report", default=None,
+                               help=argparse.SUPPRESS)
+    p_qfq_catchup.add_argument("--source-manifest", default=None,
+                               help=argparse.SUPPRESS)
+    p_qfq_catchup.add_argument(
+        "--max-runtime-seconds", type=int,
+        default=DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS,
+    )
+    p_qfq_catchup.add_argument("--resume", action="store_true",
+                               help="同报告目录续跑；成功日跳过，失败日重试")
+    p_qfq_refresh = sub.add_parser(
+        "qfq-refresh", help="人工单票 qfq 恢复（issue #214，ADR 0021）")
+    p_qfq_refresh.add_argument("--code", default=None, help="单票代码；resume 从 manifest 读取")
+    p_qfq_refresh.add_argument("--end", default=None, help="固定截止日")
+    p_qfq_refresh.add_argument("--reason", default=None, help="人工恢复原因，写 manifest/summary")
+    p_qfq_refresh.add_argument(
+        "--start", default="20120101",
+        help="生产固定 20120101；仅 qstock_test* 可指定不超过 183 天的真实短窗")
+    p_qfq_refresh.add_argument("--report-dir", default=None, help="运行工件目录；resume 必填")
+    p_qfq_refresh.add_argument("--throttle", type=float, default=None, help="显式固定协议间隔秒；缺省随机 50–888ms")
+    p_qfq_refresh.add_argument("--max-runtime-seconds", type=int, default=None)
+    p_qfq_refresh.add_argument("--resume", action="store_true", help="从同一 manifest 续跑")
+    p_qfq_refresh.add_argument("--backup-dir", default=None, help="生产写前备份目录")
+    p_qfq_restore = sub.add_parser(
+        "qfq-restore", help="从 qfq-backfill 逻辑备份恢复 stock_daily_qfq（issue #211）")
+    p_qfq_restore.add_argument("--backup", required=True,
+                               help="备份目录或 qfq_backup_*.json.gz 文件")
+    p_qfq_restore.add_argument("--dry-run", action="store_true",
+                               help="只校验，不写库")
+    p_direct_export = sub.add_parser(
+        "direct-export", help="直接数据冻结导出；qfq 仅兼容历史冻结链（issue #223/#235）")
+    p_direct_export.add_argument(
+        "--family", required=True, choices=("qfq", "sw", "zt_pool", "reference"))
+    p_direct_export.add_argument("--report-dir", required=True)
+    p_direct_export.add_argument(
+        "--lineage-report", action="append", default=[], dest="lineage_reports",
+        help="qfq 来源运行目录；每次提交/刷新运行各传一次")
+    p_direct_export.add_argument("--acceptance-report", default=None,
+                                 help="历史 #217 final-summary.json 与 postflight.json 所在目录")
+    p_direct_export.add_argument("--start", default=None, help="非 qfq 数据族冻结起点")
+    p_direct_export.add_argument("--end", default=None, help="非 qfq 数据族冻结截止日")
+    p_direct_export.add_argument(
+        "--allow-partial", action="store_true",
+        help="仅记录非完整中间产物；不得标为完整交付或用于生产")
+    p_derived = sub.add_parser(
+        "derived-replay",
+        help="固定口径派生重放 + 全量机检/抽样 + 工件导出（issue #224/#218）")
+    p_derived.add_argument("--start", required=True, help="目标窗口首个交易日")
+    p_derived.add_argument("--end", required=True, help="目标窗口最后交易日")
+    p_derived.add_argument("--force", action="store_true",
+                           help="忽略派生断点，整窗重算并原子替换")
+    p_derived.add_argument("--report-dir", default=None,
+                           help="派生工件目录（缺省 files/derived-delivery-224_<start>_<end>）")
+    p_derived.add_argument("--input-manifest", default=None,
+                           help="#223 冻结根 manifest.json 路径（--export 必填）")
+    p_derived.add_argument("--export", action="store_true",
+                           help="机检 + 独立抽样全过后导出派生工件并绑定输入哈希")
+    p_derived.add_argument("--backup", default=None, dest="backup_path",
+                           help="生产派生重放必填；须通过 pg_restore --list 验证")
+    p_direct_restore = sub.add_parser(
+        "direct-restore", help="独立核验并跨库恢复 #223 冻结产物")
+    p_direct_restore.add_argument(
+        "--family", required=True, choices=("qfq", "sw", "zt_pool", "reference"))
+    p_direct_restore.add_argument("--report-dir", required=True)
+    p_direct_restore.add_argument("--dry-run", action="store_true",
+                                  help="执行同一套工件与目标门禁，但不写库")
+    p_direct_restore.add_argument(
+        "--allow-partial", action="store_true",
+        help="仅 qstock_test* 的申万/zt_pool 中间合并；禁止 qfq 与生产目标")
     p_sw_boards = sub.add_parser(
         "sw-boards", help="申万板块：双级实时快照落库 / 三方位对拍（--check）")
     p_sw_boards.add_argument("--date", default=None,
@@ -823,34 +1338,28 @@ def main(argv: list[str] | None = None,
                              help="对拍层级（--check 时生效）：1=一级 / 2=二级 / all")
     p_sw_boards.add_argument("--limit", type=int, default=None,
                              help="只对拍前 N 个板块（按官网清单序，冒烟用；抓取模式忽略）")
+    p_sw_boards.add_argument(
+        "--valuation", action="store_true",
+        help="申万每日分析报表（估值维度）单日落库 sw_board_valuation；"
+             "--date 为目标日，缺省最近已收盘交易日（issue #274）",
+    )
     p_sw_dict = sub.add_parser(
-        "sw-dict", help="申万成分字典在线刷新：官网分类 xls 清空重载 'sw' 体系")
-    p_sw_dict.add_argument("--url", default=None,
-                           help="分类 xls 直链，缺省申万官网 SwClass2021 文件")
+        "sw-dict", help="申万成分字典导入：本地文件或官网分类 xls 清空重载 'sw' 体系")
+    sw_dict_source = p_sw_dict.add_mutually_exclusive_group()
+    sw_dict_source.add_argument("--url", default=None,
+                                help="分类 xls 直链，缺省申万官网 SwClass2021 文件")
+    sw_dict_source.add_argument("--file", dest="file_path", default=None,
+                                help="本地分类 xls 文件路径（固定 source_system='sw'）")
+    sub.add_parser(
+        "sw-meta", help="申万行业名称表种子导入：内置 CSV 按 industry_code 幂等 upsert")
     p_daily = sub.add_parser(
-        "daily", help="个股日线：腾讯→新浪→baostock 抓取落库 / 三源对拍")
-    p_daily.add_argument("--codes", default=None,
-                         help="逗号分隔股票代码（支持北交所旧码 43x/83x/87x）")
-    p_daily.add_argument("--all", action="store_true",
-                         help="从数据库 stock_list 取全市场标的")
-    p_daily.add_argument("--limit", type=int, default=None,
-                         help="--all 时只取前 N 只（冒烟用）")
+        "daily", help="个股 raw 日线：单日三源对拍（--check，固定 adj=none）")
+    p_daily.add_argument("--check", action="store_true", required=True,
+                         help="必填：只读对拍模式，不读写数据库业务表")
+    p_daily.add_argument("--codes", required=True,
+                         help="逗号分隔股票代码（必填）")
     p_daily.add_argument("--date", default=None,
-                         help="单日 yyyymmdd，缺省当日")
-    p_daily.add_argument("--start", default=None,
-                         help="区间起点 yyyymmdd（与 --end 配对）")
-    p_daily.add_argument("--end", default=None,
-                         help="区间终点 yyyymmdd（与 --start 配对）")
-    p_daily.add_argument("--trading-days", type=int, default=None,
-                         help="最近 N 个交易日；可用 --end 指定截止日")
-    p_daily.add_argument("--force", action="store_true",
-                         help="整窗重抓并覆盖窗内同键记录，不只补头尾缺口")
-    p_daily.add_argument("--adj", default="qfq", choices=("qfq", "hfq", "none"),
-                         help="复权口径，缺省 qfq")
-    p_daily.add_argument("--check", action="store_true",
-                         help="对拍模式：逐源直取结束日 bar 比对，不落库")
-    p_daily.add_argument("--throttle", type=float, default=None,
-                         help="逐 code 间隔秒；--all 缺省 1.0，显式 codes 缺省 0")
+                         help="交易日 yyyymmdd 或 YYYY-MM-DD，缺省当日")
     p_fund = sub.add_parser(
         "fundamentals",
         help="基本面透传：逐 code 走 get_fundamentals 链出状态报告（不落库）")
@@ -888,14 +1397,15 @@ def main(argv: list[str] | None = None,
                             help="核验终点 yyyymmdd")
     p_coverage.add_argument("--trading-days", type=int, default=None,
                             help="最近 N 个交易日；可用 --end 指定截止日")
-    p_live = sub.add_parser(
-        "live-sample", help="隔离库代表股 90 日 + 板块成分全集 10 日 live 抽样")
-    p_live.add_argument("--seed", type=int, default=134,
-                        help="固定随机种子，换种子可轮换样本（缺省 134）")
-    p_live.add_argument("--end", default=None,
-                        help="共同截止交易日 yyyymmdd，缺省最近已收盘交易日")
-    p_live.add_argument("--throttle", type=float, default=1.0,
-                        help="逐股票查询后间隔秒，串行不并发（缺省 1.0）")
+    p_coverage.add_argument(
+        "--adj", choices=("qfq", "none"), default="qfq",
+        help="个股覆盖口径：qfq=固定前复权（缺省），none=raw 不复权",
+    )
+    p_coverage.add_argument(
+        "--sections", default=None,
+        help="只核指定段（逗号分隔）：stock_daily,index_daily,market_boards,lhb,"
+             "zt_pool,strong_stocks,sw_board_valuation；缺省全部（issue #274）",
+    )
     p_lhb = sub.add_parser(
         "lhb", help="龙虎榜：沪深北交易所官方源抓取落库 / 历史回溯 / 新浪对拍")
     p_lhb.add_argument("--date", default=None,
@@ -939,12 +1449,32 @@ def main(argv: list[str] | None = None,
         help="股票清单：fallback 链抓取落库（巡检/冒烟）/ --check 多源互证")
     p_slist.add_argument("--check", action="store_true",
                          help="互证模式：逐源独立抓取比对（行数/代码集/北交所覆盖），不落库")
+    p_bslock = sub.add_parser(
+        "baostock-lock",
+        help="baostock 实例租约：status / release --force（不触 baostock）")
+    p_bslock.add_argument("action", choices=("status", "release"),
+                          help="只读查看 / 人工确认 stale 后强制清理")
+    p_bslock.add_argument("--force", action="store_true",
+                          help="release 必需：确认持有进程已终止后清理指定代际")
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
     args = ap.parse_args(argv)  # 参数错误由 argparse 以退出码 2 终止
     # stdout 留给最终结构化 JSON；进度/日志走 stderr（与 MCP 侧"日志只走
     # stderr"同契约）
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     try:
+        if args.command == "baostock-lock":
+            return cmd_baostock_lock(
+                args.action,
+                force=args.force,
+                command="qstock-scheduler " + " ".join(raw_argv),
+            )
+        if args.command == "init":
+            return cmd_init(
+                adapters=adapters,
+                snapshot_adapters=snapshot_adapters,
+                index_adapters=index_adapters,
+            )
         if args.command == "close":
             return cmd_close(args.date, adapters=adapters,
                              lhb_adapters=lhb_adapters)
@@ -953,16 +1483,8 @@ def main(argv: list[str] | None = None,
         if args.command == "daily":
             return cmd_daily(
                 codes_arg=args.codes,
-                all_codes=args.all,
-                limit=args.limit,
                 date_arg=args.date,
-                start_arg=args.start,
-                end_arg=args.end,
-                adj=args.adj,
                 check=args.check,
-                throttle=args.throttle,
-                trading_days=args.trading_days,
-                force=args.force,
                 daily_adapters=daily_adapters,
             )
         if args.command == "snapshot":
@@ -988,6 +1510,70 @@ def main(argv: list[str] | None = None,
                 args.start, args.end, source=args.source,
                 trading_days=args.trading_days, force=args.force,
             )
+        if args.command == "qfq-backfill":
+            return cmd_qfq_backfill(
+                all_market=args.all_market, codes=args.codes,
+                start=args.start, end=args.end, report_dir=args.report_dir,
+                throttle=args.throttle,
+                max_runtime_seconds=args.max_runtime_seconds,
+                limit=args.limit, resume=args.resume,
+                backup_dir=args.backup_dir,
+                migrate_throttle=args.migrate_throttle,
+            )
+        if args.command == "restore-backup":
+            return cmd_restore_backup(
+                report_dir=args.report_dir, seed=args.seed, sample_size=args.sample_size,
+            )
+        if args.command == "restore-verify":
+            return cmd_restore_verify(
+                report_dir=args.report_dir, mcp_server=args.mcp_server,
+            )
+        if args.command == "qfq-restore-baseline":
+            return cmd_qfq_restore_baseline(
+                output=args.output,
+                restore_report=args.restore_report,
+                acceptance_report=args.acceptance_report,
+                source_manifest=args.source_manifest,
+            )
+        if args.command == "qfq-catchup":
+            return cmd_qfq_catchup(
+                start=args.start,
+                end=args.end,
+                report_dir=args.report_dir,
+                backup_path=args.backup_path,
+                restore_baseline=args.restore_baseline,
+                acceptance_report=args.acceptance_report,
+                source_manifest=args.source_manifest,
+                max_runtime_seconds=args.max_runtime_seconds,
+                resume=args.resume,
+            )
+        if args.command == "qfq-refresh":
+            return cmd_qfq_refresh(
+                code=args.code, end=args.end, reason=args.reason, start=args.start,
+                report_dir=args.report_dir, throttle=args.throttle,
+                max_runtime_seconds=args.max_runtime_seconds,
+                resume=args.resume, backup_dir=args.backup_dir,
+            )
+        if args.command == "qfq-restore":
+            return cmd_qfq_restore(backup=args.backup, dry_run=args.dry_run)
+        if args.command == "direct-export":
+            return cmd_direct_export(
+                family=args.family, report_dir=args.report_dir,
+                lineage_reports=args.lineage_reports,
+                acceptance_report=args.acceptance_report,
+                start=args.start, end=args.end, allow_partial=args.allow_partial,
+            )
+        if args.command == "direct-restore":
+            return cmd_direct_restore(
+                family=args.family, report_dir=args.report_dir, dry_run=args.dry_run,
+                allow_partial=args.allow_partial,
+            )
+        if args.command == "derived-replay":
+            return cmd_derived_replay(
+                start=args.start, end=args.end, force=args.force,
+                report_dir=args.report_dir, input_manifest=args.input_manifest,
+                export=args.export, backup_path=args.backup_path,
+            )
         if args.command == "sw-boards":
             return cmd_sw_boards(
                 date_arg=args.date,
@@ -995,9 +1581,12 @@ def main(argv: list[str] | None = None,
                 level=args.level,
                 limit=args.limit,
                 adapters=adapters,
+                valuation=args.valuation,
             )
         if args.command == "sw-dict":
-            return cmd_sw_dict(url=args.url)
+            return cmd_sw_dict(url=args.url, file_path=args.file_path)
+        if args.command == "sw-meta":
+            return cmd_sw_meta()
         if args.command == "fundamentals":
             return cmd_fundamentals(
                 codes_arg=args.codes,
@@ -1016,16 +1605,8 @@ def main(argv: list[str] | None = None,
         if args.command == "coverage":
             return cmd_coverage(
                 start_arg=args.start, end_arg=args.end,
-                trading_days=args.trading_days,
-            )
-        if args.command == "live-sample":
-            return cmd_live_sample(
-                seed=args.seed,
-                end=args.end,
-                throttle=args.throttle,
-                daily_adapters=daily_adapters,
-                list_adapters=list_adapters,
-                sw_adapters=adapters,
+                trading_days=args.trading_days, adj=args.adj,
+                sections=args.sections,
             )
         if args.command == "limitpool":
             return cmd_limitpool(args.date, probe=args.probe)
@@ -1044,6 +1625,9 @@ def main(argv: list[str] | None = None,
             )
         if args.command == "stock-list":
             return cmd_stock_list(check=args.check, list_adapters=list_adapters)
+    except BaostockError as exc:
+        _emit({"job": args.command, **baostock_error(args.command, {}, exc)})
+        return 1
     except Exception as e:  # 零例外：异常收敛为结构化错误输出
         _emit({"status": "error", "job": args.command,
                "error": f"{type(e).__name__}: {e}"})

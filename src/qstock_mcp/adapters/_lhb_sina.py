@@ -97,9 +97,8 @@ def parse_daily_detail_html(html: str) -> list[dict]:
     rows = []
     for table in soup.find_all("table", attrs={"class": "list_table"}):
         title_tr = table.find("tr")
-        indicator = (
-            title_tr.find("td").get_text(strip=True) if title_tr is not None else None
-        )
+        title_td = title_tr.find("td") if title_tr is not None else None
+        indicator = title_td.get_text(strip=True) if title_td is not None else None
         try:
             tdf = pd.read_html(StringIO(table.prettify()), header=0, skiprows=1)[0]
         except Exception:  # noqa: BLE001 - 空榜/形状异常表跳过
@@ -134,7 +133,7 @@ def parse_seat_jsonp(text: str) -> dict:
     实测响应有重复行（同席位同额重复出现），按 (seat, buy, sell) 去重保留首条。
     """
     payload = unwrap_jsonp(text)
-    out = {"buy": [], "sell": []}
+    out: dict[str, list[dict]] = {"buy": [], "sell": []}
     seen = set()
     for side in ("buy", "sell"):
         for s in payload.get(side) or []:

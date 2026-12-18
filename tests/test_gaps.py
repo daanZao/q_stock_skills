@@ -1,8 +1,4 @@
-"""区间解析与头尾分段规则的接缝测试（纯逻辑，不触库不触网）。
-
-契约（issue #3 及 #1 user story 5）：自愈补抓只发生在请求区间的头部和尾部缺口，
-中段缺口视为停牌/非交易日，不补抓。
-"""
+"""日期解析与交易日规则的接缝测试（纯逻辑，不触库不触网）。"""
 
 import pytest
 
@@ -12,7 +8,6 @@ from qstock_mcp.dates import (
     normalize_date,
     resolve_range,
 )
-from qstock_mcp.gaps import head_tail_gaps
 
 
 class TestNormalizeDate:
@@ -68,6 +63,17 @@ class TestTradingDay:
     def test_holiday_weekday_not_trading(self):
         assert not is_trading_day("20261005")  # 周一，国庆休市（10/1~10/7）
 
+    def test_2023_historical_closures(self):
+        """回填窗口从 2023 起：2023 休市日必须排除，否则事件集多出假交易日。"""
+        assert not is_trading_day("20230123")  # 春节
+        assert not is_trading_day("20230405")  # 清明
+        assert not is_trading_day("20230501")  # 劳动节
+        assert not is_trading_day("20230622")  # 端午
+        assert not is_trading_day("20230929")  # 中秋
+        assert not is_trading_day("20231002")  # 国庆
+        assert is_trading_day("20230130")  # 春节后开市
+        assert is_trading_day("20230103")  # 元旦后开市
+
     def test_next_trading_day_passthrough(self):
         assert next_trading_day("20261014") == "20261014"
 
@@ -104,36 +110,3 @@ class TestDaysStartAlignsToTradingDay:
     def test_explicit_start_not_aligned(self):
         # 显式 start/end 语义不变，不做交易日对齐
         assert resolve_range(None, "20260927", "20261014") == ("20260927", "20261014")
-
-
-class TestHeadTailGaps:
-    def test_empty_db_whole_range_is_gap(self):
-        assert head_tail_gaps(set(), "20240101", "20240131") == [("20240101", "20240131")]
-
-    def test_full_coverage_no_gap(self):
-        existing = {"20240101", "20240115", "20240131"}
-        assert head_tail_gaps(existing, "20240101", "20240131") == []
-
-    def test_head_gap_only(self):
-        existing = {"20240110", "20240131"}
-        assert head_tail_gaps(existing, "20240101", "20240131") == [
-            ("20240101", "20240109")
-        ]
-
-    def test_tail_gap_only(self):
-        existing = {"20240101", "20240120"}
-        assert head_tail_gaps(existing, "20240101", "20240131") == [
-            ("20240121", "20240131")
-        ]
-
-    def test_both_head_and_tail_gaps(self):
-        existing = {"20240110", "20240120"}
-        assert head_tail_gaps(existing, "20240101", "20240131") == [
-            ("20240101", "20240109"),
-            ("20240121", "20240131"),
-        ]
-
-    def test_mid_gap_treated_as_suspension_not_fetched(self):
-        # 01-05 与 01-20 之间的缺口是停牌/非交易日，不补抓
-        existing = {"20240105", "20240120"}
-        assert head_tail_gaps(existing, "20240105", "20240120") == []

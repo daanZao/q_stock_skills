@@ -128,6 +128,7 @@ def test_stock_basic_mapping_filters_b_share_index_and_delisted():
         ["sz.300408", "三环集团", "1"],  # 创业板 A 股
         ["sz.200002", "万科B", "1"],     # 深圳 B 股 → 剔除
         ["sh.000001", "上证指数", "1"],  # 指数 → 剔除
+        ["sz.399001", "深证成指", "1"],  # 深市指数同属 sz.3 前缀 → 剔除
         ["sh.600000", "浦发银行", "0"],  # 退市（status=0）→ 剔除
     ]
     assert map_stock_basic_rows(fields, rows) == [
@@ -164,10 +165,11 @@ def test_lhb_yyb_mapping():
 
 
 def test_money_cn_formats():
-    """中文金额 → 万元："亿"换算、"万"原值、无单位纯数字按万元计（上游实测推断）、
-    缺失值 None（ADR 0006）。"""
+    """中文金额 → 万元："亿"换算、"万"原值、"元"除万、无单位纯数字按万元计
+    （上游实测推断）、缺失值 None（ADR 0006）。"""
     assert _money_cn("3.55亿") == 35500.0
     assert _money_cn("9785.87万") == 9785.87
+    assert _money_cn("-8772.00元") == pytest.approx(-0.8772)
     assert _money_cn("9950.85") == 9950.85  # 无单位按万元
     assert _money_cn(9950.85) == 9950.85
     assert _money_cn(None) is None
@@ -199,3 +201,52 @@ def test_baostock_mapping_turnover_rate_from_turn():
     (bar,) = map_baostock_rows(fields, rows)
     assert bar["turnover_rate"] == 0.2731  # 百分数口径直接入库
     assert bar["tradestatus"] == 1
+
+
+def test_legacy_adjustment_adapter_surface_removed():
+    """#234：旧 B 适配器链与旧因子映射退出，raw/qfq 现役入口保留。"""
+    from qstock_mcp import adapters
+    from qstock_mcp.adapters import baostock_adapter, base
+    from qstock_mcp.adapters.akshare_adapter import AkshareAdapter
+
+    assert not hasattr(adapters, "default_adjustment_adapters")
+    assert "default_adjustment_adapters" not in adapters.__all__
+    assert not hasattr(base.AStockDailyAdapter, "fetch_daily_adjust_factor")
+    assert not hasattr(baostock_adapter, "map_adjust_factor_rows")
+    assert not hasattr(BaostockAdapter, "fetch_daily_adjust_factor")
+    assert not hasattr(AkshareAdapter, "fetch_daily")
+    assert hasattr(adapters, "default_daily_adapters")
+    assert hasattr(adapters, "default_qfq_adapters")
+    assert hasattr(adapters, "default_qfq_event_adapters")
+    assert hasattr(BaostockAdapter, "fetch_astock_daily")
+    assert hasattr(BaostockAdapter, "fetch_qfq_daily_events")
+    assert hasattr(BaostockAdapter, "fetch_qfq_factor_history")
+
+
+def test_qfq_factor_mapping_uses_fore_only():
+    """#212/#234：单票 qfq 因子历史只映射 fore，不读取 back/adjustFacto(r)。"""
+    from decimal import Decimal
+
+    from qstock_mcp.adapters.baostock_adapter import map_qfq_factor_rows
+
+    fields = "code,dividOperateDate,foreAdjustFactor,backAdjustFactor,adjustFacto".split(",")
+    rows = [["sh.600519", "2023-06-30", "0.898366", "6.889798", "0.988591"]]
+    assert map_qfq_factor_rows(fields, rows) == [
+        {
+            "stock_code": "600519",
+            "ex_date": "20230630",
+            "foreAdjustFactor": Decimal("0.898366"),
+        }
+    ]
+
+
+def test_baostock_raw_mapping_preserves_preclose_and_wan_amount():
+    fields = "date,code,open,high,low,close,preclose,volume,amount,pctChg,tradestatus,turn".split(",")
+    rows = [["2026-10-16", "sh.688300", "104.62", "105", "100", "102.70",
+             "104.62", "1000", "10270000", "-1.8352", "1", "0.1"]]
+    (raw,) = map_astock_daily_rows(fields, rows)
+    (bar,) = map_baostock_rows(fields, rows)
+    assert raw["preclose"] == 104.62
+    assert bar["preclose"] == 104.62
+    assert raw["amount"] == 1027.0
+    assert bar["amount"] == 1027.0

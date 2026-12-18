@@ -1,6 +1,6 @@
 """停牌行剔除测试（spec #71 / #81，TDD：先于实现）。
 
-停牌占位行（query_daily 输出的 suspended=true / tradestatus=0 行，或无标注的
+停牌占位行（query_daily_qfq 输出的 suspended=true / tradestatus=0 行，或无标注的
 OHLC 全等且 volume/change_percent 为 null 的行）按"无该交易日数据"剔除，
 不填充不伪造；剔除后必需列校验继续严格（非停牌行的 null 仍报错）。
 剔除数量以 excluded_suspended 字段记入响应。
@@ -40,7 +40,7 @@ def _bar(i, cp=1.0):
 
 
 def _suspended_annotated(i):
-    """query_daily 停牌标注行（tradestatus=0 权威口径）。"""
+    """query_daily_qfq 停牌标注行（tradestatus=0 权威口径）。"""
     return {
         "trade_date": _date(i),
         "open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0,

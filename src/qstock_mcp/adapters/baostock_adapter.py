@@ -10,42 +10,21 @@ init 轻量初始化（issue #8）：支持股票清单（query_stock_basic 过�
 与指数日线（指数不复权，adjustflag=3）。
 """
 
-import contextlib
-import io
-from datetime import date
+from decimal import Decimal
 from typing import NoReturn
 
-from ..dates import dash_date
-from ._num import _int, _num, _wan
+from ..baostock_api import BaostockApi
+from ..baostock_errors import BaostockTimeout, BaostockUpstreamError
+from ..baostock_lease import BaostockLease, current_lease_context
+from ._num import _decimal, _int, _num, _wan
 from .base import FetchError, is_bse_code, json_safe
 
-_FIELDS = "date,open,high,low,close,volume,amount,pctChg,tradestatus,turn"
+_FIELDS = "date,open,high,low,close,preclose,volume,amount,pctChg,tradestatus,turn"
+_QFQ_FIELDS = (
+    "date,code,open,high,low,close,preclose,volume,amount,adjustflag,"
+    "turn,tradestatus,pctChg,isST"
+)
 _ADJUSTFLAG = {"qfq": "2", "hfq": "1", "none": "3"}
-
-
-def _login():
-    """懒加载 baostock 并登录，返回模块句柄；失败抛 FetchError。调用方负责 _logout。
-
-    baostock 登录会向 stdout print，重定向以保住 stdio JSON 通道纯净（旧契约）。
-    """
-    try:
-        import baostock as bs
-    except ImportError as e:
-        raise FetchError("baostock 未安装：pip install qstock-mcp[sources]") from e
-    try:
-        with contextlib.redirect_stdout(io.StringIO()):
-            lg = bs.login()
-    except Exception as e:
-        raise FetchError(f"baostock 登录失败: {e}") from e
-    if lg.error_code != "0":
-        raise FetchError(f"baostock 登录失败: {lg.error_msg}")
-    return bs
-
-
-def _logout(bs) -> None:
-    """登出；baostock logout 同样向 stdout print，一并重定向。"""
-    with contextlib.redirect_stdout(io.StringIO()):
-        bs.logout()
 
 
 def to_baostock_code(stock_code: str) -> str:
@@ -58,8 +37,9 @@ def to_baostock_code(stock_code: str) -> str:
 
 
 # 股票清单（issue #8）A 股个股前缀：sh.6 沪主板 / sz.0 深主板 / sz.3 创业板；
-# sz.2 为深圳 B 股（如 sz.200002），sh.000 等为指数，均排除（项目只做 A 股）
+# sz.2 为深圳 B 股（如 sz.200002），sh.000 与 sz.399 等为指数，均排除（项目只做 A 股）
 _STOCK_PREFIXES = ("sh.6", "sz.0", "sz.3")
+_SZ_INDEX_PREFIX = "sz.399"
 
 
 def map_stock_basic_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
@@ -72,7 +52,7 @@ def map_stock_basic_rows(fields: list[str], rows: list[list[str]]) -> list[dict]
     for row in rows:
         r = dict(zip(fields, row))
         code = r.get("code") or ""
-        if not code.startswith(_STOCK_PREFIXES):
+        if code.startswith(_SZ_INDEX_PREFIX) or not code.startswith(_STOCK_PREFIXES):
             continue
         if r.get("status", "1") != "1":
             continue
@@ -94,6 +74,7 @@ def map_baostock_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
                 "high": _num(r.get("high")),
                 "low": _num(r.get("low")),
                 "close": _num(r.get("close")),
+                "preclose": _num(r.get("preclose")),
                 "volume": _int(r.get("volume")),
                 "amount": _wan(r.get("amount")),
                 "amplitude": None,
@@ -103,6 +84,30 @@ def map_baostock_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
                 "tradestatus": _int(r.get("tradestatus")),  # 权威停牌状态（issue #80）
             }
         )
+    return bars
+
+
+def map_qfq_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
+    bars = []
+    for row in rows:
+        r = dict(zip(fields, row))
+        amount = _decimal(r.get("amount"))
+        bars.append({
+            "stock_code": str(r["code"]).split(".", 1)[-1],
+            "trade_date": str(r["date"]).replace("-", ""),
+            "open": _decimal(r.get("open")),
+            "high": _decimal(r.get("high")),
+            "low": _decimal(r.get("low")),
+            "close": _decimal(r.get("close")),
+            "preclose": _decimal(r.get("preclose")),
+            "volume": _int(r.get("volume")),
+            "amount": amount / Decimal(10000) if amount is not None else None,
+            "adjustflag": _int(r.get("adjustflag")),
+            "turnover_rate": _num(r.get("turn")),
+            "tradestatus": _int(r.get("tradestatus")),
+            "change_percent": _num(r.get("pctChg")),
+            "isST": _int(r.get("isST")),
+        })
     return bars
 
 
@@ -132,6 +137,7 @@ def map_astock_daily_rows(fields: list[str], rows: list[list[str]]) -> list[dict
                 "high": _num(r.get("high")),
                 "low": _num(r.get("low")),
                 "close": _num(r.get("close")),
+                "preclose": _num(r.get("preclose")),
                 "volume": _int(r.get("volume")),
                 "amount": _wan(r.get("amount")),
                 "amplitude": None,
@@ -145,8 +151,48 @@ def map_astock_daily_rows(fields: list[str], rows: list[list[str]]) -> list[dict
     return bars
 
 
+def map_qfq_daily_event_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
+    """qfq 全日事件只保留代码与除权日，不解析任何因子值。"""
+    events = []
+    for row in rows:
+        r = dict(zip(fields, row))
+        code = r.get("code") or ""
+        if code.startswith(_STOCK_PREFIXES):
+            events.append({
+                "stock_code": code.split(".", 1)[1],
+                "ex_date": str(r["dividOperateDate"]).replace("-", ""),
+            })
+    return events
+
+
+def map_qfq_factor_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
+    """单票 qfq 因子历史只映射 fore；back/adjustFacto(r) 不读取。"""
+    events = []
+    for row in rows:
+        r = dict(zip(fields, row))
+        code = r.get("code") or ""
+        if code.startswith(_STOCK_PREFIXES):
+            events.append({
+                "stock_code": code.split(".", 1)[1],
+                "ex_date": str(r["dividOperateDate"]).replace("-", ""),
+                "foreAdjustFactor": _decimal(r.get("foreAdjustFactor")),
+            })
+    return events
+
+
 class BaostockAdapter:
     name = "baostock"
+
+    def _call_api(self, method: str, *args, **kwargs):
+        context = current_lease_context()
+        BaostockLease().require(auto=context.identity.entry == "cli")
+        try:
+            return getattr(BaostockApi.get(), method)(*args, **kwargs)
+        except BaostockTimeout as exc:
+            raise FetchError(str(exc), kind="connection") from exc
+        except BaostockUpstreamError as exc:
+            kind = "connection" if exc.details.get("retryable") else None
+            raise FetchError(str(exc), kind=kind) from exc
 
     def fetch_daily(
         self, stock_code: str, start: str, end: str, adj: str = "qfq"
@@ -157,24 +203,43 @@ class BaostockAdapter:
                 kind="unsupported",
             )
         bs_code = to_baostock_code(stock_code)
-        bs = _login()
-        try:
-            rs = bs.query_history_k_data_plus(
-                bs_code,
-                _FIELDS,
-                start_date=f"{start[:4]}-{start[4:6]}-{start[6:]}",
-                end_date=f"{end[:4]}-{end[4:6]}-{end[6:]}",
-                frequency="d",
-                adjustflag=_ADJUSTFLAG.get(adj, "2"),
+
+        result = self._call_api(
+            "fetch_daily",
+            bs_code,
+            start,
+            end,
+            fields=_FIELDS,
+            adjustflag=_ADJUSTFLAG.get(adj, "2"),
+        )
+        return map_baostock_rows(result.fields, result.rows)
+
+    def fetch_qfq_daily_result(
+        self, stock_code: str, start: str, end: str
+    ) -> dict:
+        """完整单票 qfq 响应：原始 fields/rows、映射行与页数（#211 暂存/完整性证明）。"""
+        if is_bse_code(stock_code):
+            raise FetchError(
+                f"baostock 不支持北交所代码 {stock_code}（4/8/9 开头）",
+                kind="unsupported",
             )
-            if rs.error_code != "0":
-                raise FetchError(f"baostock 查询失败: {rs.error_msg}")
-            rows = []
-            while rs.next():
-                rows.append(rs.get_row_data())
-            return map_baostock_rows(list(rs.fields), rows)
-        finally:
-            _logout(bs)
+        result = self._call_api(
+            "fetch_daily",
+            to_baostock_code(stock_code),
+            start,
+            end,
+            fields=_QFQ_FIELDS,
+            adjustflag="2",
+        )
+        return {
+            "fields": list(result.fields),
+            "raw_rows": result.rows,
+            "rows": map_qfq_rows(result.fields, result.rows),
+            "pages": result.pages,
+        }
+
+    def fetch_qfq_daily(self, stock_code: str, start: str, end: str) -> list[dict]:
+        return self.fetch_qfq_daily_result(stock_code, start, end)["rows"]
 
     def fetch_market_snapshot(self) -> dict:
         """baostock 无全市场快照接口，明确拒绝（不伪造）。"""
@@ -185,56 +250,40 @@ class BaostockAdapter:
 
         单次调用全量返回（上游单页上限 20000 行）；映射见 map_astock_daily_rows。
         """
-        bs = _login()
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                rs = bs.query_daily_history_k_AStock(date=dash_date(trade_date))
-            if rs.error_code != "0":
-                raise FetchError(f"baostock 查询失败: {rs.error_msg}")
-            rows = []
-            while rs.next():
-                rows.append(rs.get_row_data())
-            return map_astock_daily_rows(list(rs.fields), rows)
-        finally:
-            _logout(bs)
+        result = self._call_api("fetch_astock_daily", trade_date)
+        return map_astock_daily_rows(result.fields, result.rows)
+
+    def fetch_qfq_daily_events(self, trade_date: str) -> list[dict]:
+        result = self._call_api("fetch_daily_adjust_factor", trade_date)
+        return map_qfq_daily_event_rows(result.fields, result.rows)
+
+    def fetch_qfq_factor_history(
+        self, stock_code: str, start: str, end: str
+    ) -> list[dict]:
+        if is_bse_code(stock_code):
+            raise FetchError(
+                f"baostock 不支持北交所代码 {stock_code}（4/8/9 开头）",
+                kind="unsupported",
+            )
+        result = self._call_api(
+            "fetch_qfq_factor_history", to_baostock_code(stock_code), start, end
+        )
+        return map_qfq_factor_rows(result.fields, result.rows)
 
     # ---------------------------------------------------------------- init 轻量初始化（issue #8）
 
     def fetch_stock_list(self) -> list[dict]:
         """股票清单：query_stock_basic 过滤 A 股个股前缀与退市股（映射见 map_stock_basic_rows）。"""
-        bs = _login()
-        try:
-            rs = bs.query_stock_basic()
-            if rs.error_code != "0":
-                raise FetchError(f"baostock 查询失败: {rs.error_msg}")
-            rows = []
-            while rs.next():
-                rows.append(rs.get_row_data())
-            return map_stock_basic_rows(list(rs.fields), rows)
-        finally:
-            _logout(bs)
+        result = self._call_api("fetch_stock_list")
+        return map_stock_basic_rows(result.fields, result.rows)
 
     def fetch_index_daily(self, index_code: str, start: str, end: str) -> list[dict]:
         """指数日线：399xxx → sz.399xxx，其余 sh.{code}；指数不复权（adjustflag=3）。"""
         bs_code = f"sz.{index_code}" if index_code.startswith("399") else f"sh.{index_code}"
-        bs = _login()
-        try:
-            rs = bs.query_history_k_data_plus(
-                bs_code,
-                _FIELDS,
-                start_date=f"{start[:4]}-{start[4:6]}-{start[6:]}",
-                end_date=f"{end[:4]}-{end[4:6]}-{end[6:]}",
-                frequency="d",
-                adjustflag="3",  # 指数不复权
-            )
-            if rs.error_code != "0":
-                raise FetchError(f"baostock 查询失败: {rs.error_msg}")
-            rows = []
-            while rs.next():
-                rows.append(rs.get_row_data())
-            return map_baostock_rows(list(rs.fields), rows)
-        finally:
-            _logout(bs)
+        result = self._call_api(
+            "fetch_index_daily", bs_code, start, end, fields=_FIELDS
+        )
+        return map_baostock_rows(result.fields, result.rows)
 
     # ---------------------------------------------------------------- 基本面透传（issue #6）
 
@@ -251,41 +300,7 @@ class BaostockAdapter:
                 kind="unsupported",
             )
         bs_code = to_baostock_code(stock_code)
-        bs = _login()
-        try:
-            today = date.today()
-            year, quarter = today.year, (today.month - 1) // 3 + 1
-            payload: dict = {}
-            errors: list[str] = []
-            for _ in range(4):
-                for section, query in [
-                    ("profit", bs.query_profit_data),
-                    ("growth", bs.query_growth_data),
-                ]:
-                    if section in payload:
-                        continue
-                    rs = query(code=bs_code, year=year, quarter=quarter)
-                    if rs.error_code != "0":
-                        errors.append(f"{section} {year}Q{quarter}: {rs.error_msg}")
-                        continue
-                    rows = []
-                    while rs.next():
-                        rows.append(dict(zip(rs.fields, rs.get_row_data())))
-                    if rows:
-                        payload[section] = rows
-                if len(payload) == 2:
-                    break
-                quarter -= 1
-                if quarter == 0:
-                    year, quarter = year - 1, 4
-        finally:
-            _logout(bs)
-        if not payload:
-            raise FetchError(
-                f"baostock 基本面无数据（{stock_code}）: {'; '.join(errors) or '空返回'}"
-            )
-        if errors:
-            payload["errors"] = errors
+        payload = self._call_api("fetch_fundamentals", bs_code)
         return json_safe(payload)
 
     def _unsupported_board(self, section: str) -> NoReturn:

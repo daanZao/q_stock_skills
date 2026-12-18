@@ -47,7 +47,7 @@ from .repository import upsert_board_history
 log = logging.getLogger(__name__)
 
 SW_BACKFILL_SOURCE = "swsresearch"  # 申万官网 trend 回补行 source 标注（issue #118）
-SW_BACKFILL_DEFAULT_START = "19990101"  # 申万官网历史深度（实测 1999-12-30 起）
+SW_BACKFILL_DEFAULT_START = "19990101"  # 窗口起点固定 1999；trend 实际深度 2026-12-18 实测仅 2014-02-21 起（#223 工件 2026-12-09 曾为 1999-12-30 起，见 docs/research/2026-12-18-sw-trend-upstream-depth-261.md）
 PROGRESS_LOG_EVERY = 50  # 长循环每处理 N 个板块向 stderr 报一次进度
 PROGRESS_LOG_INTERVAL_S = 60  # 距上条进度日志超过 N 秒也报（issue #89：慢路径可观测）
 CIRCUIT_BREAKER_CONSECUTIVE_FAILURES = 10  # 连续全源失败熔断阈值（issue #90）
@@ -92,13 +92,15 @@ def fetch_sw_boards_backfill(
     now=None,
     force: bool = False,
 ) -> dict:
-    """申万板块历史回补（issue #118，spec #111）：申万官网 trend 指数全历史
-    （1999 起，T+1）回补 market_boards 申万双级口径行——板块历史深度直达
-    1999，5/10 日涨跌解除"自落库日起积累"限制。
+    """申万板块历史回补（issue #118，spec #111）：申万官网 trend 指数历史日线
+    回补 market_boards 申万双级口径行（历史深度受上游当前能力限制：2026-12-18
+    实测 2014-02-21 起，早于该日的历史无法重抓，见
+    docs/research/2026-12-18-sw-trend-upstream-depth-261.md）。
 
     回补行 source='swsresearch' 与实时采集行（NULL）区分；业务键
     (trade_date, board_type, board_name) 幂等可重跑。默认窗口
-    19990101~前一交易日（trend 一次调用即全历史，客户端过滤窗口）；
+    19990101~前一交易日（trend 一次调用返回全历史，客户端过滤窗口；上游实际深度
+    与缺日按 #261 实测，2026-12-18 为 2014-02-21 起且缺 2026-12-02/12-07）。
     板块清单缺省取申万官网 current 接口（31 一级 + 124 二级），逐板块断点
     续跑（台账同窗口已 ok 跳过，前缀 sw-backfill）、连续全源失败熔断
     （复用 issue #90 阈值）、双阈值进度日志（issue #89）。

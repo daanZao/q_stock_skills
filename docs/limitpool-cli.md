@@ -4,6 +4,8 @@
 strong_stocks 的固定采集入口（spec #111 交付形态：一次开发、可重复运行、
 可挂定时任务）。实现与口径决策见 `docs/adr/0012`。
 
+> 职责时点（2026-12-16 #238）：CLI 是市场数据与 schema 的固定写入口；MCP 已固定 13 工具、只做查询（ADR 0022），原 MCP 写工具 `fetch_board_snapshot` 已退出。
+
 ## 适用场景
 
 - 每日盘后采集三池 + 自算强势股（收盘后批 `close` 已内联同一逻辑；本命令
@@ -26,9 +28,10 @@ qstock-scheduler limitpool --probe
 ```
 
 - `--date` 缺省当日；非交易日执行产出 empty 台账（正常语义）。
-- **建议执行时机**：19:30 之后——strong_stocks 自算需要 stock_daily 当日行
-  （腾讯/新浪 T+0，见 README 时间线）；早于日线入口运行时 strong_stocks 按
-  no_data_for_date 跳过（非故障），补完日线重跑即可。
+- **建议执行时机**：19:30 之后——#215 起 strong_stocks 复用固定 qfq 派生核心，
+  需要 stock_daily_qfq 的 60 交易日窗口与 zt_pool 近 10 日完整台账；pending 与混合隔离只阻断新高分支，多次涨停分支只依赖 zt_pool。
+  pending 与含 `3` 窗口只阻断新高分支，多次涨停分支仍只依赖 zt_pool。必需输入不完整时按
+  no_data_for_date 跳过（非故障），补齐固定口径输入后重跑即可。
 - 退出码：0 = 全部成功（含 empty 无数据）；1 = 任一段失败（如 THS 封禁
   upstream_unreachable，当日勿重试，等次日）；2 = 参数错误。
 
@@ -46,8 +49,11 @@ qstock-scheduler limitpool --probe
 
 迁移脚本 `src/qstock_mcp/sql/017_zt_pool_ths_columns.sql`（幂等，
 ADD COLUMN IF NOT EXISTS）：zt_pool 加 `sealed_amount`（封单额，万元，
-ADR 0006）与 `reason_type`（涨停原因题材）两列。随 `ensure_schema` 在下次
-任意工具调用时自动应用于现库，无需手工执行；手工执行亦可重复运行：
+ADR 0006）与 `reason_type`（涨停原因题材）两列。schema 初始化与迁移只经
+CLI（轻量初始化 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等
+schema 保障；本表迁移也可手工执行该 SQL）应用于现库；自 #237 起
+MCP 任意工具都不再隐式执行 `ensure_schema`，不能依赖工具调用自动建表；
+手工执行亦可重复运行：
 
 ```bash
 psql "$PG_DSN" -f src/qstock_mcp/sql/017_zt_pool_ths_columns.sql

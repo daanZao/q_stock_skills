@@ -1,6 +1,6 @@
 # 分层测试门禁
 
-本指南定义文档、影响面、全量和真实上游四层验证。生产侧可以提供全市场命令，测试证据只覆盖实际执行的样本；不得用抽样结果宣称真实全市场通过。
+本指南定义文档、影响面、全量和真实上游四层验证。生产侧可以提供全市场命令，测试证据只覆盖实际执行的样本；不得用抽样结果宣称真实全市场通过。触库测试、使用 `qstock_test_qfq` 产生测试数据或销毁专用测试库前，先按根 `AGENTS.md` 的「数据库角色与生命周期」确认目标库。
 
 ## 层级与门禁
 
@@ -35,38 +35,30 @@ git diff --check
 | `tools_lhb.py`、`tools_board.py`、LHB CLI | `test_lhb_tools.py`、`test_fetch_board.py`、`test_collection_log.py` |
 | LHB 适配器或解析器 | `test_lhb_exchange_adapter.py`、`test_lhb_parsers.py`、`test_lhb_ths_adapter.py` |
 | `fetch_chain.py` | `test_fetch_chain.py` 及受影响数据源的核心测试 |
-| `daily` 链 | `test_daily_chain.py`、`test_fetch_daily.py` 及对应适配器测试 |
+| `daily` 链 | `test_daily_chain.py`、`test_scheduler.py`、`test_qfq_incremental.py` 及对应适配器测试 |
 | `index` 链 | `test_index_chain.py` 及对应指数适配器测试 |
 | 申万板块或自算 | `test_sw_boards.py`、`test_sw_backfill.py`、`test_sw_board_daily.py` |
 | schema / repository | 对应 repository 测试和所有受影响写入面的核心测试 |
 | MCP 输出契约 | 对应工具测试及消费方契约测试 |
+| 数据库备份/恢复保真 | `test_restore_acceptance.py`、`test_qfq_restore_baseline.py`；真实 `pg_dump/pg_restore` + stdio MCP |
 
-共享 PG 测试库由 pytest 与 live-sample 共用 runner 锁，不并行启动多个触库进程。测试失败时先缩短到失败用例定位，不以跳过失败或缩小断言收尾。
+共享 PG 测试库由 pytest 会话级 runner 锁保护，不并行启动多个触库 pytest 进程；其他触库 CLI 必须使用独立隔离库并避开 pytest 运行窗口，不得声称共用该锁。测试失败时先缩短到失败用例定位，不以跳过失败或缩小断言收尾。
 
 ## full：阶段性自动化回归
 
 ```bash
 .venv/bin/pytest -q tests/
 .venv/bin/pytest -q skills/indicator-tools/tests/
+.venv/bin/pytest -q skills/daily-review/tests/
 ```
 
 `full` 使用 fake 数据源，不访问真实上游。它用于 nightly、阶段性集成或高风险变更，不是每个小编辑的机械步骤。#133 负责降低 PG fixture 成本；性能未达标时公开最慢用例，不靠减少测试覆盖达标。
 
 ## live：真实上游抽样
 
-真实全市场 90 日或 10 日流程不属于测试方案。live 只执行 #134 的两类隔离样本：
+live 只执行对应数据源手册中的限定样本探针或验收命令，记录实际接口、代码、窗口、请求条件、耗时、来源和样本限制，不默认运行全市场流程，也不把结果写成长期可用性或全市场通过。#134 的 legacy `live-sample` 已随 #220 退役，不再是固定验收入口；#217/#218/#219 的 qfq 验收命令与报告只作历史证据，#235 退役顶层 `qfq-acceptance` 后不再把它列为 live 固定入口。需要真实 qfq 抽样时只使用 backfill/refresh 手册规定的测试库限定短窗；生产追赶遵守现有人工门禁。#250 的恢复后追赶验收使用真实 `qstock_test` 与 fake 上游，直接构造恢复后状态并覆盖基线→有界追赶→resume，不执行来源备份的恢复；测试中的 `pg_dump` 仅用于保留写前安全备份门禁。#221 才执行实际备份、恢复、三级恢复保真检查和生产全链路验收。
 
-1. 五个市场分组的代表股 90 日深度样本，固定种子、每组初始 3 只，异常股票最多增补一次；
-2. 2–3 个一级/二级板块的成分股全集 10 日广度样本，隔离库中的 `stock_list` 只包含本轮 Universe。
-
-live 不属于常规提交门禁。结果必须包含种子、代码、板块、替换原因、实际窗口、耗时和来源，不得写成“全市场通过”。固定入口如下，命令会清空指定的 `qstock_test*` 隔离库：
-
-```bash
-PG_DSN=postgresql://localhost/qstock_test \
-  qstock-scheduler live-sample --seed 134 --end 20261028
-```
-
-参数、样本限制和输出契约见 `docs/live-sample-cli.md`。
+live 不属于常规提交门禁。会清空或写入隔离库的命令必须先核对 `qstock_test*` 门禁、备份恢复和 runner 锁，不得指向生产业务库。
 
 ## 完成证据
 

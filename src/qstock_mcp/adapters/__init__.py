@@ -21,7 +21,11 @@ from .base import (
     FetchError,
     FundamentalsAdapter,
     IndexDailyAdapter,
+    IndexSpotAdapter,
+    LhbAdapter,
     ListAdapter,
+    QfqDailyAdapter,
+    QfqEventAdapter,
     SnapshotAdapter,
     SwBoardsAdapter,
     fetch_failure_kind,
@@ -40,7 +44,11 @@ __all__ = [
     "FetchError",
     "FundamentalsAdapter",
     "IndexDailyAdapter",
+    "IndexSpotAdapter",
+    "LhbAdapter",
     "ListAdapter",
+    "QfqDailyAdapter",
+    "QfqEventAdapter",
     "SnapshotAdapter",
     "SwBoardsAdapter",
     "fetch_failure_kind",
@@ -48,6 +56,8 @@ __all__ = [
     "json_safe",
     "default_adapters",
     "default_daily_adapters",
+    "default_qfq_adapters",
+    "default_qfq_event_adapters",
     "default_snapshot_adapters",
     "default_fundamentals_adapters",
     "default_index_daily_adapters",
@@ -57,7 +67,7 @@ __all__ = [
 ]
 
 
-def default_adapters() -> list[DataAdapter]:
+def default_adapters() -> list[ListAdapter]:
     """股票清单 fallback 链（issue #121 定稿）：akshare → baostock（懒加载真实库）。
 
     efinance 随东财链路整体退役（issue #121，spec #111 收口）：本链此前承载
@@ -89,12 +99,10 @@ def default_snapshot_adapters() -> list[SnapshotAdapter]:
 
 
 def default_daily_adapters() -> list[DailyAdapter]:
-    """个股日线 fallback 链（issue #112，spec #111）：腾讯 → 新浪 → baostock。
+    """raw 对拍源顺序（ADR 0010）：腾讯 → 新浪 → baostock，逐源直取。
 
-    顺序依据 #104 收盘后实测：腾讯/新浪当晚均含当日行（T+0）；腾讯原生换手率、
-    amount 万元口径、北交所 920xxx 可取，故列首；新浪作备选（全历史下载慢、
-    上游明示易封 IP）；baostock 兜底保留 tradestatus 权威停牌列与 turn 换手率。
-    东财链路（akshare *_em 系列）退出个股日线。
+    腾讯/新浪提供单票 raw 对拍；baostock 保留 tradestatus 权威停牌列与 turn
+    换手率。对拍不按首个成功源停止，东财链路退出个股日线。
     """
     from .baostock_adapter import BaostockAdapter
     from .sina_adapter import SinaAdapter
@@ -103,7 +111,19 @@ def default_daily_adapters() -> list[DailyAdapter]:
     return [TencentAdapter(), SinaAdapter(), BaostockAdapter()]
 
 
-def default_index_spot_adapters() -> list[BoardAdapter]:
+def default_qfq_adapters() -> list[QfqDailyAdapter]:
+    from .baostock_adapter import BaostockAdapter
+
+    return [BaostockAdapter()]
+
+
+def default_qfq_event_adapters() -> list[QfqEventAdapter]:
+    from .baostock_adapter import BaostockAdapter
+
+    return [BaostockAdapter()]
+
+
+def default_index_spot_adapters() -> list[IndexSpotAdapter]:
     """指数快照 fallback 链（issue #117，spec #111）：腾讯 → 新浪。
 
     腾讯 qt.gtimg.cn 批量报价为唯一覆盖量比（volume_ratio）的源，单请求 7 大
@@ -146,7 +166,7 @@ def default_fundamentals_adapters() -> list[FundamentalsAdapter]:
     return [AkshareAdapter(), BaostockAdapter()]
 
 
-def default_lhb_adapters() -> list[BoardAdapter]:
+def default_lhb_adapters() -> list[LhbAdapter]:
     """lhb section 专用链（issue #114/#121，spec #111 定稿）：交易所官方单源。
 
     主源为沪深北交易所一手披露（深交所 ShowReport JSON + 上交所定宽文本 +
@@ -162,12 +182,21 @@ def default_lhb_adapters() -> list[BoardAdapter]:
     return [ExchangeLhbAdapter()]
 
 
-def default_lhb_history_adapters(ths=None) -> list[BoardAdapter]:
-    """历史回溯专用：深圳同花顺主采，沪深北官方保留失败补缺能力。"""
+def default_lhb_history_adapters(ths=None) -> list[LhbAdapter]:
+    """历史回溯专用：深圳同花顺主采，沪深北官方保留失败补缺能力。
+
+    两个营业部榜（`lhb_yyb_capital`/`lhb_yyb_most`）只有当前快照语义、上游无
+    日期参数，历史回溯与统计前置 staging 都不写（docs/lhb-source-cli.md「链序」），
+    故历史链显式 `include_yyb=False`：不做无效上游请求，也不让 yyb 瞬时失败把
+    staging/历史日判成 partial_error（#266）。单日 close / lhb --date 仍由
+    `default_lhb_adapters()` 默认开启。
+    """
     from .lhb_exchange_adapter import ExchangeLhbAdapter
     from .lhb_ths_adapter import ThsLhbAdapter
 
-    return [ExchangeLhbAdapter(szse_primary=ths or ThsLhbAdapter())]
+    return [
+        ExchangeLhbAdapter(szse_primary=ths or ThsLhbAdapter(), include_yyb=False)
+    ]
 
 
 def default_boards_adapters() -> list[BoardAdapter]:

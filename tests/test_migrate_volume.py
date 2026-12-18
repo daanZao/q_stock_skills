@@ -43,24 +43,24 @@ def test_classify_unit():
 # ---------------------------------------------------------------- PG 机检 + 迁移
 
 
-def _seed_stock_daily(pg_test):
+def _seed_index_daily(pg_test):
     """混源 seed：efinance 手口径、baostock 股口径、efinance 源但股口径（互证矛盾）、
     volume 缺失行。"""
     conn = psycopg2.connect(pg_test)
     with conn.cursor() as cur:
         cur.executemany(
-            "INSERT INTO stock_daily"
-            " (stock_code, trade_date, close, volume, amount, adj, source)"
-            " VALUES (%s, %s, %s, %s, %s, 'qfq', %s)",
+            "INSERT INTO index_daily"
+            " (index_code, trade_date, close, volume, amount, source)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
             [
                 # close=10, volume=1000手, amount=100万元 → 反推 100×close → 手
-                ("600519", "20261013", 10.0, 1000, 100.0, "efinance"),
+                ("000001", "20261013", 10.0, 1000, 100.0, "efinance"),
                 # close=10, volume=100000股, amount=100万元 → 反推 =close → 股
-                ("600519", "20261014", 10.0, 100000, 100.0, "baostock"),
+                ("000001", "20261014", 10.0, 100000, 100.0, "baostock"),
                 # efinance 源但股口径 → 互证矛盾 → 异常清单
-                ("000001", "20261014", 10.0, 100000, 100.0, "efinance"),
+                ("399001", "20261014", 10.0, 100000, 100.0, "efinance"),
                 # volume 缺失 → unknown
-                ("000001", "20261013", 10.0, None, None, "akshare"),
+                ("399001", "20261013", 10.0, None, None, "akshare"),
             ],
         )
     conn.commit()
@@ -71,7 +71,7 @@ def _volumes(pg_test) -> dict:
     conn = psycopg2.connect(pg_test)
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT stock_code, trade_date, volume FROM stock_daily ORDER BY 1, 2"
+            "SELECT index_code, trade_date, volume FROM index_daily ORDER BY 1, 2"
         )
         rows = {(r[0], r[1]): r[2] for r in cur.fetchall()}
     conn.close()
@@ -81,19 +81,19 @@ def _volumes(pg_test) -> dict:
 def test_audit_classifies_mixed_sources(pg_test):
     """机检对混源 seed 输出正确分类与异常清单。"""
     _init(pg_test)
-    _seed_stock_daily(pg_test)
+    _seed_index_daily(pg_test)
     conn = psycopg2.connect(pg_test)
     report = audit_volume_units(conn)
     conn.close()
-    sd = report["stock_daily"]
-    assert sd["total"] == 4
-    assert sd["shou"] == 1
-    assert sd["gu"] == 1
-    assert sd["unknown"] == 1
-    assert sd["migrate"] == 1  # 仅 efinance 手口径行
-    assert sd["anomaly"] == 1
-    anomaly = sd["anomalies"][0]
-    assert anomaly["stock_code"] == "000001"
+    idx = report["index_daily"]
+    assert idx["total"] == 4
+    assert idx["shou"] == 1
+    assert idx["gu"] == 1
+    assert idx["unknown"] == 1
+    assert idx["migrate"] == 1  # 仅 efinance 手口径行
+    assert idx["anomaly"] == 1
+    anomaly = idx["anomalies"][0]
+    assert anomaly["stock_code"] == "399001"
     assert anomaly["source"] == "efinance"
     assert "ratio" in anomaly
 
@@ -101,31 +101,32 @@ def test_audit_classifies_mixed_sources(pg_test):
 def test_migrate_only_shou_rows_and_idempotent(pg_test):
     """迁移只动互证一致的"手"行；baostock 股行与异常行不动；重跑零命中。"""
     _init(pg_test)
-    _seed_stock_daily(pg_test)
+    _seed_index_daily(pg_test)
     conn = psycopg2.connect(pg_test)
     result = migrate_volume_to_shares(conn, batch_size=2)
     conn.close()
-    assert result["stock_daily"]["migrated"] == 1
+    assert result["index_daily"]["migrated"] == 1
     vols = _volumes(pg_test)
-    assert vols[("600519", "20261013")] == 100000  # 手 → 股
-    assert vols[("600519", "20261014")] == 100000  # baostock 原生股，不动
-    assert vols[("000001", "20261014")] == 100000  # 异常行不动（值未 ×100）
-    assert vols[("000001", "20261013")] is None
+    assert vols[("000001", "20261013")] == 100000  # 手 → 股
+    assert vols[("000001", "20261014")] == 100000  # baostock 原生股，不动
+    assert vols[("399001", "20261014")] == 100000  # 异常行不动（值未 ×100）
+    assert vols[("399001", "20261013")] is None
     # 重跑幂等：已迁移行复核为股，不再命中
     conn = psycopg2.connect(pg_test)
     again = migrate_volume_to_shares(conn, batch_size=2)
     conn.close()
-    assert again["stock_daily"]["migrated"] == 0
+    assert again["index_daily"]["migrated"] == 0
     assert _volumes(pg_test) == vols
 
 
 def test_audit_covers_all_volume_tables(pg_test):
-    """机检覆盖全部含 volume 的表（stock_daily/index_daily/market_snapshot/market_indices）。"""
+    """机检覆盖全部现役含 volume 表，不包含已退出的 stock_daily。"""
     _init(pg_test)
     conn = psycopg2.connect(pg_test)
     report = audit_volume_units(conn)
     conn.close()
     assert set(report) == {
-        "stock_daily", "index_daily", "market_snapshot", "market_indices",
+        "index_daily", "market_snapshot", "market_indices",
     }
+    assert "stock_daily" not in report
     assert all(v["total"] == 0 for v in report.values())

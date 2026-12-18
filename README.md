@@ -2,7 +2,7 @@
 
 **让 AI agent 直接获取 A 股数据、执行分析并沉淀结论。**
 
-一个项目，两类交付：可接入 Claude Code / Kimi Code 等客户端的 **MCP 数据服务**，以及四个可独立加载的 **agent skill**。数据落 PostgreSQL，采集与补录由统一的 `qstock-scheduler` CLI 执行。
+项目核心交付是可接入 Claude Code / Kimi Code 等客户端的 **MCP 数据服务**和统一的 **`qstock-scheduler` CLI**，同时附带四个可独立加载的 **agent skill**。数据落 PostgreSQL，采集与补录由 CLI 执行。`0.1.0rc1` 以 CLI + MCP 为正式验收核心；skill 当前作为 MCP 的集成消费与验证工具，后续继续打磨，不视为四个独立完备产品。
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](pyproject.toml)
 [![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL-336791)](src/qstock_mcp/sql/)
@@ -22,11 +22,13 @@
 
 | 能力 | 内容 |
 | --- | --- |
-| 抓取与落库 | 多源 fallback、业务键幂等写入、采集台账 |
-| 统一查询 | 个股/指数日线、全市场快照、盘面与板块数据 |
+| 统一查询 | 固定 qfq 个股日线、指数日线、全市场快照、盘面与板块数据 |
 | 基本面与资讯 | 基本面透传、妙想自然语言查数、资讯搜索与查询 |
 | 结论存储 | 通用 JSON 结论表，供不同分析 skill 复用 |
-| 初始化与补录 | 幂等建表、轻量初始化、交易日窗口回补与覆盖核验 |
+
+市场数据与 schema 的生产写方是 `qstock-scheduler`；MCP 消费库内数据。资讯与业务产物是指定的 MCP 写例外，职责决策见 ADR 0022。
+
+当前边界（2026-12-16 #238）：MCP 恰好 13 个工具，已退出 #237 时点保留的四个市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）；市场数据与派生只经 `qstock-scheduler` CLI 写入，CLI 共 27 个命令，含 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）与 `sw-meta` 导入命令。`mx_search`/`save_conclusion` 保留为指定写例外。外部契约快照见 [docs/contracts/qstock-external-contract.json](docs/contracts/qstock-external-contract.json)，生成/校验脚本为 `scripts/qstock_external_contract.py`（capture/verify），黑盒测试为 `tests/test_external_contract.py`。
 
 ### Agent skill
 
@@ -58,7 +60,7 @@ python3 -m venv .venv
     "qstock": {
       "command": "/path/to/q_stock_skills/.venv/bin/qstock-mcp",
       "env": {
-        "PG_DSN": "postgresql://user:pass@host:5432/qstock"
+        "MCP_PG_DSN": "postgresql://qstock_mcp@host:5432/qstock"
       }
     }
   }
@@ -67,13 +69,17 @@ python3 -m venv .venv
 
 把 `command` 换成实际绝对路径，并设置自己的数据库连接串。保存后重启 client。
 
-> 这是 stdio MCP server，由 client 自动拉起，**不需要手动启动常驻服务**。GUI client 不一定继承 shell 环境变量，因此 `PG_DSN` 应写进配置的 `env`。
+> 这是 stdio MCP server，由 client 自动拉起，**不需要手动启动常驻服务**。GUI client 不一定继承 shell 环境变量，因此 `MCP_PG_DSN` 应写进配置的 `env`。
+>
+> 当前契约（2026-12-16 #239）：MCP 的 10 个 DB 工具只读 `MCP_PG_DSN`，缺失时返回统一配置错误且不回退到 `PG_DSN`；`mx_search` 在调用 MX 上游前先预检该配置。CLI 与核心默认使用 `PG_DSN`；stdio MCP 启动本身不依赖 PostgreSQL 可达。受限角色授权 SQL、回滚与操作手册见 [docs/mcp-pg-role.md](docs/mcp-pg-role.md)；生产角色授权未执行。
 
 <details>
 <summary>可选环境变量</summary>
 
 | 变量 | 说明 |
 | --- | --- |
+| `MCP_PG_DSN` | MCP 受限账号连接串：MCP 的 10 个 DB 工具只读该变量，缺失返回统一配置错误，不回退到 `PG_DSN` |
+| `PG_DSN` | CLI/核心写账号连接串；MCP 不读取 |
 | `MX_APIKEY` | 妙想开放平台 apikey，仅 `mx_query` / `mx_search` 需要 |
 | `MX_DAILY_LIMIT` | 妙想工具每日配额，默认 20 |
 | `MX_DAILY_LIMIT_MX_DATA` / `MX_DAILY_LIMIT_MX_SEARCH` | 单工具配额覆盖 |
@@ -83,15 +89,25 @@ python3 -m venv .venv
 
 ### 3. 初始化并准备历史数据
 
-在 MCP client 中调用一次 `init_database`：
+执行一次固定 CLI 初始化入口：
 
-```json
-{"backfill_history": false}
+```bash
+.venv/bin/qstock-scheduler init
 ```
 
-这一步完成建表和轻量初始化，**不等于全市场历史数据已经就绪**。
+这一步完成建表和轻量初始化，**不等于全市场历史数据已经就绪**。MCP 不提供 `init_database`，也不执行 DDL；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。
 
-随后按照 **[首次使用快速引导](docs/first-run.md)** 准备最近 90 个交易日的数据。指南包含空库/已有库路径、20 只冒烟、全量刷新和最终覆盖验收。
+独立空库也可以先执行纯 SQL bootstrap，再运行上述 `init` 准备轻量数据：
+
+```bash
+createdb <数据库名>
+psql -d <数据库名> -v ON_ERROR_STOP=1 -f scripts/qstock_schema.sql
+.venv/bin/qstock-scheduler init
+```
+
+`scripts/qstock_schema.sql` 由现役 DDL 生成，只支持空库一次性执行，不支持已有库升级。可用 `QSTOCK_TEST_MAINT_DSN=postgresql://localhost/postgres .venv/bin/python scripts/qstock_schema.py` 重新生成；生成器只创建并销毁随机 `qstock_test_schema_*` 专用库，上游请求为 0。
+
+随后按照 **[首次使用快速引导](docs/first-run.md)** 准备历史数据。全市场 qfq 初始化使用 `qfq-backfill`，首轮默认从 2012 年开始；先用少量股票和独立测试库验证，再按运行工件执行全量初始化与覆盖验收。
 
 ## 常用命令
 
@@ -99,33 +115,45 @@ python3 -m venv .venv
 
 | 任务 | 命令 |
 | --- | --- |
-| 次晨全市场日线与指数补采 | `qstock-scheduler morning` |
+| 首次安装与轻量初始化 | `qstock-scheduler init` |
+| 全市场 qfq 初始化 | `qstock-scheduler qfq-backfill --all --end YYYYMMDD` |
+| 次晨全市场 raw、qfq 追加/事件处理、新上市初始化与指数补采 | `qstock-scheduler morning` |
 | 收盘后盘面采集 | `qstock-scheduler close` |
-| 个股日线补采 | `qstock-scheduler daily --codes 600519,000001 --date 20261023` |
-| 最近 90 日个股整窗刷新 | `qstock-scheduler daily --all --trading-days 90 --force --throttle 1` |
+| 单票 raw 三源对拍（不写库） | `qstock-scheduler daily --check --codes 600519,000001 --date 20261023` |
 | 指数日线回补 | `qstock-scheduler index --trading-days 90` |
 | 申万板块历史回补 | `qstock-scheduler backfill --source sw --trading-days 90 --force` |
+| 申万成分字典导入（本地文件／官网在线） | `qstock-scheduler sw-dict --file <分类 xls>` 或 `qstock-scheduler sw-dict` |
+| 申万行业名称表种子导入 | `qstock-scheduler sw-meta` |
 | 龙虎榜历史回补 | `qstock-scheduler lhb --trading-days 90` |
 | 历史覆盖核验 | `qstock-scheduler coverage --trading-days 90` |
 
-**[查看全部 14 个子命令及参数说明](docs/first-run.md#第二章调度-cli-命令手册)** · **[launchd 定时采集配置](docs/scheduler-launchd.md)**
+**[查看调度 CLI 命令手册](docs/first-run.md#第二章调度-cli-命令手册)** · **[launchd 定时采集配置](docs/scheduler-launchd.md)**
 
-建议交易日 **19:30 之后**执行每日复盘：此时涨停池、龙虎榜与当日日线通常已经就绪。全市场 `daily --all` 通常需要约 1.5–2 小时，请保留节流。
+建议交易日 **19:30 之后**执行每日复盘。当日 qfq 的日常生产由次晨 `morning` 完成；`daily` 只用于 raw 数据质量对拍，不能补写行情。
 
 > 历史分析就绪不等于历史每日复盘完整可重做。全市场快照、实时板块快照、营业部累计榜等数据无法全部事后恢复；涨停池的历史深度也有限。日常采集与告警不能由事后补录替代。
+
+## 前复权数据链
+
+- **对外服务**：MCP `query_daily_qfq` 经 `tools_daily.query_daily_qfq` 和 `repository.select_daily_qfq` 纯读 `stock_daily_qfq`。工具固定 qfq、不接受 `adj`、不触发补抓，返回 10 位价格字符串、行级来源/锚日期和股票级 pending；raw 不对外提供。
+- **数据来源**：`qfq-backfill` / `qfq-refresh` 从 baostock 获取完整 `adjustflag=2` 响应，初始化价格记 `upstream_qfq`。每日无事件新增行以权威 raw 恒等追加，记 `raw_identity`；事件导致的历史价格调整记 `local_reanchor`。成交量、成交额、换手率等非价格字段不随事件乘算。
+- **每日事件**：`morning` / `qfq-catchup` 经 `run_daily_qfq_increment` 调用 `append_daily_qfq`。事件只使用相邻 `foreAdjustFactor`，以 `f_T=fore_prev/fore_cur` 调整 `date<T` 的 OHLC/preclose；经双日核验统一推进全股锚，失败走单票完整刷新并保留 pending。完整算法见 [ADR 0021](docs/adr/0021-raw-qfq-event-reanchor.md)。
 
 ## 数据源与可靠性
 
 | 数据面 | 主要承载 |
 | --- | --- |
-| 个股日线 | 腾讯 → 新浪 → baostock |
+| 个股 qfq 初始化/恢复 | baostock `adjustflag=2` 完整单票响应 |
+| 个股日常 raw 与事件 | baostock 全市场权威 raw + 前复权事件；腾讯/新浪只用于 raw 对拍 |
 | 全市场快照 | 腾讯批量报价 → 腾讯 rank → 新浪 |
 | 指数 | 腾讯 → baostock / 新浪（按日线或快照能力区分） |
-| 申万板块 | 申万官网；故障时复盘可降级到库内自算 |
+| 申万板块 | 官网 current/trend 为唯一正式口径；本地自算仅研究/诊断 |
 | 龙虎榜 | 单日为交易所官方源；深圳历史同花顺主采，校验通过即完整，失败才由官方补缺并保留完整官方日；其他市场可显式后备；新浪用于互补对拍 |
 | 涨停池 | 同花顺涨停揭秘，带低频纪律与封禁探测 |
 
 - **不伪造数据**：失败明确报错，空数据与连接故障分开表达。
+- **baostock 实例租约**：CLI 数据命令首次实际使用 baostock 时自动申请、命令结束自动释放；MCP 由 agent 获得用户确认后显式申请。租约归属具体进程实例，一个租约一个会话；锁冲突返回 `baostock_locked`，崩溃残留经人工确认后 force 清理。详见 [baostock-lease.md](docs/baostock-lease.md)（ADR 0019，#173）。
+- **统一数据单位**：库内金额列均为万元，成交量均为股；baostock 成交额在适配层由元除以 10000。
 - **可重复执行**：业务键幂等写入，采集动作进入 append-only 台账。
 - **结果机器可读**：stdout 输出结构化 JSON，日志与进度走 stderr。
 - **质量可核验**：支持逐源对拍、指数覆盖检查与历史窗口统一覆盖核验。
@@ -137,15 +165,19 @@ python3 -m venv .venv
 ```bash
 .venv/bin/pytest tests/
 .venv/bin/pytest skills/indicator-tools/tests/
+.venv/bin/pytest skills/daily-review/tests/
 ```
 
-自动化测试使用 fake 适配器与 PostgreSQL 测试库；PG 不可达时自动跳过，真实网络抓取不进入自动化测试。真实 live 仅执行门禁指南定义的隔离抽样，不要求真实全市场流程。
+外部契约锚点由 `scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json` 与 `tests/test_external_contract.py` 校验（MCP 13 工具名/`inputSchema`、CLI 27 命令集）。自动化测试使用 fake 适配器与 PostgreSQL 测试库；PG 不可达时自动跳过，真实网络抓取不进入自动化测试。真实 live 仅执行门禁指南定义的隔离抽样，不要求真实全市场流程。RC1 以 CLI + MCP 的完整行为、权限、构建和安装验收为核心；现有 skill 测试是补充集成证据，SEPA 与 limit-up-analysis 不在 #240 新增独立测试套件。
 
 ## 文档导航
 
 - **[首次使用与 CLI 手册](docs/first-run.md)**：90 日数据准备、全部调度命令
+- **[MCP 受限角色授权](docs/mcp-pg-role.md)**：受限账号 SQL、回滚、验证与 `MCP_PG_DSN` 现役契约
 - **[项目知识图谱](docs/knowledge-graph.md)**：架构、实体、关键流程与修改入口
-- **专项 CLI 手册**：[daily](docs/daily-source-cli.md) · [index](docs/index-source-cli.md) · [sw-boards](docs/sw-boards-cli.md) · [lhb](docs/lhb-source-cli.md) · [limitpool](docs/limitpool-cli.md) · [snapshot](docs/snapshot-source-cli.md) · [stock-list](docs/stock-list-cli.md) · [parity](docs/parity-cli.md)
+- **专项 CLI 手册**：[daily](docs/daily-source-cli.md) · [index](docs/index-source-cli.md) · [sw-boards](docs/sw-boards-cli.md) · [lhb](docs/lhb-source-cli.md) · [limitpool](docs/limitpool-cli.md) · [snapshot](docs/snapshot-source-cli.md) · [stock-list](docs/stock-list-cli.md) · [parity](docs/parity-cli.md) · [直接数据冻结导出/恢复](docs/direct-delivery-cli.md) · [数据库备份恢复与保真验收](docs/restore-acceptance-cli.md)
 - **[领域词汇](CONTEXT.md)**：统一术语与数据口径
+- **[0.1.0rc1 能力与边界](CHANGELOG.md)**：候选版本的简明发布说明
+- **[0.1.0rc1 验收记录](docs/research/2026-12-17-rc1-release-240.md)**：候选提交、工件哈希、测试与恢复证据
 - **[架构决策记录](docs/adr/)**：关键设计选择及其原因
 - **[Agent 协作约定](docs/agents/)**：Issue 流程与 triage 标签

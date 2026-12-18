@@ -20,7 +20,7 @@ baostock 兜底的当前真实分工由此可查）。本手册是该能力的 C
 - 环境变量 `PG_DSN` 指向目标库（**fetch 模式写 stock_list 并落台账**：
   业务库执行前请阅读下方"回滚方法"；验证/冒烟用测试库，如
   `postgresql://localhost/qstock_test_122`。`--check` 模式不触库）；
-- 数据库表已初始化（`init_database` 或任一写库批执行过，幂等建表）。
+- 数据库表已由 CLI 或空库 `scripts/qstock_schema.sql` 初始化（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障）；存量库迁移只经 CLI，MCP 工具不隐式执行 `ensure_schema`。
 
 ## 命令
 

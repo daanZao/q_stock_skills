@@ -9,7 +9,11 @@
 - /institute-sw/api/index_publish/current/?indextype=一级行业|二级行业
   分页 50/页：实时快照（收盘后末次快照即当日收盘截面），31 一级 + 124 二级。
 - /institute-sw/api/index_publish/trend/?swindexcode=<code>&period=DAY
-  单指数全历史（1999 起，T+1），raw 含 hike/markup。
+  单指数历史日线，raw 含 hike/markup。实测口径（2026-12-18，样本 801770/801010，
+  串行 0.4s 间隔）：3,096 条、首日 2014-02-21 —— 2026-12-09 的 #223 工件曾拿到
+  1999-12-30 起全历史，深度已收缩（原因待验证）；缺日 2026-12-02、2026-12-07
+  （801010 另缺 12-04）；发布晚于 D+1 深夜（12-11 23:41 取 12-10 全空，12-18 可得）。
+  见 docs/research/2026-12-18-sw-trend-upstream-depth-261.md。
 - /institute-sw/api/index_analysis/index_analysis_report/
   按日区间 × 指数类型（DAY），每日分析报表 T+1（换手率/PE/PB/流通市值/股息率）。
 - /swindex/pdf/SwClass2021/StockClassifyUse_stock.xls 成分分类文件直链

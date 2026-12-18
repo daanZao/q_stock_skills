@@ -5,10 +5,10 @@
    经 fetch_section_with_fallback 取数（申万单源链，可注入 fake）。
 2. db：库内 market_boards 申万口径行（board_type=industry_l1/l2）——
    校验落库链路（收盘快照写入/历史回补）与官网的一致性。
-3. calc：库内自算 query_sw_board_daily（成分字典 point-in-time × stock_daily
-   成交额加权，spec #111 申万降级/交叉验证角色）——与官网指数口径并列呈现，
-   两者口径不同（自算为成分聚合、官方为发布指数），只做量级/方向参考，
-   不做等价判定。
+3. calc：库内自算 query_sw_board_daily（成分字典 point-in-time × stock_daily_qfq
+   成交额加权，仅研究/诊断）——与官网指数口径并列呈现，两者口径不同
+   （自算为成分聚合、官方为发布指数），只做量级/方向参考，不做等价判定；
+   不作为 current 缺失降级或正式报告数据源。历史日按工具边界无 calc 行。
 
 对齐键：official/db 按 board_code（801xxx）；自算行为分类码（110000 形态），
 经行业名称与官网指数名对齐（level=2 名称去 Ⅱ/Ⅲ 后缀）。差异输出为报告

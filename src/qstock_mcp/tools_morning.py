@@ -1,24 +1,11 @@
-"""次晨批核心层（issue #83，spec #71/W5）：开盘前采集前一交易日数据。
+"""次晨批核心层：内部 raw、日常 qfq 增量、指数与申万估值（issue #233）。
 
-两个部分独立成败、独立落采集台账：
-1. stock_daily：baostock `query_daily_history_k_AStock` 一把抓全市场日线
-   （实测 5,225 行/约 20s），按业务键 (stock_code, trade_date, adj) 幂等
-   落库——与既有日线头尾自愈共用业务键，重复执行幂等覆盖，不冲突。
-   单源调用不走 fallback 链（一把抓是 baostock 独有接口）；失败按三态
-   契约分类 error_kind 落台账。
-2. index_daily：7 大指数白名单尾行缺失即补（spec 补充输入 07a/07b）——
-2. index_daily：7 大指数白名单尾行缺失即补（spec 补充输入 07a/07b）——
-   尾行早于目标日的指数按尾行次日起经指数日线 fallback 链补抓
-   （issue #117：腾讯 → baostock，腾讯 T+0 当日行先落、baostock 次晨
-   权威复核经本批对账覆盖）；尾行已在目标日的指数零请求。
-3. sw_board_valuation：申万板块每日分析报表（issue #118，spec #111）——
-   换手率/PE/PB/流通市值/股息率，T+1 发布（前一交易日报表次晨可查），
-   申万官网单源（SwBoardsAdapter 协议，注入缝 sw_adapters），按业务键
-   (trade_date, board_code) 幂等落 sw_board_valuation 表。
+股票部分复用 qfq_incremental：baostock 全市场 raw 单源采集，为已初始化股票
+追加 raw_identity、处理前向事件，并显式初始化新增股票。各部分独立成败、
+独立落采集台账；close 不承担本模块的日线采集职责。
 
 盘中禁写防线（issue #78）延伸：显式指定目标日为当日且正在交易时段时报错
-零落库（次晨批语义是抓"已收盘"的前一交易日）。调度入口见 scheduler.py
-morning 子命令；本层不注册 MCP 工具。
+零落库。调度入口见 scheduler.py morning 子命令；本层不注册 MCP 工具。
 """
 
 import logging
@@ -32,52 +19,65 @@ from .adapters import (
     default_index_daily_adapters,
 )
 from .adapters.base import FetchError, fetch_failure_kind
+from .baostock_errors import BaostockError
 from .dates import add_days, is_trading_time, normalize_date, prev_trading_day, today_str
 from .db import connect
 from .fetch_chain import AllSourcesFailed, aggregate_error_kind, fetch_index_daily_with_fallback
 from .ledger import record_collection
 from .output import aggregate_batch_status
 from .output import error as _error
-from .repository import (
-    select_index_daily,
-    upsert_daily_rows,
-    upsert_index_daily,
-    upsert_sw_board_valuation,
-)
+from .qfq_incremental import run_daily_qfq_increment
+from .repository import select_index_daily, upsert_index_daily, upsert_sw_board_valuation
+from .tools_baostock import baostock_error
 from .tools_init import MAJOR_INDICES
 
 log = logging.getLogger(__name__)
 
 
-def _stock_daily_part(conn, adapter, target: str) -> dict:
-    started = datetime.now(timezone.utc)
-    try:
-        rows = adapter.fetch_astock_daily(target)
-    except FetchError as e:
-        kind = fetch_failure_kind(e)
-        if kind == "connection":
-            kind = "upstream_unreachable"
-        elif kind != "unsupported":
-            kind = "fetch_failed"
-        record_collection(
-            conn, trade_date=target, section="stock_daily", status="error",
-            error_kind=kind, detail=f"morning_batch: {e}", started_at=started,
-        )
-        return {"status": "error", "error": str(e), "error_kind": kind}
-    n = upsert_daily_rows(conn, rows, adapter.name)
-    record_collection(
-        conn, trade_date=target, section="stock_daily",
-        status="ok" if n > 0 else "empty", source=adapter.name, rows=n,
-        error_kind=None if n > 0 else "no_data_for_date",
-        detail="morning_batch",
-        started_at=started,
+def _stock_qfq_parts(conn, adapter, target: str) -> tuple[dict, dict]:
+    summary = run_daily_qfq_increment(conn, adapter, start=target, end=target)
+    day = summary["days"][0] if summary["days"] else {}
+    raw_status = day.get("raw_status", "error")
+    raw_rows = day.get("raw_rows", 0)
+    failures = summary["failures"]
+    no_data_only = (
+        raw_status == "empty"
+        and failures
+        and all(item.get("error_kind") == "no_data_for_date" for item in failures)
     )
-    return {
-        "status": "ok" if n > 0 else "empty",
-        "rows": n,
+    stock_part = {
+        "status": raw_status,
+        "rows": raw_rows,
         "source": adapter.name,
-        **({"empty_kind": "no_data_for_date"} if n == 0 else {}),
     }
+    if raw_status == "empty":
+        stock_part["empty_kind"] = "no_data_for_date"
+    elif raw_status == "error":
+        first = failures[0] if failures else {}
+        stock_part.update({
+            "error_kind": first.get("error_kind", "fetch_failed"),
+            "error": first.get("detail") or first.get("error", "raw 采集失败"),
+        })
+
+    qfq_status = "empty" if no_data_only else summary["status"]
+    qfq_part = {
+        "status": qfq_status,
+        "appended": summary["appended"],
+        "new_initialized": summary["new_initialized"],
+        "expected_quarantined": summary["expected_quarantined"],
+        "applied_events": summary["applied_events"],
+        "expected_absent": day.get("expected_absent", []),
+        "requests": summary["requests"],
+        "source": adapter.name,
+    }
+    if no_data_only:
+        qfq_part["empty_kind"] = "no_data_for_date"
+    elif failures:
+        qfq_part.update({
+            "error_kind": failures[0].get("error_kind", "fetch_failed"),
+            "failures": failures,
+        })
+    return stock_part, qfq_part
 
 
 def _index_daily_part(conn, adapters: Sequence[IndexDailyAdapter], target: str) -> dict:
@@ -90,31 +90,37 @@ def _index_daily_part(conn, adapters: Sequence[IndexDailyAdapter], target: str) 
         latest = select_index_daily(conn, code, limit=1)
         if latest and latest[-1]["trade_date"] >= target:
             continue
-        # 尾行次日（不一定是交易日，宁多抓不少抓，上游对非交易日返回空行）；
-        # 无任何历史行的指数从全历史起点补
         start = add_days(latest[-1]["trade_date"], 1) if latest else FULL_HISTORY_START
         try:
-            r = fetch_index_daily_with_fallback(adapters, code, start, target)
-        except AllSourcesFailed as e:
+            result = fetch_index_daily_with_fallback(adapters, code, start, target)
+        except AllSourcesFailed as exc:
             filled.append({
-                "index_code": code, "index_name": name, "status": "error",
-                "error": str(e), "attempted_sources": e.attempted,
-                "error_kind": aggregate_error_kind(e.attempted),
+                "index_code": code,
+                "index_name": name,
+                "status": "error",
+                "error": str(exc),
+                "attempted_sources": exc.attempted,
+                "error_kind": aggregate_error_kind(exc.attempted),
             })
             continue
-        n = upsert_index_daily(conn, code, r["rows"], r["source"])
+        rows = upsert_index_daily(conn, code, result["rows"], result["source"])
         filled.append({
-            "index_code": code, "index_name": name, "status": "ok",
-            "rows": n, "source": r["source"],
+            "index_code": code,
+            "index_name": name,
+            "status": "ok",
+            "rows": rows,
+            "source": result["source"],
         })
-    failed = [f for f in filled if f["status"] != "ok"]
-    total_rows = sum(f.get("rows", 0) for f in filled)
+    failed = [item for item in filled if item["status"] != "ok"]
+    total_rows = sum(item.get("rows", 0) for item in filled)
     status = aggregate_batch_status(len(filled), len(failed))
     record_collection(
-        conn, trade_date=target, section="index_daily",
+        conn,
+        trade_date=target,
+        section="index_daily",
         status="ok" if status != "error" else "error",
         rows=total_rows,
-        detail=",".join(f["index_code"] for f in filled) or None,
+        detail=",".join(item["index_code"] for item in filled) or None,
         started_at=started,
     )
     return {"status": status, "filled": filled, "rows": total_rows}
@@ -123,39 +129,86 @@ def _index_daily_part(conn, adapters: Sequence[IndexDailyAdapter], target: str) 
 def _sw_board_valuation_part(
     conn, sw_adapters: Sequence[SwBoardsAdapter], target: str
 ) -> dict:
-    """申万板块每日分析报表（issue #118）：T+1 估值维度落 sw_board_valuation。
-
-    申万官网单源（分页接口内自带逐页容错由适配器承担）；空结果（非交易日/
-    报表未发布）为正常语义。业务键 (trade_date, board_code) 幂等。
-    """
+    """申万板块每日分析报表（issue #118）：T+1 估值维度落 sw_board_valuation。"""
     started = datetime.now(timezone.utc)
     adapter = sw_adapters[0]
     try:
         rows = adapter.fetch_sw_board_analysis(target, target)
-    except FetchError as e:
-        kind = fetch_failure_kind(e)
+    except FetchError as exc:
+        kind = fetch_failure_kind(exc)
         if kind == "connection":
             kind = "upstream_unreachable"
         elif kind != "unsupported":
             kind = "fetch_failed"
         record_collection(
-            conn, trade_date=target, section="sw_board_valuation", status="error",
-            error_kind=kind, detail=f"morning_batch: {e}", started_at=started,
+            conn,
+            trade_date=target,
+            section="sw_board_valuation",
+            status="error",
+            error_kind=kind,
+            detail=f"morning_batch: {exc}",
+            started_at=started,
         )
-        return {"status": "error", "error": str(e), "error_kind": kind}
-    n = upsert_sw_board_valuation(conn, rows)
+        return {"status": "error", "error": str(exc), "error_kind": kind}
+    rows_written = upsert_sw_board_valuation(conn, rows)
     record_collection(
-        conn, trade_date=target, section="sw_board_valuation",
-        status="ok" if n > 0 else "empty", source=adapter.name, rows=n,
-        error_kind=None if n > 0 else "no_data_for_date",
+        conn,
+        trade_date=target,
+        section="sw_board_valuation",
+        status="ok" if rows_written > 0 else "empty",
+        source=adapter.name,
+        rows=rows_written,
+        error_kind=None if rows_written > 0 else "no_data_for_date",
         detail="morning_batch",
         started_at=started,
     )
     return {
-        "status": "ok" if n > 0 else "empty",
-        "rows": n,
+        "status": "ok" if rows_written > 0 else "empty",
+        "rows": rows_written,
         "source": adapter.name,
-        **({"empty_kind": "no_data_for_date"} if n == 0 else {}),
+        **({"empty_kind": "no_data_for_date"} if rows_written == 0 else {}),
+    }
+
+
+def fetch_sw_board_valuation_day(
+    trade_date: str | None = None,
+    sw_adapters: Sequence[SwBoardsAdapter] | None = None,
+) -> dict:
+    """申万每日分析报表（估值维度）**单日**固定写入（issue #274）。
+
+    为什么只能单日：报表跨日窗口会被适配器 `_MAX_PAGES=20 × _PAGE_SIZE=50 = 1000`
+    行防呆上限截断二级（22 天窗口实测只回 1000 行二级），逐日查询每天稳定拿全
+    31 一级 + 131 二级。缺省目标日 = 最近已收盘交易日；报表 T+1，未发布日上游
+    返回空并按 empty（no_data_for_date）落台账，不伪造。
+    只写 `sw_board_valuation` + `collection_log`，不触碰 raw/qfq（与 morning 区分）。
+    """
+    from .dates import last_closed_trading_day
+
+    tool = "fetch_sw_board_valuation_day"
+    params = {"trade_date": trade_date}
+    if trade_date is None:
+        target = last_closed_trading_day()
+    else:
+        try:
+            target = normalize_date(trade_date)
+        except ValueError as exc:
+            return _error(tool, params, str(exc))
+    if sw_adapters is None:
+        from .adapters.sw_adapter import SwSResearchAdapter
+
+        sw_adapters = [SwSResearchAdapter()]
+    conn, err = connect()
+    if err:
+        return _error(tool, params, err)
+    try:
+        part = _sw_board_valuation_part(conn, sw_adapters, target)
+    finally:
+        conn.close()
+    return {
+        "tool": tool,
+        "params": params,
+        "trade_date": target,
+        **part,
     }
 
 
@@ -174,12 +227,12 @@ def fetch_morning_batch(
     else:
         try:
             target = normalize_date(trade_date)
-        except ValueError as e:
-            return _error(tool, params, str(e))
+        except ValueError as exc:
+            return _error(tool, params, str(exc))
     if target == today_str(now) and is_trading_time(now):
-        # 盘中禁写防线（issue #78）：交易时段内当日数据非最终值，零落库
         return _error(
-            tool, params,
+            tool,
+            params,
             f"交易时段内不采集当日（{target}）数据：次晨批语义为前一交易日，"
             "请在开盘前执行或显式指定历史交易日",
         )
@@ -197,17 +250,31 @@ def fetch_morning_batch(
     if err:
         return _error(tool, params, err)
     try:
+        stock_part, qfq_part = _stock_qfq_parts(conn, adapter, target)
         parts = {
-            "stock_daily": _stock_daily_part(conn, adapter, target),
+            "stock_daily": stock_part,
+            "stock_daily_qfq": qfq_part,
             "index_daily": _index_daily_part(conn, adapters, target),
             "sw_board_valuation": _sw_board_valuation_part(conn, sw_adapters, target),
         }
+    except BaostockError as exc:
+        return baostock_error(tool, params, exc)
     finally:
         conn.close()
-    failed = [k for k, v in parts.items() if v["status"] == "error"]
+    failed = [
+        name for name, part in parts.items()
+        if part["status"] in ("error", "partial_error")
+    ]
     status = aggregate_batch_status(len(parts), len(failed))
-    out = {"status": status, "tool": tool, "params": params,
-           "trade_date": target, "parts": parts}
+    out = {
+        "status": status,
+        "tool": tool,
+        "params": params,
+        "trade_date": target,
+        "parts": parts,
+        "stage": "verified" if not failed else "incremental",
+        "messages": ["数据处理完成"] + ([] if failed else ["数据可以使用"]),
+    }
     if failed:
         out["failed_parts"] = failed
     return out

@@ -71,7 +71,7 @@ _FACE_TABLES: dict[str, dict] = {
 }
 
 
-def _parse_faces(faces: Sequence[str] | str | None) -> tuple[list[str] | None, str | None]:
+def _parse_faces(faces: Sequence[str] | str | None) -> tuple[list[str], str | None]:
     """面集解析与校验（缺省 = 五核心面全集）。"""
     if faces is None:
         return list(FACES), None
@@ -82,9 +82,9 @@ def _parse_faces(faces: Sequence[str] | str | None) -> tuple[list[str] | None, s
     selected = [f for f in raw if f]
     unknown = [f for f in selected if f not in FACES]
     if unknown:
-        return None, f"非法 face: {','.join(unknown)}（可选: {','.join(FACES)}）"
+        return [], f"非法 face: {','.join(unknown)}（可选: {','.join(FACES)}）"
     if not selected:
-        return None, "face 列表为空"
+        return [], "face 列表为空"
     seen: set[str] = set()
     out: list[str] = []
     for f in selected:

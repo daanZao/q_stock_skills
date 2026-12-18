@@ -1,17 +1,20 @@
-"""stock_daily / market_snapshot 落库与读取：按业务键 upsert。
+"""业务数据落库与读取：按业务键 upsert。
 
-stock_daily 业务键 (stock_code, trade_date, adj)；market_snapshot 业务键
-(trade_date, stock_code)。每行记录实际来源 source；重复 upsert 幂等
-（不产生重复行，更新为最新值）。init 轻量初始化（issue #8）新增
-stock_list（主键 stock_code）与 index_daily（业务键 index_code + trade_date）。
+market_snapshot 业务键 (trade_date, stock_code)；stock_list 主键 stock_code；
+index_daily 业务键 (index_code, trade_date)；raw/qfq、盘面、资讯等表见各段
+注释。每行记录实际来源 source；重复 upsert 幂等（不产生重复行，更新为最新值）。
 """
 
+import hashlib
+import json
 import logging
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Any
 
 from psycopg2.extras import Json, execute_values
 
+from .adapters._num import _decimal
 from .adapters.base import (
     BAR_FIELDS,
     BOARD_FIELDS,
@@ -29,93 +32,437 @@ from .dates import add_days
 
 log = logging.getLogger(__name__)
 
-_UPSERT_SQL = """
-INSERT INTO stock_daily (stock_code, trade_date, {cols}, adj, source, tradestatus, updated_at)
-VALUES %s
-ON CONFLICT (stock_code, trade_date, adj) DO UPDATE SET
-    {updates},
-    source = EXCLUDED.source,
-    tradestatus = EXCLUDED.tradestatus,
-    updated_at = CURRENT_TIMESTAMP
-""".format(
-    cols=", ".join(BAR_FIELDS[1:]),
-    updates=", ".join(f"{c} = EXCLUDED.{c}" for c in BAR_FIELDS[1:]),
+def replace_daily_qfq(
+    conn, stock_code: str, start: str, end: str, rows: list[dict], source: str
+) -> int:
+    anchor = max(row["trade_date"] for row in rows)
+    try:
+        with conn.cursor() as cur:
+            count = replace_daily_qfq_rows(
+                cur, stock_code, start, end, rows, source, anchor=anchor
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return count
+
+
+def replace_daily_qfq_rows(
+    cur,
+    stock_code: str,
+    start: str,
+    end: str,
+    rows: list[dict],
+    source: str,
+    *,
+    anchor: str | None,
+    value_origin: str = "upstream_qfq",
+    adjustment_status: str | None = None,
+) -> int:
+    """在调用方事务内替换单票 [start,end] 的 qfq 初始化响应行；不提交。"""
+    values = [
+        [
+            stock_code,
+            row["trade_date"],
+            _decimal(row.get("open")),
+            _decimal(row.get("high")),
+            _decimal(row.get("low")),
+            _decimal(row.get("close")),
+            _decimal(row.get("preclose")),
+            row.get("volume"),
+            row.get("amount"),
+            row.get("adjustflag", 2),
+            row.get("turnover_rate"),
+            row.get("tradestatus"),
+            row.get("change_percent"),
+            row.get("isST"),
+            source,
+            value_origin,
+            anchor,
+            adjustment_status,
+        ]
+        for row in rows
+    ]
+    cur.execute(
+        "DELETE FROM stock_daily_qfq"
+        " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s",
+        (stock_code, start, end),
+    )
+    execute_values(
+        cur,
+        "INSERT INTO stock_daily_qfq ("
+        "stock_code, trade_date, open, high, low, close, preclose,"
+        " volume, amount, adjustflag, turnover_rate, tradestatus,"
+        " change_percent, is_st, source, value_origin, qfq_anchor_date,"
+        " adjustment_status) VALUES %s",
+        values,
+    )
+    return len(values)
+
+
+class QfqBackfillAfterProcessedEvent(ValueError):
+    pass
+
+
+def upsert_qfq_raw_identity(
+    cur, stock_code: str, trade_date: str, *, allow_backfill: bool = False
+) -> int:
+    """在调用方事务内把当日 raw 恒等追加到 qfq 并继承当前统一锚；不提交。"""
+    cur.execute(
+        "SELECT max(trade_date) FROM stock_daily_qfq WHERE stock_code=%s",
+        (stock_code,),
+    )
+    latest = cur.fetchone()[0]
+    if latest is None:
+        raise ValueError(f"{stock_code} 尚未完成 qfq 初始化")
+    if trade_date < latest:
+        cur.execute(
+            "SELECT 1 FROM stock_daily_qfq WHERE stock_code=%s AND trade_date=%s",
+            (stock_code, trade_date),
+        )
+        if cur.fetchone():
+            return 0
+        cur.execute(
+            "SELECT min(ex_date) FROM stock_qfq_event"
+            " WHERE stock_code=%s AND ex_date>%s",
+            (stock_code, trade_date),
+        )
+        later_event = cur.fetchone()[0]
+        if later_event is not None:
+            raise QfqBackfillAfterProcessedEvent(
+                f"qfq 历史缺行 {trade_date} 之后已处理事件 {later_event}，"
+                "禁止直接补写 raw_identity"
+            )
+        if not allow_backfill:
+            raise ValueError(f"qfq 追加日期 {trade_date} 早于已初始化尾日 {latest}")
+    cur.execute(
+        "SELECT max(qfq_anchor_date) FROM stock_daily_qfq WHERE stock_code=%s",
+        (stock_code,),
+    )
+    anchor_row = cur.fetchone()
+    anchor = anchor_row[0] if anchor_row else None
+    cur.execute(
+        "INSERT INTO stock_daily_qfq ("
+        "stock_code, trade_date, open, high, low, close, preclose, volume, amount,"
+        " adjustflag, turnover_rate, tradestatus, change_percent, is_st, source,"
+        " value_origin, qfq_anchor_date, adjustment_status)"
+        " SELECT stock_code, trade_date, open, high, low, close, preclose, volume,"
+        " amount, 2, turnover_rate, tradestatus, change_percent, NULL, source,"
+        " 'raw_identity', %s, NULL FROM stock_daily_raw"
+        " WHERE stock_code=%s AND trade_date=%s"
+        " ON CONFLICT (stock_code, trade_date) DO UPDATE SET"
+        " open=EXCLUDED.open, high=EXCLUDED.high, low=EXCLUDED.low,"
+        " close=EXCLUDED.close, preclose=EXCLUDED.preclose, volume=EXCLUDED.volume,"
+        " amount=EXCLUDED.amount, adjustflag=2, turnover_rate=EXCLUDED.turnover_rate,"
+        " tradestatus=EXCLUDED.tradestatus, change_percent=EXCLUDED.change_percent,"
+        " is_st=NULL, source=EXCLUDED.source, value_origin='raw_identity',"
+        " qfq_anchor_date=%s,"
+        " adjustment_status=stock_daily_qfq.adjustment_status,"
+        " updated_at=CURRENT_TIMESTAMP",
+        (anchor, stock_code, trade_date, anchor),
+    )
+    return cur.rowcount
+
+
+def set_qfq_adjustment_status(
+    cur, stock_code: str, trade_date: str, status: str | None
+) -> int:
+    """在调用方事务内更新事件日复权状态；不提交。"""
+    cur.execute(
+        "UPDATE stock_daily_qfq SET"
+        " adjustment_status=CASE"
+        " WHEN adjustment_status='reanchor_pending' AND %s='factor_unverified'"
+        " THEN adjustment_status ELSE %s END,"
+        " updated_at=CURRENT_TIMESTAMP"
+        " WHERE stock_code=%s AND trade_date=%s",
+        (status, status, stock_code, trade_date),
+    )
+    return cur.rowcount
+
+
+def clear_qfq_pending(cur, stock_code: str) -> int:
+    """在调用方事务内清除单票全部 qfq pending；不提交。"""
+    cur.execute(
+        "UPDATE stock_daily_qfq SET adjustment_status=NULL,"
+        " updated_at=CURRENT_TIMESTAMP"
+        " WHERE stock_code=%s AND adjustment_status IS NOT NULL",
+        (stock_code,),
+    )
+    return cur.rowcount
+
+
+def select_latest_qfq_trade_date(conn, stock_code: str) -> str | None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT max(trade_date) FROM stock_daily_qfq WHERE stock_code=%s",
+            (stock_code,),
+        )
+        row = cur.fetchone()[0]
+    return str(row) if row is not None else None
+
+
+def select_qfq_anchor_baseline(conn, stock_code: str) -> tuple[str | None, str | None]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT qfq_anchor_date, max(created_at) FROM stock_daily_qfq"
+            " WHERE stock_code=%s AND qfq_anchor_date IS NOT NULL"
+            " GROUP BY qfq_anchor_date ORDER BY qfq_anchor_date DESC LIMIT 1",
+            (stock_code,),
+        )
+        row = cur.fetchone()
+    if row is None:
+        return None, None
+    created_day = row[1].astimezone(timezone(timedelta(hours=8))).strftime("%Y%m%d")
+    return str(row[0]), created_day
+
+
+def reanchor_daily_qfq(
+    cur,
+    stock_code: str,
+    ex_date: str,
+    fore_latest: Decimal,
+    event_factor: Decimal,
+    source: str,
+    apply_price: bool = True,
+) -> tuple[bool, int]:
+    """在调用方事务内登记一次 fore 事件并按需重锚，统一全股锚；不提交。"""
+    cur.execute(
+        "SELECT 1 FROM stock_qfq_event WHERE stock_code=%s AND ex_date=%s",
+        (stock_code, ex_date),
+    )
+    if cur.fetchone() is not None:
+        set_qfq_adjustment_status(cur, stock_code, ex_date, None)
+        return False, 0
+    reanchored = 0
+    if apply_price and event_factor != 1:
+        cur.execute(
+            "UPDATE stock_daily_qfq SET"
+            " open=round(open * %s, 10), high=round(high * %s, 10),"
+            " low=round(low * %s, 10), close=round(close * %s, 10),"
+            " preclose=round(preclose * %s, 10), value_origin='local_reanchor',"
+            " qfq_anchor_date=%s, updated_at=CURRENT_TIMESTAMP"
+            " WHERE stock_code=%s AND trade_date < %s",
+            (
+                event_factor, event_factor, event_factor, event_factor, event_factor,
+                ex_date, stock_code, ex_date,
+            ),
+        )
+        reanchored = cur.rowcount
+    cur.execute(
+        "INSERT INTO stock_qfq_event"
+        " (stock_code, ex_date, fore_latest, event_factor, source)"
+        " VALUES (%s, %s, %s, %s, %s)",
+        (stock_code, ex_date, fore_latest, event_factor, source),
+    )
+    cur.execute(
+        "UPDATE stock_daily_qfq SET qfq_anchor_date=%s, updated_at=CURRENT_TIMESTAMP"
+        " WHERE stock_code=%s"
+        " AND (qfq_anchor_date IS NULL OR qfq_anchor_date < %s)",
+        (ex_date, stock_code, ex_date),
+    )
+    set_qfq_adjustment_status(cur, stock_code, ex_date, None)
+    return True, reanchored
+
+
+_QFQ_BUSINESS_COLUMNS = (
+    "trade_date", "open", "high", "low", "close", "preclose", "volume",
+    "amount", "adjustflag", "turnover_rate", "tradestatus", "change_percent",
+    "is_st", "source", "value_origin", "qfq_anchor_date", "adjustment_status",
 )
 
-_SELECT_SQL = """
-SELECT {cols}, source, tradestatus FROM stock_daily
-WHERE stock_code = %s AND adj = %s AND trade_date BETWEEN %s AND %s
-ORDER BY trade_date
-""".format(cols=", ".join(BAR_FIELDS))
 
-
-def upsert_daily(conn, stock_code: str, adj: str, rows: list[dict], source: str) -> int:
-    """按业务键 upsert，返回写入行数。
-
-    tradestatus（权威停牌状态，issue #80）：仅 baostock 路径带值，其余源为 None。
-    """
-    values = [
-        [stock_code, row["trade_date"]]
-        + [row.get(f) for f in BAR_FIELDS[1:]]
-        + [adj, source, row.get("tradestatus")]
-        for row in rows
-    ]
-    if not values:
-        return 0
+def select_qfq_business_rows(
+    conn, stock_code: str, start: str, end: str
+) -> list[dict]:
+    """读单票窗口内用于业务哈希的原始列（价格保持 Decimal）。"""
     with conn.cursor() as cur:
-        execute_values(
-            cur,
-            _UPSERT_SQL,
-            values,
-            # 占位符数 = stock_code + trade_date + 数据列 + adj + source + tradestatus
-            template="(" + ", ".join(["%s"] * (len(BAR_FIELDS) + 4)) + ", CURRENT_TIMESTAMP)",
+        cur.execute(
+            f"SELECT {', '.join(_QFQ_BUSINESS_COLUMNS)} FROM stock_daily_qfq"
+            " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+            " ORDER BY trade_date",
+            (stock_code, start, end),
         )
-    conn.commit()
-    return len(values)
+        return [dict(zip(_QFQ_BUSINESS_COLUMNS, row)) for row in cur.fetchall()]
 
 
-def upsert_daily_rows(conn, rows: list[dict], source: str) -> int:
-    """全市场批量 upsert（次晨批，issue #83）：行自带 stock_code 与 adj。
+def insert_qfq_commit(
+    cur,
+    *,
+    run_id: str,
+    stock_code: str,
+    target_hash: str,
+    pre_hash: str | None,
+    rows: int,
+    first_date: str,
+    last_date: str,
+    anchor_date: str | None,
+    window_start: str,
+    window_end: str,
+) -> int:
+    """同事务写 committing 台账；同 run/code 重复时保留首行。"""
+    cur.execute(
+        "INSERT INTO qfq_backfill_commit"
+        " (run_id, stock_code, target_hash, pre_hash, rows, first_date,"
+        "  last_date, anchor_date, window_start, window_end)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (run_id, stock_code) DO NOTHING",
+        (
+            run_id, stock_code, target_hash, pre_hash, rows,
+            first_date, last_date, anchor_date, window_start, window_end,
+        ),
+    )
+    return cur.rowcount
 
-    与 upsert_daily 同业务键（stock_code, trade_date, adj），重复执行幂等覆盖。
-    """
-    values = [
-        [row["stock_code"], row["trade_date"]]
-        + [row.get(f) for f in BAR_FIELDS[1:]]
-        + [row["adj"], source, row.get("tradestatus")]
-        for row in rows
-    ]
-    if not values:
-        return 0
+
+def select_qfq_commit(conn, run_id: str, stock_code: str) -> dict | None:
     with conn.cursor() as cur:
-        execute_values(
-            cur,
-            _UPSERT_SQL,
-            values,
-            template="(" + ", ".join(["%s"] * (len(BAR_FIELDS) + 4)) + ", CURRENT_TIMESTAMP)",
+        cur.execute(
+            "SELECT run_id, stock_code, target_hash, pre_hash, rows,"
+            " first_date, last_date, anchor_date, window_start, window_end,"
+            " committed_at"
+            " FROM qfq_backfill_commit"
+            " WHERE run_id=%s AND stock_code=%s",
+            (run_id, stock_code),
         )
-    conn.commit()
-    return len(values)
+        row = cur.fetchone()
+    if row is None:
+        return None
+    return dict(zip(
+        (
+            "run_id", "stock_code", "target_hash", "pre_hash", "rows",
+            "first_date", "last_date", "anchor_date", "window_start",
+            "window_end", "committed_at",
+        ),
+        row,
+    ))
 
 
-def select_daily(
-    conn, stock_code: str, adj: str, start: str, end: str
+
+def select_qfq_mixed_window(
+    conn, stock_code: str, start: str, end: str
+) -> dict | None:
+    """返回相交的混合提交窗口；无提交元数据时标 window_unverified，不伪造窗口。"""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT c.window_start, c.window_end FROM qfq_backfill_commit c"
+            " JOIN stock_daily_qfq q ON q.stock_code=c.stock_code"
+            " AND q.trade_date BETWEEN c.window_start AND c.window_end"
+            " AND q.adjustflag=3"
+            " WHERE c.stock_code=%s AND c.window_start IS NOT NULL"
+            " AND c.window_end IS NOT NULL"
+            " AND c.window_start <= %s AND c.window_end >= %s"
+            " ORDER BY c.window_start, c.window_end LIMIT 1",
+            (stock_code, end, start),
+        )
+        row = cur.fetchone()
+    if row is None:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT 1 FROM stock_daily_qfq"
+                " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+                " AND adjustflag=3 LIMIT 1",
+                (stock_code, start, end),
+            )
+            if cur.fetchone() is None:
+                return None
+        return {"start": None, "end": None, "window_unverified": True}
+    return {"start": row[0], "end": row[1]}
+
+
+def select_daily_qfq(
+    conn, stock_code: str, start: str, end: str
 ) -> list[dict]:
     with conn.cursor() as cur:
-        cur.execute(_SELECT_SQL, (stock_code, adj, start, end))
+        cur.execute(
+            "SELECT trade_date, open, high, low, close, preclose, volume, amount,"
+            " adjustflag, turnover_rate, tradestatus, change_percent, is_st,"
+            " source, value_origin, qfq_anchor_date, adjustment_status"
+            " FROM stock_daily_qfq"
+            " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+            " ORDER BY trade_date",
+            (stock_code, start, end),
+        )
+        raw_rows = cur.fetchall()
+    rows = []
+    for values in raw_rows:
+        row = dict(zip(
+            (
+                "trade_date", "open", "high", "low", "close", "preclose",
+                "volume", "amount", "adjustflag", "turnover_rate", "tradestatus",
+                "change_percent", "isST", "source", "value_origin",
+                "qfq_anchor_date", "adjustment_status",
+            ),
+            values,
+        ))
+        for field in ("open", "high", "low", "close", "preclose"):
+            row[field] = format(row[field], "f") if row[field] is not None else None
+        row.update(
+            amplitude=None,
+            change_amount=None,
+            price_basis="qfq",
+        )
+        rows.append(row)
+    return rows
+
+
+def select_qfq_pending_rows(conn, stock_code: str) -> list[dict]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT trade_date, adjustment_status FROM stock_daily_qfq"
+            " WHERE stock_code=%s AND adjustment_status IS NOT NULL"
+            " ORDER BY trade_date",
+            (stock_code,),
+        )
         return [
-            dict(zip(BAR_FIELDS + ("source", "tradestatus"), row)) for row in cur.fetchall()
+            {"event_date": row[0], "reason": row[1]}
+            for row in cur.fetchall()
         ]
 
 
-def select_dates(conn, stock_code: str, adj: str, start: str, end: str) -> set[str]:
+def select_all_qfq_pending(conn) -> list[dict]:
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT trade_date FROM stock_daily "
-            "WHERE stock_code = %s AND adj = %s AND trade_date BETWEEN %s AND %s",
-            (stock_code, adj, start, end),
+            "SELECT stock_code, trade_date, adjustment_status FROM stock_daily_qfq"
+            " WHERE adjustment_status IS NOT NULL"
+            " ORDER BY stock_code, trade_date"
         )
-        return {row[0] for row in cur.fetchall()}
+        return [
+            {"stock_code": row[0], "event_date": row[1], "reason": row[2]}
+            for row in cur.fetchall()
+        ]
+
+
+def select_daily_raw_fixed(
+    conn, stock_code: str, start: str, end: str
+) -> list[dict]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT trade_date, open, high, low, close, preclose, volume, amount,"
+            " amplitude, change_percent, change_amount, turnover_rate, tradestatus, source"
+            " FROM stock_daily_raw"
+            " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+            " ORDER BY trade_date",
+            (stock_code, start, end),
+        )
+        raw_rows = cur.fetchall()
+    rows = []
+    for values in raw_rows:
+        row = dict(zip(
+            (
+                "trade_date", "open", "high", "low", "close", "preclose",
+                "volume", "amount", "amplitude", "change_percent", "change_amount",
+                "turnover_rate", "tradestatus", "source",
+            ),
+            values,
+        ))
+        row.update(
+            adjustflag=3,
+            isST=None,
+            price_basis="raw",
+        )
+        rows.append(row)
+    return rows
 
 
 _UPSERT_SNAPSHOT_SQL = """
@@ -340,6 +687,17 @@ def select_stock_codes(conn) -> list[str]:
         return [row[0] for row in cur.fetchall()]
 
 
+def select_stock_list_snapshot(conn) -> dict:
+    """当前股票清单的行数与规范内容哈希，供派生工件和切读验收共同绑定。"""
+    with conn.cursor() as cur:
+        cur.execute("SELECT stock_code, stock_name, source FROM stock_list ORDER BY stock_code")
+        rows = [[code, name, source] for code, name, source in cur.fetchall()]
+    digest = hashlib.sha256(
+        json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return {"rows": len(rows), "sha256": digest}
+
+
 _UPSERT_INDEX_DAILY_SQL = """
 INSERT INTO index_daily (index_code, trade_date, {cols}, source, updated_at)
 VALUES %s
@@ -390,7 +748,8 @@ def select_index_daily(
     limit 取区间内最近 N 行（先倒序限量再翻转回升序），None 不限；
     start/end 缺省不对该端限界。内部列（id/created_at/updated_at）不返回。
     """
-    where, args = ["index_code = %s"], [index_code]
+    where = ["index_code = %s"]
+    args: list[str | int] = [index_code]
     if start is not None:
         where.append("trade_date >= %s")
         args.append(start)
@@ -430,8 +789,11 @@ BOARD_SECTION_TABLES: dict[str, list[tuple[str, str, tuple, tuple]]] = {
         ("lhb_basic", "trade_date", ("stock_code", "lhb_reason"), LHB_BASIC_FIELDS),
         # lhb_stock_statistic 不在适配器承载（issue #114 定稿）：库内
         # lhb_basic 滚动自算，见 recompute_lhb_statistic（tools_board 落库后调用）
-        ("lhb_yyb_capital", "fetch_date", ("seat_name",), LHB_YYB_CAPITAL_FIELDS),
-        ("lhb_yyb_most", "fetch_date", ("seat_name",), LHB_YYB_MOST_FIELDS),
+        # yyb 两表按交易日快照（ADR 0023）：trade_date=快照归属交易日（抓取时刻
+        # 最近已收盘交易日），fetch_date=实际抓取日；写入走 replace_lhb_yyb_day
+        # （整体替换，不进 upsert_board_rows 的按键累积语义）。
+        ("lhb_yyb_capital", "trade_date", ("seat_name",), LHB_YYB_CAPITAL_FIELDS),
+        ("lhb_yyb_most", "trade_date", ("seat_name",), LHB_YYB_MOST_FIELDS),
     ],
 }
 
@@ -555,10 +917,60 @@ def upsert_lhb_day(
     return len(values), detail_written
 
 
+def replace_lhb_yyb_day(
+    conn,
+    trade_date: str,
+    fetch_date: str,
+    capital_rows: list[dict] | None,
+    most_rows: list[dict] | None,
+) -> int:
+    """营业部两榜按交易日整体替换（ADR 0023）：一天一份完整当前榜快照。
+
+    `trade_date` 为快照归属交易日（抓取时刻最近已收盘交易日），`fetch_date` 为
+    实际抓取日，两列含义互不重叠。行列表为 `None` 表示本次该榜未取到（子项失败）
+    ——保留旧行不动；空列表表示上游明确返回空，按整体替换删空。同席位重复行
+    last-wins 去重（上游脏数据防御，与 upsert_board_rows 同口径）。
+    """
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            for table, fields, rows in (
+                ("lhb_yyb_capital", LHB_YYB_CAPITAL_FIELDS, capital_rows),
+                ("lhb_yyb_most", LHB_YYB_MOST_FIELDS, most_rows),
+            ):
+                if rows is None:
+                    continue
+                cur.execute(
+                    f"DELETE FROM {table} WHERE trade_date = %s", (trade_date,)
+                )
+                cols = (
+                    ("trade_date", "fetch_date")
+                    + tuple(f for f in fields if f != "fetch_date")
+                )
+                deduped: dict[str, list] = {}
+                for row in rows:
+                    deduped[str(row["seat_name"])] = [trade_date, fetch_date] + [
+                        row.get(f) for f in cols[2:]
+                    ]
+                if deduped:
+                    execute_values(
+                        cur,
+                        f"INSERT INTO {table} ({', '.join(cols)}) VALUES %s",
+                        list(deduped.values()),
+                        template="(" + ", ".join(["%s"] * len(cols)) + ")",
+                    )
+                written += len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written
+
+
 def replace_lhb_details_day(
     conn, trade_date: str, detail_rows: list[dict]
 ) -> int:
-    """复用当日 basic 父记录，仅整体替换其席位详情。"""
+    """复用当日 basic，仅替换本次返回详情的父记录，保留其他父组。"""
     try:
         with conn.cursor() as cur:
             cur.execute(
@@ -569,10 +981,17 @@ def replace_lhb_details_day(
                 (stock_code, reason): basic_id
                 for basic_id, stock_code, reason in cur.fetchall()
             }
-            if parents:
+            replaced_keys = {
+                (row["stock_code"], row.get("lhb_reason") or "")
+                for row in detail_rows
+                if row.get("trade_date", trade_date) == trade_date
+                and (row["stock_code"], row.get("lhb_reason") or "") in parents
+            }
+            replaced_ids = [parents[key] for key in replaced_keys]
+            if replaced_ids:
                 cur.execute(
                     "DELETE FROM lhb_stock_detail WHERE lhb_basic_id = ANY(%s)",
-                    (list(parents.values()),),
+                    (replaced_ids,),
                 )
             detail_written = _insert_lhb_details(
                 cur, trade_date, detail_rows, parents
@@ -718,13 +1137,16 @@ def select_lhb_statistic(conn, trade_date: str) -> list[dict]:
         return [dict(zip(cols, row)) for row in cur.fetchall()]
 
 
-def select_lhb_detail_parent_keys(conn, trade_date: str) -> set[tuple[str, str]]:
+def select_complete_lhb_detail_parent_keys(conn, trade_date: str) -> set[tuple[str, str]]:
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT DISTINCT d.stock_code, b.lhb_reason"
+            "SELECT d.stock_code, b.lhb_reason"
             " FROM lhb_stock_detail AS d"
             " JOIN lhb_basic AS b ON b.id = d.lhb_basic_id"
-            " WHERE d.trade_date = %s",
+            " WHERE d.trade_date = %s"
+            " GROUP BY d.stock_code, b.lhb_reason"
+            " HAVING COUNT(*) FILTER (WHERE d.seat_type = 'buy') > 0"
+            " AND COUNT(*) FILTER (WHERE d.seat_type = 'sell') > 0",
             (trade_date,),
         )
         return set(cur.fetchall())
@@ -768,7 +1190,11 @@ def upsert_board_history(conn, rows: list[dict], source: str) -> int:
 
 
 # 可查询的盘面表 → (日期列, 代码列)；表名/列名为内部常量。lhb_stock_detail 无业务
-# 唯一键（忠于 appdb），仅随父表存在，供查询。
+# 唯一键（忠于 appdb），仅随父表存在，供查询。sw_industry_class 为成分字典
+# （issue #256）：日期列 effective_date 是生效日而非快照日，查询走 point-in-time
+# 分支（effective_date <= trade_date 取每股最新），不走本表的等值日期查询。
+SW_INDUSTRY_CLASS_TABLE = "sw_industry_class"
+SW_CLASS_SOURCE_SYSTEM = "sw"
 BOARD_QUERY_TABLES: dict[str, tuple[str, str]] = {
     "market_indices": ("trade_date", "index_code"),
     "market_boards": ("trade_date", "board_name"),
@@ -778,8 +1204,9 @@ BOARD_QUERY_TABLES: dict[str, tuple[str, str]] = {
     "lhb_basic": ("trade_date", "stock_code"),
     "lhb_stock_detail": ("trade_date", "stock_code"),
     "lhb_stock_statistic": ("trade_date", "stock_code"),
-    "lhb_yyb_capital": ("fetch_date", "seat_name"),
-    "lhb_yyb_most": ("fetch_date", "seat_name"),
+    "lhb_yyb_capital": ("trade_date", "seat_name"),
+    "lhb_yyb_most": ("trade_date", "seat_name"),
+    SW_INDUSTRY_CLASS_TABLE: ("effective_date", "stock_code"),
 }
 
 
@@ -853,6 +1280,50 @@ def select_board_rows(
             {k: v for k, v in zip(cols, row) if k not in _INTERNAL_COLS}
             for row in cur.fetchall()
         ]
+
+
+# 申万成分字典 point-in-time 归属（issue #256）：每股在 as_of 当日生效的最新一行
+# （effective_date <= as_of 取最大），一级 = 行业码前 2 位 + '0000'、二级 = 前 4 位
+# + '00'（与 derived_replay 自算聚合同一口径）；名称取自 sw_industry_meta，缺码为
+# NULL 不伪造。只读 'sw' 体系，'em' 留档行不参与（概念维度已退役 #119）。
+_SW_CLASS_AS_OF_SQL = """
+WITH pit AS (
+    SELECT DISTINCT ON (stock_code) stock_code, board_code, effective_date
+    FROM sw_industry_class
+    WHERE source_system = %s AND effective_date <= to_date(%s, 'YYYYMMDD')
+    {code_filter}
+    -- 同股同生效日多 board_code（业务键允许）时以 board_code 降序定序，保证结果确定
+    ORDER BY stock_code, effective_date DESC, board_code DESC
+)
+SELECT p.stock_code,
+       p.board_code,
+       to_char(p.effective_date, 'YYYYMMDD') AS effective_date,
+       substr(p.board_code, 1, 2) || '0000' AS level1_code,
+       m1.name AS level1_name,
+       substr(p.board_code, 1, 4) || '00' AS level2_code,
+       m2.name AS level2_name
+FROM pit p
+LEFT JOIN sw_industry_meta m1
+    ON m1.industry_code = substr(p.board_code, 1, 2) || '0000'
+LEFT JOIN sw_industry_meta m2
+    ON m2.industry_code = substr(p.board_code, 1, 4) || '00'
+ORDER BY p.stock_code
+"""
+
+
+def select_sw_industry_class_as_of(
+    conn, as_of: str, stock_code: str | None = None
+) -> list[dict]:
+    """按 as_of（yyyymmdd）取每股申万 point-in-time 归属；只读 'sw' 体系。"""
+    code_filter, args = "", [SW_CLASS_SOURCE_SYSTEM, as_of]
+    if stock_code is not None:
+        code_filter = "AND stock_code = %s"
+        args.append(stock_code)
+    sql = _SW_CLASS_AS_OF_SQL.format(code_filter=code_filter)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        cols = [d.name for d in cur.description]
+        return [dict(zip(cols, row)) for row in cur.fetchall()]
 
 
 # ---------------------------------------------------------------- 结论存储（issue #7）
@@ -1153,33 +1624,7 @@ def upsert_sw_industry_meta(conn, rows: list[dict]) -> int:
     return len(values)
 
 
-# ---------------------------------------------------------------- 申万板块自算行情（issue #75）
-
-
-def select_latest_daily_date(conn) -> str | None:
-    """stock_daily 库内最新交易日（不限 adj，issue #92：none-only 的交易日不跳过）。"""
-    with conn.cursor() as cur:
-        cur.execute("SELECT max(trade_date) FROM stock_daily")
-        return cur.fetchone()[0]
-
-
-def select_dominant_adj(conn, trade_date: str) -> str | None:
-    """当日横截面口径 adj：各 adj 行数多者胜、平局取 qfq（issue #92）。
-
-    单一 adj 防一股双行重复计入；截面指标 change_pct/amount 与复权方式无关。
-    当日无任何日线行返回 None。
-    """
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT adj FROM stock_daily WHERE trade_date = %s"
-            " GROUP BY adj"
-            " ORDER BY COUNT(*) DESC,"
-            " CASE WHEN adj = 'qfq' THEN 0 ELSE 1 END, adj"
-            " LIMIT 1",
-            (trade_date,),
-        )
-        row = cur.fetchone()
-        return row[0] if row else None
+# ---------------------------------------------------------------- 申万成分字典
 
 
 def select_sw_dict_as_of(conn) -> str | None:
@@ -1191,85 +1636,3 @@ def select_sw_dict_as_of(conn) -> str | None:
         )
         d = cur.fetchone()[0]
         return d.strftime("%Y%m%d") if d is not None else None
-
-
-_SW_BOARD_AGG_SQL = """
-WITH pit AS (
-    SELECT DISTINCT ON (stock_code) stock_code, board_code
-    FROM sw_industry_class
-    WHERE source_system = 'sw' AND effective_date <= to_date(%s, 'YYYYMMDD')
-    ORDER BY stock_code, effective_date DESC
-),
-agg AS (
-    SELECT CASE WHEN %s = 1 THEN substr(p.board_code, 1, 2) || '0000'
-                ELSE substr(p.board_code, 1, 4) || '00' END AS industry_code,
-           SUM(d.change_percent * d.amount)
-               FILTER (WHERE d.change_percent IS NOT NULL AND d.amount IS NOT NULL)
-           / NULLIF(SUM(d.amount)
-               FILTER (WHERE d.change_percent IS NOT NULL AND d.amount IS NOT NULL), 0)
-               AS change_pct,
-           COUNT(*) FILTER (WHERE d.change_percent > 0 AND d.amount IS NOT NULL)
-               AS up_count,
-           COUNT(*) FILTER (WHERE d.change_percent < 0 AND d.amount IS NOT NULL)
-               AS down_count,
-           COUNT(*) FILTER (WHERE d.change_percent = 0 AND d.amount IS NOT NULL)
-               AS flat_count,
-           SUM(d.amount) AS amount,
-           COUNT(*) AS stock_count,
-           COUNT(*) FILTER (WHERE d.change_percent IS NOT NULL AND d.amount IS NOT NULL)
-               AS counted_count
-    FROM pit p
-    LEFT JOIN stock_daily d
-      ON d.stock_code = p.stock_code AND d.trade_date = %s AND d.adj = %s
-    {where}
-    GROUP BY 1
-    HAVING COUNT(d.stock_code) > 0
-)
-SELECT a.industry_code, m.name AS industry_name, a.change_pct,
-       a.up_count, a.down_count, a.flat_count, a.amount,
-       a.stock_count, a.counted_count
-FROM agg a
-LEFT JOIN sw_industry_meta m ON m.industry_code = a.industry_code
-ORDER BY a.industry_code
-"""
-
-
-def select_sw_board_daily(
-    conn, trade_date: str, level: int, prefix: str | None = None, adj: str = "qfq"
-) -> list[dict]:
-    """单日截面：point-in-time 成分 × stock_daily(adj 由调用方选定) 按行业聚合
-    （下推 SQL）。
-
-    adj 为当日横截面口径（select_dominant_adj 选定，issue #92），每行回带。
-    聚合码形态与 sw_industry_meta 一致（一级前2位补 0000、二级前4位补 00），
-    名称 join 缺失时 industry_name 为 None。change_pct 为成交额加权
-    （change_percent 或 amount 为 null 的停牌占位行从权重剔除并归一，spec #70）；
-    涨/跌/平家数与加权同一口径（change_percent 与 amount 双非 null 才计家数）；
-    stock_count 为 point-in-time 归属该行业的成分股总数（LEFT JOIN：当日无
-    日线行的成分也计入），counted_count 为参与加权数，差即停牌/无行情数；
-    全行业当日无任何日线行时该行业不出现（HAVING），空日期 count:0。
-    amount 单位万元（库内已是万元口径，ADR 0006）。每行携带 basis 口径标注。
-    """
-    where, args = "", [trade_date, level, trade_date, adj]
-    if prefix is not None:
-        where = "WHERE p.board_code LIKE %s"
-        args.append(prefix + "%")
-    with conn.cursor() as cur:
-        cur.execute(_SW_BOARD_AGG_SQL.format(where=where), args)
-        return [
-            {
-                "industry_code": code,
-                "industry_name": name,
-                "change_pct": round(float(pct), 4) if pct is not None else None,
-                "up_count": up,
-                "down_count": down,
-                "flat_count": flat,
-                "amount": round(float(amt), 2) if amt is not None else None,
-                "stock_count": stocks,
-                "counted_count": counted,
-                "adj": adj,
-                "basis": "sw_amount_weighted",
-            }
-            for code, name, pct, up, down, flat, amt, stocks, counted
-            in cur.fetchall()
-        ]

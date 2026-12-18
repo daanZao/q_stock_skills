@@ -28,7 +28,7 @@ issue #114（spec #111）：龙虎榜迁移交易所官方源——深交所 Sho
   子项报明确错误、沪深不受影响）；
 - 环境变量 `PG_DSN` 指向业务库（写库模式必需；`--check` 只需只读连库——
   读取 statistic 自算快照与新浪 ggtj 对照，不落库不落台账）；
-- 数据库表已初始化（`init_database` 或此前已运行过任一写库批）。
+- 数据库表已由 CLI 或空库 `scripts/qstock_schema.sql` 初始化（轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障）；存量库迁移只经 CLI，MCP 工具不隐式执行 `ensure_schema`。
 
 ## 命令
 
@@ -130,11 +130,11 @@ fetch/backfill 模式 JSON 示例：
   携带 `day_amount` 元数据键仅供对拍（非落库列，repository 忽略）。
 - **close_price / change_percent**：交易所官方汇总不提供（披露文本中的
   "偏离值"是偏离基准的数值，≠ 个股涨跌幅，**不伪造**置 null）。需要时可与
-  `stock_daily` 按 (stock_code, trade_date) join 补齐。
+  `stock_daily_qfq` 按 (stock_code, trade_date) join 补齐。
 - **turnover_rate**：仅披露原因为"日/当日换手率达到X%"时可从文本提取实际
   值；其余情形（振幅/偏离值等）置 null。
 - **lhb_stock_statistic**：**库内自算**（issue #114 定稿，spec 冲突修正）——
-  `fetch_board_snapshot(lhb 段)` 落 lhb_basic 后由
+  CLI `lhb`/`close`（固定 CLI 写入口；MCP 固定 13 工具只做查询，ADR 0022）落 lhb_basic 后由
   `repository.recompute_lhb_statistic` 以**近 60 日历日窗口**（含当日，
   承接原新浪 ggtj「近 60 日」窗口语义）按股聚合：appear=窗口行数（业务键含
   lhb_reason，同股当日多榜单各计一次）、买/卖/净额=窗口合计（万元）。
@@ -146,35 +146,52 @@ fetch/backfill 模式 JSON 示例：
   staging 不写入窗外业务表或详情。
 - **历史回溯一致性**：正式窗口写 `lhb_basic`、沪深 `lhb_stock_detail` 与
   statistic。basic/详情均完整缺省保留；basic 完整但详情缺失或部分失败时只补
-  详情；其余日期按日完整替换 basic/详情并在同一事务重算 statistic；`--force`
-  同时重抓两者。basic 单所缺失或双源失败仍保留旧日，详情部分失败则保存有效
-  basic/详情并报告 `partial_error`，但仅详情缺口不使批次失败。两个营业部累计榜
-  没有历史日期参数，历史任务不写。
+  详情，营业部榜失败不触发 basic 重抓；其余日期按日完整替换 basic/详情并在同一
+  事务重算 statistic；`--force` 同时重抓两者。basic 单所缺失或双源失败仍保留旧日，
+  详情部分失败则保存有效 basic/详情并报告 `partial_error`，但仅详情缺口不使批次
+  失败。两个营业部榜没有历史日期参数，按交易日快照（ADR 0023）：回溯运行开始时
+  取一次当前快照、按抓取时刻最近已收盘交易日写入 `trade_date`（`fetch_date` 记
+  实际抓取日），窗口内其余历史日不产生该两表行、也不逐日请求。
 - **lhb_stock_detail（席位级表）**：按 basic 父业务键整体替换，重复执行不产生
-  重复子行。`seat_type=buy/sell`，兼容列 `amount` 等于方向金额；新增可空
-  `seat_code`、`buy_amount`、`sell_amount`、`net_buy_amount`。同花顺保留
-  `orgcode`、双向金额与原始净额；官方源缺席位代码、反向金额或原始净额时置
-  NULL，不算来源能力错误。百分比和三个月计数无可靠来源，恒 NULL。重复席位或
-  金额矛盾使该父记录的新详情整组拒收，其他父记录继续。
+  重复子行；完整父记录须同时有买、卖席位行。只补详情时仅替换本次返回有效新
+  详情的父组，其他父组旧详情保留，日期错位的新详情拒收并计缺口。
+  `seat_type=buy/sell`，兼容列 `amount` 等于方向金额；新增可空 `seat_code`、
+  `buy_amount`、`sell_amount`、`net_buy_amount`。同花顺保留 `orgcode`、双向金额
+  与原始净额；官方源缺席位代码、反向金额或原始净额时置 NULL，不算来源能力错误。
+  百分比和三个月计数无可靠来源，恒 NULL。席位代码优先判重；无代码的具体营业部
+  按方向与规范化名称判重，通用标签（机构专用/深股通专用/沪股通专用）仅完全重复
+  才拒收。重复席位或金额矛盾使该父记录的新详情整组拒收，其他父记录继续。
 - **非 A 股与未知代码**：允许保留 basic；详情分类遇到无法识别代码时跳过相关
   详情并记录告警，不抛出异常中止采集，也不计入 `detail_missing`。该兼容不吞掉
   basic 自身的抓取、解析或落库错误；长期代码分类口径见 issue #139。
 - **北交所**：历史行旧码自动归一化 920 新码（官方 248 条对照表，未覆盖的
   极少数旧码原样保留）；不保存席位详情且 `detail_missing` 不计北交所父记录。
   北交所特有的严重异常波动分类资金（yzycbdList）本期不接线。
+- **上交所情形覆盖与席位块归属**（issue #266，ADR 0023）：14 类情形全部纳入
+  解析——六～十（连续三日累计类）汇总行带一列 `异常期间`，按可选尾列容忍；
+  十一、十二（融资买入/融券卖出占比）等段落没有 `1、A股` 小节标记，按单一
+  小节处理。非 A 小节（B股/封闭式基金）汇总行不落 basic，也**不进入席位解析**
+  （此前会掉进席位正则变成垃圾席位）。个股席位块只绑定**本情形**内尚未绑定的
+  同代码汇总行；找不到即跳过并告警，绝不跨情形串挂。
 - **链序**：单日 `default_lhb_adapters()` 保持交易所官方单源；历史
   `default_lhb_history_adapters()` 在深圳组合同花顺主采，成功时不请求深交所，
   失败才由官方补缺，沪市/北交所仍走官方。显式 `--fallback ths` 只启用其他
-  市场后备，同花顺同一日期页面缓存复用，不重复请求。深交所官方汇总单页仍有
-  最多 3 次（0.5/1 秒退避）的防御性重试。同花顺 buy/sell/net 与普通行
-  `day_amount` 统一万元；累计行 `day_amount` 置 null，`turnover_rate` 无独立
+  市场后备，同花顺同一日期页面缓存复用，不重复请求。深交所官方汇总/个股明细
+  与上交所交易文件均有最多 3 次（0.5/1 秒退避）的防御性重试。同花顺
+  buy/sell/net 的上游元/万元/亿元与普通行 `day_amount` 均统一为万元；累计行
+  `day_amount` 置 null，`turnover_rate` 无独立
   实际值时恒 null。异常 HTML、业务键重复、日期错位或双源失败时当日失败并
-  保留旧数据，staging 不继续也不写窗外表。
+  保留旧数据，staging 不继续也不写窗外表。**历史链不逐日请求营业部两榜**
+  （`include_yyb=False`，issue #266）：两榜只有当前快照语义、上游无日期参数，
+  逐日请求既浪费上游也把其瞬时失败误判成 staging/历史日错误；回溯运行开始时经
+  `ExchangeLhbAdapter.fetch_yyb()` 取**一次**当前快照写入（不改单日 `lhb --date`
+  / `close` 的写入路径）。
 
 ## 落库与回滚
 
 单日实时 CLI 写 basic、沪深席位详情、两个营业部榜与 statistic；历史回溯写
-basic、沪深详情与 statistic，并写 append-only 台账 `collection_log`。实际重抓日
+basic、沪深详情与 statistic，并在运行开始时写一份营业部两榜当前快照（按
+`trade_date` 整体替换），另写 append-only 台账 `collection_log`。实际重抓日
 按日替换，完整保留日不重写也不新增采集台账；只补详情时 basic 不变。恢复旧值须
 从事先备份回写，不能假设 upsert 可反推旧行。台账不回滚。
 按日期清理后可重跑：

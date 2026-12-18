@@ -232,13 +232,22 @@ LHB_ROWS = {
             "total_amount": 3.0e8,
         }
     ],
-    "lhb_stock_detail": [{
-        "stock_code": "600519", "lhb_reason": "涨幅偏离值达7%",
-        "seat_name": "上海席位", "seat_code": None, "seat_type": "buy",
-        "amount": 2.0e8, "amount_percent": None, "buy_count_3m": None,
-        "sell_count_3m": None, "buy_amount": 2.0e8, "sell_amount": None,
-        "net_buy_amount": None,
-    }],
+    "lhb_stock_detail": [
+        {
+            "stock_code": "600519", "lhb_reason": "涨幅偏离值达7%",
+            "seat_name": "上海买方席位", "seat_code": None, "seat_type": "buy",
+            "amount": 2.0e8, "amount_percent": None, "buy_count_3m": None,
+            "sell_count_3m": None, "buy_amount": 2.0e8, "sell_amount": None,
+            "net_buy_amount": None,
+        },
+        {
+            "stock_code": "600519", "lhb_reason": "涨幅偏离值达7%",
+            "seat_name": "上海卖方席位", "seat_code": None, "seat_type": "sell",
+            "amount": 1.0e8, "amount_percent": None, "buy_count_3m": None,
+            "sell_count_3m": None, "buy_amount": None, "sell_amount": 1.0e8,
+            "net_buy_amount": None,
+        },
+    ],
     # lhb_stock_statistic 不在适配器承载（issue #114 定稿）：库内 lhb_basic
     # 滚动自算，fake 数据无需提供
     "lhb_yyb_capital": [
@@ -372,10 +381,10 @@ LIST_ROWS = [
 
 
 class FakeInitAdapter:
-    """init 轻量初始化（issue #8）的 fake 源：清单/快照/指数日线/个股日线四能力。
+    """init 轻量初始化（issue #8）的 fake 源：清单/快照/指数日线三能力。
 
-    fail: 永远失败的能力名集合（list/snapshot/index/daily）；fail_stocks: 指定
-    个股代码的 fetch_daily 永远失败；其余参数覆盖默认返回（None 时用内置默认行）。
+    fail: 永远失败的能力名集合（list/snapshot/index）；其余参数覆盖默认返回
+    （None 时用内置默认行）。
     """
 
     def __init__(
@@ -387,8 +396,6 @@ class FakeInitAdapter:
         snapshot_rows=None,
         snapshot_trade_date=None,
         index_rows=None,
-        daily_rows=None,
-        fail_stocks=(),
     ):
         self.name = name
         self._fail = set(fail)
@@ -396,8 +403,6 @@ class FakeInitAdapter:
         self._snapshot_rows = snapshot_rows
         self._snapshot_trade_date = snapshot_trade_date
         self._index_rows = index_rows
-        self._daily_rows = daily_rows
-        self._fail_stocks = set(fail_stocks)
         self.calls = []
 
     def _check(self, capability):
@@ -423,16 +428,6 @@ class FakeInitAdapter:
         return (
             self._index_rows
             if self._index_rows is not None
-            else weekday_rows(start, end)
-        )
-
-    def fetch_daily(self, stock_code, start, end, adj="qfq"):
-        self._check("daily")
-        if stock_code in self._fail_stocks:
-            raise FetchError(f"{self.name} {stock_code} boom")
-        return (
-            self._daily_rows
-            if self._daily_rows is not None
             else weekday_rows(start, end)
         )
 

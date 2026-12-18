@@ -1,34 +1,22 @@
-# ADR 0008：库内 volume 统一为股，换算收敛在适配器映射层
+# ADR 0008：库内成交量统一为股
 
-2026-10-17，issue #79（spec #71/W3）。
+Status: Accepted
+Baseline: 0.1.0rc1
 
 ## Context
 
-东财系（efinance/akshare）日线 `成交量` 单位为**手**，baostock `volume` 为**股**
-（调研互证见 `docs/research/volume-unit-audit.md`，issue #56）。适配器原样透传导致
-`stock_daily.volume` 混源量纲跳变 100 倍，一切量纲指标（均量、量比、量价相关）在
-跨源序列上失真（09 取证 002813 案例，`files/09-historical-review-hardening.md` W3）。
-ADR 0006 只规约了金额单位（万元），volume 无规格是缺口。
+不同上游的成交量可能以手或股表示，混源直接落库会造成 100 倍量纲跳变，破坏均量、量比和量价相关指标。ADR 0006 只规定金额单位，成交量需要独立规约。
 
 ## Decision
 
-- **库内所有 volume 列标准单位 = 股**（stock_daily / index_daily / market_snapshot /
-  market_indices）。
-- 换算收敛在**适配器映射层**（与 ADR 0006 金额同层）：东财系 `_gu()`（×100，
-  `adapters/_eastmoney.py`，`_board_em.py` 指数映射复用）；baostock 原生为股，
-  透传不换算。
-- **存量迁移为一次性运维动作**（`src/qstock_mcp/migrate_volume.py`，
-  `python -m qstock_mcp.migrate_volume`）：`--audit` 全量机检（amount×1万÷volume
-  反推单价与价格列比值判股/手，与 source 列互证，互证矛盾与缺列行进异常清单），
-  `--apply` 只迁移判定为"手"且互证一致的行（分批 UPDATE）；已迁移行复核为股
-  不再命中，天然幂等。生产执行前人工确认机检清单。
-- market_indices 无 source 列（盘面表 DDL 决策），机检按东财系口径计（盘面
-  section 实为东财系单源）。
+- 库内所有 volume 列统一使用股，包括个股、指数、快照和盘面相关表。
+- 单位换算集中在适配器映射层；以手提供的值乘以 100，以股提供的值原样透传。
+- baostock volume 原生为股；其他源必须按其实际接口口径换算，不能根据源名猜测所有字段单位。
+- 存量单位迁移属于一次性可审计运维动作：先机检和互证，再分批更新判定一致的行，执行后复核，不徒手批量改库。
+- proxy 透传不适用库内股规约。
 
 ## Consequences
 
-- 新落库数据全部股口径；迁移完成前混源序列量纲仍不连续，消费方（指标管道）
-  以迁移完成时间为准。
-- 新增数据源适配器：volume 必须换算为股后落库，映射层单测需含量纲断言
-  （`tests/test_adapters.py` 先例）。
-- 同一坑存在于 q_stock_analysis 的 data_provider（跨仓库同步，不在本 spec 实施范围）。
+- 新增适配器必须在映射层完成股单位归一，并以测试覆盖量纲。
+- 单位迁移完成前，混源历史序列不能视为量纲连续。
+- 指标和消费方假定库内 volume 已为股，不在查询侧再次换算。

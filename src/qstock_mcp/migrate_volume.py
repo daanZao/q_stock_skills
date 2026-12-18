@@ -23,7 +23,6 @@ log = logging.getLogger(__name__)
 
 # 含 volume 的表：(表名, 代码列, 价格列)；market_indices 无 source 列（盘面表 DDL 决策）
 _VOLUME_TABLES = (
-    ("stock_daily", "stock_code", "close"),
     ("index_daily", "index_code", "close"),
     ("market_snapshot", "stock_code", "latest_price"),
     ("market_indices", "index_code", "latest_price"),

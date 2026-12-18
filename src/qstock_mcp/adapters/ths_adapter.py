@@ -91,7 +91,7 @@ def _check_ban(status: int | None, body: str) -> None:
         )
 
 
-def parse_pool_payload(payload: dict, pool_type: str) -> tuple[list[dict], int]:
+def parse_pool_payload(payload: dict, pool_type: str) -> tuple[list[dict], int | None]:
     """dataapi 响应 JSON → (items, 总页数)。信封异常抛 FetchError。
 
     status_code 非 0（上游业务错误，如端点不存在/日期无数据返回错误信封）
@@ -111,6 +111,7 @@ def parse_pool_payload(payload: dict, pool_type: str) -> tuple[list[dict], int]:
         )
     data = payload.get("data") or {}
     info = data.get("info")
+    pages: int | None = None
     if info is None:
         return [], None
     if isinstance(info, dict):  # 单页 dict 形态
@@ -118,12 +119,12 @@ def parse_pool_payload(payload: dict, pool_type: str) -> tuple[list[dict], int]:
         if not isinstance(rows, list):
             return [], None
         try:
-            pages = int(info.get("pages")) if info.get("pages") else None
+            raw_pages = info.get("pages")
+            pages = int(raw_pages) if raw_pages else None
         except (TypeError, ValueError):
             pages = None
         return [r for r in rows if isinstance(r, dict)], pages
     items: list[dict] = []
-    pages: int | None = None
     for entry in info:
         if not isinstance(entry, dict):
             continue

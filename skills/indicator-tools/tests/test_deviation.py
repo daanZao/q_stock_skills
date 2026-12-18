@@ -1,8 +1,8 @@
 """deviation 管道行为测试（TDD：先于实现）。
 
 只测管道外部行为：stdin JSON → stdout JSON + 退出码，不测内部函数。
-deviation 输入为双腿结构：{"status":"ok","stock":<query_daily 输出>,
-"benchmark":<query_daily/query_index_daily 输出>}，按 trade_date 交集对齐后
+deviation 输入为双腿结构：{"status":"ok","stock":<query_daily_qfq 输出>,
+"benchmark":<query_daily_qfq/query_index_daily 输出>}，按 trade_date 交集对齐后
 计算逐日偏离值（个股涨跌幅 − 基准涨跌幅）的窗口累计。
 """
 

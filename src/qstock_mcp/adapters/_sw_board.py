@@ -21,6 +21,8 @@ industry/concept 行按 (trade_date, board_type, board_name) 业务键天然隔�
 第四态语义废弃，见 tools_board.PLANNED_ABSENT_BOARD_FIELDS。
 """
 
+from typing import cast
+
 from ._num import _num
 
 # 量纲换算系数（对拍核实，见模块 docstring）
@@ -70,6 +72,8 @@ def map_sw_current_rows(records: list[dict], level: int) -> list[dict]:
         latest = _num(r.get("l8"))
         high = _num(r.get("l6"))
         low = _num(r.get("l7"))
+        volume = _num(r.get("l11"))
+        amount = _num(r.get("l5"))
         rows.append(
             {
                 "board_type": board_type,
@@ -82,13 +86,9 @@ def map_sw_current_rows(records: list[dict], level: int) -> list[dict]:
                 "change_amount": None
                 if latest is None or pre_close is None
                 else latest - pre_close,
-                "volume": None
-                if _num(r.get("l11")) is None
-                else int(_num(r.get("l11")) * _CURRENT_VOLUME_X),
-                "amount": None
-                if _num(r.get("l5")) is None
-                else _num(r.get("l5")) * _CURRENT_AMOUNT_X,
-                "amplitude": _pct(high - low, pre_close),
+                "volume": None if volume is None else int(volume * _CURRENT_VOLUME_X),
+                "amount": None if amount is None else amount * _CURRENT_AMOUNT_X,
+                "amplitude": _pct(cast(float, high) - cast(float, low), pre_close),
                 "high": high,
                 "low": low,
                 "open": _num(r.get("l4")),
@@ -102,7 +102,11 @@ def map_sw_current_rows(records: list[dict], level: int) -> list[dict]:
 def map_sw_trend_rows(
     records: list[dict], level: int, board_code: str, board_name: str
 ) -> list[dict]:
-    """trend 接口（指数全历史 K 线，1999 起，T+1）→ market_boards 历史回补行。
+    """trend 接口（指数历史日线）→ market_boards 历史回补行。
+
+    上游口径按实际返回落库，不补造缺日：2026-12-18 实测深度 2014-02-21 起 3,096
+    条，缺 2026-12-02、2026-12-07（#261 研究记录 docs/research/
+    2026-12-18-sw-trend-upstream-depth-261.md）。
 
     行自带 bargaindate（逐日 trade_date）；markup（涨跌幅%）/hike（涨跌额）
     接口直给，不派生；振幅由 (最高−最低)/昨收 派生——昨收取上一行收盘
@@ -115,6 +119,8 @@ def map_sw_trend_rows(
         close = _num(r.get("closeindex"))
         high = _num(r.get("maxindex"))
         low = _num(r.get("minindex"))
+        volume = _num(r.get("bargainamount"))
+        amount = _num(r.get("bargainsum"))
         rows.append(
             {
                 "trade_date": _yyyymmdd(r.get("bargaindate")),
@@ -124,13 +130,9 @@ def map_sw_trend_rows(
                 "latest_price": close,
                 "change_percent": _num(r.get("markup")),
                 "change_amount": _num(r.get("hike")),
-                "volume": None
-                if _num(r.get("bargainamount")) is None
-                else int(_num(r.get("bargainamount")) * _TREND_VOLUME_X),
-                "amount": None
-                if _num(r.get("bargainsum")) is None
-                else _num(r.get("bargainsum")) * _TREND_AMOUNT_X,
-                "amplitude": _pct(high - low, prev_close),
+                "volume": None if volume is None else int(volume * _TREND_VOLUME_X),
+                "amount": None if amount is None else amount * _TREND_AMOUNT_X,
+                "amplitude": _pct(cast(float, high) - cast(float, low), prev_close),
                 "high": high,
                 "low": low,
                 "open": _num(r.get("openindex")),
@@ -166,6 +168,7 @@ def map_sw_analysis_rows(records: list[dict], level: int) -> list[dict]:
     """
     rows = []
     for r in records:
+        float_cap = _num(r.get("negotiablessharesum1"))
         rows.append(
             {
                 "trade_date": _yyyymmdd(r.get("bargaindate")),
@@ -176,9 +179,7 @@ def map_sw_analysis_rows(records: list[dict], level: int) -> list[dict]:
                 "turnover_rate": _num(r.get("turnoverrate")),
                 "pe_ratio": _num(r.get("pe")),
                 "pb_ratio": _num(r.get("pb")),
-                "float_cap": None
-                if _num(r.get("negotiablessharesum1")) is None
-                else _num(r.get("negotiablessharesum1")) * _FLOAT_CAP_X,
+                "float_cap": None if float_cap is None else float_cap * _FLOAT_CAP_X,
                 "dividend_yield": _num(r.get("dp")),
             }
         )

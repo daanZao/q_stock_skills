@@ -13,6 +13,7 @@ select_collection_log 供 query_collection_log 工具（tools_ledger）与调度
 读取；复盘就绪检查"先读台账而非探测猜测"的依据即本表。
 """
 
+import json
 import logging
 from datetime import datetime, timezone
 
@@ -111,6 +112,28 @@ MAX_LOG_LIMIT = 500
 
 # 返回体量硬上限（query_collection_log 契约）：超限从最旧行起截断
 MAX_LOG_BYTES = 50 * 1024
+
+
+def truncate_rows_to_bytes(
+    rows: list[dict], max_bytes: int = MAX_LOG_BYTES
+) -> tuple[list[dict], bool]:
+    """按 JSON 体量上限截断行列表，返回 (保留行, 是否截断)。
+
+    保留"序列化体量不超过 max_bytes 的最大前缀"（调用方按稳定顺序给出行，
+    截断只丢尾部）；二分查找前缀长度，避免逐行 pop + 重序列化在万行级结果
+    上的 O(n²) 代价（#256 全量成分字典查询需要）。query_collection_log 与
+    query_board_data(sw_industry_class) 共用同一预算口径。
+    """
+    if len(json.dumps(rows, ensure_ascii=False).encode()) <= max_bytes:
+        return rows, False
+    low, high = 0, len(rows)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if len(json.dumps(rows[:mid], ensure_ascii=False).encode()) <= max_bytes:
+            low = mid
+        else:
+            high = mid - 1
+    return rows[:low], True
 
 
 def select_collection_log(

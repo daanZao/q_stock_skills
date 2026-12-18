@@ -15,9 +15,18 @@ _CALENDAR_PER_TRADING = 7 / 5
 _DAYS_BUFFER = 10
 
 # A 股休市日（周末恒休市，不列入；只列落在工作日的节假日休市）。
-# 2026 年取自上证公告〔2025〕45 号；表外日期按周末规则近似。
+# 2023–2025 按各年交易所公告；2026 年取自上证公告〔2025〕45 号。
+# 表外日期按周末规则近似：2027 起须按公告补齐，否则休市日会被当作交易日。
 _MARKET_CLOSURES = frozenset(
     {
+        # 2023（复权回填窗口起点 2023-01-01 起需要完整日历）
+        "20230102",
+        "20230123", "20230124", "20230125", "20230126", "20230127",
+        "20230405",
+        "20230501", "20230502", "20230503",
+        "20230622", "20230623",
+        "20230929", "20231002", "20231003", "20231004", "20231005",
+        "20231006",
         # 2024
         "20240101",
         "20240209", "20240212", "20240213", "20240214", "20240215", "20240216",
@@ -104,6 +113,22 @@ def is_trading_time(now: datetime | None = None) -> bool:
     return is_trading_day(now.strftime("%Y%m%d")) and _SESSION_OPEN <= now.time() <= _SESSION_CLOSE
 
 
+
+def last_closed_trading_day(now: datetime | None = None) -> str:
+    """抓取时刻最近已收盘交易日（ADR 0023）：交易日 15:00 后为当日，否则向前取上一交易日。
+
+    无日期参数的上游当前快照（营业部两榜）按此归属交易日：盘中抓到的排行不含当日
+    收盘数据，记成当日即伪造。
+    """
+    current = (now or datetime.now(_TZ8)).astimezone(_TZ8)
+    day = current.strftime("%Y%m%d")
+    if is_trading_day(day) and current.time() >= _SESSION_CLOSE:
+        return day
+    day = add_days(day, -1)
+    while not is_trading_day(day):
+        day = add_days(day, -1)
+    return day
+
 def trading_day_window(
     trading_days: int, end: str | None = None, *, now: datetime | None = None
 ) -> tuple[str, str]:
@@ -112,13 +137,10 @@ def trading_day_window(
         raise ValueError("trading-days 必须为正整数")
     if end is not None:
         last = normalize_date(end)
+        while not is_trading_day(last):
+            last = add_days(last, -1)
     else:
-        current = (now or datetime.now(_TZ8)).astimezone(_TZ8)
-        last = current.strftime("%Y%m%d")
-        if is_trading_day(last) and current.time() < _SESSION_CLOSE:
-            last = prev_trading_day(last)
-    while not is_trading_day(last):
-        last = add_days(last, -1)
+        last = last_closed_trading_day(now)
     first = last
     for _ in range(trading_days - 1):
         first = prev_trading_day(first)

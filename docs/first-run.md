@@ -2,10 +2,10 @@
 
 本文分两部分：
 
-- **第一章：快速引导**——从空库开始，准备最近 90 个交易日的历史分析数据。
+- **第一章：快速引导**——从空库开始，初始化全市场 qfq，并准备最近 90 个交易日的其他历史分析数据。
 - **第二章：调度 CLI 命令手册**——按任务查找全部 `qstock-scheduler` 子命令。
 
-完成快速引导后，库内应有最近 90 个交易日的全市场个股日线、7 大指数日线、申万一级/二级板块，以及龙虎榜 basic 与滚动统计。这里的目标是**历史分析就绪**，不表示过去 90 个交易日的每日复盘都能完整重做：全市场快照、实时板块快照和营业部累计榜等数据无法全部事后恢复。
+完成快速引导后，库内应有默认 2012 年以来的全市场 qfq，以及最近 90 个交易日的 7 大指数日线、申万一级/二级板块、龙虎榜 basic 与滚动统计。这里的目标是**历史分析就绪**，不表示过去 90 个交易日的每日复盘都能完整重做：全市场快照、实时板块快照和营业部累计榜等数据无法全部事后恢复。
 
 > 显式 `--force` 才要求整窗重抓并覆盖窗口内同业务键数据，窗口外业务数据不动。龙虎榜非强制模式保留已确认的完整官方日（含确认空日）；已有库执行强制刷新前请备份，各写库命令的还原方法见对应专项手册。
 
@@ -13,8 +13,9 @@
 
 | 数据 | 形态 | 可补范围与前置依赖 | 一致性策略 |
 | --- | --- | --- | --- |
-| 股票清单 | 当前原始清单 | 全市场个股日线的前置；不代表历史 Universe | 先刷新清单，再执行 `daily --all` |
-| 个股、指数日线 | 原始行情 | 可按 90 日窗口或更深历史回补；复权口径分开 | 个股 `--force` 整窗覆盖同键；指数按业务键补采与覆盖核验 |
+| 股票清单 | 当前原始清单 | 全市场 qfq 初始化的前置；不代表历史 Universe | 先刷新清单，再由 `qfq-backfill` 固定 Universe/窗口并写 manifest |
+| 个股 qfq | 上游初始化响应 + 每日事件驱动读模型 | 初始化/恢复按单票完整窗口获取；首轮默认 2012 年 | 纯 `2` 响应记 upstream_qfq；每日新增记 raw_identity；事件历史调整记 local_reanchor |
+| 指数日线 | 原始指数行情 | 可按 90 日窗口或更深历史回补 | 按业务键补采与覆盖核验 |
 | 申万板块历史 | 原始板块行情 | 申万官网趋势数据可回溯至 1999 年；限当前一级/二级口径 | `--force` 整窗重抓，默认逐板断点续跑；旧口径只读 |
 | 龙虎榜 basic | 原始披露 | 交易所官方源实测沪深可回溯至 2015 年、北交所至 2021 年开市；同花顺主采深度待验证；深圳失败才由官方补缺 | 同花顺校验通过即完整；完整官方日默认保留，`--force` 才替换；实际重抓日原子替换 |
 | 龙虎榜滚动统计 | 物化派生数据 | 由 basic 与窗前 60 日历日输入派生 | 按当前公式 DELETE+INSERT 重算；staging 复用完整输入且窗外零写入 |
@@ -38,19 +39,29 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 
 把 `PG_DSN` 中的用户、密码、主机和库名换成实际值。后续命令都在仓库根目录、同一个 shell 中执行；如果另开终端，需要重新设置 `PG_DSN`。
 
+> CLI 与核心默认使用写账号 `PG_DSN`。MCP 的 10 个 DB 工具只读独立受限账号 `MCP_PG_DSN`（#239 已实现），缺失时返回统一配置错误且不回退到 `PG_DSN`；`mx_search` 在 MX 上游前先预检该配置；stdio 启动不依赖 PostgreSQL。受限角色 SQL、回滚与验证见 [MCP 受限角色授权](mcp-pg-role.md)，生产授权未执行。
+
 **成功标志**：`.venv/bin/qstock-scheduler --help` 能显示命令列表。
 
 ### 2. 初始化数据表
 
-按 [README 的 MCP 配置示例](../README.md#安装与接入) 配置并重启 MCP client。client 配置的 `env` 中也要设置同一个 `PG_DSN`，不能只依赖 shell 中的 `export`。
+执行固定 CLI 初始化入口：
 
-在 MCP client 中调用一次 `init_database`，参数为：
-
-```json
-{"backfill_history": false}
+```bash
+.venv/bin/qstock-scheduler init
 ```
 
-不要开启 `backfill_history`：它会触发全市场全历史回溯，不是本指南的 90 个交易日刷新。
+该命令完成建表和轻量初始化，不采集或写入个股 raw/qfq。MCP 不提供 `init_database`，也不执行 DDL；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。当前 MCP 固定 13 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI）。CLI 当前共 27 个子命令，外部契约快照见 `docs/contracts/qstock-external-contract.json`。全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
+
+独立空库也可以使用纯 SQL bootstrap，再执行 `qstock-scheduler init` 初始化数据：
+
+```bash
+createdb <数据库名>
+psql -d <数据库名> -v ON_ERROR_STOP=1 -f scripts/qstock_schema.sql
+.venv/bin/qstock-scheduler init
+```
+
+`scripts/qstock_schema.sql` 只包含现役表、序列、约束和索引，不含业务数据、角色或权限，只支持空库一次性执行，不支持重复执行和旧库升级。重新生成固定入口为 `.venv/bin/python scripts/qstock_schema.py`，维护 DSN 经 `QSTOCK_TEST_MAINT_DSN` 提供；生成器只使用随机 `qstock_test_schema_*` 专用库，上游请求为 0。
 
 **成功标志**：返回 `status="ok"`，且 `parts.stock_list.status="ok"`。如果返回 `partial_error`，查看 `failed_parts` 和各 part 的错误，修正后重试；不要继续跑全量任务。
 
@@ -62,18 +73,18 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 .venv/bin/qstock-scheduler coverage --trading-days 90
 ```
 
-查看各数据面的 `missing_days` 和 `status`，再确认是否按本指南覆盖窗内数据。预检发现缺口时返回退出码 1，表示“覆盖不完整”，不是命令自身故障。空库可跳过本步。
+查看各数据面的 `missing_days` 和 `status`，再确认是否按本指南覆盖窗内数据。预检发现缺口时返回退出码 1，表示“覆盖不完整”，不是命令自身故障。空库可跳过本步。个股缺省按固定 qfq 核验；如需单独检查内部 raw，再显式执行一次 `--adj none`，两者覆盖与 pending 结论不能混用。缺省核验必备清单全部七段，`--sections a,b,c` 可只核指定段（历史分析窗口常用 `stock_daily,index_daily,market_boards,lhb`）。
 
-已有库还要保存窗外业务行与复权口径基线，供第 8 步做刷新前后对照。把 `START`/`END` 换成实际窗口：
+已有库还要保存窗外业务行，供第 8 步做刷新前后对照。把 `START`/`END` 换成实际窗口：
 
 ```bash
 psql "$PG_DSN" -c "
-SELECT 'stock_daily' AS section, md5(string_agg(md5(stock_daily::text), '' ORDER BY md5(stock_daily::text))) FROM stock_daily WHERE trade_date NOT BETWEEN 'START' AND 'END'
+SELECT 'stock_daily_qfq' AS section, md5(string_agg(md5(stock_daily_qfq::text), '' ORDER BY md5(stock_daily_qfq::text))) FROM stock_daily_qfq WHERE trade_date NOT BETWEEN 'START' AND 'END'
+UNION ALL SELECT 'stock_daily_raw', md5(string_agg(md5(stock_daily_raw::text), '' ORDER BY md5(stock_daily_raw::text))) FROM stock_daily_raw WHERE trade_date NOT BETWEEN 'START' AND 'END'
 UNION ALL SELECT 'index_daily', md5(string_agg(md5(index_daily::text), '' ORDER BY md5(index_daily::text))) FROM index_daily WHERE trade_date NOT BETWEEN 'START' AND 'END'
 UNION ALL SELECT 'market_boards', md5(string_agg(md5(market_boards::text), '' ORDER BY md5(market_boards::text))) FROM market_boards WHERE trade_date NOT BETWEEN 'START' AND 'END'
 UNION ALL SELECT 'lhb_basic', md5(string_agg(md5(lhb_basic::text), '' ORDER BY md5(lhb_basic::text))) FROM lhb_basic WHERE trade_date NOT BETWEEN 'START' AND 'END'
 UNION ALL SELECT 'lhb_stock_statistic', md5(string_agg(md5(lhb_stock_statistic::text), '' ORDER BY md5(lhb_stock_statistic::text))) FROM lhb_stock_statistic WHERE trade_date NOT BETWEEN 'START' AND 'END';
-SELECT adj, COUNT(*) FROM stock_daily GROUP BY adj ORDER BY adj;
 " > /tmp/qstock_before.txt
 ```
 
@@ -89,25 +100,35 @@ SELECT adj, COUNT(*) FROM stock_daily GROUP BY adj ORDER BY adj;
 
 **成功标志**：`status="ok"`，`rows_upserted` 大于 0。若为 `empty` 或 `error`，不要继续；根据输出中的 `attempted_sources` 排查数据源后重跑。
 
-### 5. 用 20 只个股做日线冒烟
+### 5. 在隔离测试库做 qfq 初始化冒烟
 
-先验证数据源、复权口径和写库链路：
-
-```bash
-.venv/bin/qstock-scheduler daily --all --limit 20 --trading-days 90 --force
-```
-
-**成功标志**：`status="ok"`、`failed=0`，20 只股票均有结果。若为 `partial_error` 或 `error`，先查看 `results` 中失败股票的原因，修正后重跑本命令，不要直接开始全量任务。
-
-### 6. 刷新全市场个股日线
+`--codes` 只允许 `qstock_test*`。使用独立测试库和固定截止日，验证完整响应、分页、字段、价格精度和提交工件：
 
 ```bash
-.venv/bin/qstock-scheduler daily --all --trading-days 90 --force --throttle 1
+PG_DSN=postgresql://localhost/qstock_test_qfq \
+  .venv/bin/qstock-scheduler qfq-backfill \
+  --codes 600519,000001 --start 20120101 --end <固定截止日> \
+  --report-dir files/qfq-backfill-smoke
 ```
 
-全量通常需要约 1.5–2 小时。进度日志输出到 stderr，最终 JSON 输出到 stdout；长时间运行不等于卡死，请保留 1 秒/只的节流。
+检查纯 `adjustflag=2` 响应、`value_origin=upstream_qfq`、实际 `qfq_anchor_date`、10 位价格、amount 万元、volume 股，以及 `manifest.json`、响应哈希和 `qfq_backfill_commit`。混合响应整窗隔离，不计入可用 qfq 覆盖。小样本只证明当次窗口和代码，不外推全市场工期或长期上游容量。
 
-**成功标志**：`status="ok"`、`failed=0`。失败时根据 `results` 定位问题，修正后重跑同一命令。
+### 6. 初始化全市场 qfq
+
+目标库全量运行必须显式选择 `--all`，固定窗口、Universe、备份和报告目录。生产写操作还须操作者独立确认并显式设置生产开关：
+
+```bash
+QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
+  .venv/bin/qstock-scheduler qfq-backfill --all \
+  --start 20120101 --end <固定截止日> \
+  --max-runtime-seconds 7200 \
+  --backup-dir files/qfq-backfill-backup \
+  --report-dir files/qfq-backfill-full
+```
+
+运行前按 `docs/qfq-cli-design.md` 完成目标库、当前水位、预计断点、上游请求、写入表、耗时上限、备份恢复和并发预检。`init` 与 `daily` 都不承担这一步。#250 已交付 `qfq-restore-baseline` 与恢复后的有界追赶：从基线日 `T+1` 处理到显式 `end`，详见 ADR 0021 §1.4 和 `docs/qfq-catchup-cli.md`。实际备份/恢复、三级恢复保真检查及生产全链路验收归 #221，固定入口见 `docs/restore-acceptance-cli.md`，不默认重新全量抓取。
+
+**成功标志**：`status="ok"` 且提交清单符合本次 Universe；含 `3` 的隔离窗口单独披露，不能把响应归档数量当作可用 qfq 覆盖。中断或 `partial_error` 时按同一 manifest 和恢复矩阵续跑，不删除报告目录重新开始。
 
 ### 7. 刷新指数、申万板块和龙虎榜
 
@@ -124,26 +145,29 @@ SELECT adj, COUNT(*) FROM stock_daily GROUP BY adj ORDER BY adj;
 .venv/bin/qstock-scheduler lhb --trading-days 90 --force
 ```
 
-每条命令成功后再执行下一条。`status="ok"` 表示执行成功；龙虎榜正常无数据的日期会记入 `empty_days`，不属于失败。申万 `--force` 会忽略同窗口成功台账并重抓；个股与申万不加 `--force` 时仍保留各自的默认补缺口/断点续跑行为。龙虎榜不加 `--force` 时会保留完整官方日并优先复用 staging 输入，本指南的整窗刷新应显式带 force。
+每条命令成功后再执行下一条。`status="ok"` 表示执行成功；龙虎榜正常无数据的日期会记入 `empty_days`，不属于失败。申万 `--force` 会忽略同窗口成功台账并重抓；qfq 初始化没有 `--force`，新运行使用新报告目录，续跑只认同一 manifest。龙虎榜不加 `--force` 时会保留完整官方日并优先复用 staging 输入，本指南的整窗刷新应显式带 force。
 
-执行龙虎榜命令时保留 stdout JSON，核对 `source`、`source_detail`、`preserved` 与采集台账：主采、后备和官方保留应如实标注，不得把同花顺或混合来源记成纯官方。个股、指数和申万也要检查各自命令的 `failed`、逐标的失败结果及部分失败明细，不能只凭最终退出码继续。
+执行龙虎榜命令时保留 stdout JSON，核对 `source`、`source_detail`、`preserved` 与采集台账：主采、后备和官方保留应如实标注，不得把同花顺或混合来源记成纯官方。qfq、指数和申万也要检查各自命令的失败清单、逐标的结果及部分失败明细，不能只凭最终退出码继续。
 
-上述命令省略 `--end` 时，都截止最近一个已收盘交易日。若要回补到指定截止日，给快速引导中的 `daily`、`index`、`backfill`、`lhb` 以及下一步的 `coverage` **全部添加同一个** `--end YYYYMMDD`，不要混用窗口。
+上述指数、申万和龙虎榜命令省略 `--end` 时，都截止最近一个已收盘交易日。若要回补到指定截止日，给 `qfq-backfill`、`index`、`backfill`、`lhb` 以及下一步的 `coverage` **全部使用同一个** `--end YYYYMMDD`，不要混用窗口。
 
 ### 8. 验收覆盖结果
 
 ```bash
-.venv/bin/qstock-scheduler coverage --trading-days 90
+.venv/bin/qstock-scheduler coverage --trading-days 90 --adj qfq \
+  --sections stock_daily,index_daily,market_boards,lhb
 ```
+
+这里显式核验 qfq 日期连续性，并披露 pending 与混合响应隔离。本步是历史分析窗口验收，用 `--sections` 只核四段；不带 `--sections` 时 `coverage` 会按必备清单核全部七段（另含 `zt_pool`、`strong_stocks`、`sw_board_valuation` 三个逐日段，日采段未跑会在 `summary.gaps` 计入）。若还要检查内部 raw，另跑一次 `--adj none`；raw 覆盖不能代替 qfq 覆盖。
 
 **完成标准**：返回 `status="ok"`，且 `summary.gaps=0`。逐项检查，而不是只看退出码：
 
 - 顶层 `range` 与 `calendar_days` 是预期的 90 个交易日窗口；
-- `stock_daily`、`index_daily`、`market_boards` 中各标的的 `first_date`、`last_date`、`rows` 和 `missing_days` 覆盖完整，`status="ok"`；
+- qfq、`index_daily`、`market_boards` 各标的的 `first_date`、`last_date`、`rows` 和 `missing_days` 覆盖完整，`status="ok"`；qfq pending 与混合窗口没有未披露项；
 - `lhb` 逐日的 `basic_rows`、`statistic_rows` 与 `ledger_status` 相互印证：有 basic 的日期必须有滚动统计，确认空日应有 `empty` 台账，不应残留 `error`；
-- 个股、指数和申万的刷新结果及相应采集台账也要无未处理的 `error`/`partial_error`，不能只检查龙虎榜台账。
+- qfq、指数和申万的结果及相应采集台账也要无未处理的 `error`/`partial_error`，不能只检查龙虎榜台账。
 
-已有库将第 3 步的两条 SQL 再执行一次，保存为 `/tmp/qstock_after.txt`，然后运行 `diff -u /tmp/qstock_before.txt /tmp/qstock_after.txt`：无输出才证明窗外业务行未变，各复权口径行数也未被意外合并；如有差异，先停止验收并定位原因，不能用 `summary.gaps=0` 掩盖窗外改动。
+已有库将第 3 步的 SQL 再执行一次，保存为 `/tmp/qstock_after.txt`，然后运行 `diff -u /tmp/qstock_before.txt /tmp/qstock_after.txt`：无输出才证明窗外业务行未变；如有差异，先停止验收并定位原因，不能用 `summary.gaps=0` 掩盖窗外改动。
 
 如果有缺口，`coverage` 返回 `status="error"`、退出码 1。查看 `sections` 中对应标的或日期的 `missing_days`、`status` 和采集台账状态，重跑对应刷新命令后再次验收。`coverage` 只读数据库，不会自动补数；其他命令退出码 0 也不能替代这一步。
 
@@ -156,10 +180,12 @@ SELECT adj, COUNT(*) FROM stock_daily GROUP BY adj ORDER BY adj;
 ### 通用规则
 
 - 命令格式为 `qstock-scheduler <子命令> [参数]`；本章示例使用仓库内的 `.venv/bin/qstock-scheduler`。
-- 写库命令依赖 `PG_DSN`。日期使用 `YYYYMMDD`；`--trading-days N` 按 A 股交易日历计算，不是 N 个自然日。
+- 写库命令依赖 `PG_DSN`；MCP 的 DB 工具依赖显式 `MCP_PG_DSN`（不回退 `PG_DSN`）。日期使用 `YYYYMMDD`；`--trading-days N` 按 A 股交易日历计算，不是 N 个自然日。
 - stdout 输出最终结构化 JSON，进度和日志输出到 stderr。通常退出码 0 表示成功，1 表示执行失败或验收有缺口，2 表示参数解析错误；对拍命令的差异语义见对应专项手册。
 - 写库操作按业务键幂等，可重复执行；采集台账为 append-only 审计记录。幂等不等于可撤销，覆盖旧值前仍需备份。
+- **baostock 使用实例租约**（ADR 0019/#173）：CLI 数据命令首次实际抓取时自动申请、命令结束自动释放；MCP 由 agent 获得用户确认后显式申请。锁冲突返回 `baostock_locked`，不静默换源；崩溃残留确认 stale 后用 `release --force`。详见 [baostock 实例租约](baostock-lease.md)。
 - `--check`、`--verify`、`--probe`、`parity` 和 `coverage` 不执行写库抓取，但部分命令会读数据库或直接请求上游。
+- **外部契约校验**：MCP 工具名与 wire inputSchema、CLI 命令集合的基线快照位于 `docs/contracts/qstock-external-contract.json`；改动 MCP 或 CLI 入口后执行 `python scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json`，一致退出 0、有差异退出 1。
 
 ### 初始化与历史数据
 
@@ -174,23 +200,49 @@ SELECT adj, COUNT(*) FROM stock_daily GROUP BY adj ORDER BY adj;
   ```
 
 - **关键参数**：`--check` 逐源比较清单行数、代码集合和北交所覆盖，不落库。
-- **结果判断**：默认模式关注 `status`、`rows_upserted`、`bse_rows`；用于 `daily --all` 前，清单不能为空。
+- **结果判断**：默认模式关注 `status`、`rows_upserted`、`bse_rows`；用于 `qfq-backfill --all` 前，清单不能为空。
 - **详细手册**：[股票清单 CLI](stock-list-cli.md)。
 
-#### `daily`：个股日线抓取、区间刷新与三源对拍
+#### `qfq-backfill` / `qfq-refresh`：qfq 初始化与单票恢复
 
-- **写库**：抓取模式写 `stock_daily` 并落台账；`--check` 不写库。
+- **写库**：从 baostock 获取完整 `adjustflag=2` 单票响应，经校验后事务替换 `stock_daily_qfq`，并写提交与运行工件；混合响应整窗隔离。
 - **常用命令**：
 
   ```bash
-  .venv/bin/qstock-scheduler daily --codes 600519,000001 --date 20261023
-  .venv/bin/qstock-scheduler daily --all --trading-days 90 --force --throttle 1
-  .venv/bin/qstock-scheduler daily --codes 600519 --date 20261023 --check
+  .venv/bin/qstock-scheduler qfq-backfill --all --start 20120101 --end 20261023
+  .venv/bin/qstock-scheduler qfq-refresh --code 600519 --end 20261023 --reason "人工复核后恢复"
   ```
 
-- **关键参数**：`--codes` 与 `--all` 二选一；`--limit` 配合 `--all` 冒烟；`--adj` 可选 `qfq/hfq/none`；`--force` 整窗重抓；`--throttle` 控制逐股间隔；`--check` 对拍结束日数据。
-- **结果判断**：抓取模式应为 `status="ok"`、`failed=0`；`partial_error` 时查看逐股 `results`。对拍差异见 `diffs`。
-- **详细手册**：[个股日线 CLI](daily-source-cli.md)。
+- **结果判断**：核对 manifest、响应/业务哈希、`qfq_backfill_commit`、实际锚日期与 pending；归档完成不等于可用 qfq 覆盖完整。
+- **详细手册**：[qfq 初始化、续跑与人工刷新](qfq-cli-design.md)。
+
+#### `restore-backup` / `restore-verify`：数据库备份恢复与保真验收
+
+- **写库**：备份阶段只读源库；恢复阶段写入另一个没有 public 表的空库，拒绝源库与目标相同。非测试库恢复另需生产写开关和独立人工确认。
+- **常用命令**：
+
+  ```bash
+  PG_DSN=postgresql://localhost/qstock_prod .venv/bin/qstock-scheduler restore-backup --report-dir files/restore-acceptance
+  PG_DSN=postgresql://localhost/qstock_test_restore \
+  MCP_PG_DSN=postgresql://localhost/qstock_test_restore \
+    .venv/bin/qstock-scheduler restore-verify --report-dir files/restore-acceptance --mcp-server .venv/bin/qstock-mcp
+  ```
+
+- **结果判断**：核对 22 张现役表定义、固定种子抽样键与整行哈希、8 个保留数据库查询接口的真实 stdio MCP 响应；只有 `restore-report.json` 为 `status="ok"` 才可生成 #250 恢复基线。全程上游请求数为 0。`restore-verify` 不自动派生 DSN，操作者须分别显式提供 `PG_DSN` 给 CLI 与 `MCP_PG_DSN` 给其子 stdio MCP（子进程继承环境）；恢复保真验收不执行生产角色授权。
+- **详细手册**：[数据库备份恢复与恢复保真检查](restore-acceptance-cli.md)。
+
+#### `daily`：个股 raw 单日三源对拍
+
+- **写库**：否；逐源直取上游 raw，不读写数据库业务表。
+- **常用命令**：
+
+  ```bash
+  .venv/bin/qstock-scheduler daily --check --codes 600519,000001 --date 20261023
+  ```
+
+- **关键参数**：`--check` 与 `--codes` 必填；`--date` 缺省当日；固定 `adj=none`。不提供全市场、区间或写库模式。
+- **结果判断**：逐源检查 `sources` 和 `diffs`；命令完成不代表字段完全一致，也不证明库内覆盖完整。
+- **详细手册**：[个股 raw 对拍 CLI](daily-source-cli.md)。
 
 #### `index`：指数日线回补、当日补采与覆盖核验
 
@@ -246,9 +298,9 @@ SELECT adj, COUNT(*) FROM stock_daily GROUP BY adj ORDER BY adj;
   .venv/bin/qstock-scheduler coverage --start 20260601 --end 20261023
   ```
 
-- **关键参数**：使用 `--trading-days`，或成对使用 `--start/--end`；可用 `--end` 配合 `--trading-days` 指定截止日。
+- **关键参数**：使用 `--trading-days`，或成对使用 `--start/--end`；可用 `--end` 配合 `--trading-days` 指定截止日。`--adj qfq` 为缺省固定前复权核验，`--adj none` 独立核验 raw；两者不共用覆盖或 pending 结论。
 - **结果判断**：`status="ok"` 且 `summary.gaps=0` 才通过；`missing_days` 和 `status="gap"` 用于定位缺口。发现缺口时退出码 1。
-- **详细说明**：核验个股、7 大指数、申万板块和龙虎榜；快速引导第 8 步给出完整使用顺序。
+- **详细说明**：核验个股（qfq/raw）、7 大指数、库内申万 801 码双级板块、龙虎榜逐日，以及 `zt_pool`/`strong_stocks`/`sw_board_valuation` 三个逐日段（有行或台账 ok/empty 即就绪，issue #274）；实时快照与营业部榜不可回补，不入必备清单。快速引导第 8 步给出完整使用顺序。
 
 ### 日常采集
 
@@ -308,18 +360,32 @@ SELECT adj, COUNT(*) FROM stock_daily GROUP BY adj ORDER BY adj;
 - **结果判断**：抓取模式检查 `status` 和 boards section；对拍差异是核验结果，具体语义见专项手册。
 - **详细手册**：[申万板块 CLI](sw-boards-cli.md)。
 
-#### `sw-dict`：在线刷新申万成分字典
+#### `sw-dict`：申万成分字典导入（在线刷新 / 本地文件）
 
-- **写库**：是，以申万官网分类文件为准清空重载 `sw` 体系。
+- **写库**：是，以分类 xls 文件为准清空重载 `sw` 体系（固定 `source_system='sw'`）；写库前显式幂等 `ensure_schema`。
 - **常用命令**：
 
   ```bash
   .venv/bin/qstock-scheduler sw-dict
   .venv/bin/qstock-scheduler sw-dict --url '<分类 xls 直链>'
+  .venv/bin/qstock-scheduler sw-dict --file /path/to/StockClassifyUse_stock.xls
   ```
 
-- **关键参数**：`--url` 指定分类 xls 直链，缺省使用申万官网文件。这是成分字典维护命令，不是板块行情回补命令。
+- **关键参数**：`--url` 指定分类 xls 直链，`--file` 直接导入本地 xls；两者互斥，缺省（都不传）走在线默认 URL。这是成分字典维护/回滚命令，不是板块行情回补命令。stdout 输出 JSON，退出码 0 成功 / 1 失败 / 2 参数错误。
 - **结果判断**：检查 `status` 和导入结果；失败时不要继续依赖新字典做自算板块验收。
+- **详细手册**：[申万板块 CLI](sw-boards-cli.md)。
+
+#### `sw-meta`：申万行业名称表种子导入
+
+- **写库**：是，读取内置 CSV 种子按 `industry_code` 幂等 upsert `sw_industry_meta`，不碰 `sw_industry_class` 成分变更史；写库前显式幂等 `ensure_schema`。
+- **常用命令**：
+
+  ```bash
+  .venv/bin/qstock-scheduler sw-meta
+  ```
+
+- **关键参数**：无参数；种子随仓库内置（`src/qstock_mcp/data/sw_industry_meta.csv`），重复执行行数不变。名称修正流程为改种子 CSV 后重跑本命令。stdout 输出 JSON，退出码 0 成功 / 1 失败 / 2 参数错误。
+- **结果判断**：检查 `status` 与 `rows`。
 - **详细手册**：[申万板块 CLI](sw-boards-cli.md)。
 
 #### `limitpool`：涨停池采集与强势股自算

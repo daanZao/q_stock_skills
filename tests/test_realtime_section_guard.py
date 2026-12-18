@@ -4,8 +4,8 @@
   （detail=realtime_section_no_backfill），零落库；
 - indices 段落库前校验行级日期==请求日期，不符即 section error（date_mismatch）零落库；
 - snapshot API 生效日期≠传入日期：status error + detail=date_mismatch，零落库；
-- 交易时段内（交易日 09:30–15:00）stock_daily/index_daily 写路径跳过当日行落库
-  （响应带 note），盘中 fetch/query 正常返回数据；盘后行为不变。
+- 交易时段内（交易日 09:30–15:00）index_daily 写路径跳过当日行落库（响应带
+  deferred），历史行照常；morning 盘中拒绝采集当日 raw/qfq。
 """
 
 from datetime import datetime, timezone, timedelta
@@ -14,24 +14,19 @@ import psycopg2
 
 from qstock_mcp.db import ensure_schema
 from qstock_mcp.tools_board import fetch_board_snapshot
-from qstock_mcp.tools_daily import fetch_daily, query_daily
 from qstock_mcp.tools_init import init_database
 from qstock_mcp.tools_snapshot import fetch_market_snapshot
 
 from fakes import (
     INDEX_ROWS,
-    FakeAdapter,
     FakeBoardAdapter,
     FakeInitAdapter,
     FakeSnapshotAdapter,
-    trading_rows,
 )
 
 _TZ8 = timezone(timedelta(hours=8))
 # 2026-10-16 为周五交易日；10:30 盘中 / 16:00 盘后
 _INTRADAY = datetime(2026, 10, 16, 10, 30, tzinfo=_TZ8)
-_AFTER_CLOSE = datetime(2026, 10, 16, 16, 0, tzinfo=_TZ8)
-_TODAY = "20261016"
 
 
 def _init(pg_test):
@@ -192,45 +187,6 @@ def test_snapshot_no_param_api_date_accepted(pg_test):
 
 
 # ---------------------------------------------------------------- 盘中禁写
-
-
-def test_intraday_daily_write_skipped(pg_test):
-    """盘中 fetch_daily：当日行不落库、响应带 note；历史行照常落库。"""
-    _init(pg_test)
-    result = fetch_daily(
-        "600519", start="20261013", end=_TODAY,
-        adapters=[FakeAdapter("efake", rows_fn=trading_rows)], now=_INTRADAY,
-    )
-    assert result["status"] == "ok"
-    assert "note" in result
-    assert _count(pg_test, "stock_daily", "WHERE trade_date = '20261016'") == 0
-    assert _count(pg_test, "stock_daily", "WHERE trade_date < '20261016'") > 0
-
-
-def test_intraday_query_returns_but_not_persisted(pg_test):
-    """盘中 query_daily：返回含当日行（标注 note）但不落库，再查不累积。"""
-    _init(pg_test)
-    out = query_daily(
-        "600519", start="20261013", end=_TODAY,
-        adapters=[FakeAdapter("efake", rows_fn=trading_rows)], now=_INTRADAY,
-    )
-    assert out["status"] == "ok"
-    assert "note" in out
-    dates = [r["trade_date"] for r in out["rows"]]
-    assert _TODAY in dates  # 盘中数据正常返回
-    assert _count(pg_test, "stock_daily", "WHERE trade_date = '20261016'") == 0
-
-
-def test_after_close_daily_write_unchanged(pg_test):
-    """盘后行为不变：当日行正常落库，无 note。"""
-    _init(pg_test)
-    result = fetch_daily(
-        "600519", start="20261013", end=_TODAY,
-        adapters=[FakeAdapter("efake", rows_fn=trading_rows)], now=_AFTER_CLOSE,
-    )
-    assert result["status"] == "ok"
-    assert "note" not in result
-    assert _count(pg_test, "stock_daily", "WHERE trade_date = '20261016'") == 1
 
 
 def test_intraday_init_index_daily_skips_today(pg_test):

@@ -1,5 +1,7 @@
 # 申万行业名称映射（sw_industry_meta 种子）来源验证与合并记录
 
+> **时点说明（2026-12-16 #238 文档同步）**：本文记录 2026-10-17 时点的验证与导入入口；当时 `import_sw_industry_meta` 为 MCP 工具。该工具已于 #238 退出 MCP，由固定 CLI 入口 `qstock-scheduler sw-meta` 承接（无参数、内置 CSV 种子、写库前显式幂等 `ensure_schema`，stdout JSON、退出码 0/1/2）；名称种子约定仍有效，原文保留作当时证据。
+
 日期：2026-10-17（issue #74）
 
 **调研问题**：成分字典（`import_board_classification` 导入的申万分类 .xls）只有 6 位行业代码、没有名称；需要为 `sw_industry_meta` 找到公开可信的「代码 → 名称 + 层级」来源，验证其完整性，并产出可复现的种子与导入入口。

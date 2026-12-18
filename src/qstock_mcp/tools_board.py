@@ -43,8 +43,8 @@ boards 行业段申万承接（issue #118，spec #111）：boards section 的 fa
 分类文件）经 SwSResearchAdapter 申万专属协议供调度 CLI 调用。申万不发布的
 量比/领涨股/资金流三字段按 #113 第四态语义废弃：PLANNED_ABSENT_BOARD_FIELDS
 机器可读声明进 boards 响应与台账 detail，列恒 NULL 不报故障；板块历史回补
-（1999 起）走 scheduler backfill --source sw，申万官网故障时复盘降级用库内
-自算 query_sw_board_daily（daily-review skill 板块节降级节）。
+（1999 起）走 scheduler backfill --source sw，申万官网 current/trend 缺失时复盘
+只披露缺口；库内自算 query_sw_board_daily 仅供研究/诊断，不作正式降级。
 
 第四态 planned_absent（issue #113，spec #111/#102，ADR 0007 补记）：已定方向
 待接线的 section 在 PLANNED_ABSENT_SECTIONS 登记后以第四态占位——循环内最先
@@ -61,18 +61,19 @@ zt_pool/strong_stocks 承载切换（issue #120，spec #111，ADR 0012）——�
   纪律：不进入同源重试）+ 封禁探测命中按 upstream_unreachable 语义上报
   （THS IP 级封禁视同连接级故障，触发核心 section 中止线）。单池失败、
   他池成功时拿到的池照常落库并以 partial_error 报告（lhb 部分失败同构）。
-- strong_stocks → 库内自算（tools_strong）：stock_daily 60 日新高 ∪
-  zt_pool 近 10 日多次涨停；输入缺失（当日无日线）按 no_data_for_date
-  正常语义跳过，非故障不中止。
+- strong_stocks → 库内自算（tools_strong，#215）：固定 qfq 60 日新高 ∪
+  zt_pool 近 10 日多次涨停；必需输入缺失按 no_data_for_date 正常语义跳过，
+  pending/混合隔离仅阻断新高分支，非故障不中止。
 """
 
 import logging
 from datetime import datetime, timezone
-from typing import Sequence
+from typing import Any, Sequence
 
 from .adapters import (
     BoardAdapter,
     FetchError,
+    LhbAdapter,
     default_adapters,
     default_boards_adapters,
     default_index_spot_adapters,
@@ -80,7 +81,7 @@ from .adapters import (
 )
 from .adapters._bse_codes import market_of
 from .adapters._lhb_detail import seat_problem
-from .dates import normalize_date, today_str
+from .dates import last_closed_trading_day, normalize_date, today_str
 from .db import connect
 from .fetch_chain import (
     UPSTREAM_RETRY_ADVICE,
@@ -90,17 +91,28 @@ from .fetch_chain import (
     fetch_index_spot_with_fallback,
     fetch_section_with_fallback,
 )
-from .ledger import already_collected, record_collection, summarize_attempted
+from .ledger import (
+    already_collected,
+    record_collection,
+    summarize_attempted,
+    truncate_rows_to_bytes,
+)
 from .output import error as _error
 from .repository import (
     BOARD_QUERY_TABLES,
     BOARD_SECTION_TABLES,
+    SW_CLASS_SOURCE_SYSTEM,
+    SW_INDUSTRY_CLASS_TABLE,
     recompute_lhb_statistic,
     replace_lhb_basic_day,
     replace_lhb_details_day,
+    replace_lhb_yyb_day,
     select_board_rows,
+    select_complete_lhb_detail_parent_keys,
     select_latest_board_date,
     select_lhb_statistic,
+    select_sw_dict_as_of,
+    select_sw_industry_class_as_of,
     upsert_board_rows,
     upsert_lhb_day,
 )
@@ -226,22 +238,27 @@ def _zt_pool_section(conn, trade_date: str, started) -> dict:
 
 
 def _strong_stocks_section(conn, trade_date: str, started) -> dict:
-    """strong_stocks 段（issue #120）：库内自算（tools_strong）+ 落库 + 落账。
+    """strong_stocks 段：复用固定 qfq 派生核心，原子替换并披露分支状态。"""
+    from .derived_replay import replace_strong_day_rows
+    from .tools_strong import compute_strong_result
 
-    自算输入缺失（stock_daily 当日无数据）按 no_data_for_date 正常语义跳过：
-    非故障、不中止——先经 daily 入口补当日日线后重跑本段即可。
-    """
-    from .tools_strong import compute_strong_rows
-
-    rows = compute_strong_rows(conn, trade_date)
+    computed = compute_strong_result(conn, trade_date)
+    rows = computed["rows"]
+    disclosure = {
+        "pending_codes": computed["pending_codes"],
+        "quarantined_codes": computed["quarantined_codes"],
+    }
     if rows is None:
-        note = ("stock_daily 当日无数据，跳过自算"
-                "（先经 daily 入口补当日日线后重跑）")
+        gaps = {
+            key: computed[key]
+            for key in ("qfq_days_missing", "zt_pool_days_missing", "stock_list_rows")
+        }
+        note = "固定 qfq/zt_pool 输入不完整，跳过自算；不得只计算单一分支"
         record_collection(
             conn, trade_date=trade_date, section="strong_stocks",
             status="empty", source="selfcalc", rows=0,
             error_kind="no_data_for_date",
-            detail="selfcalc_skip: stock_daily 无当日行", started_at=started,
+            detail=f"selfcalc_skip: {gaps}", started_at=started,
         )
         return {
             "rows": 0,
@@ -249,15 +266,24 @@ def _strong_stocks_section(conn, trade_date: str, started) -> dict:
             "source": "selfcalc",
             "empty_kind": "no_data_for_date",
             "note": note,
+            "input_gaps": gaps,
+            **disclosure,
         }
-    n = _upsert_section(conn, "strong_stocks", rows, trade_date)
+    n = replace_strong_day_rows(conn, trade_date, rows)
     record_collection(
-        conn, trade_date=trade_date, section="strong_stocks", status="ok",
-        source="selfcalc", rows=n,
-        detail="selfcalc: stock_daily 60日新高 ∪ zt_pool 近10日多次涨停",
+        conn, trade_date=trade_date, section="strong_stocks",
+        status="empty" if not rows else "ok", source="selfcalc", rows=n,
+        detail=(
+            "selfcalc: stock_daily_qfq 60日新高 ∪ zt_pool 近10日多次涨停；"
+            f"pending={len(computed['pending_codes'])}，"
+            f"mixed_adjustflag={len(computed['quarantined_codes'])}（仅影响新高分支）"
+        ),
         started_at=started,
     )
-    res: dict = {"rows": n, "source": "selfcalc", "status": "ok"}
+    res: dict = {
+        "rows": n, "source": "selfcalc", "status": "ok",
+        "price_basis": "qfq", **disclosure,
+    }
     if not rows:
         res["empty_kind"] = "no_data_for_date"
     return res
@@ -292,7 +318,7 @@ def _upsert_section(conn, section: str, data, trade_date: str) -> int:
 
 
 def _patch_major_indices(
-    adapters: Sequence[BoardAdapter], data: list[dict]
+    adapters: Sequence[Any], data: list[dict]
 ) -> tuple[list[dict], dict | None]:
     """indices 段白名单定点补漏（issue #49）：对照 MAJOR_INDICES 检查覆盖，
     缺者按单 code 补抓，返回 (含补抓行的行列表, patch 报告)。
@@ -363,12 +389,16 @@ def _lhb_detail_key_sets(
     return expected, unknown
 
 
-def _validated_lhb_details(data: dict) -> tuple[list[dict], list[str]]:
+def _validated_lhb_details(data: dict, trade_date: str) -> tuple[list[dict], list[str]]:
     groups: dict[tuple[str, str], list[dict]] = {}
     unknown: set[tuple[str, str]] = set()
     errors = list(data.get("detail_errors") or [])
     for row in data.get("lhb_stock_detail") or []:
         key = (row["stock_code"], row.get("lhb_reason") or "")
+        row_date = row.get("trade_date")
+        if row_date is not None and row_date != trade_date:
+            errors.append(f"{key[0]} {key[1]}: 席位详情日期不符 {row_date} != {trade_date}")
+            continue
         market = _lhb_detail_market(row["stock_code"])
         if market is None:
             unknown.add(key)
@@ -460,9 +490,10 @@ def _merge_lhb_basic_fallback(data: dict, primary_source: str, fallback, trade_d
         patched_markets = []
         patched_rows = 0
         for market in failed_markets:
+            expected_market = {"szse": "sz", "sse": "sh", "bse": "bj"}[market]
             additions = [
                 row for row in fallback_rows
-                if _lhb_market(row["stock_code"]) == market
+                if _lhb_detail_market(row["stock_code"]) == expected_market
                 and row.get("trade_date") == trade_date
             ]
             if not additions:
@@ -492,7 +523,8 @@ def _merge_lhb_basic_fallback(data: dict, primary_source: str, fallback, trade_d
     ]
     if "szse" in resolved:
         merged["lhb_stock_detail"] = list(data.get("lhb_stock_detail") or []) + [
-            row for row in fallback_details if _lhb_market(row["stock_code"]) == "szse"
+            row for row in fallback_details
+            if _lhb_detail_market(row["stock_code"]) == "sz"
         ]
         if fallback_detail_errors:
             merged["detail_errors"] = list(data.get("detail_errors") or []) + fallback_detail_errors
@@ -523,7 +555,7 @@ def fetch_board_snapshot(
     trade_date: str | None = None,
     sections: str | Sequence[str] | None = None,
     adapters: Sequence[BoardAdapter] | None = None,
-    lhb_adapters: Sequence[BoardAdapter] | None = None,
+    lhb_adapters: Sequence[LhbAdapter] | None = None,
     lhb_history: bool = False,
     lhb_staging_rows: list[dict] | None = None,
     lhb_fallback=None,
@@ -617,6 +649,7 @@ def fetch_board_snapshot(
                 # 生产路径：库内自算（issue #120）
                 results[name] = _strong_stocks_section(conn, effective, started)
                 continue
+            chain: Sequence[Any]
             if adapters is not None:
                 chain = (
                     lhb_adapters
@@ -700,7 +733,7 @@ def fetch_board_snapshot(
                 data = dict(data)
                 (
                     data["lhb_stock_detail"], data["detail_errors"],
-                ) = _validated_lhb_details(data)
+                ) = _validated_lhb_details(data, effective)
             source = r["source"]
             szse_primary = data.get("szse_primary") if name == "lhb" else None
             if szse_primary and szse_primary["source"] != r["source"]:
@@ -798,11 +831,23 @@ def fetch_board_snapshot(
                     conn, effective, data["lhb_basic"],
                     data.get("lhb_stock_detail") or [],
                 )
-                for table, date_col, key_cols, fields in BOARD_SECTION_TABLES["lhb"][1:]:
-                    written += upsert_board_rows(
-                        conn, table, date_col, key_cols, fields, effective,
-                        data[table],
-                    )
+                # 营业部两榜按交易日整体替换（ADR 0023）：trade_date 取抓取时刻最近
+                # 已收盘交易日、fetch_date 记实际抓取日；子项失败传 None 保留旧行。
+                yyb_errors = [
+                    error for error in (data.get("errors") or [])
+                    if error.startswith(("lhb_yyb_capital:", "lhb_yyb_most:"))
+                ]
+                written += replace_lhb_yyb_day(
+                    conn,
+                    last_closed_trading_day(),
+                    today,
+                    None if any(
+                        e.startswith("lhb_yyb_capital:") for e in yyb_errors
+                    ) else (data.get("lhb_yyb_capital") or []),
+                    None if any(
+                        e.startswith("lhb_yyb_most:") for e in yyb_errors
+                    ) else (data.get("lhb_yyb_most") or []),
+                )
             else:
                 written = _upsert_section(conn, name, data, effective)
             res: dict = {
@@ -833,11 +878,7 @@ def fetch_board_snapshot(
                 expected_details, unknown_details = _lhb_detail_key_sets(
                     detail_parent_rows
                 )
-                actual_details = {
-                    (row["stock_code"], row.get("lhb_reason") or "")
-                    for row in data.get("lhb_stock_detail") or []
-                    if (row["stock_code"], row.get("lhb_reason") or "") in expected_details
-                }
+                actual_details = select_complete_lhb_detail_parent_keys(conn, effective)
                 detail_missing = len(expected_details - actual_details)
                 detail_status = (
                     "ok" if detail_missing == 0
@@ -970,14 +1011,59 @@ def fetch_board_snapshot(
     return {"status": "ok", **payload}
 
 
+def _sw_industry_class_query(
+    conn, tool: str, params: dict, as_of: str | None, code: str | None
+) -> dict:
+    """申万成分字典 point-in-time 归属查询（issue #256）。
+
+    as_of 缺省取字典 max(effective_date)；按 effective_date <= as_of 取每股最新
+    归属，一级/二级由行业码前缀派生、名称取自 sw_industry_meta。返回体量沿用
+    采集台账的 50KB 硬上限，超限从 stock_code 序末尾截断并带 truncated 标记。
+    """
+    rows = (
+        select_sw_industry_class_as_of(conn, as_of, code)
+        if as_of is not None
+        else []
+    )
+    rows, truncated = truncate_rows_to_bytes(rows)
+    out: dict = {
+        "status": "ok",
+        "tool": tool,
+        "params": params,
+        "table": SW_INDUSTRY_CLASS_TABLE,
+        "trade_date": as_of,
+        "basis": "point_in_time",
+        "source_system": SW_CLASS_SOURCE_SYSTEM,
+        "count": len(rows),
+        "rows": rows,
+        "note": (
+            "sw_industry_class 仅读 'sw' 体系：按 effective_date <= trade_date 取"
+            "每股最新归属（point-in-time）；一级 = 行业码前 2 位 + 0000、二级 = 前 4 位"
+            " + 00，名称取自 sw_industry_meta，缺码为 null。字典无该股归属时不出行，"
+            "按归属未确认处理，不伪造。"
+        ),
+    }
+    if truncated:
+        out["truncated"] = True
+        out["note"] += (
+            " 返回体量超 50KB，已从 stock_code 序末尾截断；请用 code 过滤缩小范围。"
+        )
+    return out
+
+
 def query_board_data(
     table: str,
     trade_date: str | None = None,
     code: str | None = None,
 ) -> dict:
-    """库内盘面数据查询：按表/日期/代码过滤；日期缺省取该表库内最新日期。
+    """库内盘面/成分数据查询：按表/日期/代码过滤；日期缺省取该表库内最新日期。
 
-    lhb_yyb_* 两表的日期列为 fetch_date（抓取日语义），参数仍叫 trade_date。
+    lhb_yyb_* 两表按交易日快照（ADR 0023）：`trade_date` 为快照归属交易日（抓取
+    时刻最近已收盘交易日）、`fetch_date` 为实际抓取日；查询与缺省最新都按
+    `trade_date`，参数仍叫 trade_date。
+    sw_industry_class（issue #256）为成分字典表：trade_date 是 point-in-time
+    生效日上限（effective_date <= trade_date 取每股最新归属），缺省取字典
+    max(effective_date)；code 为该表 stock_code。
     """
     tool = "query_board_data"
     params = {"table": table, "trade_date": trade_date, "code": code}
@@ -997,6 +1083,9 @@ def query_board_data(
     if err:
         return _error(tool, params, err)
     try:
+        if table == SW_INDUSTRY_CLASS_TABLE:
+            as_of = trade_date if trade_date is not None else select_sw_dict_as_of(conn)
+            return _sw_industry_class_query(conn, tool, params, as_of, code)
         if trade_date is None:
             trade_date = select_latest_board_date(conn, table, date_col)
         rows = (

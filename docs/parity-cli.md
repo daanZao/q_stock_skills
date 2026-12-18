@@ -14,7 +14,7 @@ THS 页面级探测）：
 
    | 面 | 对拍工具 | 比对口径 |
    | --- | --- | --- |
-   | boards | `sw-boards --check` 同工具（三方位） | 申万官网收盘截面 vs 库内 market_boards 行 vs 库内自算 query_sw_board_daily |
+   | boards | `sw-boards --check` 同工具（三方位） | 申万官网收盘截面 vs 库内 market_boards 行 vs 库内自算 query_sw_board_daily；自算仅研究/诊断，不作正式降级或等价判据 |
    | snapshot | `snapshot --check` 同工具（三源） | 腾讯批量报价 vs 腾讯 rank 榜单 vs 新浪直连，逐字段容差比对 |
    | indices | `index_parity.compare_index_spot_sources`（本 ticket 新增） | 腾讯 vs 新浪指数快照逐 code 字段级比对（新浪量比为结构性缺项跳过） |
    | lhb | `lhb --check` 同工具 | 交易所官方 vs 新浪互补：股票集合 / 全日成交额 / 席位净买额 |

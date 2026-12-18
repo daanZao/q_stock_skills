@@ -1,0 +1,601 @@
+{
+  "cli": {
+    "command_count": 27,
+    "commands": [
+      "backfill",
+      "baostock-lock",
+      "close",
+      "coverage",
+      "daily",
+      "derived-replay",
+      "direct-export",
+      "direct-restore",
+      "fundamentals",
+      "index",
+      "init",
+      "lhb",
+      "limitpool",
+      "morning",
+      "parity",
+      "qfq-backfill",
+      "qfq-catchup",
+      "qfq-refresh",
+      "qfq-restore",
+      "qfq-restore-baseline",
+      "restore-backup",
+      "restore-verify",
+      "snapshot",
+      "stock-list",
+      "sw-boards",
+      "sw-dict",
+      "sw-meta"
+    ]
+  },
+  "excluded_tools": [
+    "fetch_board_snapshot",
+    "fetch_market_snapshot",
+    "import_board_classification",
+    "import_sw_industry_meta"
+  ],
+  "issue": 238,
+  "mcp": {
+    "tool_count": 13,
+    "tools": [
+      {
+        "inputSchema": {
+          "properties": {
+            "action": {
+              "default": "status",
+              "title": "Action",
+              "type": "string"
+            },
+            "force": {
+              "default": false,
+              "title": "Force",
+              "type": "boolean"
+            },
+            "owner": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Owner"
+            },
+            "reason": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Reason"
+            }
+          },
+          "title": "baostock_lockArguments",
+          "type": "object"
+        },
+        "name": "baostock_lock"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "stock_code": {
+              "title": "Stock Code",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stock_code"
+          ],
+          "title": "get_fundamentalsArguments",
+          "type": "object"
+        },
+        "name": "get_fundamentals"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "tool_query": {
+              "title": "Tool Query",
+              "type": "string"
+            }
+          },
+          "required": [
+            "tool_query"
+          ],
+          "title": "mx_queryArguments",
+          "type": "object"
+        },
+        "name": "mx_query"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "query": {
+              "title": "Query",
+              "type": "string"
+            },
+            "subject_code": {
+              "default": "_market",
+              "title": "Subject Code",
+              "type": "string"
+            },
+            "subject_type": {
+              "default": "market",
+              "title": "Subject Type",
+              "type": "string"
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "title": "mx_searchArguments",
+          "type": "object"
+        },
+        "name": "mx_search"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Code"
+            },
+            "table": {
+              "title": "Table",
+              "type": "string"
+            },
+            "trade_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Trade Date"
+            }
+          },
+          "required": [
+            "table"
+          ],
+          "title": "query_board_dataArguments",
+          "type": "object"
+        },
+        "name": "query_board_data"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "limit": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "section": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Section"
+            },
+            "status": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Status"
+            },
+            "trade_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Trade Date"
+            }
+          },
+          "title": "query_collection_logArguments",
+          "type": "object"
+        },
+        "name": "query_collection_log"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "conclusion_type": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Conclusion Type"
+            },
+            "subject_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Subject Code"
+            },
+            "subject_type": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Subject Type"
+            },
+            "trade_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Trade Date"
+            }
+          },
+          "title": "query_conclusionsArguments",
+          "type": "object"
+        },
+        "name": "query_conclusions"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "days": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Days"
+            },
+            "end": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "End"
+            },
+            "start": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Start"
+            },
+            "stock_code": {
+              "title": "Stock Code",
+              "type": "string"
+            }
+          },
+          "required": [
+            "stock_code"
+          ],
+          "title": "query_daily_qfqArguments",
+          "type": "object"
+        },
+        "name": "query_daily_qfq"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "end": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "End"
+            },
+            "index_code": {
+              "title": "Index Code",
+              "type": "string"
+            },
+            "limit": {
+              "default": 120,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "start": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Start"
+            }
+          },
+          "required": [
+            "index_code"
+          ],
+          "title": "query_index_dailyArguments",
+          "type": "object"
+        },
+        "name": "query_index_daily"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "end": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "End"
+            },
+            "limit": {
+              "default": 20,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "start": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Start"
+            },
+            "subject_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Subject Code"
+            },
+            "subject_type": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Subject Type"
+            }
+          },
+          "title": "query_newsArguments",
+          "type": "object"
+        },
+        "name": "query_news"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "aggregate": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Aggregate"
+            },
+            "limit": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Limit"
+            },
+            "order": {
+              "default": "desc",
+              "title": "Order",
+              "type": "string"
+            },
+            "order_by": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Order By"
+            },
+            "stock_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Stock Code"
+            },
+            "trade_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Trade Date"
+            }
+          },
+          "title": "query_snapshotArguments",
+          "type": "object"
+        },
+        "name": "query_snapshot"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "industry_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Industry Code"
+            },
+            "level": {
+              "default": 1,
+              "title": "Level",
+              "type": "integer"
+            },
+            "trade_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Trade Date"
+            }
+          },
+          "title": "query_sw_board_dailyArguments",
+          "type": "object"
+        },
+        "name": "query_sw_board_daily"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "conclusion_type": {
+              "title": "Conclusion Type",
+              "type": "string"
+            },
+            "payload": {
+              "title": "Payload"
+            },
+            "subject_code": {
+              "title": "Subject Code",
+              "type": "string"
+            },
+            "subject_type": {
+              "title": "Subject Type",
+              "type": "string"
+            },
+            "trade_date": {
+              "title": "Trade Date",
+              "type": "string"
+            }
+          },
+          "required": [
+            "subject_type",
+            "subject_code",
+            "trade_date",
+            "conclusion_type",
+            "payload"
+          ],
+          "title": "save_conclusionArguments",
+          "type": "object"
+        },
+        "name": "save_conclusion"
+      }
+    ]
+  },
+  "schema_version": 1
+}

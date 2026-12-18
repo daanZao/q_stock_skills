@@ -2,8 +2,8 @@
 
 覆盖：申万双级板块清单驱动回补、回补行 source='swsresearch' 标注、业务键
 幂等重跑、断点续跑（sw-backfill 台账前缀）、连续失败熔断、板块清单抓取
-失败 error 契约、默认窗口 19990101 起（历史深至 1999，5/10 日涨跌数据
-基础）、scheduler backfill --source sw 接线。
+失败 error 契约、默认窗口 19990101 起（只看窗口起点，上游实际深度见 #261）、
+scheduler backfill --source sw 接线。
 """
 
 import json
@@ -181,7 +181,7 @@ def test_sw_backfill_force_preserves_rows_outside_window(pg_ready):
 
 
 def test_sw_backfill_default_window_from_1999(pg_ready):
-    """默认窗口 19990101 起：历史深度直达 1999（5/10 日涨跌数据基础）。"""
+    """默认窗口起点固定 19990101（只看窗口起点；上游实际深度见 #261）。"""
     adapters = [_adapter_with_window()]
     out = fetch_sw_boards_backfill(end=END, adapters=adapters, now=NOW)
     assert out["window"]["start"] == "19990101"

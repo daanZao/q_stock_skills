@@ -9,7 +9,7 @@ lhb_basic 金额口径：buy/sell/net 由席位明细自算（买前五合计/�
 东财同口径），total_amount = buy + sell（与存量行口径一致）；全日成交金额
 （万元）随行携带 day_amount 元数据键供对拍使用（repository 落库忽略非列键）。
 close_price/change_percent 官方汇总不提供（偏离值≠涨跌幅，不伪造置 null；
-可与 stock_daily join 补齐）；换手率仅在披露原因为"换手率达到X%"时从文本提取。
+可与 stock_daily_qfq join 补齐）；换手率仅在披露原因为"换手率达到X%"时从文本提取。
 lhb_stock_statistic 不在本适配器承载（issue #114 code-review 修正，spec 冲突
 修正）：由库内 lhb_basic 近 60 日历日窗口滚动自算（repository.
 recompute_lhb_statistic，库内 basic 派生），新浪 ggtj 回归 `lhb --check`
@@ -123,18 +123,24 @@ def _market_or_none(stock_code: str) -> str | None:
 class ExchangeLhbAdapter:
     """沪深北交易所官方龙虎榜适配器（BoardAdapter.fetch_lhb 契约）。
 
-    返回 lhb_basic + 沪深 lhb_stock_detail + 两个 yyb 子表；
+    返回 lhb_basic + 沪深 lhb_stock_detail + 两个 yyb 子表（`include_yyb=False`
+    时跳过两个 yyb 子表，见 `default_lhb_history_adapters`）；
     lhb_stock_statistic 由库内自算，不在本适配器抓取范围。
     """
 
     name = "exchange"
 
     def __init__(
-        self, *, pause_s: float = DETAIL_PAUSE_S, clock=time.sleep, szse_primary=None
+        self, *, pause_s: float = DETAIL_PAUSE_S, clock=time.sleep, szse_primary=None,
+        include_yyb: bool = True,
     ):
         self._pause = pause_s
         self._clock = clock
         self._szse_primary = szse_primary
+        # yyb 两表只有当前快照语义、上游无日期参数，历史回溯与统计前置 staging
+        # 不写它们（docs/lhb-source-cli.md「链序」）；历史链置 False，既不做无效
+        # 上游请求，也不让 yyb 瞬时失败把 staging/历史日判成 partial_error（#266）。
+        self._include_yyb = include_yyb
 
     # ---------------------------------------------------------------- 入口
 
@@ -155,10 +161,13 @@ class ExchangeLhbAdapter:
             result.update(getattr(e, "source_meta", {}))
             result["lhb_basic"] = []
             result["lhb_stock_detail"] = []
-        for table, fn in [
+        result["lhb_yyb_capital"] = []
+        result["lhb_yyb_most"] = []
+        yyb_items = [
             ("lhb_yyb_capital", self._fetch_yyb_capital),
             ("lhb_yyb_most", self._fetch_yyb_most),
-        ]:
+        ] if self._include_yyb else []
+        for table, fn in yyb_items:
             try:
                 result[table] = fn(trade_date)
             except Exception as e:  # noqa: BLE001 - 单子项失败不拖垮其他
@@ -178,6 +187,24 @@ class ExchangeLhbAdapter:
             log.warning("交易所龙虎榜部分子项失败: %s", "; ".join(errors))
             result["errors"] = errors
         return result
+
+    def fetch_yyb(self) -> dict:
+        """营业部两榜当前快照（上游无日期参数）：返回两表行与子项错误。
+
+        不受 `include_yyb` 门控：历史链 `fetch_lhb` 不逐日抓 yyb（ADR 0023），
+        但回溯运行开始时仍经本方法取**一次**当前快照写入当日交易日（见
+        tools_lhb 的回溯快照落库）。子项失败只进 `errors`，不抛异常。
+        """
+        out: dict = {"lhb_yyb_capital": [], "lhb_yyb_most": [], "errors": []}
+        for table, fn in (
+            ("lhb_yyb_capital", self._fetch_yyb_capital),
+            ("lhb_yyb_most", self._fetch_yyb_most),
+        ):
+            try:
+                out[table] = fn("")
+            except Exception as e:  # noqa: BLE001 - 单子项失败不拖垮另一榜
+                out["errors"].append(f"{table}: {e}")
+        return out
 
     # ---------------------------------------------------------------- lhb_basic
 
@@ -249,18 +276,21 @@ class ExchangeLhbAdapter:
         ]
         return rows, errors, metadata, details
 
-    def _szse_summary(self, dash: str, page: int) -> dict:
-        # 性能验证（2026-10-27）：单线程、5 秒间隔请求 3 个汇总页均断连；
-        # 最小安全间隔、TPS 与并发能力待验证。3 次尝试及 0.5/1 秒退避是防御性
-        # 重试参数，不代表上游已验证性能指标。
+    def _retry_request(self, fn, *args, **kwargs):
+        # 性能验证（2026-10-27）：深交所汇总单线程、5 秒间隔请求 3 页均断连；
+        # 最小安全间隔、TPS 与并发能力待验证。汇总、个股明细与上交所文件的
+        # 3 次尝试及 0.5/1 秒退避均为防御性参数，不代表上游已验证性能指标。
         for attempt in range(3):
             try:
-                return _lhb_szse.fetch_summary(dash, dash, page=page)
+                return fn(*args, **kwargs)
             except FetchError:
                 if attempt == 2:
                     raise
                 self._clock(0.5 * (2 ** attempt))
         raise AssertionError("unreachable")
+
+    def _szse_summary(self, dash: str, page: int) -> dict:
+        return self._retry_request(_lhb_szse.fetch_summary, dash, dash, page=page)
 
     def _szse_basic(self, trade_date: str) -> list[dict]:
         """深交所：汇总翻页 + 个股席位明细。"""
@@ -283,7 +313,9 @@ class ExchangeLhbAdapter:
                     )
                     continue
                 self._clock(self._pause)
-                d = _lhb_szse.fetch_detail(dash, r["zqdm"], r["zbdm"])
+                d = self._retry_request(
+                    _lhb_szse.fetch_detail, dash, r["zqdm"], r["zbdm"]
+                )
                 rows.append(
                     _basic_row(
                         d["trade_date"] or trade_date,
@@ -299,7 +331,9 @@ class ExchangeLhbAdapter:
         return rows
 
     def _sse_basic(self, trade_date: str) -> list[dict]:
-        parsed = _lhb_sse.fetch_trade_file(dash_date(trade_date))
+        parsed = self._retry_request(
+            _lhb_sse.fetch_trade_file, dash_date(trade_date)
+        )
         rows = []
         for s in parsed["stocks"]:
             rows.append(

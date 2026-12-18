@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from qstock_mcp.adapters import _lhb_bse, _lhb_sse, _lhb_szse
+from qstock_mcp.adapters._lhb_detail import seat_problem
 from qstock_mcp.adapters._lhb_sina import parse_seat_jsonp, seat_net
 from qstock_mcp.adapters.base import FetchError
 
@@ -112,6 +113,138 @@ def test_sse_parse_empty_file_returns_no_stocks():
         {"fileContents": ["  上海证券交易所每日交易信息", "", "交易日期:2026年10月18日"]}
     )
     assert parsed["trade_date"] == "20261018" and parsed["stocks"] == []
+
+
+_BUY_5 = [(f"买{i}营业部", float(i) * 10) for i in range(1, 6)]
+_SELL_5 = [(f"卖{i}营业部", float(i) * 100) for i in range(1, 6)]
+
+
+def _sse_block(code: str, name: str, buy, sell) -> list[str]:
+    return [
+        f"      证券代码: {code}        证券简称: {name}",
+        "      --------------------------------",
+        "      买入营业部名称:        成交金额(元):",
+        *(f"  ({i}) {seat}   {yuan:.2f}" for i, (seat, yuan) in enumerate(buy, 1)),
+        "      卖出营业部名称:        成交金额(元):",
+        *(f"  ({i}) {seat}   {yuan:.2f}" for i, (seat, yuan) in enumerate(sell, 1)),
+    ]
+
+
+def test_sse_parse_binds_seat_blocks_per_section_and_cumulative_summary():
+    """#266：席位块只绑定本情形汇总行；带「异常期间」列的六~十汇总行不再整段漏掉。"""
+    lines = [
+        "  上海证券交易所每日交易信息",
+        "交易日期:2026年10月08日",
+        "一、有价格涨跌幅限制的日收盘价格涨幅偏离值达到7%的前五只证券:",
+        " 1、A股",
+        "    (1)  603928   某某股份   9.93%   6721210   4461.78",
+        *_sse_block("603928", "某某股份", _BUY_5, _SELL_5),
+        "六、非S证券连续三个交易日内收盘价格涨幅偏离值累计达到20%的证券:",
+        " 1、A股",
+        "    (1)  603928   某某股份   22.43%   96274723   80423.04  10.07-10.08",
+        *_sse_block("603928", "某某股份", _SELL_5, _BUY_5),
+    ]
+    parsed = _lhb_sse.parse_sse_trade_file({"fileContents": lines})
+    assert parsed["trade_date"] == "20261008"
+    stocks = parsed["stocks"]
+    assert len(stocks) == 2
+    first, cumulative = stocks
+    # 两个情形各自一份父行、各自 5 条席位：不再并进同一父组触发「席位重复」整组拒收
+    assert first["reason"].startswith("一、") and cumulative["reason"].startswith("六、")
+    assert cumulative["deviation"] == pytest.approx(22.43)
+    assert cumulative["amount_wan"] == pytest.approx(80423.04)
+    assert len(first["buy_seats"]) == 5 and len(first["sell_seats"]) == 5
+    assert len(cumulative["buy_seats"]) == 5 and len(cumulative["sell_seats"]) == 5
+    assert first["buy_seats"][0]["seat"] == "买1营业部"
+    assert cumulative["buy_seats"][0]["seat"] == "卖1营业部"
+    # 每个父组都能通过席位校验（此前因串挂被判定"席位重复"整组拒收）
+    for stock in stocks:
+        rows = [
+            {
+                "seat_type": side, "seat_name": seat["seat"],
+                "buy_amount": None, "sell_amount": seat["yuan"] / 1e4,
+                "net_buy_amount": None,
+            }
+            for side, seats in (("buy", stock["buy_seats"]),
+                                ("sell", stock["sell_seats"]))
+            for seat in seats
+        ]
+        assert seat_problem(rows) is None
+
+
+def test_sse_parse_skips_non_a_summary_and_subsectionless_section():
+    """#266：B 股小节不落行；无 `1、A股` 小节标记的段落（融资买入等）按 A 股纳入且
+    汇总行不再掉进 `_SEAT_RE` 变成垃圾席位。"""
+    lines = [
+        "交易日期:2026年10月08日",
+        "一、有价格涨跌幅限制的日收盘价格涨幅偏离值达到7%的前五只证券:",
+        " 1、A股",
+        "    (1)  600241   时代万恒   9.93%   1000000   100.00",
+        "      证券代码: 600241        证券简称: 时代万恒",
+        "      卖出营业部名称:        成交金额(元):",
+        "  (1) 卖1营业部   5.00",
+        " 2、B股",
+        "    (1)  900901   云赛B股   9.93%   500000   50.00",
+        "十一、单只标的证券的当日融资买入数量达到当日该证券总交易量的50％以上:",
+        "        证券代码     证券简称      成交占比%         成交量        成交金额(万元)",
+        "    (1)  520870        巴西ETF        56.35%        20707187            2569.76",
+        "      证券代码: 520870        证券简称: 巴西ETF",
+    ]
+    parsed = _lhb_sse.parse_sse_trade_file({"fileContents": lines})
+    codes = [s["code"] for s in parsed["stocks"]]
+    assert codes == ["600241", "520870"]  # B 股 900901 不纳入
+    by_code = {s["code"]: s for s in parsed["stocks"]}
+    # ETF 汇总行不再掉进席位解析被塞进上一只股票的卖出列表
+    assert by_code["600241"]["sell_seats"] == [{"seat": "卖1营业部", "yuan": 5.0}]
+    assert by_code["520870"]["reason"].startswith("十一、")
+    assert by_code["520870"]["buy_seats"] == [] and by_code["520870"]["sell_seats"] == []
+
+
+def test_sse_parse_skips_orphan_stock_block(caplog):
+    """#266：找不到本情形汇总行的席位块跳过并告警，绝不跨情形串挂。"""
+    lines = [
+        "交易日期:2026年10月08日",
+        "一、有价格涨跌幅限制的日收盘价格涨幅偏离值达到7%的前五只证券:",
+        " 1、A股",
+        "    (1)  600241   时代万恒   9.93%   1000000   100.00",
+        *_sse_block("600999", "无汇总行", _BUY_5, _SELL_5),
+    ]
+    with caplog.at_level("WARNING"):
+        parsed = _lhb_sse.parse_sse_trade_file({"fileContents": lines})
+    assert [s["code"] for s in parsed["stocks"]] == ["600241"]
+    assert parsed["stocks"][0]["buy_seats"] == []  # 未绑定席位块行不挂到别的父组
+    assert parsed["stocks"][0]["sell_seats"] == []
+    assert "无本情形汇总行可绑定" in caplog.text
+
+
+def test_sse_parse_flat_summary_without_deviation(caplog):
+    """#266：五（无涨跌幅限制首日）汇总行没有偏离值列，仍按 A 股纳入；
+    非 A 小节的席位块静默跳过、不告警。"""
+    lines = [
+        "交易日期:2026年09月01日",
+        "一、有价格涨跌幅限制的日收盘价格涨幅偏离值达到7%的前五只证券:",
+        " 1、A股",
+        "    (1)  600241   时代万恒   9.93%   1000000   100.00",
+        " 2、B股",
+        "    (1)  900901   云赛B股   9.93%   500000   50.00",
+        *_sse_block("900901", "云赛B股", _BUY_5, _SELL_5),
+        "五、无价格涨跌幅限制首个交易日的证券:",
+        " 1、A股",
+        "        证券代码    证券简称                成交量        成交金额(万元)",
+        "    (1)  601123    N马矿                   77992335          197879.23",
+        *_sse_block("601123", "N马矿", _BUY_5, _SELL_5),
+    ]
+    with caplog.at_level("WARNING"):
+        parsed = _lhb_sse.parse_sse_trade_file({"fileContents": lines})
+    by_code = {s["code"]: s for s in parsed["stocks"]}
+    assert set(by_code) == {"600241", "601123"}  # B 股 900901 不落行
+    five = by_code["601123"]
+    assert five["reason"].startswith("五、")
+    assert five["deviation"] is None
+    assert five["volume"] == pytest.approx(77992335.0)
+    assert five["amount_wan"] == pytest.approx(197879.23)
+    assert len(five["buy_seats"]) == 5 and len(five["sell_seats"]) == 5
+    assert caplog.text == ""  # 非 A 小节席位块静默跳过
 
 
 # ---------------------------------------------------------------- 北交所

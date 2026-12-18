@@ -57,8 +57,9 @@ SNAPSHOT_FIELDS = (
 STOCK_LIST_FIELDS = ("stock_code", "stock_name")
 
 # 盘面快照（issue #5）：各 section 行 dict 的键集，与落库表列一一对应（日期列除外，
-# 见 repository.BOARD_SECTION_TABLES）。行可自带日期键（trade_date/fetch_date）覆盖
-# 工具层传入的日期（如 lhb_basic 的"上榜日"、指数快照源的"最新交易日"列）。
+# 见 repository.BOARD_SECTION_TABLES）。行可自带日期键（trade_date）覆盖工具层传入
+# 的日期（如 lhb_basic 的"上榜日"、指数快照源的"最新交易日"列）；yyb 两表另带
+# fetch_date 抓取日列（ADR 0023：trade_date 归属快照交易日、fetch_date 只记抓取日）。
 INDEX_FIELDS = (
     "index_code",
     "index_name",
@@ -166,6 +167,7 @@ LHB_STATISTIC_FIELDS = (
 )
 
 LHB_YYB_CAPITAL_FIELDS = (
+    "fetch_date",
     "rank",
     "seat_name",
     "total_amount",
@@ -176,6 +178,7 @@ LHB_YYB_CAPITAL_FIELDS = (
 )
 
 LHB_YYB_MOST_FIELDS = (
+    "fetch_date",
     "rank",
     "seat_name",
     "appear_count",
@@ -208,7 +211,7 @@ def import_akshare():
     到调用点。akshare_adapter 与 sina_adapter 共用此入口（issue #112）。
     """
     try:
-        import akshare as ak
+        import akshare as ak  # type: ignore[import-untyped]
     except ImportError as e:
         raise FetchError("akshare 未安装：pip install qstock-mcp[sources]") from e
     return ak
@@ -279,12 +282,51 @@ class DailyAdapter(Protocol):
     ) -> list[dict]: ...
 
 
+class QfqDailyAdapter(Protocol):
+    """完整单票 qfq 响应；价格用 Decimal 字符串精度，amount 已转为万元。"""
+
+    name: str
+
+    def fetch_qfq_daily(self, stock_code: str, start: str, end: str) -> list[dict]: ...
+
+    def fetch_qfq_daily_result(
+        self, stock_code: str, start: str, end: str
+    ) -> dict:
+        """原始 fields/rows、映射行与页数；#211 暂存、分页终止证明和工件使用。"""
+        ...
+
+
+class QfqEventAdapter(Protocol):
+    """qfq 日常事件检测与单票 fore 历史；不读取 back/adjustFacto(r)。"""
+
+    name: str
+
+    def fetch_qfq_daily_events(self, trade_date: str) -> list[dict]: ...
+
+    def fetch_qfq_factor_history(
+        self, stock_code: str, start: str, end: str
+    ) -> list[dict]: ...
+
+
 class SnapshotAdapter(Protocol):
     name: str
 
     def fetch_market_snapshot(self) -> dict:
         """单次全市场快照 → {"trade_date": str | None, "rows": [snapshot dict]}。"""
         ...
+
+
+class IndexSpotAdapter(Protocol):
+    name: str
+
+    def fetch_indices(self, trade_date: str) -> list[dict]: ...
+    def fetch_index_spot(self, index_code: str) -> list[dict]: ...
+
+
+class LhbAdapter(Protocol):
+    name: str
+
+    def fetch_lhb(self, trade_date: str) -> dict: ...
 
 
 class BoardAdapter(Protocol):

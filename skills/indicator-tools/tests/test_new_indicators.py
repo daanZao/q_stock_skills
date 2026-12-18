@@ -1,8 +1,8 @@
 """T2 新增指标（corr / vol_price / promote）管道行为测试。
 
 只测管道外部行为：stdin JSON → stdout JSON + 退出码，不测内部函数。
-corr 为多标的输入（{"series": {代码: query_daily 输出}}），vol_price 复用
-query_daily 单标的契约，promote 为昨日/今日连板数据输入。
+corr 为多标的输入（{"series": {代码: query_daily_qfq 输出}}），vol_price 复用
+query_daily_qfq 单标的契约，promote 为昨日/今日连板数据输入。
 """
 
 import io
@@ -60,7 +60,7 @@ def _corr_payload(series_map):
 def _daily_payload(closes, amounts=None, code="600519"):
     return {
         "status": "ok",
-        "tool": "query_daily",
+        "tool": "query_daily_qfq",
         "params": {"stock_code": code},
         "rows": _rows(closes, amounts),
     }
@@ -329,13 +329,41 @@ class TestPromote:
         assert out["promote_rate"] == 0.0
         assert out["ladder"] == {}
 
-    def test_yesterday_empty_insufficient_exit_0(self, monkeypatch, capsys):
+    def test_yesterday_empty_ladder_only_insufficient_exit_0(self, monkeypatch, capsys):
+        """昨日无连板（含昨日 zt_pool 缺失）：晋级率维度降级，今日梯队照常产出（#257）。"""
         rc, out = _run(monkeypatch, capsys, _promote_payload(
             yesterday=[],
-            today=[("600001", 1)],
+            today=[("600001", 1), ("600002", 3), ("600003", 3)],
         ), "--indicator", "promote")
         assert rc == 0
         assert out["status"] == "insufficient_data"
+        assert out["indicator"] == "promote"
+        assert out["missing_yesterday"] is True
+        assert out["promote_rate"] is None
+        assert out["promoted"] is None and out["failed"] is None
+        assert out["yesterday"] == {"trade_date": "2026-01-08", "count": 0}
+        assert out["today"] == {"trade_date": "2026-01-09", "count": 3}
+        assert out["ladder"] == {"1": 1, "3": 2}
+        assert out["ladder_detail"] == {"1": ["600001"], "3": ["600002", "600003"]}
+        assert "晋级率无意义" in out["message"]
+
+    def test_yesterday_empty_today_empty_ladder_empty(self, monkeypatch, capsys):
+        rc, out = _run(monkeypatch, capsys, _promote_payload(
+            yesterday=[], today=[],
+        ), "--indicator", "promote")
+        assert rc == 0
+        assert out["status"] == "insufficient_data"
+        assert out["missing_yesterday"] is True
+        assert out["promote_rate"] is None
+        assert out["ladder"] == {} and out["ladder_detail"] == {}
+
+    def test_ok_has_no_missing_yesterday_marker(self, monkeypatch, capsys):
+        rc, out = _run(monkeypatch, capsys, _promote_payload(
+            yesterday=[("600001", 2)], today=[("600001", 3)],
+        ), "--indicator", "promote")
+        assert rc == 0
+        assert out["status"] == "ok"
+        assert "missing_yesterday" not in out
 
     def test_missing_leg_exit_1(self, monkeypatch, capsys):
         payload = _promote_payload([("600001", 1)], [])

@@ -1,0 +1,564 @@
+-- qstock active schema for empty PostgreSQL databases.
+-- Baseline: 0.1.0rc1
+-- Generated from qstock_mcp.sql migrations; regenerate with scripts/qstock_schema.py.
+-- Run once against an empty database. Data, roles, grants, and upgrades are excluded.
+
+BEGIN;
+SET LOCAL search_path = public;
+
+CREATE TABLE public.collection_log (
+    id bigint NOT NULL,
+    trade_date character(8) NOT NULL,
+    section text NOT NULL,
+    status text NOT NULL,
+    source text,
+    rows integer,
+    error_kind text,
+    detail text,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT collection_log_status_check CHECK ((status = ANY (ARRAY['ok'::text, 'empty'::text, 'error'::text, 'planned_absent'::text])))
+);
+CREATE SEQUENCE public.collection_log_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.collection_log_id_seq OWNED BY public.collection_log.id;
+CREATE TABLE public.conclusions (
+    id bigint NOT NULL,
+    subject_type text NOT NULL,
+    subject_code text NOT NULL,
+    trade_date text NOT NULL,
+    conclusion_type text NOT NULL,
+    payload jsonb NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.conclusions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.conclusions_id_seq OWNED BY public.conclusions.id;
+CREATE TABLE public.index_daily (
+    id bigint NOT NULL,
+    index_code text NOT NULL,
+    trade_date text NOT NULL,
+    open real,
+    high real,
+    low real,
+    close real,
+    volume bigint,
+    amount double precision,
+    amplitude real,
+    change_percent real,
+    change_amount real,
+    turnover_rate real,
+    source text,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.index_daily_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.index_daily_id_seq OWNED BY public.index_daily.id;
+CREATE TABLE public.lhb_basic (
+    id bigint NOT NULL,
+    trade_date text NOT NULL,
+    stock_code text NOT NULL,
+    stock_name text,
+    close_price real,
+    change_percent real,
+    turnover_rate real,
+    lhb_reason text DEFAULT ''::text NOT NULL,
+    net_buy_amount real,
+    buy_amount real,
+    sell_amount real,
+    total_amount real,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.lhb_basic_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.lhb_basic_id_seq OWNED BY public.lhb_basic.id;
+CREATE TABLE public.lhb_stock_detail (
+    id bigint NOT NULL,
+    lhb_basic_id integer NOT NULL,
+    trade_date text NOT NULL,
+    stock_code text NOT NULL,
+    seat_name text,
+    seat_code text,
+    seat_type text,
+    amount real,
+    buy_amount real,
+    sell_amount real,
+    net_buy_amount real,
+    amount_percent real,
+    buy_count_3m integer,
+    sell_count_3m integer,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.lhb_stock_detail_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.lhb_stock_detail_id_seq OWNED BY public.lhb_stock_detail.id;
+CREATE TABLE public.lhb_stock_statistic (
+    id bigint NOT NULL,
+    trade_date text NOT NULL,
+    stock_code text NOT NULL,
+    stock_name text,
+    appear_count_3m integer,
+    buy_amount_3m real,
+    sell_amount_3m real,
+    net_buy_3m real,
+    buy_seat_count integer,
+    sell_seat_count integer,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.lhb_stock_statistic_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.lhb_stock_statistic_id_seq OWNED BY public.lhb_stock_statistic.id;
+CREATE TABLE public.lhb_yyb_capital (
+    id bigint NOT NULL,
+    trade_date text NOT NULL,
+    fetch_date text NOT NULL,
+    rank integer,
+    seat_name text NOT NULL,
+    total_amount real,
+    buy_amount real,
+    sell_amount real,
+    net_buy_amount real,
+    avg_amount_per_trade real,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.lhb_yyb_capital_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.lhb_yyb_capital_id_seq OWNED BY public.lhb_yyb_capital.id;
+CREATE TABLE public.lhb_yyb_most (
+    id bigint NOT NULL,
+    trade_date text NOT NULL,
+    fetch_date text NOT NULL,
+    rank integer,
+    seat_name text NOT NULL,
+    appear_count integer,
+    buy_amount real,
+    buy_count integer,
+    sell_amount real,
+    sell_count integer,
+    net_buy_amount real,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.lhb_yyb_most_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.lhb_yyb_most_id_seq OWNED BY public.lhb_yyb_most.id;
+CREATE TABLE public.market_boards (
+    id bigint NOT NULL,
+    trade_date text NOT NULL,
+    board_type text NOT NULL,
+    board_code text,
+    board_name text NOT NULL,
+    latest_price real,
+    change_percent real,
+    change_amount real,
+    volume bigint,
+    amount real,
+    amplitude real,
+    high real,
+    low real,
+    open real,
+    pre_close real,
+    volume_ratio real,
+    stock_count integer,
+    leading_stock text,
+    leading_change real,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    source text
+);
+CREATE SEQUENCE public.market_boards_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.market_boards_id_seq OWNED BY public.market_boards.id;
+CREATE TABLE public.market_indices (
+    id bigint NOT NULL,
+    trade_date text NOT NULL,
+    index_code text NOT NULL,
+    index_name text NOT NULL,
+    latest_price real,
+    change_percent real,
+    change_amount real,
+    volume bigint,
+    amount real,
+    amplitude real,
+    high real,
+    low real,
+    open real,
+    pre_close real,
+    volume_ratio real,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.market_indices_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.market_indices_id_seq OWNED BY public.market_indices.id;
+CREATE TABLE public.market_snapshot (
+    id bigint NOT NULL,
+    trade_date text NOT NULL,
+    stock_code text NOT NULL,
+    stock_name text,
+    latest_price real,
+    change_percent real,
+    change_amount real,
+    amplitude real,
+    high real,
+    low real,
+    open real,
+    pre_close real,
+    volume_ratio real,
+    turnover_rate real,
+    pe_ratio real,
+    pb_ratio real,
+    volume bigint,
+    amount double precision,
+    market_cap double precision,
+    float_cap double precision,
+    source text,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.market_snapshot_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.market_snapshot_id_seq OWNED BY public.market_snapshot.id;
+CREATE TABLE public.news_items (
+    id bigint NOT NULL,
+    news_code text NOT NULL,
+    subject_type text NOT NULL,
+    subject_code text NOT NULL,
+    information_type text NOT NULL,
+    title text NOT NULL,
+    content text NOT NULL,
+    publish_time timestamp with time zone NOT NULL,
+    source text,
+    url text,
+    author text,
+    ins_name text,
+    rating text,
+    raw jsonb NOT NULL,
+    fetched_at timestamp with time zone DEFAULT now()
+);
+CREATE SEQUENCE public.news_items_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.news_items_id_seq OWNED BY public.news_items.id;
+CREATE TABLE public.qfq_backfill_commit (
+    run_id text NOT NULL,
+    stock_code text NOT NULL,
+    target_hash text NOT NULL,
+    pre_hash text,
+    window_start text,
+    window_end text,
+    rows integer NOT NULL,
+    first_date text NOT NULL,
+    last_date text NOT NULL,
+    anchor_date text,
+    committed_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+CREATE TABLE public.stock_daily_qfq (
+    stock_code text NOT NULL,
+    trade_date text NOT NULL,
+    open numeric(30,10),
+    high numeric(30,10),
+    low numeric(30,10),
+    close numeric(30,10),
+    preclose numeric(30,10),
+    volume bigint,
+    amount double precision,
+    adjustflag smallint DEFAULT 2 NOT NULL,
+    turnover_rate double precision,
+    tradestatus smallint,
+    change_percent double precision,
+    is_st smallint,
+    source text NOT NULL,
+    value_origin text NOT NULL,
+    qfq_anchor_date text,
+    adjustment_status text,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT stock_daily_qfq_adjustflag CHECK ((adjustflag = ANY (ARRAY[2, 3]))),
+    CONSTRAINT stock_daily_qfq_adjustment_status CHECK (((adjustment_status IS NULL) OR (adjustment_status = ANY (ARRAY['factor_unverified'::text, 'reanchor_pending'::text])))),
+    CONSTRAINT stock_daily_qfq_value_origin CHECK ((value_origin = ANY (ARRAY['upstream_qfq'::text, 'raw_identity'::text, 'local_reanchor'::text])))
+);
+CREATE TABLE public.stock_daily_raw (
+    stock_code text NOT NULL,
+    trade_date text NOT NULL,
+    open double precision,
+    high double precision,
+    low double precision,
+    close double precision,
+    preclose double precision,
+    volume bigint,
+    amount double precision,
+    amplitude double precision,
+    change_percent double precision,
+    change_amount double precision,
+    turnover_rate double precision,
+    tradestatus smallint,
+    source text NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+CREATE TABLE public.stock_list (
+    stock_code text NOT NULL,
+    stock_name text NOT NULL,
+    source text,
+    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE public.stock_qfq_event (
+    stock_code text NOT NULL,
+    ex_date text NOT NULL,
+    fore_latest numeric NOT NULL,
+    event_factor numeric NOT NULL,
+    source text NOT NULL,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT stock_qfq_event_factor_positive CHECK ((event_factor > (0)::numeric)),
+    CONSTRAINT stock_qfq_event_fore_latest_positive CHECK ((fore_latest > (0)::numeric))
+);
+CREATE TABLE public.strong_stocks (
+    id bigint NOT NULL,
+    trade_date text NOT NULL,
+    stock_code text NOT NULL,
+    stock_name text,
+    latest_price real,
+    change_percent real,
+    volume bigint,
+    amount real,
+    turnover_rate real,
+    market_cap real,
+    consecutive_boards integer,
+    industry text,
+    reason text,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.strong_stocks_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.strong_stocks_id_seq OWNED BY public.strong_stocks.id;
+CREATE TABLE public.sw_board_valuation (
+    trade_date text NOT NULL,
+    board_code text NOT NULL,
+    board_name text NOT NULL,
+    level smallint NOT NULL,
+    close_index real,
+    turnover_rate real,
+    pe_ratio real,
+    pb_ratio real,
+    float_cap real,
+    dividend_yield real,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT sw_board_valuation_level_check CHECK ((level = ANY (ARRAY[1, 2])))
+);
+CREATE TABLE public.sw_industry_class (
+    source_system text DEFAULT 'sw'::text NOT NULL,
+    stock_code text NOT NULL,
+    board_code character(6) NOT NULL,
+    effective_date date NOT NULL,
+    updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE public.sw_industry_meta (
+    industry_code character(6) NOT NULL,
+    name text NOT NULL,
+    level smallint NOT NULL,
+    CONSTRAINT sw_industry_meta_level_check CHECK ((level = ANY (ARRAY[1, 2, 3])))
+);
+CREATE TABLE public.zt_pool (
+    id bigint NOT NULL,
+    trade_date text NOT NULL,
+    pool_type text NOT NULL,
+    stock_code text NOT NULL,
+    stock_name text,
+    latest_price real,
+    change_percent real,
+    zt_price real,
+    volume bigint,
+    amount real,
+    limit_up_time text,
+    limit_up_type text,
+    consecutive_boards integer,
+    industry text,
+    dt_price real,
+    zb_info text,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
+    sealed_amount real,
+    reason_type text
+);
+CREATE SEQUENCE public.zt_pool_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.zt_pool_id_seq OWNED BY public.zt_pool.id;
+ALTER TABLE ONLY public.collection_log ALTER COLUMN id SET DEFAULT nextval('public.collection_log_id_seq'::regclass);
+ALTER TABLE ONLY public.conclusions ALTER COLUMN id SET DEFAULT nextval('public.conclusions_id_seq'::regclass);
+ALTER TABLE ONLY public.index_daily ALTER COLUMN id SET DEFAULT nextval('public.index_daily_id_seq'::regclass);
+ALTER TABLE ONLY public.lhb_basic ALTER COLUMN id SET DEFAULT nextval('public.lhb_basic_id_seq'::regclass);
+ALTER TABLE ONLY public.lhb_stock_detail ALTER COLUMN id SET DEFAULT nextval('public.lhb_stock_detail_id_seq'::regclass);
+ALTER TABLE ONLY public.lhb_stock_statistic ALTER COLUMN id SET DEFAULT nextval('public.lhb_stock_statistic_id_seq'::regclass);
+ALTER TABLE ONLY public.lhb_yyb_capital ALTER COLUMN id SET DEFAULT nextval('public.lhb_yyb_capital_id_seq'::regclass);
+ALTER TABLE ONLY public.lhb_yyb_most ALTER COLUMN id SET DEFAULT nextval('public.lhb_yyb_most_id_seq'::regclass);
+ALTER TABLE ONLY public.market_boards ALTER COLUMN id SET DEFAULT nextval('public.market_boards_id_seq'::regclass);
+ALTER TABLE ONLY public.market_indices ALTER COLUMN id SET DEFAULT nextval('public.market_indices_id_seq'::regclass);
+ALTER TABLE ONLY public.market_snapshot ALTER COLUMN id SET DEFAULT nextval('public.market_snapshot_id_seq'::regclass);
+ALTER TABLE ONLY public.news_items ALTER COLUMN id SET DEFAULT nextval('public.news_items_id_seq'::regclass);
+ALTER TABLE ONLY public.strong_stocks ALTER COLUMN id SET DEFAULT nextval('public.strong_stocks_id_seq'::regclass);
+ALTER TABLE ONLY public.zt_pool ALTER COLUMN id SET DEFAULT nextval('public.zt_pool_id_seq'::regclass);
+ALTER TABLE ONLY public.collection_log
+    ADD CONSTRAINT collection_log_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.conclusions
+    ADD CONSTRAINT conclusions_business_key UNIQUE (subject_type, subject_code, trade_date, conclusion_type);
+ALTER TABLE ONLY public.conclusions
+    ADD CONSTRAINT conclusions_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.index_daily
+    ADD CONSTRAINT index_daily_code_date_key UNIQUE (index_code, trade_date);
+ALTER TABLE ONLY public.index_daily
+    ADD CONSTRAINT index_daily_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.lhb_basic
+    ADD CONSTRAINT lhb_basic_date_code_reason_key UNIQUE (trade_date, stock_code, lhb_reason);
+ALTER TABLE ONLY public.lhb_basic
+    ADD CONSTRAINT lhb_basic_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.lhb_stock_detail
+    ADD CONSTRAINT lhb_stock_detail_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.lhb_stock_statistic
+    ADD CONSTRAINT lhb_stock_statistic_date_code_key UNIQUE (trade_date, stock_code);
+ALTER TABLE ONLY public.lhb_stock_statistic
+    ADD CONSTRAINT lhb_stock_statistic_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.lhb_yyb_capital
+    ADD CONSTRAINT lhb_yyb_capital_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.lhb_yyb_capital
+    ADD CONSTRAINT lhb_yyb_capital_trade_date_seat_key UNIQUE (trade_date, seat_name);
+ALTER TABLE ONLY public.lhb_yyb_most
+    ADD CONSTRAINT lhb_yyb_most_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.lhb_yyb_most
+    ADD CONSTRAINT lhb_yyb_most_trade_date_seat_key UNIQUE (trade_date, seat_name);
+ALTER TABLE ONLY public.market_boards
+    ADD CONSTRAINT market_boards_date_type_name_key UNIQUE (trade_date, board_type, board_name);
+ALTER TABLE ONLY public.market_boards
+    ADD CONSTRAINT market_boards_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.market_indices
+    ADD CONSTRAINT market_indices_date_code_key UNIQUE (trade_date, index_code);
+ALTER TABLE ONLY public.market_indices
+    ADD CONSTRAINT market_indices_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.market_snapshot
+    ADD CONSTRAINT market_snapshot_date_code_key UNIQUE (trade_date, stock_code);
+ALTER TABLE ONLY public.market_snapshot
+    ADD CONSTRAINT market_snapshot_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.news_items
+    ADD CONSTRAINT news_items_business_key UNIQUE (news_code, subject_type, subject_code);
+ALTER TABLE ONLY public.news_items
+    ADD CONSTRAINT news_items_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.qfq_backfill_commit
+    ADD CONSTRAINT qfq_backfill_commit_pkey PRIMARY KEY (run_id, stock_code);
+ALTER TABLE ONLY public.stock_daily_qfq
+    ADD CONSTRAINT stock_daily_qfq_pkey PRIMARY KEY (stock_code, trade_date);
+ALTER TABLE ONLY public.stock_daily_raw
+    ADD CONSTRAINT stock_daily_raw_pkey PRIMARY KEY (stock_code, trade_date);
+ALTER TABLE ONLY public.stock_list
+    ADD CONSTRAINT stock_list_pkey PRIMARY KEY (stock_code);
+ALTER TABLE ONLY public.stock_qfq_event
+    ADD CONSTRAINT stock_qfq_event_pkey PRIMARY KEY (stock_code, ex_date);
+ALTER TABLE ONLY public.strong_stocks
+    ADD CONSTRAINT strong_stocks_date_code_key UNIQUE (trade_date, stock_code);
+ALTER TABLE ONLY public.strong_stocks
+    ADD CONSTRAINT strong_stocks_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.sw_board_valuation
+    ADD CONSTRAINT sw_board_valuation_date_code_key UNIQUE (trade_date, board_code);
+ALTER TABLE ONLY public.sw_industry_class
+    ADD CONSTRAINT sw_industry_class_pkey PRIMARY KEY (source_system, stock_code, board_code, effective_date);
+ALTER TABLE ONLY public.sw_industry_meta
+    ADD CONSTRAINT sw_industry_meta_pkey PRIMARY KEY (industry_code);
+ALTER TABLE ONLY public.zt_pool
+    ADD CONSTRAINT zt_pool_date_type_code_key UNIQUE (trade_date, pool_type, stock_code);
+ALTER TABLE ONLY public.zt_pool
+    ADD CONSTRAINT zt_pool_pkey PRIMARY KEY (id);
+CREATE INDEX idx_collection_log_date ON public.collection_log USING btree (trade_date);
+CREATE INDEX idx_collection_log_section ON public.collection_log USING btree (section, trade_date);
+CREATE INDEX idx_collection_log_status ON public.collection_log USING btree (status);
+CREATE INDEX idx_conclusions_date ON public.conclusions USING btree (trade_date);
+CREATE INDEX idx_conclusions_subject ON public.conclusions USING btree (subject_type, subject_code);
+CREATE INDEX idx_conclusions_type ON public.conclusions USING btree (conclusion_type);
+CREATE INDEX idx_index_daily_code ON public.index_daily USING btree (index_code);
+CREATE INDEX idx_index_daily_date ON public.index_daily USING btree (trade_date);
+CREATE INDEX idx_lhb_basic_code ON public.lhb_basic USING btree (stock_code);
+CREATE INDEX idx_lhb_basic_date ON public.lhb_basic USING btree (trade_date);
+CREATE INDEX idx_lhb_detail_basic ON public.lhb_stock_detail USING btree (lhb_basic_id);
+CREATE INDEX idx_lhb_detail_date ON public.lhb_stock_detail USING btree (trade_date);
+CREATE INDEX idx_lhb_detail_seat ON public.lhb_stock_detail USING btree (seat_name);
+CREATE INDEX idx_lhb_statistic_code ON public.lhb_stock_statistic USING btree (stock_code);
+CREATE INDEX idx_lhb_statistic_date ON public.lhb_stock_statistic USING btree (trade_date);
+CREATE INDEX idx_lhb_yyb_capital_fetch_date ON public.lhb_yyb_capital USING btree (fetch_date);
+CREATE INDEX idx_lhb_yyb_capital_seat ON public.lhb_yyb_capital USING btree (seat_name);
+CREATE INDEX idx_lhb_yyb_capital_trade_date ON public.lhb_yyb_capital USING btree (trade_date);
+CREATE INDEX idx_lhb_yyb_most_fetch_date ON public.lhb_yyb_most USING btree (fetch_date);
+CREATE INDEX idx_lhb_yyb_most_seat ON public.lhb_yyb_most USING btree (seat_name);
+CREATE INDEX idx_lhb_yyb_most_trade_date ON public.lhb_yyb_most USING btree (trade_date);
+CREATE INDEX idx_market_boards_date ON public.market_boards USING btree (trade_date);
+CREATE INDEX idx_market_boards_name ON public.market_boards USING btree (board_name);
+CREATE INDEX idx_market_boards_type ON public.market_boards USING btree (board_type);
+CREATE INDEX idx_market_indices_code ON public.market_indices USING btree (index_code);
+CREATE INDEX idx_market_indices_date ON public.market_indices USING btree (trade_date);
+CREATE INDEX idx_market_snapshot_code ON public.market_snapshot USING btree (stock_code);
+CREATE INDEX idx_market_snapshot_date ON public.market_snapshot USING btree (trade_date);
+CREATE INDEX idx_news_items_publish_time ON public.news_items USING btree (publish_time);
+CREATE INDEX idx_news_items_subject ON public.news_items USING btree (subject_type, subject_code);
+CREATE INDEX idx_qfq_backfill_commit_stock ON public.qfq_backfill_commit USING btree (stock_code);
+CREATE INDEX idx_stock_daily_qfq_date ON public.stock_daily_qfq USING btree (trade_date);
+CREATE INDEX idx_stock_daily_raw_date ON public.stock_daily_raw USING btree (trade_date);
+CREATE INDEX idx_strong_stocks_code ON public.strong_stocks USING btree (stock_code);
+CREATE INDEX idx_strong_stocks_date ON public.strong_stocks USING btree (trade_date);
+CREATE INDEX idx_sw_board_valuation_code ON public.sw_board_valuation USING btree (board_code);
+CREATE INDEX idx_sw_board_valuation_date ON public.sw_board_valuation USING btree (trade_date);
+CREATE INDEX idx_zt_pool_code ON public.zt_pool USING btree (stock_code);
+CREATE INDEX idx_zt_pool_date ON public.zt_pool USING btree (trade_date);
+CREATE INDEX idx_zt_pool_type ON public.zt_pool USING btree (pool_type);
+ALTER TABLE ONLY public.lhb_stock_detail
+    ADD CONSTRAINT lhb_stock_detail_lhb_basic_id_fkey FOREIGN KEY (lhb_basic_id) REFERENCES public.lhb_basic(id) ON DELETE CASCADE;
+
+COMMIT;
