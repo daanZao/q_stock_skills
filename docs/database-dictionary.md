@@ -91,8 +91,8 @@
 | `lhb_basic` | 原始事实 + L 汇总列 | `trade_date` | 按日期重取，源/详情覆盖有边界 | 未专项验证 |
 | `lhb_stock_detail` | 原始事实 + L 兼容列 | `trade_date` | 按日期重取，受市场覆盖影响 | 未专项验证 |
 | `lhb_stock_statistic` | 派生结果 | `trade_date` | 本地重算 | 未做生产重放 |
-| `lhb_yyb_capital` | 原始事实（上游累计排行） | `fetch_date` | 仅取当前 | 未专项验证 |
-| `lhb_yyb_most` | 原始事实（上游当前排行） | `fetch_date` | 仅取当前 | 未专项验证 |
+| `lhb_yyb_capital` | 原始事实（上游累计排行，当前快照） | `trade_date`（快照归属交易日）+ `fetch_date`（实际抓取日） | 仅取当前；每个交易日一份快照（ADR 0023） | 未专项验证 |
+| `lhb_yyb_most` | 原始事实（上游当前排行，当前快照） | `trade_date`（快照归属交易日）+ `fetch_date`（实际抓取日） | 仅取当前；每个交易日一份快照（ADR 0023） | 未专项验证 |
 | `stock_list` | 原始事实（当前参考清单） | 无历史业务日期轴 | 仅取当前 | 未专项验证 |
 | `news_items` | 原始事实 + 本地主体关联 | `publish_time` | 当前搜索；已存 raw 可再投影 | 未专项验证 |
 | `conclusions` | 业务产物 | `trade_date` | 只能备份/原产物恢复 | 未专项验证 |
@@ -244,17 +244,17 @@
 
 #### `lhb_yyb_capital`
 
-- **含义/键**：同花顺营业部当前累计资金榜快照，键 `(fetch_date, seat_name)`。
-- **何时写/来源**：close 和单日 lhb 经 akshare `stock_lh_yyb_capital` 写入；当前 daily-review 读取，历史 LHB 回溯不写。
+- **含义/键**：同花顺营业部当前累计资金榜的**按交易日快照**，键 `(trade_date, seat_name)`；`trade_date` 是快照归属交易日（抓取时刻最近已收盘交易日），`fetch_date` 是实际抓取日（ADR 0023）。
+- **何时写/来源**：单日 `close`/`lhb --date` 各写一份当前快照；历史回溯与统计前置 staging 不逐日请求该榜，只在回溯运行开始时取一次当前快照写入。经 akshare `stock_lh_yyb_capital` 取得；daily-review 读取。
 - **字段来源**：排名、席位和累计金额为 U/UD；卖出、净额和均额无来源保持 NULL。
-- **获取边界**：接口无日期参数，仅取当前；fetch_date 不揭示上游统计窗口，upsert 不清已消失席位。
+- **获取边界**：接口无日期参数，仅取当前；写入按 `trade_date` 整体替换当日全部行（同一天多次运行只保留最后一次，消失席位不残留），子项失败时该榜不写、保留旧行；窗口内没跑过采集的交易日没有行，上游不可回补；`fetch_date` 不揭示上游统计窗口。
 
 #### `lhb_yyb_most`
 
-- **含义/键**：同花顺营业部当前上榜排行，键 `(fetch_date, seat_name)`。
-- **何时写/来源**：close 和单日 lhb 经 akshare `stock_lh_yyb_most` 写入；当前 daily-review 读取，历史 LHB 回溯不写。
+- **含义/键**：同花顺营业部当前上榜排行的**按交易日快照**，键 `(trade_date, seat_name)`；两个日期列含义同上（ADR 0023）。
+- **何时写/来源**：单日 `close`/`lhb --date` 与回溯运行开始时的一次当前快照，经 akshare `stock_lh_yyb_most` 写入；daily-review 读取。
 - **字段来源**：排名、上榜次数和年内买入股票只数为 U/UD；`buy_amount` 实为“合计动用资金”（买+卖），不是纯买入。
-- **获取边界**：仅取当前；upsert 不清已消失席位，也不能由 fetch_date 推断统计窗口。
+- **获取边界**：同 `lhb_yyb_capital`——按 `trade_date` 整体替换、仅取当前、不能由 `fetch_date` 推断统计窗口。
 
 ### 4.4 清单、资讯、结论与台账
 

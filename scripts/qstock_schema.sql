@@ -137,6 +137,7 @@ CREATE SEQUENCE public.lhb_stock_statistic_id_seq
 ALTER SEQUENCE public.lhb_stock_statistic_id_seq OWNED BY public.lhb_stock_statistic.id;
 CREATE TABLE public.lhb_yyb_capital (
     id bigint NOT NULL,
+    trade_date text NOT NULL,
     fetch_date text NOT NULL,
     rank integer,
     seat_name text NOT NULL,
@@ -156,6 +157,7 @@ CREATE SEQUENCE public.lhb_yyb_capital_id_seq
 ALTER SEQUENCE public.lhb_yyb_capital_id_seq OWNED BY public.lhb_yyb_capital.id;
 CREATE TABLE public.lhb_yyb_most (
     id bigint NOT NULL,
+    trade_date text NOT NULL,
     fetch_date text NOT NULL,
     rank integer,
     seat_name text NOT NULL,
@@ -469,13 +471,13 @@ ALTER TABLE ONLY public.lhb_stock_statistic
 ALTER TABLE ONLY public.lhb_stock_statistic
     ADD CONSTRAINT lhb_stock_statistic_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.lhb_yyb_capital
-    ADD CONSTRAINT lhb_yyb_capital_date_seat_key UNIQUE (fetch_date, seat_name);
-ALTER TABLE ONLY public.lhb_yyb_capital
     ADD CONSTRAINT lhb_yyb_capital_pkey PRIMARY KEY (id);
-ALTER TABLE ONLY public.lhb_yyb_most
-    ADD CONSTRAINT lhb_yyb_most_date_seat_key UNIQUE (fetch_date, seat_name);
+ALTER TABLE ONLY public.lhb_yyb_capital
+    ADD CONSTRAINT lhb_yyb_capital_trade_date_seat_key UNIQUE (trade_date, seat_name);
 ALTER TABLE ONLY public.lhb_yyb_most
     ADD CONSTRAINT lhb_yyb_most_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.lhb_yyb_most
+    ADD CONSTRAINT lhb_yyb_most_trade_date_seat_key UNIQUE (trade_date, seat_name);
 ALTER TABLE ONLY public.market_boards
     ADD CONSTRAINT market_boards_date_type_name_key UNIQUE (trade_date, board_type, board_name);
 ALTER TABLE ONLY public.market_boards
@@ -531,10 +533,12 @@ CREATE INDEX idx_lhb_detail_date ON public.lhb_stock_detail USING btree (trade_d
 CREATE INDEX idx_lhb_detail_seat ON public.lhb_stock_detail USING btree (seat_name);
 CREATE INDEX idx_lhb_statistic_code ON public.lhb_stock_statistic USING btree (stock_code);
 CREATE INDEX idx_lhb_statistic_date ON public.lhb_stock_statistic USING btree (trade_date);
-CREATE INDEX idx_lhb_yyb_capital_date ON public.lhb_yyb_capital USING btree (fetch_date);
+CREATE INDEX idx_lhb_yyb_capital_fetch_date ON public.lhb_yyb_capital USING btree (fetch_date);
 CREATE INDEX idx_lhb_yyb_capital_seat ON public.lhb_yyb_capital USING btree (seat_name);
-CREATE INDEX idx_lhb_yyb_most_date ON public.lhb_yyb_most USING btree (fetch_date);
+CREATE INDEX idx_lhb_yyb_capital_trade_date ON public.lhb_yyb_capital USING btree (trade_date);
+CREATE INDEX idx_lhb_yyb_most_fetch_date ON public.lhb_yyb_most USING btree (fetch_date);
 CREATE INDEX idx_lhb_yyb_most_seat ON public.lhb_yyb_most USING btree (seat_name);
+CREATE INDEX idx_lhb_yyb_most_trade_date ON public.lhb_yyb_most USING btree (trade_date);
 CREATE INDEX idx_market_boards_date ON public.market_boards USING btree (trade_date);
 CREATE INDEX idx_market_boards_name ON public.market_boards USING btree (board_name);
 CREATE INDEX idx_market_boards_type ON public.market_boards USING btree (board_type);

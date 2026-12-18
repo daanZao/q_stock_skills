@@ -57,8 +57,9 @@ SNAPSHOT_FIELDS = (
 STOCK_LIST_FIELDS = ("stock_code", "stock_name")
 
 # 盘面快照（issue #5）：各 section 行 dict 的键集，与落库表列一一对应（日期列除外，
-# 见 repository.BOARD_SECTION_TABLES）。行可自带日期键（trade_date/fetch_date）覆盖
-# 工具层传入的日期（如 lhb_basic 的"上榜日"、指数快照源的"最新交易日"列）。
+# 见 repository.BOARD_SECTION_TABLES）。行可自带日期键（trade_date）覆盖工具层传入
+# 的日期（如 lhb_basic 的"上榜日"、指数快照源的"最新交易日"列）；yyb 两表另带
+# fetch_date 抓取日列（ADR 0023：trade_date 归属快照交易日、fetch_date 只记抓取日）。
 INDEX_FIELDS = (
     "index_code",
     "index_name",
@@ -166,6 +167,7 @@ LHB_STATISTIC_FIELDS = (
 )
 
 LHB_YYB_CAPITAL_FIELDS = (
+    "fetch_date",
     "rank",
     "seat_name",
     "total_amount",
@@ -176,6 +178,7 @@ LHB_YYB_CAPITAL_FIELDS = (
 )
 
 LHB_YYB_MOST_FIELDS = (
+    "fetch_date",
     "rank",
     "seat_name",
     "appear_count",

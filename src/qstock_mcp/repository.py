@@ -789,8 +789,11 @@ BOARD_SECTION_TABLES: dict[str, list[tuple[str, str, tuple, tuple]]] = {
         ("lhb_basic", "trade_date", ("stock_code", "lhb_reason"), LHB_BASIC_FIELDS),
         # lhb_stock_statistic 不在适配器承载（issue #114 定稿）：库内
         # lhb_basic 滚动自算，见 recompute_lhb_statistic（tools_board 落库后调用）
-        ("lhb_yyb_capital", "fetch_date", ("seat_name",), LHB_YYB_CAPITAL_FIELDS),
-        ("lhb_yyb_most", "fetch_date", ("seat_name",), LHB_YYB_MOST_FIELDS),
+        # yyb 两表按交易日快照（ADR 0023）：trade_date=快照归属交易日（抓取时刻
+        # 最近已收盘交易日），fetch_date=实际抓取日；写入走 replace_lhb_yyb_day
+        # （整体替换，不进 upsert_board_rows 的按键累积语义）。
+        ("lhb_yyb_capital", "trade_date", ("seat_name",), LHB_YYB_CAPITAL_FIELDS),
+        ("lhb_yyb_most", "trade_date", ("seat_name",), LHB_YYB_MOST_FIELDS),
     ],
 }
 
@@ -912,6 +915,56 @@ def upsert_lhb_day(
         conn.rollback()
         raise
     return len(values), detail_written
+
+
+def replace_lhb_yyb_day(
+    conn,
+    trade_date: str,
+    fetch_date: str,
+    capital_rows: list[dict] | None,
+    most_rows: list[dict] | None,
+) -> int:
+    """营业部两榜按交易日整体替换（ADR 0023）：一天一份完整当前榜快照。
+
+    `trade_date` 为快照归属交易日（抓取时刻最近已收盘交易日），`fetch_date` 为
+    实际抓取日，两列含义互不重叠。行列表为 `None` 表示本次该榜未取到（子项失败）
+    ——保留旧行不动；空列表表示上游明确返回空，按整体替换删空。同席位重复行
+    last-wins 去重（上游脏数据防御，与 upsert_board_rows 同口径）。
+    """
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            for table, fields, rows in (
+                ("lhb_yyb_capital", LHB_YYB_CAPITAL_FIELDS, capital_rows),
+                ("lhb_yyb_most", LHB_YYB_MOST_FIELDS, most_rows),
+            ):
+                if rows is None:
+                    continue
+                cur.execute(
+                    f"DELETE FROM {table} WHERE trade_date = %s", (trade_date,)
+                )
+                cols = (
+                    ("trade_date", "fetch_date")
+                    + tuple(f for f in fields if f != "fetch_date")
+                )
+                deduped: dict[str, list] = {}
+                for row in rows:
+                    deduped[str(row["seat_name"])] = [trade_date, fetch_date] + [
+                        row.get(f) for f in cols[2:]
+                    ]
+                if deduped:
+                    execute_values(
+                        cur,
+                        f"INSERT INTO {table} ({', '.join(cols)}) VALUES %s",
+                        list(deduped.values()),
+                        template="(" + ", ".join(["%s"] * len(cols)) + ")",
+                    )
+                written += len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written
 
 
 def replace_lhb_details_day(
@@ -1151,8 +1204,8 @@ BOARD_QUERY_TABLES: dict[str, tuple[str, str]] = {
     "lhb_basic": ("trade_date", "stock_code"),
     "lhb_stock_detail": ("trade_date", "stock_code"),
     "lhb_stock_statistic": ("trade_date", "stock_code"),
-    "lhb_yyb_capital": ("fetch_date", "seat_name"),
-    "lhb_yyb_most": ("fetch_date", "seat_name"),
+    "lhb_yyb_capital": ("trade_date", "seat_name"),
+    "lhb_yyb_most": ("trade_date", "seat_name"),
     SW_INDUSTRY_CLASS_TABLE: ("effective_date", "stock_code"),
 }
 

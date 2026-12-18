@@ -1,5 +1,6 @@
 -- 龙虎榜四表，结构继承旧 appdb 实测；detail 经 FK 挂 basic
--- 命名约定：lhb=龙虎榜，yyb=营业部；yyb 两表的 fetch_date 是"抓取日"语义（appdb 实测如此），区别于 trade_date
+-- 命名约定：lhb=龙虎榜，yyb=营业部；yyb 两表按交易日快照（ADR 0023，024 迁移）：
+-- trade_date=快照归属交易日（抓取时刻最近已收盘交易日）、fetch_date=实际抓取日
 -- lhb_stock_detail 无业务唯一键（忠于 appdb）：detail 行随父行 upsert 整体替换，不做行级 ON CONFLICT
 -- lhb_basic 业务键含 lhb_reason：上游按 (股票, 上榜原因) 一行一条，同股当日可多榜单；
 -- 键若仅 (trade_date, stock_code)，单批多行 INSERT ... ON CONFLICT 撞键整批回滚
@@ -88,7 +89,8 @@ CREATE TABLE IF NOT EXISTS lhb_yyb_capital (
     -- 上游（东财营业部资金榜）无卖出/净额/均额列：sell_amount/net_buy_amount/avg_amount_per_trade 恒 null（不伪造）；
     -- 金额列为中文串（"X亿"/"X万"/"X元"/无单位按万元），经 _money_cn 解析为万元（ADR 0006）
     id                  bigserial PRIMARY KEY,
-    fetch_date          text NOT NULL,  -- yyyymmdd
+    trade_date          text NOT NULL,  -- 快照归属交易日 yyyymmdd（ADR 0023）
+    fetch_date          text NOT NULL,  -- 实际抓取日 yyyymmdd
     rank                integer,
     seat_name           text NOT NULL,
     total_amount        real,
@@ -97,16 +99,18 @@ CREATE TABLE IF NOT EXISTS lhb_yyb_capital (
     net_buy_amount      real,
     avg_amount_per_trade real,
     created_at          timestamp DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT lhb_yyb_capital_date_seat_key UNIQUE (fetch_date, seat_name)
+    CONSTRAINT lhb_yyb_capital_trade_date_seat_key UNIQUE (trade_date, seat_name)
 );
-CREATE INDEX IF NOT EXISTS idx_lhb_yyb_capital_date ON lhb_yyb_capital (fetch_date);
+CREATE INDEX IF NOT EXISTS idx_lhb_yyb_capital_trade_date ON lhb_yyb_capital (trade_date);
+CREATE INDEX IF NOT EXISTS idx_lhb_yyb_capital_fetch_date ON lhb_yyb_capital (fetch_date);
 CREATE INDEX IF NOT EXISTS idx_lhb_yyb_capital_seat ON lhb_yyb_capital (seat_name);
 
 CREATE TABLE IF NOT EXISTS lhb_yyb_most (
     -- 上游（东财营业部排行）无买卖分列：sell_amount/sell_count/net_buy_amount 恒 null（不伪造）；
     -- buy_amount 上游口径为"合计动用资金"（买+卖合计），非纯买入；金额为万元（ADR 0006）
     id              bigserial PRIMARY KEY,
-    fetch_date      text NOT NULL,  -- yyyymmdd
+    trade_date      text NOT NULL,  -- 快照归属交易日 yyyymmdd（ADR 0023）
+    fetch_date      text NOT NULL,  -- 实际抓取日 yyyymmdd
     rank            integer,
     seat_name       text NOT NULL,
     appear_count    integer,
@@ -116,7 +120,8 @@ CREATE TABLE IF NOT EXISTS lhb_yyb_most (
     sell_count      integer,
     net_buy_amount  real,
     created_at      timestamp DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT lhb_yyb_most_date_seat_key UNIQUE (fetch_date, seat_name)
+    CONSTRAINT lhb_yyb_most_trade_date_seat_key UNIQUE (trade_date, seat_name)
 );
-CREATE INDEX IF NOT EXISTS idx_lhb_yyb_most_date ON lhb_yyb_most (fetch_date);
+CREATE INDEX IF NOT EXISTS idx_lhb_yyb_most_trade_date ON lhb_yyb_most (trade_date);
+CREATE INDEX IF NOT EXISTS idx_lhb_yyb_most_fetch_date ON lhb_yyb_most (fetch_date);
 CREATE INDEX IF NOT EXISTS idx_lhb_yyb_most_seat ON lhb_yyb_most (seat_name);

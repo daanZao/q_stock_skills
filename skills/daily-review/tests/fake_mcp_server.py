@@ -345,7 +345,8 @@ def _dispatch(tool: str, args: dict) -> dict:
                 "table": table,
                 "trade_date": trade_date,
                 "count": 1,
-                "rows": [{"fetch_date": trade_date, "seat_name": "机构专用",
+                "rows": [{"trade_date": trade_date, "fetch_date": trade_date,
+                          "seat_name": "机构专用",
                           "buy_amount": 5000.0, "net_buy_amount": 1000.0}],
             }
         if table == "sw_industry_class":

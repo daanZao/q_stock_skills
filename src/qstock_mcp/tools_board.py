@@ -81,7 +81,7 @@ from .adapters import (
 )
 from .adapters._bse_codes import market_of
 from .adapters._lhb_detail import seat_problem
-from .dates import normalize_date, today_str
+from .dates import last_closed_trading_day, normalize_date, today_str
 from .db import connect
 from .fetch_chain import (
     UPSTREAM_RETRY_ADVICE,
@@ -106,6 +106,7 @@ from .repository import (
     recompute_lhb_statistic,
     replace_lhb_basic_day,
     replace_lhb_details_day,
+    replace_lhb_yyb_day,
     select_board_rows,
     select_complete_lhb_detail_parent_keys,
     select_latest_board_date,
@@ -830,11 +831,23 @@ def fetch_board_snapshot(
                     conn, effective, data["lhb_basic"],
                     data.get("lhb_stock_detail") or [],
                 )
-                for table, date_col, key_cols, fields in BOARD_SECTION_TABLES["lhb"][1:]:
-                    written += upsert_board_rows(
-                        conn, table, date_col, key_cols, fields, effective,
-                        data[table],
-                    )
+                # 营业部两榜按交易日整体替换（ADR 0023）：trade_date 取抓取时刻最近
+                # 已收盘交易日、fetch_date 记实际抓取日；子项失败传 None 保留旧行。
+                yyb_errors = [
+                    error for error in (data.get("errors") or [])
+                    if error.startswith(("lhb_yyb_capital:", "lhb_yyb_most:"))
+                ]
+                written += replace_lhb_yyb_day(
+                    conn,
+                    last_closed_trading_day(),
+                    today,
+                    None if any(
+                        e.startswith("lhb_yyb_capital:") for e in yyb_errors
+                    ) else (data.get("lhb_yyb_capital") or []),
+                    None if any(
+                        e.startswith("lhb_yyb_most:") for e in yyb_errors
+                    ) else (data.get("lhb_yyb_most") or []),
+                )
             else:
                 written = _upsert_section(conn, name, data, effective)
             res: dict = {
@@ -1045,7 +1058,9 @@ def query_board_data(
 ) -> dict:
     """库内盘面/成分数据查询：按表/日期/代码过滤；日期缺省取该表库内最新日期。
 
-    lhb_yyb_* 两表的日期列为 fetch_date（抓取日语义），参数仍叫 trade_date。
+    lhb_yyb_* 两表按交易日快照（ADR 0023）：`trade_date` 为快照归属交易日（抓取
+    时刻最近已收盘交易日）、`fetch_date` 为实际抓取日；查询与缺省最新都按
+    `trade_date`，参数仍叫 trade_date。
     sw_industry_class（issue #256）为成分字典表：trade_date 是 point-in-time
     生效日上限（effective_date <= trade_date 取每股最新归属），缺省取字典
     max(effective_date)；code 为该表 stock_code。

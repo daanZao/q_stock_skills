@@ -42,9 +42,16 @@ HEADERS = {
 _DATE_RE = re.compile(r"交易日期[:：]\s*(\d{4})年(\d{2})月(\d{2})日")
 _SECTION_RE = re.compile(r"^\s*([一二三四五六七八九十]+、.+?)\s*[:：]?\s*$")
 _SUBSECTION_RE = re.compile(r"^\s*\d+、\s*(A股|B股|封闭式基金)\s*$")
-# 汇总行：从右往左取 成交金额(万元)/成交量(股)/偏离值%，左侧再拆 序号/代码/简称
+# 汇总行：从右往左取 成交金额(万元)/成交量(股)/偏离值%，左侧再拆 序号/代码/简称；
+# 六~十（连续三日累计类）在金额后多一列「异常期间」（如 10.15-10.16），按可选尾列容忍。
 _SUMMARY_RE = re.compile(
-    r"^\s*\((\d+)\)\s+(\d{6})\s+(.+?)\s+([-\d.]+)%\s+([\d,]+)\s+([\d,]+(?:\.\d+)?)\s*$"
+    r"^\s*\((\d+)\)\s+(\d{6})\s+(.+?)\s+([-\d.]+)%\s+([\d,]+)\s+([\d,]+(?:\.\d+)?)"
+    r"(?:\s+\S.*)?\s*$"
+)
+# 五（无价格涨跌幅限制首个交易日）汇总行没有偏离值列：
+#   `(1)  601123    N马矿   77992335   197879.23`（简称后直接是成交量/金额）
+_SUMMARY_FLAT_RE = re.compile(
+    r"^\s*\((\d+)\)\s+(\d{6})\s+(.+?)\s+([\d,]+)\s+([\d,]+(?:\.\d+)?)(?:\s+\S.*)?\s*$"
 )
 _STOCK_RE = re.compile(r"^\s*证券代码[:：]\s*(\d{6})\s+.*?证券简称[:：]\s*(.+?)\s*$")
 _BUY_HDR_RE = re.compile(r"买入营业部名称")
@@ -69,14 +76,24 @@ def parse_sse_trade_file(payload: dict) -> dict:
 
     stocks 元素：{code,name,reason,deviation,volume,amount_wan,buy_seats,sell_seats}
     （seats 为 [{seat, yuan}]；无席位块的汇总行（历史/异常裁剪）容忍为空表）。
+
+    小节与席位块归属（#266/ADR 0023）：
+    - 情形标题后的 `1、A股`/`2、B股`/`3、封闭式基金` 决定该段是否纳入；未见小节
+      标记的段落按 A 股处理（只有单一小节的融资买入/融券卖出/退市整理等段）。
+    - 汇总行不论是否纳入都不进入席位解析（此前非 A 段汇总行会掉进 `_SEAT_RE`
+      变成垃圾席位行）。
+    - 个股席位块只绑定**本情形**内尚未绑定的同代码汇总行；找不到即跳过并告警，
+      绝不跨情形串挂（此前按"最后一个同代码汇总行"绑定，两个情形的席位会并进
+      同一父组并触发 `seat_problem` 整组拒收）。
     """
     lines = payload.get("fileContents") or []
     trade_date = None
     section = None
-    in_a_share = False
+    subsection: str | None = None
     stocks: list[dict] = []
     cur: dict | None = None
     seat_side = None
+    bound: set[int] = set()
     for line in lines:
         m = _DATE_RE.search(line)
         if m:
@@ -85,33 +102,75 @@ def parse_sse_trade_file(payload: dict) -> dict:
         m = _SECTION_RE.match(line)
         if m:
             section = m.group(1)
-            in_a_share = False
+            subsection = None
             continue
         m = _SUBSECTION_RE.match(line)
         if m:
-            in_a_share = m.group(1) == "A股"
+            subsection = m.group(1)
             continue
         m = _SUMMARY_RE.match(line)
-        if m and in_a_share and section:
-            stocks.append(
-                {
-                    "code": m.group(2),
-                    "name": m.group(3).strip(),
-                    "reason": section,
-                    "deviation": _num(m.group(4)),
-                    "volume": _num(m.group(5)),
-                    "amount_wan": _num(m.group(6)),
-                    "buy_seats": [],
-                    "sell_seats": [],
-                }
-            )
-            cur = stocks[-1]
+        if m:
+            if section and subsection in (None, "A股"):
+                stocks.append(
+                    {
+                        "code": m.group(2),
+                        "name": m.group(3).strip(),
+                        "reason": section,
+                        "deviation": _num(m.group(4)),
+                        "volume": _num(m.group(5)),
+                        "amount_wan": _num(m.group(6)),
+                        "buy_seats": [],
+                        "sell_seats": [],
+                    }
+                )
+                cur = stocks[-1]
+            else:
+                cur = None  # 非纳入小节的汇总行：不落 basic、不接席位
+            seat_side = None
+            continue
+        m = _SUMMARY_FLAT_RE.match(line)
+        if m:
+            # 五（无涨跌幅限制首日）汇总行：无偏离值列
+            if section and subsection in (None, "A股"):
+                stocks.append(
+                    {
+                        "code": m.group(2),
+                        "name": m.group(3).strip(),
+                        "reason": section,
+                        "deviation": None,
+                        "volume": _num(m.group(4)),
+                        "amount_wan": _num(m.group(5)),
+                        "buy_seats": [],
+                        "sell_seats": [],
+                    }
+                )
+                cur = stocks[-1]
+            else:
+                cur = None
             seat_side = None
             continue
         m = _STOCK_RE.match(line)
         if m:
-            # 席位块挂到本小节内最近一个汇总行（同代码跨情形时各有独立块）
-            cur = next((s for s in reversed(stocks) if s["code"] == m.group(1)), None)
+            code = m.group(1)
+            if subsection not in (None, "A股"):
+                # 非 A 小节（B股/封闭式基金）的席位块按设计跳过，不落行也不告警
+                cur = None
+                seat_side = None
+                continue
+            cur = next(
+                (
+                    s for s in reversed(stocks)
+                    if s["code"] == code and s["reason"] == section
+                    and id(s) not in bound
+                ),
+                None,
+            )
+            if cur is None:
+                log.warning(
+                    "上交所席位块无本情形汇总行可绑定，跳过: %s %s", section, code
+                )
+            else:
+                bound.add(id(cur))
             seat_side = None
             continue
         if _BUY_HDR_RE.search(line):

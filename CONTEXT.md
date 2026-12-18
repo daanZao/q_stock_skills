@@ -181,6 +181,10 @@ _Avoid_: 官方唯一主源、后备默认关闭（现行深圳历史语义）
 默认历史窗口内 basic 完整但沪深席位详情缺失或部分失败时，复用库内 basic，只整体替换本次取得有效新详情的父记录，其他父记录旧详情保留；完整父记录须同时有买、卖席位行，来源缺字段允许 NULL。basic 与详情均完整才保留，营业部榜失败不触发 basic 重抓，`--force` 同时重抓两者。basic 可独立于详情使用，详情缺口只降级告警、不单独使采集或每日作业失败。北交所、非 A 股及暂时无法识别代码不保存详情，也不计缺失。
 _Avoid_: 强制整窗重抓、逐席位 upsert、详情缺失即采集失败
 
+**营业部榜交易日快照**:
+龙虎榜两个营业部榜（`lhb_yyb_capital`/`lhb_yyb_most`）来自无日期参数的当前接口，按交易日快照保存：`trade_date` 是快照归属交易日（抓取时刻最近已收盘交易日），`fetch_date` 是实际抓取日；业务键 `(trade_date, seat_name)`，写入按 `trade_date` 整体替换当日全部行。单日 `close`/`lhb --date` 各写一份当前快照，历史回溯与统计前置 staging 不逐日请求、只在回溯运行开始时取一次写入；窗口内其余历史交易日没有该两表行（上游不可回补）。见 ADR 0023。
+_Avoid_: 抓取日即交易日、历史营业部榜回补
+
 **收盘后批**:
 `qstock-scheduler close` 执行的交易日收盘后采集：盘面五 section（boards/zt_pool/strong_stocks/lhb/indices）快照，直调 tools_* 核心层、不经 MCP 协议层，逐 section 独立成败并落采集台账。调度安装（launchd）为用户侧动作，见 `docs/scheduler-launchd.md`。
 _Avoid_: 定时任务（不加限定时）

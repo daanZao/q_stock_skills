@@ -188,6 +188,24 @@ class ExchangeLhbAdapter:
             result["errors"] = errors
         return result
 
+    def fetch_yyb(self) -> dict:
+        """营业部两榜当前快照（上游无日期参数）：返回两表行与子项错误。
+
+        不受 `include_yyb` 门控：历史链 `fetch_lhb` 不逐日抓 yyb（ADR 0023），
+        但回溯运行开始时仍经本方法取**一次**当前快照写入当日交易日（见
+        tools_lhb 的回溯快照落库）。子项失败只进 `errors`，不抛异常。
+        """
+        out: dict = {"lhb_yyb_capital": [], "lhb_yyb_most": [], "errors": []}
+        for table, fn in (
+            ("lhb_yyb_capital", self._fetch_yyb_capital),
+            ("lhb_yyb_most", self._fetch_yyb_most),
+        ):
+            try:
+                out[table] = fn("")
+            except Exception as e:  # noqa: BLE001 - 单子项失败不拖垮另一榜
+                out["errors"].append(f"{table}: {e}")
+        return out
+
     # ---------------------------------------------------------------- lhb_basic
 
     def _fetch_basic(

@@ -21,7 +21,9 @@ from .adapters.lhb_exchange_adapter import ExchangeLhbAdapter
 from .adapters.lhb_ths_adapter import ThsLhbAdapter
 from .adapters._lhb_sina import SinaLhbClient, seat_net
 from .cli_output import CliOutput
-from .dates import add_days, is_trading_day, normalize_date, today_str
+from .dates import (
+    add_days, is_trading_day, last_closed_trading_day, normalize_date, today_str,
+)
 from .daily_parity import _within_tolerance
 from .db import connect
 from .fetch_chain import (
@@ -31,7 +33,7 @@ from .ledger import record_collection, select_collection_log, summarize_attempte
 from .output import aggregate_batch_status
 from .output import error as _error
 from .repository import (
-    LHB_STATISTIC_WINDOW_DAYS, select_board_rows,
+    LHB_STATISTIC_WINDOW_DAYS, replace_lhb_yyb_day, select_board_rows,
     select_complete_lhb_detail_parent_keys, select_lhb_statistic,
 )
 from .tools_board import (
@@ -231,6 +233,56 @@ def _lhb_staging_rows(
     return rows, None
 
 
+def _write_lhb_yyb_snapshot(adapters: Sequence[LhbAdapter]) -> dict:
+    """回溯运行开始时取一次营业部两榜当前快照并落库（ADR 0023）。
+
+    上游 yyb 两榜无日期参数、只有当前快照语义：一份快照归属**抓取时刻最近已收盘
+    交易日**（写入 `trade_date`），`fetch_date` 记实际抓取日。因此窗口内其余历史
+    交易日不产生 yyb 行（无法证明那是哪天的排行），staging 与逐日循环也不请求。
+    子项失败时该榜传 None 保留旧行，错误只回报不使回溯失败。
+    """
+    snapshot: dict = {
+        "trade_date": None, "fetch_date": None,
+        "capital_rows": 0, "most_rows": 0, "rows_written": 0, "errors": [],
+    }
+    payload: dict | None = None
+    for adapter in adapters:
+        fetch_yyb = getattr(adapter, "fetch_yyb", None)
+        if fetch_yyb is not None:
+            payload = fetch_yyb()
+            break
+    if payload is None:
+        return snapshot
+    errors = list(payload.get("errors") or [])
+    trade_date = last_closed_trading_day()
+    fetch_date = today_str()
+    capital_rows = None if any(
+        e.startswith("lhb_yyb_capital:") for e in errors
+    ) else list(payload.get("lhb_yyb_capital") or [])
+    most_rows = None if any(
+        e.startswith("lhb_yyb_most:") for e in errors
+    ) else list(payload.get("lhb_yyb_most") or [])
+    conn, db_error = connect()
+    if db_error:
+        snapshot["errors"] = errors + [db_error]
+        return snapshot
+    try:
+        written = replace_lhb_yyb_day(
+            conn, trade_date, fetch_date, capital_rows, most_rows
+        )
+    finally:
+        conn.close()
+    snapshot.update({
+        "trade_date": trade_date,
+        "fetch_date": fetch_date,
+        "capital_rows": len(capital_rows or []),
+        "most_rows": len(most_rows or []),
+        "rows_written": written,
+        "errors": errors,
+    })
+    return snapshot
+
+
 def fetch_lhb_backfill(
     start: str,
     end: str,
@@ -307,6 +359,8 @@ def fetch_lhb_backfill(
             "error": staging_error["error"],
             "error_kind": staging_error["error_kind"], "results": [],
         }
+    # 营业部两榜当前快照：整个回溯运行只取一次、写一日交易日（ADR 0023）。
+    yyb_snapshot = _write_lhb_yyb_snapshot(adapters)
     total = len(days)
     results = []
     with output.phase(
@@ -409,6 +463,7 @@ def fetch_lhb_backfill(
         "detail_rows": detail_rows,
         "detail_status": detail_status,
         "detail_missing": detail_missing,
+        "yyb": yyb_snapshot,
         "results": results,
     }
 

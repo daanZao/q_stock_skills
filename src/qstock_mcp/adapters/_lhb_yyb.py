@@ -13,7 +13,7 @@ from ._num import _int, _money_cn
 
 
 def map_lhb_yyb_capital_rows(records: list[dict]) -> list[dict]:
-    """营业部资金榜（当前累计，无日期参数；fetch_date 由工具层记执行日）。"""
+    """营业部资金榜（当前累计，无日期参数；trade_date/fetch_date 由工具层按 ADR 0023 记）。"""
     rows = []
     for r in records:
         rows.append(
@@ -31,7 +31,7 @@ def map_lhb_yyb_capital_rows(records: list[dict]) -> list[dict]:
 
 
 def map_lhb_yyb_most_rows(records: list[dict]) -> list[dict]:
-    """营业部上榜排行（无日期参数；fetch_date 由工具层记执行日）。"""
+    """营业部上榜排行（无日期参数；trade_date/fetch_date 由工具层按 ADR 0023 记）。"""
     rows = []
     for r in records:
         rows.append(

@@ -1,6 +1,6 @@
 """query_board_data 接缝测试：真实 PG 测试库，数据经 fetch_board_snapshot 落入（issue #5）。
 
-覆盖：按表/日期/代码过滤、日期缺省取库内最新、lhb_yyb_* 的 fetch_date 语义、
+覆盖：按表/日期/代码过滤、日期缺省取库内最新、lhb_yyb_* 按交易日快照（trade_date）语义、
 sw_industry_class point-in-time 归属（issue #256）、未知表与坏日期参数错误。
 
 日期口径（issue #78 服务端防线）：boards/indices 为实时语义 section，历史日期
@@ -74,13 +74,17 @@ def test_query_defaults_to_latest_date_in_table(pg_test):
     assert all(r["trade_date"] == TODAY for r in result["rows"])
 
 
-def test_query_lhb_yyb_uses_fetch_date(pg_test):
+def test_query_lhb_yyb_uses_trade_date(pg_test, monkeypatch):
+    """yyb 两表按交易日快照（ADR 0023）：查询按 trade_date，fetch_date 只作溯源列。"""
+    monkeypatch.setattr("qstock_mcp.tools_board.last_closed_trading_day", lambda: TODAY)
+    monkeypatch.setattr("qstock_mcp.tools_board.today_str", lambda: TODAY)
     _init(pg_test)
     _seed(pg_test)
     result = query_board_data(table="lhb_yyb_capital", trade_date=TODAY)
     assert result["status"] == "ok"
     assert result["count"] == 1
     assert result["rows"][0]["seat_name"] == "机构专用"
+    assert result["rows"][0]["trade_date"] == TODAY
     assert result["rows"][0]["fetch_date"] == TODAY
 
 
