@@ -73,7 +73,7 @@ psql -d <数据库名> -v ON_ERROR_STOP=1 -f scripts/qstock_schema.sql
 .venv/bin/qstock-scheduler coverage --trading-days 90
 ```
 
-查看各数据面的 `missing_days` 和 `status`，再确认是否按本指南覆盖窗内数据。预检发现缺口时返回退出码 1，表示“覆盖不完整”，不是命令自身故障。空库可跳过本步。个股缺省按固定 qfq 核验；如需单独检查内部 raw，再显式执行一次 `--adj none`，两者覆盖与 pending 结论不能混用。
+查看各数据面的 `missing_days` 和 `status`，再确认是否按本指南覆盖窗内数据。预检发现缺口时返回退出码 1，表示“覆盖不完整”，不是命令自身故障。空库可跳过本步。个股缺省按固定 qfq 核验；如需单独检查内部 raw，再显式执行一次 `--adj none`，两者覆盖与 pending 结论不能混用。缺省核验必备清单全部七段，`--sections a,b,c` 可只核指定段（历史分析窗口常用 `stock_daily,index_daily,market_boards,lhb`）。
 
 已有库还要保存窗外业务行，供第 8 步做刷新前后对照。把 `START`/`END` 换成实际窗口：
 
@@ -154,10 +154,11 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 ### 8. 验收覆盖结果
 
 ```bash
-.venv/bin/qstock-scheduler coverage --trading-days 90 --adj qfq
+.venv/bin/qstock-scheduler coverage --trading-days 90 --adj qfq \
+  --sections stock_daily,index_daily,market_boards,lhb
 ```
 
-这里显式核验 qfq 日期连续性，并披露 pending 与混合响应隔离。若还要检查内部 raw，另跑一次 `--adj none`；raw 覆盖不能代替 qfq 覆盖。
+这里显式核验 qfq 日期连续性，并披露 pending 与混合响应隔离。本步是历史分析窗口验收，用 `--sections` 只核四段；不带 `--sections` 时 `coverage` 会按必备清单核全部七段（另含 `zt_pool`、`strong_stocks`、`sw_board_valuation` 三个逐日段，日采段未跑会在 `summary.gaps` 计入）。若还要检查内部 raw，另跑一次 `--adj none`；raw 覆盖不能代替 qfq 覆盖。
 
 **完成标准**：返回 `status="ok"`，且 `summary.gaps=0`。逐项检查，而不是只看退出码：
 
@@ -299,7 +300,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 
 - **关键参数**：使用 `--trading-days`，或成对使用 `--start/--end`；可用 `--end` 配合 `--trading-days` 指定截止日。`--adj qfq` 为缺省固定前复权核验，`--adj none` 独立核验 raw；两者不共用覆盖或 pending 结论。
 - **结果判断**：`status="ok"` 且 `summary.gaps=0` 才通过；`missing_days` 和 `status="gap"` 用于定位缺口。发现缺口时退出码 1。
-- **详细说明**：核验个股、7 大指数、申万板块和龙虎榜；快速引导第 8 步给出完整使用顺序。
+- **详细说明**：核验个股（qfq/raw）、7 大指数、库内申万 801 码双级板块、龙虎榜逐日，以及 `zt_pool`/`strong_stocks`/`sw_board_valuation` 三个逐日段（有行或台账 ok/empty 即就绪，issue #274）；实时快照与营业部榜不可回补，不入必备清单。快速引导第 8 步给出完整使用顺序。
 
 ### 日常采集
 

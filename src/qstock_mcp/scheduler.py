@@ -637,16 +637,29 @@ def cmd_sw_boards(
     level: str = "1",
     limit: int | None = None,
     adapters: Sequence[BoardAdapter] | None = None,
+    valuation: bool = False,
 ) -> int:
-    """申万板块固定入口（issue #118）：快照落库 / 三方位对拍。
+    """申万板块固定入口（issue #118）：快照落库 / 三方位对拍 / 报表估值维度。
 
     默认（fetch）：抓申万双级实时快照落 market_boards（收盘后调用即当日
     收盘截面，收盘后批 boards 段同链——申万官网单源，东财已退出 boards 链）；
     --check：申万官网 vs 库内落库行 vs 库内自算逐板块字段级对拍，不落库
-    （差异列于报告非失败；official 抓取失败才 exit 1）。
+    （差异列于报告非失败；official 抓取失败才 exit 1）；
+    --valuation：申万每日分析报表（T+1，估值维度）**单日**落 sw_board_valuation
+    与台账（逐日切片规避跨日 1000 行防呆截断，issue #274）。
     """
     tool = "sw-boards"
     lv: int | str = int(level) if str(level).isdigit() else level
+    if valuation:
+        if check:
+            _emit({"status": "error", "job": tool,
+                   "error": "--valuation 与 --check 不可同时使用"})
+            return 2
+        from .tools_morning import fetch_sw_board_valuation_day
+
+        result = fetch_sw_board_valuation_day(date_arg)
+        _emit({"job": tool, "mode": "valuation", **result})
+        return 0 if result.get("status") in ("ok", "empty") else 1
     if check:
         result = compare_sw_board_sources(
             trade_date=date_arg, level=lv, limit=limit, adapters=adapters
@@ -892,6 +905,7 @@ def cmd_coverage(
     end_arg: str | None = None,
     trading_days: int | None = None,
     adj: str = "qfq",
+    sections: str | None = None,
 ) -> int:
     """历史分析窗口只读覆盖核验。"""
     tool = "coverage"
@@ -908,7 +922,10 @@ def cmd_coverage(
     except ValueError as e:
         _emit({"status": "error", "job": tool, "error": str(e)})
         return 1
-    result = verify_history_coverage(start, end, adj=adj)
+    result = verify_history_coverage(
+        start, end, adj=adj,
+        sections=[s.strip() for s in sections.split(",")] if sections else None,
+    )
     _emit({"job": tool, "mode": "verify", "trading_days": trading_days, **result})
     return 0 if result.get("status") == "ok" else 1
 
@@ -1321,6 +1338,11 @@ def _main(argv: list[str] | None = None,
                              help="对拍层级（--check 时生效）：1=一级 / 2=二级 / all")
     p_sw_boards.add_argument("--limit", type=int, default=None,
                              help="只对拍前 N 个板块（按官网清单序，冒烟用；抓取模式忽略）")
+    p_sw_boards.add_argument(
+        "--valuation", action="store_true",
+        help="申万每日分析报表（估值维度）单日落库 sw_board_valuation；"
+             "--date 为目标日，缺省最近已收盘交易日（issue #274）",
+    )
     p_sw_dict = sub.add_parser(
         "sw-dict", help="申万成分字典导入：本地文件或官网分类 xls 清空重载 'sw' 体系")
     sw_dict_source = p_sw_dict.add_mutually_exclusive_group()
@@ -1378,6 +1400,11 @@ def _main(argv: list[str] | None = None,
     p_coverage.add_argument(
         "--adj", choices=("qfq", "none"), default="qfq",
         help="个股覆盖口径：qfq=固定前复权（缺省），none=raw 不复权",
+    )
+    p_coverage.add_argument(
+        "--sections", default=None,
+        help="只核指定段（逗号分隔）：stock_daily,index_daily,market_boards,lhb,"
+             "zt_pool,strong_stocks,sw_board_valuation；缺省全部（issue #274）",
     )
     p_lhb = sub.add_parser(
         "lhb", help="龙虎榜：沪深北交易所官方源抓取落库 / 历史回溯 / 新浪对拍")
@@ -1554,6 +1581,7 @@ def _main(argv: list[str] | None = None,
                 level=args.level,
                 limit=args.limit,
                 adapters=adapters,
+                valuation=args.valuation,
             )
         if args.command == "sw-dict":
             return cmd_sw_dict(url=args.url, file_path=args.file_path)
@@ -1578,6 +1606,7 @@ def _main(argv: list[str] | None = None,
             return cmd_coverage(
                 start_arg=args.start, end_arg=args.end,
                 trading_days=args.trading_days, adj=args.adj,
+                sections=args.sections,
             )
         if args.command == "limitpool":
             return cmd_limitpool(args.date, probe=args.probe)

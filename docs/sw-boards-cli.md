@@ -18,6 +18,7 @@ issue #118（spec #111）：boards 行业维度迁移申万官网（swsresearch.
 | 成分字典回滚/离线导入（本地备份 xls） | `sw-dict --file <本地 xls>`（与 `--url` 互斥，固定 `source_system='sw'`） |
 | 行业名称表种子导入/修正 | `sw-meta`（无参数，内置 CSV 种子按 `industry_code` 幂等 upsert） |
 | 每日估值维度例行入库 | `morning`（申万分析报表 sw_board_valuation part，T+1） |
+| 单日估值维度补写（不碰 raw/qfq） | `sw-boards --valuation --date <日>`（只写 `sw_board_valuation` + 台账；缺省最近已收盘交易日，issue #274） |
 
 ## 前置条件
 
@@ -97,6 +98,12 @@ qstock-scheduler morning --date 20261023
   两者写库前都先显式幂等 `ensure_schema`。
 - 估值维度为 T+1：当日收盘后 `sw-boards` 快照行不含估值，次晨批
   `morning` 落 `sw_board_valuation` 后按 `(trade_date, board_code)` 互查。
+- `--valuation`：申万每日分析报表（T+1 估值维度）**单日**落 `sw_board_valuation`
+  与台账，不碰 raw/qfq（与 `morning` 区分）；`--date` 为目标日、缺省最近已收盘
+  交易日（issue #274）。只能单日——跨日窗口会被适配器
+  `_MAX_PAGES=20 × _PAGE_SIZE=50 = 1000` 行防呆上限截断二级（22 天窗口实测只回
+  1000 行二级），逐日查询每天稳定 31 一级 + 131 二级；未发布日（如当日）上游返空
+  并按 empty 落账、退出码 0；与 `--check` 同用按参数错误 exit 2。
 - 板块 5/10 日涨跌：回补后 market_boards 申万行历史深度取决于上游 trend 当前能力
   （2026-12-18 实测 2014-02-21 起 3,096 条；#223 工件 2026-12-09 曾拿到 1999-12-30
   起全历史），不再受"自落库日起积累"限制（daily-review 按申万口径行计算），但上游

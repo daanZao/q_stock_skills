@@ -119,13 +119,6 @@ def test_first_run_90_trading_day_path(
     monkeypatch.setattr(
         "qstock_mcp.qfq_backfill._default_adapter", lambda: qfq_adapter
     )
-    monkeypatch.setattr(
-        "qstock_mcp.tools_coverage.load_sw_industry_meta_seed",
-        lambda: [
-            {"industry_code": b["board_code"], "name": b["board_name"], "level": b["level"]}
-            for b in SW_BOARD_LIST
-        ],
-    )
 
     rc, init = _run(capsys, ["init"], adapters=[init_adapter])
     assert rc == 0 and init["status"] == "ok"
@@ -163,7 +156,10 @@ def test_first_run_90_trading_day_path(
     )
     assert rc == 0 and lhb["failed"] == 0
 
-    rc, after = _run(capsys, ["coverage", *WINDOW, "--adj", "qfq"])
+    rc, after = _run(capsys, [
+        "coverage", *WINDOW, "--adj", "qfq",
+        "--sections", "stock_daily,index_daily,market_boards,lhb",
+    ])
     assert rc == 0, {"summary": after["summary"], "sections": after["sections"]["stock_daily"]}
     assert after["status"] == "ok"
     assert after["summary"]["gaps"] == 0

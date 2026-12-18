@@ -1,6 +1,13 @@
-"""历史分析窗口覆盖核验：纯读库内数据与采集台账，不触发抓取。"""
+"""历史分析窗口覆盖核验：纯读库内数据与采集台账，不触发抓取。
 
-from ._sw_classify import load_sw_industry_meta_seed
+必备清单口径（issue #274）：`stock_daily`（qfq/raw）、`index_daily`、
+`market_boards`（库内申万 801xxx 双级码 universe）、`lhb`（basic+statistic 逐日）
+逐标的/逐日核验；`zt_pool`/`strong_stocks`/`sw_board_valuation` 为逐日事实 + 台账核验。
+实时语义快照（market_snapshot/market_indices）与营业部榜（ADR 0023）不可回补，不在此列。
+"""
+
+from collections.abc import Sequence
+
 from .adapters.base import is_bse_code
 from .dates import normalize_date, trading_days_between
 from .db import connect
@@ -41,10 +48,29 @@ def _entry(code: str, name: str | None, present: set[str], calendar: list[str]) 
     }
 
 
-def verify_history_coverage(start: str, end: str, adj: str = "qfq") -> dict:
-    """按交易日历核验固定 qfq 或内部 raw 覆盖。"""
+COVERAGE_SECTIONS = (
+    "stock_daily", "index_daily", "market_boards", "lhb",
+    "zt_pool", "strong_stocks", "sw_board_valuation",
+)
+
+
+def verify_history_coverage(
+    start: str, end: str, adj: str = "qfq",
+    sections: Sequence[str] | None = None,
+) -> dict:
+    """按交易日历核验固定 qfq 或内部 raw 覆盖；`sections` 可只核指定段。"""
     tool = "verify_history_coverage"
-    params = {"start": start, "end": end, "adj": adj}
+    params: dict = {"start": start, "end": end, "adj": adj}
+    wanted = list(sections) if sections is not None else list(COVERAGE_SECTIONS)
+    if sections is not None:
+        params["sections"] = wanted
+    unknown = [name for name in wanted if name not in COVERAGE_SECTIONS]
+    if unknown or not wanted:
+        return _error(
+            tool, params,
+            f"未知 sections: {', '.join(unknown) or '(空)'}"
+            f"（可选: {', '.join(COVERAGE_SECTIONS)}）",
+        )
     try:
         start_d, end_d = normalize_date(start), normalize_date(end)
     except ValueError as e:
@@ -115,17 +141,24 @@ def verify_history_coverage(start: str, end: str, adj: str = "qfq") -> dict:
             for code, name in MAJOR_INDICES
         ]
 
+        # 板块 universe 取库内已记录的申万 2021 双级码（market_boards 的
+        # industry_l1/l2，801xxx）：旧 sw_industry_meta 种子的 110xxx 码与落库
+        # 码表不同源，会固定误报全部板块缺口（issue #274）。空库时 universe 为空。
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT DISTINCT ON (board_code) board_code, board_name"
+                " FROM market_boards"
+                " WHERE board_type IN ('industry_l1', 'industry_l2')"
+                " ORDER BY board_code, trade_date DESC"
+            )
+            board_universe = cur.fetchall()
         boards = [
             _entry(
-                board["industry_code"], board["name"],
-                _dates(
-                    conn, "market_boards", "board_code",
-                    board["industry_code"], start_d, end_d,
-                ),
+                code, name,
+                _dates(conn, "market_boards", "board_code", code, start_d, end_d),
                 calendar,
             )
-            for board in load_sw_industry_meta_seed()
-            if board["level"] in (1, 2)
+            for code, name in board_universe
         ]
 
         with conn.cursor() as cur:
@@ -164,18 +197,67 @@ def verify_history_coverage(start: str, end: str, adj: str = "qfq") -> dict:
                 "ledger_status": ledger,
                 "status": "ok" if ready else "gap",
             })
+
+        def _daily_status(table: str, section: str) -> list[dict]:
+            """按交易日核验「每日事实 + 台账」。
+
+            `rows>0` 或台账 `ok` 视为就绪；台账 `empty` 除 `selfcalc_skip:`
+            （strong_stocks 输入不完整跳过自算，不是上游确认无数据）外视为就绪。
+            """
+            with conn.cursor() as cur2:
+                cur2.execute(
+                    f"SELECT trade_date, COUNT(*) FROM {table}"
+                    " WHERE trade_date BETWEEN %s AND %s GROUP BY trade_date",
+                    (start_d, end_d),
+                )
+                counts = dict(cur2.fetchall())
+                cur2.execute(
+                    "SELECT DISTINCT ON (trade_date) trade_date, status, detail"
+                    " FROM collection_log WHERE section = %s"
+                    " AND trade_date BETWEEN %s AND %s"
+                    " ORDER BY trade_date, id DESC",
+                    (section, start_d, end_d),
+                )
+                ledger_map = {
+                    day: (status, detail or "")
+                    for day, status, detail in cur2.fetchall()
+                }
+            out = []
+            for day in calendar:
+                rows = counts.get(day, 0)
+                latest, detail = ledger_map.get(day, (None, ""))
+                ready = (
+                    rows > 0
+                    or latest == "ok"
+                    or (latest == "empty" and not detail.startswith("selfcalc_skip"))
+                )
+                out.append({
+                    "trade_date": day,
+                    "rows": rows,
+                    "ledger_status": latest,
+                    "status": "ok" if ready else "gap",
+                })
+            return out
+
+        zt_pool_cov = _daily_status("zt_pool", "zt_pool")
+        strong_cov = _daily_status("strong_stocks", "strong_stocks")
+        valuation_cov = _daily_status("sw_board_valuation", "sw_board_valuation")
     finally:
         conn.close()
 
-    sections = {
+    all_sections = {
         "stock_daily": stocks,
         "index_daily": indices,
         "market_boards": boards,
         "lhb": lhb,
+        "zt_pool": zt_pool_cov,
+        "strong_stocks": strong_cov,
+        "sw_board_valuation": valuation_cov,
     }
+    selected = {k: v for k, v in all_sections.items() if k in wanted}
     gaps = sum(
         1
-        for entries in sections.values()
+        for entries in selected.values()
         for entry in entries
         if entry["status"] != "ok"
     )
@@ -190,5 +272,5 @@ def verify_history_coverage(start: str, end: str, adj: str = "qfq") -> dict:
             "excluded_bse_codes": excluded_bse,
         },
         "summary": {"gaps": gaps},
-        "sections": sections,
+        "sections": selected,
     }

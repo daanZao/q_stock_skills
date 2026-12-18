@@ -198,7 +198,7 @@
 #### `sw_board_valuation`
 
 - **含义/键**：申万双级板块每日估值报表，键 `(trade_date, board_code)`，T+1 获取。
-- **何时写/来源**：morning 从申万 analysis report 写入；query_board_data 和次日修订分析读取，当前收盘版不作为当晚必需输入。
+- **何时写/来源**：morning 从申万 analysis report 写入；单日补写走 `sw-boards --valuation --date <日>`（只写本表 + 台账，issue #274）。query_board_data 和次日修订分析读取，当前收盘版不作为当晚必需输入。
 - **字段来源**：收盘指数、换手、PE/PB、流通市值和股息率为 U/UD，金额换算为万元。
 - **获取边界**：可按日期区间重取，但属于 T+1 修订口径，不能与 current/trend 混作同字段版本。
 

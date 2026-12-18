@@ -170,6 +170,48 @@ def _sw_board_valuation_part(
     }
 
 
+def fetch_sw_board_valuation_day(
+    trade_date: str | None = None,
+    sw_adapters: Sequence[SwBoardsAdapter] | None = None,
+) -> dict:
+    """申万每日分析报表（估值维度）**单日**固定写入（issue #274）。
+
+    为什么只能单日：报表跨日窗口会被适配器 `_MAX_PAGES=20 × _PAGE_SIZE=50 = 1000`
+    行防呆上限截断二级（22 天窗口实测只回 1000 行二级），逐日查询每天稳定拿全
+    31 一级 + 131 二级。缺省目标日 = 最近已收盘交易日；报表 T+1，未发布日上游
+    返回空并按 empty（no_data_for_date）落台账，不伪造。
+    只写 `sw_board_valuation` + `collection_log`，不触碰 raw/qfq（与 morning 区分）。
+    """
+    from .dates import last_closed_trading_day
+
+    tool = "fetch_sw_board_valuation_day"
+    params = {"trade_date": trade_date}
+    if trade_date is None:
+        target = last_closed_trading_day()
+    else:
+        try:
+            target = normalize_date(trade_date)
+        except ValueError as exc:
+            return _error(tool, params, str(exc))
+    if sw_adapters is None:
+        from .adapters.sw_adapter import SwSResearchAdapter
+
+        sw_adapters = [SwSResearchAdapter()]
+    conn, err = connect()
+    if err:
+        return _error(tool, params, err)
+    try:
+        part = _sw_board_valuation_part(conn, sw_adapters, target)
+    finally:
+        conn.close()
+    return {
+        "tool": tool,
+        "params": params,
+        "trade_date": target,
+        **part,
+    }
+
+
 def fetch_morning_batch(
     trade_date: str | None = None,
     adapter: AStockDailyAdapter | None = None,
