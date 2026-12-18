@@ -71,7 +71,7 @@ qstock_mcp ──┘
 
 ### 7. RC1 发布基线
 
-- `0.1.0rc1` 固定候选 commit、完整依赖快照、changelog、wheel/sdist SHA256 和可追踪验收证据。
+- 候选版本 `0.1.0rc1` 固定候选 commit、完整依赖快照、changelog、wheel/sdist SHA256 和可追踪验收证据；该候选在 `main` 上以发布标签 `v0.1.0-alpha` 发布。
 - 正式验收核心是 CLI + MCP。四个 skill 是 MCP 的集成消费与验证工具，不作为四个独立完备产品，不新增 SEPA 或 limit-up-analysis 测试套件。
 - changelog 只描述当前能力和边界，不回顾开发历史。
 - 带 tag 的源码树包含完整项目、skill、文档和脚本；wheel/sdist 只承担 Python CLI/MCP 安装。
