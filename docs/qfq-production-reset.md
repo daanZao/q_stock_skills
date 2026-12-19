@@ -118,6 +118,6 @@ psql "$PG_DSN" --set=ON_ERROR_STOP=1 -c \
 
 ## 7. 隔离测试证据边界
 
-`tests/test_qfq_production_reset.py` 只在 `qstock_test*` 验证确认门禁、三表清理、审计保留，以及 raw/commit 的真实 `pg_dump/pg_restore` 和 qfq 逻辑备份恢复后的行数、日期、哈希与 pending 一致性。测试优先使用 PATH 中的工具，本机另发现 Postgres.app 18 的 `/Applications/Postgres.app/Contents/Versions/18/bin/`；工具均不可用时该恢复测试显式 skip，不伪装通过。
+`tests/cli/test_qfq_production_reset.py` 只在 `qstock_test*` 验证确认门禁、三表清理、审计保留，以及 raw/commit 的真实 `pg_dump/pg_restore` 和 qfq 逻辑备份恢复后的行数、日期、哈希与 pending 一致性。测试优先使用 PATH 中的工具，本机另发现 Postgres.app 18 的 `/Applications/Postgres.app/Contents/Versions/18/bin/`；工具均不可用时该恢复测试显式 skip，不伪装通过。
 
 2026-11-28 已在 `qstock_test` 用上述 Postgres.app 工具完成小样本恢复演练，并据此修正 `pg_restore --dbname` 参数；仅含表数据的 custom dump 在恢复端不重复传 `--table`，由 dump 端限定表范围。该证据不连接、不写入生产库；生产执行前仍须由操作者验证目标环境的工具可用性和恢复路径。

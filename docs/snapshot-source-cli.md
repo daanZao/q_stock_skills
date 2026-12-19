@@ -101,5 +101,5 @@ qstock-scheduler snapshot --check --limit 50
   （tencent 5577 / rank 5577 / sina 5576 行），差异明细见上节；对拍
   `mismatch` 退出码 1 为设计行为（差异计数 > 0，主因已知 PE 口径切换）。
 - 日期防线实测：带参 `--date` 与 API 生效日期不符即 `date_mismatch`
-  零落库（测试用例覆盖：tests/test_scheduler.py
+  零落库（测试用例覆盖：tests/cli/test_scheduler.py
   `test_snapshot_fetch_date_mismatch_guard_zero_writes`）。

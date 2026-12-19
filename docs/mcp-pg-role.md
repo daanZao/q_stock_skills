@@ -131,7 +131,7 @@ psql "$ADMIN_DSN"
 - CLI 数据命令与核心默认使用写账号 `PG_DSN`；CLI 的 27 个命令不变。
 - MCP 使用显式受限账号 `MCP_PG_DSN`，不回退到 `PG_DSN`。缺失时 10 个 DB 工具返回明确配置错误；连接失败沿用统一错误契约；stdio server 启动本身不依赖数据库可达。
 - DSN 形态为 `postgresql://qstock_mcp@host:5432/目标库`，密码经 `.pgpass`/service/密钥管理提供，不写入仓库或命令行；示例中不得出现明文密码。
-- 运行时接入由 `tests/test_mcp_dsn.py` 与 `tests/test_mcp_stdio_dsn.py` 覆盖，授权/回滚矩阵由 `tests/test_mcp_pg_role.py` 在隔离库覆盖；隔离测试均不能替代生产授权与生产只读验证。
+- 运行时接入由 `tests/mcp/test_mcp_dsn.py` 与 `tests/integration/test_mcp_stdio_dsn.py` 覆盖，授权/回滚矩阵由 `tests/integration/test_mcp_pg_role.py` 在隔离库覆盖；隔离测试均不能替代生产授权与生产只读验证。
 
 ## 6. 允许 / 拒绝矩阵
 
@@ -156,7 +156,7 @@ psql "$ADMIN_DSN"
 
 ```bash
 .venv/bin/pytest -q \
-  tests/test_mcp_pg_role.py tests/test_mcp_dsn.py tests/test_mcp_stdio_dsn.py -rs
+  tests/integration/test_mcp_pg_role.py tests/mcp/test_mcp_dsn.py tests/integration/test_mcp_stdio_dsn.py -rs
 ```
 
 - 继续使用项目既有环境变量约定：`QSTOCK_TEST_MAINT_DSN`（维护库）与 `QSTOCK_TEST_PG_DSN`（连接模板）；测试按维护库约定创建并销毁随机 `qstock_test_mcp_role_*` 隔离库。

@@ -140,7 +140,7 @@ DELETE FROM index_daily
 
 ## 验证
 
-- 单元/集成：`.venv/bin/pytest tests/test_tencent_index.py tests/test_sina_index.py tests/test_index_chain.py`
+- 单元/集成：`.venv/bin/pytest tests/adapters/test_tencent_index.py tests/adapters/test_sina_index.py tests/cli/test_index_chain.py`
 - 全量：`.venv/bin/pytest tests/`（PG 不可达自动 skip）
 - 真实冒烟（测试库 `qstock_test`，不写业务库）：
 

@@ -33,3 +33,8 @@ where = ["src"]
 # DDL 与种子 CSV 随 CLI 包发布：MCP 不执行 DDL、不带种子数据。
 qstock_cli = ["sql/*.sql", "data/*.csv"]
 qstock_core = ["data/*.csv"]
+
+[tool.pytest.ini_options]
+# 测试文件按套件分包（tests/<suite>/，带 __init__.py），一律用 `tests.support.*`
+# 绝对导入；仓库根显式上 sys.path，不依赖 pytest 的隐式 prepend（#243）。
+pythonpath = ["."]

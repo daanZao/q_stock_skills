@@ -157,7 +157,7 @@ launchd/cron 安装样例见 `docs/scheduler-launchd.md`；出报时点与数据
 ## 验证记录
 
 - 协议解析 fixture：`tests/fixtures/sw/`（2026-10-23/24 实抓响应裁剪），
-  测试 `tests/test_sw_adapter.py` 不触网。
+  测试 `tests/adapters/test_sw_adapter.py` 不触网。
 - 量纲对拍：2026-10-24 以 801010 收盘截面实测（current 最新价=trend
   收盘价，ratio=1.000000；成交额/成交量比恰为 100），记录在
   `src/qstock_cli/adapters/_sw_board.py` 模块 docstring。

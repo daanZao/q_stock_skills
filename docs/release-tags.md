@@ -16,7 +16,7 @@
 ## 标签名与版本号不是一回事
 
 - 打包版本位 `pyproject.toml` 的 `version` 是 PEP 440 版本，ADR 的 `Baseline:` 写它；tag 名是**发布称谓**。两者不必相同，也不必同步改。
-- 例：`v0.1.0-alpha` 指向的树，`version` 与 22 份现役 ADR 的 `Baseline:` 均为 `0.1.0rc1`（已是规范 PEP 440 形式）；标签名 `v0.1.0-alpha` 规范化则属 `0.1.0a0`，排序低于 `0.1.0rc1`，所以标签名只作发布称谓，不参与包版本比较。改名 tag 不改版本位；要改版本位得同时改 `tests/test_adr_baseline.py`、`tests/test_rc1_anchors.py`、`tests/test_schema_script.py` 的断言与 `scripts/qstock_schema.py` 的 `HEADER`。
+- 例：`v0.1.0-alpha` 指向的树，`version` 与 22 份现役 ADR 的 `Baseline:` 均为 `0.1.0rc1`（已是规范 PEP 440 形式）；标签名 `v0.1.0-alpha` 规范化则属 `0.1.0a0`，排序低于 `0.1.0rc1`，所以标签名只作发布称谓，不参与包版本比较。改名 tag 不改版本位；要改版本位得同时改 `tests/infra/test_adr_baseline.py`、`tests/infra/test_rc1_anchors.py`、`tests/cli/test_schema_script.py` 的断言与 `scripts/qstock_schema.py` 的 `HEADER`。
 - 文档中对「发布」的称呼用 tag 名（`v0.1.0-alpha`）；对「版本号位」的陈述用版本号（`0.1.0rc1`）。
 
 ## 不改写的历史事实

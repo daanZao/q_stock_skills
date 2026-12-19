@@ -94,7 +94,7 @@ psql postgresql://localhost/postgres -v ON_ERROR_STOP=1 \
 ## 6. 自动化验证
 
 ```bash
-.venv/bin/pytest -q tests/test_restore_acceptance.py
+.venv/bin/pytest -q tests/integration/test_restore_acceptance.py
 .venv/bin/mypy src/qstock_cli/restore_acceptance.py src/qstock_cli/scheduler.py
 ```
 

@@ -1,46 +1,32 @@
-"""DB 测试约定：连真实 PostgreSQL 测试库；不可达时自动 skip。
+"""套件共用夹具：runner 咨询锁、真实 PG 测试库清理与 schema、退避 sleep 置空。
 
-测试库默认 `qstock_test`（通过维护库 `postgres` 按需创建），可用环境变量覆盖：
-- QSTOCK_TEST_PG_DSN：测试库连接串
-- QSTOCK_TEST_MAINT_DSN：维护库连接串（用于建测试库）
+#243 起测试按套件分目录，公共设施在 `tests/support/`，套件专属注入见各套件 conftest：
+
+- `tests/cli/conftest.py`：`pg_test` 只注入 `PG_DSN`（不提供 `MCP_PG_DSN`）；
+- `tests/mcp/conftest.py`：`pg_test` 只注入 `MCP_PG_DSN`，整个套件在 MCP DSN 作用域内；
+- 其余套件（`core`/`adapters`/`integration`/`infra`）沿用本文件的 `pg_test`（`PG_DSN`）。
+
+DB 测试约定：连真实 PostgreSQL 测试库；不可达时自动 skip（见 `tests.support.pg`）。
 """
-
-import os
 
 import psycopg2
 import pytest
 from psycopg2 import sql
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 
-from qstock_cli.ddl import ensure_schema
-from qstock_cli.testdb import TestRunnerConflict, reset_schema, test_runner_lock
-
-MAINT_DSN = os.environ.get("QSTOCK_TEST_MAINT_DSN", "postgresql://localhost/postgres")
-TEST_DSN = os.environ.get(
-    "QSTOCK_TEST_PG_DSN", "postgresql://localhost/qstock_test"
-)
-# 待建/待清库名随 DSN 覆盖（并行开发各自的隔离测试库，如 qstock_test_115）；
-# 缺省仍为 qstock_test
-TEST_DB = TEST_DSN.rsplit("/", 1)[-1]
-
-
-def _reachable(dsn: str) -> bool:
-    try:
-        psycopg2.connect(dsn, connect_timeout=2).close()
-        return True
-    except Exception:
-        return False
+from qstock_cli.testdb import TestRunnerConflict, test_runner_lock
+from tests.support import pg
 
 
 # pytest 会话持有 runner 咨询锁；同进程嵌套调用可重入。
 @pytest.fixture(scope="session", autouse=True)
 def _single_test_runner():
     """拒绝并发 runner：拿不到咨询锁直接退出（返回码 3），不产出误导性红结果。"""
-    if not _reachable(MAINT_DSN):
+    if not pg.reachable(pg.MAINT_DSN):
         yield  # PG 不可达：交由各用例 pg_test fixture 自行 skip
         return
     try:
-        with test_runner_lock(MAINT_DSN):
+        with test_runner_lock(pg.MAINT_DSN):
             yield
     except TestRunnerConflict:
         pytest.exit(
@@ -50,55 +36,23 @@ def _single_test_runner():
         )
 
 
-def _terminate_other_connections(cur, dbname: str) -> None:
-    cur.execute(
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
-        " WHERE datname = %s AND pid <> pg_backend_pid()",
-        (dbname,),
-    )
-
-
-def reset_test_schema(dsn: str) -> None:
-    """重建空 public schema，仅供会话初始化和显式 schema 迁移用例使用。"""
-    reset_schema(dsn)
-
-
-def reset_test_db(dsn: str) -> None:
-    """终止残留会话并清空已提交数据，保留表结构；可重复执行。"""
-    conn = psycopg2.connect(dsn)
-    conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
-    try:
-        with conn.cursor() as cur:
-            _terminate_other_connections(cur, conn.info.dbname)
-            cur.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-            tables = [row[0] for row in cur.fetchall()]
-            if tables:
-                cur.execute(
-                    sql.SQL("TRUNCATE TABLE {} RESTART IDENTITY CASCADE").format(
-                        sql.SQL(", ").join(sql.Identifier(table) for table in tables)
-                    )
-                )
-    finally:
-        conn.close()
-
-
 @pytest.fixture(scope="session")
 def _prepared_test_db(_single_test_runner):
-    if not _reachable(MAINT_DSN):
+    if not pg.reachable(pg.MAINT_DSN):
         pytest.skip("PostgreSQL 不可达，跳过 DB 测试")
-    conn = psycopg2.connect(MAINT_DSN)
+    conn = psycopg2.connect(pg.MAINT_DSN)
     conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
     with conn.cursor() as cur:
-        cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (TEST_DB,))
+        cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (pg.TEST_DB,))
         if not cur.fetchone():
             cur.execute(
-                sql.SQL("CREATE DATABASE {}").format(sql.Identifier(TEST_DB))
+                sql.SQL("CREATE DATABASE {}").format(sql.Identifier(pg.TEST_DB))
             )
     conn.close()
 
-    reset_test_schema(TEST_DSN)
-    conn = psycopg2.connect(TEST_DSN)
-    ensure_schema(conn)
+    pg.reset_test_schema(pg.TEST_DSN)
+    conn = psycopg2.connect(pg.TEST_DSN)
+    pg.ensure_schema(conn)
     conn.close()
 
 
@@ -111,12 +65,17 @@ def _no_backoff_sleep(monkeypatch):
 
 
 @pytest.fixture
-def pg_test(monkeypatch, _prepared_test_db):
-    """提供无数据的标准 schema 并注入 PG_DSN，兼容业务代码提交。"""
-    reset_test_db(TEST_DSN)
-    conn = psycopg2.connect(TEST_DSN)
-    ensure_schema(conn)
+def pg_test_dsn(_prepared_test_db):
+    """每个用例：清空已提交数据 + 保证标准 schema，返回测试库 DSN。"""
+    pg.reset_test_db(pg.TEST_DSN)
+    conn = psycopg2.connect(pg.TEST_DSN)
+    pg.ensure_schema(conn)
     conn.close()
+    return pg.TEST_DSN
 
-    monkeypatch.setenv("PG_DSN", TEST_DSN)
-    return TEST_DSN
+
+@pytest.fixture
+def pg_test(pg_test_dsn, monkeypatch):
+    """注入 CLI/核心默认 DSN `PG_DSN`（MCP 套件由 tests/mcp/conftest.py 覆盖）。"""
+    monkeypatch.setenv("PG_DSN", pg_test_dsn)
+    return pg_test_dsn
