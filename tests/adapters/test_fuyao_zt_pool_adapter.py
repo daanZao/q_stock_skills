@@ -1,8 +1,10 @@
-"""fuyao 官方 REST 涨停股票池适配器测试（issue #269，ADR 0024）：全离线、不触网。
+"""fuyao 官方 REST 股票池适配器测试（issue #269/#271，ADR 0024）：全离线、不触网。
 
-fixture 来源：`tests/fixtures/fuyao/*.json` **手写自官方文档响应示例**
-（`docs/api/a-share/limit-up-data.md` 响应示例与 `docs/api/README.md` 错误处理段
-的 HTTP 429 + `code=4001` 信封），非真实响应录制——真实响应核对留 #272。
+fixture 来源：`tests/fixtures/fuyao/*.json`。zt `limit_up_pool.json` **手写自官方
+文档响应示例**（`docs/api/a-share/limit-up-data.md` 响应示例与 `docs/api/README.md`
+错误处理段的 HTTP 429 + `code=4001` 信封），非真实响应录制——真实响应核对留 #272。
+dt `limit_down_pool.json` / zb `limit_break_pool.json` **按 2026-12-19 实测响应
+形状手写**（zb 的 `first_seal_time`/`last_seal_time` 官方文档未列，实测有）。
 HTTP 层以 monkeypatch 替换 `urllib.request.urlopen`，等待以注入的 sleep 记录器
 断言（不读墙钟、不真睡）。本套件不触 PG。
 """
@@ -20,10 +22,12 @@ from qstock_cli.adapters.fuyao_adapter import (
     MIN_INTERVAL_S,
     NETWORK_BACKOFF_S,
     PAGE_SIZE,
+    POOL_PATHS,
     RATE_LIMIT_BACKOFF_S,
     FuyaoAdapter,
     date_ms,
     map_limit_up_pool_rows,
+    map_pool_rows,
     normalize_limit_time,
 )
 from qstock_core.domain.errors import FetchError, fetch_failure_kind
@@ -40,9 +44,12 @@ def _payload(name: str) -> dict:
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
 
-def _pool_payload(*, pages: int = 1, total: int | None = None, page: int = 1) -> dict:
-    """手写自官方响应示例的信封，按用例改写 pagination 元数据。"""
-    payload = _payload("limit_up_pool.json")
+def _pool_payload(
+    *, pages: int = 1, total: int | None = None, page: int = 1,
+    name: str = "limit_up_pool.json",
+) -> dict:
+    """三池信封，按用例改写 pagination 元数据（默认取 zt fixture）。"""
+    payload = _payload(name)
     items = payload["data"]["item"]
     payload["data"]["pagination"] = {
         "total": len(items) if total is None else total,
@@ -207,6 +214,141 @@ class TestMapping:
             map_limit_up_pool_rows([{"ticker": "600000"}, {"name": "缺代码"}])
         with pytest.raises(FetchError):
             map_limit_up_pool_rows([{"ticker": "   "}])
+
+
+class TestDtAndZbMapping:
+    """dt（跌停池）/ zb（炸板池）映射：fixture 按 2026-12-19 实测响应形状。"""
+
+    def test_dt_maps_first_limit_time_and_nulls_unsourced_columns(self):
+        items = _payload("limit_down_pool.json")["data"]["item"]
+        rows = map_pool_rows(items, "dt")
+        assert len(rows) == 2
+        assert set(rows[0]) == set(ZT_POOL_FIELDS)
+        first = rows[0]
+        assert first["pool_type"] == "dt"
+        assert first["stock_code"] == "603009"
+        assert first["stock_name"] == "北特科技"
+        assert first["latest_price"] == pytest.approx(71.87)
+        assert first["change_percent"] == pytest.approx(-10.005)
+        assert first["limit_up_time"] == "134100"  # first_limit_time HH:MM → HHMMSS
+        for column in (
+            "consecutive_boards", "sealed_amount", "reason_type", "zb_info",
+            "amount", "zt_price", "limit_up_type", "volume", "industry",
+            "dt_price",
+        ):
+            assert first[column] is None, column
+        second = rows[1]
+        assert second["stock_code"] == "000826"
+        assert second["stock_name"] == "*ST启环"  # 官方池含 ST，不伪造过滤
+        assert second["limit_up_time"] == "092500"
+        assert "turnover_ratio_pct" not in second  # #270 新列不落库
+
+    def test_zb_maps_open_times_to_zb_info_and_turnover_to_amount_wan(self):
+        items = _payload("limit_break_pool.json")["data"]["item"]
+        rows = map_pool_rows(items, "zb")
+        assert len(rows) == 2
+        assert set(rows[0]) == set(ZT_POOL_FIELDS)
+        first = rows[0]
+        assert first["pool_type"] == "zb"
+        assert first["stock_code"] == "002242"
+        assert first["stock_name"] == "九阳股份"
+        assert first["latest_price"] == pytest.approx(33.36)
+        assert first["change_percent"] == pytest.approx(1.8626)
+        assert first["limit_up_time"] == "102500"  # first_seal_time（实测字段）
+        assert first["zb_info"] == "2"  # open_times → 文本（与旧源 open_num 同构）
+        assert first["amount"] == pytest.approx(442137.54)  # turnover 元 ÷ 10000
+        for column in (
+            "consecutive_boards", "sealed_amount", "reason_type",
+            "zt_price", "limit_up_type", "volume", "industry", "dt_price",
+        ):
+            assert first[column] is None, column
+        second = rows[1]
+        assert second["stock_code"] == "002256"
+        assert second["zb_info"] == "1"
+        assert second["amount"] == pytest.approx(31793.793)
+        assert second["limit_up_time"] == "093700"
+
+    def test_zb_missing_first_seal_time_maps_to_none(self):
+        """first_seal_time 缺失 → limit_up_time None（不伪造）；open_times 缺失同理。"""
+        (row,) = map_pool_rows([{"ticker": "002242", "open_times": None}], "zb")
+        assert row["limit_up_time"] is None
+        assert row["zb_info"] is None
+        assert row["amount"] is None
+
+    def test_new_source_columns_are_not_landed_for_dt_zb(self):
+        for pool, name in (("dt", "limit_down_pool.json"),
+                           ("zb", "limit_break_pool.json")):
+            (row,) = map_pool_rows(_payload(name)["data"]["item"][:1], pool)
+            for not_landed in ("turnover_ratio_pct", "thscode",
+                               "last_limit_time", "last_seal_time"):
+                assert not_landed not in row, (pool, not_landed)
+
+    def test_unknown_pool_type_rejected(self):
+        with pytest.raises(ValueError):
+            map_pool_rows([{"ticker": "600000"}], "bogus")
+
+
+class TestPoolPathsAndValidation:
+    """三池端点 path、排序参数、ticker 缺失整日拒绝（dt/zb 同样生效）。"""
+
+    @pytest.mark.parametrize(
+        ("pool", "method", "fixture"),
+        [
+            ("zt", "fetch_zt_pool", "limit_up_pool.json"),
+            ("dt", "fetch_dt_pool", "limit_down_pool.json"),
+            ("zb", "fetch_zb_pool", "limit_break_pool.json"),
+        ],
+    )
+    def test_each_pool_hits_its_own_path_and_shares_last_price_sort(
+        self, monkeypatch, pool, method, fixture
+    ):
+        scripted = _install(monkeypatch, [
+            (200, json.dumps(_pool_payload(pages=1, name=fixture))),
+        ])
+        rows = getattr(_adapter(), method)(TODAY)
+        assert len(rows) == 2
+        assert {r["pool_type"] for r in rows} == {pool}
+        url, headers = scripted.requests[0]
+        assert url.startswith(fuyao_adapter.BASE_URL + POOL_PATHS[pool])
+        assert headers.get("X-api-key") == API_KEY
+        query = scripted.queries()[0]
+        assert query["sort_field"] == "last_price"  # 三池白名单都含 last_price
+        assert query["sort_dir"] == "desc"
+        assert query["date_ms"] == str(TODAY_MS)
+
+    def test_fetch_pool_dispatches_by_pool_type(self, monkeypatch):
+        scripted = _install(monkeypatch, [
+            (200, json.dumps(_pool_payload(pages=1, name="limit_break_pool.json"))),
+        ])
+        rows = _adapter().fetch_pool(TODAY, "zb")
+        assert scripted.requests[0][0].startswith(
+            fuyao_adapter.BASE_URL + POOL_PATHS["zb"])
+        assert {r["pool_type"] for r in rows} == {"zb"}
+
+    def test_fetch_pool_unknown_pool_type_rejected_before_request(self, monkeypatch):
+        monkeypatch.setattr(
+            fuyao_adapter.urllib.request, "urlopen",
+            lambda *a, **k: pytest.fail("未知池类型不得发任何请求"),
+        )
+        with pytest.raises(FetchError):
+            _adapter().fetch_pool(TODAY, "bogus")
+
+    @pytest.mark.parametrize(
+        ("pool", "method"),
+        [("dt", "fetch_dt_pool"), ("zb", "fetch_zb_pool")],
+    )
+    def test_missing_ticker_rejects_whole_day_for_dt_and_zb(
+        self, monkeypatch, pool, method
+    ):
+        payload = _pool_payload(pages=1)
+        payload["data"]["item"] = [
+            {"ticker": "600000"},
+            {"name": "缺代码"},
+        ]
+        _install(monkeypatch, [(200, json.dumps(payload))])
+        with pytest.raises(FetchError) as excinfo:
+            getattr(_adapter(), method)(TODAY)
+        assert "缺 ticker" in str(excinfo.value)
 
 
 class TestPagination:

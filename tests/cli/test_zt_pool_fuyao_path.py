@@ -1,27 +1,33 @@
-"""zt_pool 换源同花顺官方 fuyao REST 的生产路径测试（issue #269，ADR 0024）。
+"""zt_pool 换源同花顺官方 fuyao REST 的生产路径测试（issue #269/#271，ADR 0024）。
 
 生产路径（adapters=None，未注入适配器）走 tools_board 的 `_zt_pool_section`：
-FuyaoAdapter 抓取 + `replace_zt_pool_day` 按 (trade_date, 'zt') 整日整池替换。
-真实 FuyaoAdapter 以 monkeypatch 换成脚本 fake（或把 `urllib.request.urlopen`
-打桩成离线响应），不触网；落库断言打真实 PG 测试库。fixture
-`tests/fixtures/fuyao/limit_up_pool.json` **手写自官方文档响应示例**，非真实响应
-录制——真实响应核对留 #272。
+FuyaoAdapter 逐池抓取三池（zt 涨停 / dt 跌停 / zb 炸板，各自独立成败）+
+`replace_zt_pool_day` 按 (trade_date, pool_type) 整日整池替换。真实 FuyaoAdapter
+以 monkeypatch 换成脚本 fake（或把 `urllib.request.urlopen` 打桩成离线响应），
+不触网；落库断言打真实 PG 测试库。
 
-覆盖：行集落库（列值/单位/时间格式 + 上游缺失列 NULL）、重采少行后旧行消失、
-`rows is None` 保留旧行 / 空列表删空该日该池、缺 Key 与上游 2003 为配置错误（整次
-采集报错、不写任何行）、连接级故障触发核心 section 中止线、limitpool CLI 与
-`--probe` 改探 fuyao 的形状与退出码。
+fixture：zt `tests/fixtures/fuyao/limit_up_pool.json` 手写自官方文档响应示例；
+dt `limit_down_pool.json` / zb `limit_break_pool.json` **按 2026-12-19 实测响应
+形状手写**（zb 的 `first_seal_time`/`last_seal_time` 官方文档未列，实测有），
+均非录制响应——真实响应核对留 #272。
+
+覆盖：三池行集落库（列值/单位/时间格式 + 无源列 NULL + ST 原样）、单池失败
+（partial_error，其余池照常落库）、三池全失败（连接级触发核心 section 中止线）、
+逐池整日替换（重采少行后旧行消失 / `rows is None` 保留旧行 / 空列表删空该池）、
+缺 Key 与上游 2003 为配置错误（三池皆失败、整次采集报错、不写任何行）、每日一次
+守卫（section 级）、limitpool CLI 与 `--probe` 改探 fuyao 的形状与退出码。
 """
 
 import json
 import urllib.error
+import urllib.parse
 
 import psycopg2
 import pytest
 
 from qstock_cli import scheduler
 from qstock_cli.adapters import fuyao_adapter, ths_adapter
-from qstock_cli.adapters.fuyao_adapter import map_limit_up_pool_rows
+from qstock_cli.adapters.fuyao_adapter import map_pool_rows
 from qstock_cli.repository import replace_zt_pool_day, upsert_board_rows
 from qstock_cli.tools_board import fetch_board_snapshot
 from qstock_core.domain.errors import FetchError
@@ -34,14 +40,25 @@ TODAY = "20261201"
 OTHER_DAY = "20261128"
 FIXTURES = fixtures("fuyao")
 
+POOL_FIXTURES = {
+    "zt": "limit_up_pool.json",
+    "dt": "limit_down_pool.json",
+    "zb": "limit_break_pool.json",
+}
+POOLS = ("zt", "dt", "zb")
+ZT_CODES = {"603986", "000555"}
+DT_CODES = {"603009", "000826"}
+ZB_CODES = {"002242", "002256"}
 
-def _payload(name: str = "limit_up_pool.json") -> dict:
+
+def _payload(pool_or_name: str = "zt") -> dict:
+    name = POOL_FIXTURES.get(pool_or_name, pool_or_name)
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
 
-def _fixture_rows() -> list[dict]:
-    """fixture item[] → 已映射的 16 列行（2 行：603986 / 000555）。"""
-    return map_limit_up_pool_rows(_payload()["data"]["item"])
+def _fixture_rows(pool: str = "zt") -> list[dict]:
+    """fixture item[] → 已映射的 16 列行（每池 2 行；默认 zt）。"""
+    return map_pool_rows(_payload(pool)["data"]["item"], pool)
 
 
 def _table_rows(pg_test, table: str, trade_date: str) -> list[dict]:
@@ -87,20 +104,44 @@ def _old_row(stock_code: str, pool_type: str = "zt") -> dict:
 
 
 class FakeFuyaoAdapter:
-    """协议级 fake：fetch_zt_pool 返回已映射行；异常脚本模拟上游/配置错误。"""
+    """协议级 fake：按池 fetch_{zt,dt,zb}_pool 返回已映射行；异常脚本模拟上游/配置错误。
+
+    `pool_rows` / `pool_exc` 按池覆盖（缺省各池返回自身 fixture 行；`pool_rows`
+    值为 None 表示该池 `rows is None` 保留旧行）；`rows` / `exc` 为历史单池用例的
+    简写（`rows` 只作用于 zt，`exc` 对所有池抛出）。
+    """
 
     name = "fuyao"
 
-    def __init__(self, rows=None, exc=None):
+    def __init__(self, rows=None, exc=None, pool_rows=None, pool_exc=None):
         self._rows = rows
         self._exc = exc
+        self._pool_rows = dict(pool_rows or {})
+        self._pool_exc = dict(pool_exc or {})
         self.calls = 0
+        self.calls_by_pool: dict[str, int] = {}
 
-    def fetch_zt_pool(self, trade_date):
+    def _fetch(self, pool: str, trade_date: str):
         self.calls += 1
+        self.calls_by_pool[pool] = self.calls_by_pool.get(pool, 0) + 1
+        if pool in self._pool_exc:
+            raise self._pool_exc[pool]
         if self._exc is not None:
             raise self._exc
-        return self._rows if self._rows is not None else _fixture_rows()
+        if pool in self._pool_rows:
+            return self._pool_rows[pool]
+        if pool == "zt" and self._rows is not None:
+            return self._rows
+        return _fixture_rows(pool)
+
+    def fetch_zt_pool(self, trade_date):
+        return self._fetch("zt", trade_date)
+
+    def fetch_dt_pool(self, trade_date):
+        return self._fetch("dt", trade_date)
+
+    def fetch_zb_pool(self, trade_date):
+        return self._fetch("zb", trade_date)
 
 
 def _install_fake(monkeypatch, adapter: FakeFuyaoAdapter) -> FakeFuyaoAdapter:
@@ -124,15 +165,35 @@ class _FakeResponse:
         return False
 
 
-def _stub_urlopen(monkeypatch, outcome) -> None:
-    """把真实 FuyaoAdapter 的 HTTP 层打桩：outcome 为 (status, body) 或异常。"""
+def _stub_urlopen(monkeypatch, outcome=None, *, by_path=None) -> list[str]:
+    """把真实 FuyaoAdapter 的 HTTP 层打桩。
+
+    `outcome` 为 (status, body) 或异常 → 对所有 URL 固定返回（历史用法）；
+    `by_path` 为 {URL path: outcome | callable(req) -> outcome} 按 path 分派——
+    section 会依次打三池端点，按 path 分派才能各池给不同响应。返回值记录每次
+    请求的完整 URL。
+    """
+    routes = dict(by_path or {})
+    seen: list[str] = []
+
+    def _resolve(entry, req):
+        if callable(entry) and not isinstance(entry, BaseException):
+            return entry(req)
+        return entry
+
     def _urlopen(req, timeout=None):
-        if isinstance(outcome, BaseException):
-            raise outcome
-        status, body = outcome
+        seen.append(req.full_url)
+        path = urllib.parse.urlparse(req.full_url).path
+        entry = _resolve(routes.get(path, outcome), req)
+        if entry is None:
+            raise AssertionError(f"未配置响应的 URL path: {path}")
+        if isinstance(entry, BaseException):
+            raise entry
+        status, body = entry
         return _FakeResponse(status, body)
 
     monkeypatch.setattr(fuyao_adapter.urllib.request, "urlopen", _urlopen)
+    return seen
 
 
 def _absent_env_file(monkeypatch, tmp_path) -> None:
@@ -141,7 +202,9 @@ def _absent_env_file(monkeypatch, tmp_path) -> None:
 
 
 class TestZtPoolFuyaoPath:
-    def test_rows_land_with_fuyao_columns_and_source(self, pg_test, monkeypatch):
+    def test_three_pools_land_with_fuyao_columns_and_source(
+        self, pg_test, monkeypatch
+    ):
         fake = _install_fake(monkeypatch, FakeFuyaoAdapter())
         result = fetch_board_snapshot(trade_date=TODAY, sections=["zt_pool"])
         assert result["status"] == "ok"
@@ -149,16 +212,19 @@ class TestZtPoolFuyaoPath:
         section = result["sections"]["zt_pool"]
         assert section["status"] == "ok"
         assert section["source"] == "fuyao"
-        assert section["rows"] == 2
-        assert fake.calls == 1
+        assert section["rows"] == 6  # 三池各 2 行之和
+        assert "partial_error" not in section
+        assert fake.calls_by_pool == {"zt": 1, "dt": 1, "zb": 1}
 
         rows = _table_rows(pg_test, "zt_pool", TODAY)
-        assert len(rows) == 2
-        assert {r["pool_type"] for r in rows} == {"zt"}
-        by_code = {r["stock_code"]: r for r in rows}
-        assert set(by_code) == {"603986", "000555"}  # ticker 6 位纯代码
+        assert len(rows) == 6
+        assert {r["pool_type"] for r in rows} == {"zt", "dt", "zb"}
+        by_key = {(r["pool_type"], r["stock_code"]): r for r in rows}
+        assert {c for p, c in by_key if p == "zt"} == ZT_CODES
+        assert {c for p, c in by_key if p == "dt"} == DT_CODES
+        assert {c for p, c in by_key if p == "zb"} == ZB_CODES
 
-        first = by_code["603986"]
+        first = by_key[("zt", "603986")]
         assert first["stock_name"] == "兆易创新"
         assert first["latest_price"] == pytest.approx(118.23)
         assert first["change_percent"] == pytest.approx(10.0008)
@@ -167,34 +233,93 @@ class TestZtPoolFuyaoPath:
         assert first["sealed_amount"] == pytest.approx(12345.678912)  # 元 → 万元
         assert first["reason_type"] == "存储芯片"
 
-        second = by_code["000555"]
+        second = by_key[("zt", "000555")]
         assert second["limit_up_time"] == "145700"
         assert second["consecutive_boards"] == 1
         assert second["sealed_amount"] == pytest.approx(6800.0)
         assert second["reason_type"] is None
 
-        # 上游不给的列一律 NULL（不补零不伪造）
-        for row in rows:
-            for column in ("zt_price", "volume", "amount", "limit_up_type",
-                           "industry", "dt_price", "zb_info"):
+        # dt：first_limit_time → limit_up_time；无源列 NULL
+        dt_first = by_key[("dt", "603009")]
+        assert dt_first["stock_name"] == "北特科技"
+        assert dt_first["latest_price"] == pytest.approx(71.87)
+        assert dt_first["change_percent"] == pytest.approx(-10.005)
+        assert dt_first["limit_up_time"] == "134100"
+        dt_second = by_key[("dt", "000826")]
+        assert dt_second["stock_name"] == "*ST启环"  # 官方池含 ST，不伪造过滤
+        assert dt_second["limit_up_time"] == "092500"
+        for row in (dt_first, dt_second):
+            for column in ("consecutive_boards", "sealed_amount", "reason_type",
+                           "zb_info", "amount", "zt_price", "limit_up_type",
+                           "volume", "industry", "dt_price"):
                 assert row[column] is None, (row["stock_code"], column)
 
-        # 台账：单次 ok 行，source=fuyao
+        # zb：open_times → zb_info 文本；turnover 元 ÷ 10000 → 万元；
+        # first_seal_time（实测字段）→ limit_up_time
+        zb_first = by_key[("zb", "002242")]
+        assert zb_first["stock_name"] == "九阳股份"
+        assert zb_first["limit_up_time"] == "102500"
+        assert zb_first["zb_info"] == "2"
+        assert zb_first["amount"] == pytest.approx(442137.54)
+        zb_second = by_key[("zb", "002256")]
+        assert zb_second["limit_up_time"] == "093700"
+        assert zb_second["zb_info"] == "1"
+        assert zb_second["amount"] == pytest.approx(31793.793)
+        for row in (zb_first, zb_second):
+            for column in ("consecutive_boards", "sealed_amount", "reason_type",
+                           "zt_price", "limit_up_type", "volume", "industry",
+                           "dt_price"):
+                assert row[column] is None, (row["stock_code"], column)
+
+        # 台账：单次 ok 行，source=fuyao，rows 为三池之和
         (log,) = _ledger(pg_test)
         assert log["status"] == "ok"
         assert log["source"] == "fuyao"
-        assert log["rows"] == 2
+        assert log["rows"] == 6
+
+    def test_single_pool_failure_keeps_other_pools_and_reports_partial_error(
+        self, pg_test, monkeypatch
+    ):
+        """三池独立成败：dt 连接级失败不拖垮 zt/zb，失败进 partial_error。"""
+        _install_fake(monkeypatch, FakeFuyaoAdapter(
+            pool_exc={"dt": urllib.error.URLError("dt no route")}))
+        result = fetch_board_snapshot(trade_date=TODAY, sections=["zt_pool"])
+        assert result["status"] == "ok"
+        assert result["failed_sections"] == []
+        section = result["sections"]["zt_pool"]
+        assert section["status"] == "ok"
+        assert section["source"] == "fuyao"
+        assert section["rows"] == 4  # zt 2 + zb 2
+        assert section["partial_error"].startswith("dt: ")
+        assert "dt" in section["partial_error"]
+
+        rows = _table_rows(pg_test, "zt_pool", TODAY)
+        assert {r["pool_type"] for r in rows} == {"zt", "zb"}
+        assert {r["stock_code"] for r in rows if r["pool_type"] == "zt"} == ZT_CODES
+        assert {r["stock_code"] for r in rows if r["pool_type"] == "zb"} == ZB_CODES
+        assert [r for r in rows if r["pool_type"] == "dt"] == []
+
+        (log,) = _ledger(pg_test)
+        assert log["status"] == "ok"
+        assert log["rows"] == 4
+        assert "partial_error" in log["detail"]
+        assert "dt" in log["detail"]
 
     def test_recollect_with_fewer_rows_drops_old_rows(self, pg_test, monkeypatch):
-        """整日整池替换：重采少行后旧行消失（不残留在换源前的并集里）。"""
+        """逐池整日整池替换：重采少行后旧行消失；rows=None 的池与其他日期保留。"""
         _seed_rows(pg_test, [
             _old_row("600001"), _old_row("600002"), _old_row("600003"),
-            _old_row("600001", pool_type="dt"),  # 其他池不属本票范围，须保留
+            _old_row("600004", pool_type="dt"),  # dt 返回 None → 保留旧行
         ])
         _seed_rows(pg_test, [_old_row("600009")], trade_date=OTHER_DAY)
-        _install_fake(monkeypatch, FakeFuyaoAdapter(rows=_fixture_rows()[:1]))
+        _install_fake(monkeypatch, FakeFuyaoAdapter(
+            rows=_fixture_rows("zt")[:1],
+            pool_rows={"dt": None, "zb": []},
+        ))
         result = fetch_board_snapshot(trade_date=TODAY, sections=["zt_pool"])
-        assert result["sections"]["zt_pool"]["rows"] == 1
+        section = result["sections"]["zt_pool"]
+        assert section["rows"] == 1
+        assert "rows=None" in section["note"]
         zt_rows = [r for r in _table_rows(pg_test, "zt_pool", TODAY)
                    if r["pool_type"] == "zt"]
         assert [r["stock_code"] for r in zt_rows] == ["603986"]
@@ -206,14 +331,15 @@ class TestZtPoolFuyaoPath:
             )
             all_rows = cur.fetchall()
         conn.close()
-        assert (TODAY, "dt", "600001") in all_rows
+        assert (TODAY, "dt", "600004") in all_rows
         assert (OTHER_DAY, "zt", "600009") in all_rows
 
     def test_empty_fetch_clears_day_pool_and_records_empty(
         self, pg_test, monkeypatch
     ):
         _seed_rows(pg_test, [_old_row("600001")])
-        _install_fake(monkeypatch, FakeFuyaoAdapter(rows=[]))
+        _install_fake(monkeypatch, FakeFuyaoAdapter(
+            pool_rows={"zt": [], "dt": [], "zb": []}))
         result = fetch_board_snapshot(trade_date=TODAY, sections=["zt_pool"])
         section = result["sections"]["zt_pool"]
         assert section["status"] == "ok"
@@ -241,6 +367,8 @@ class TestZtPoolFuyaoPath:
         assert section["status"] == "error"
         assert section["error_kind"] == "fetch_failed"  # 非连接级，但段仍报 error
         assert fuyao_adapter.API_KEY_ENV in section["error"]
+        # 三池皆失败（各自聚合）→ attempted_sources 合并三池
+        assert len(section["attempted_sources"]) == 3
         # 不静默跳过、不回退旧源、不写任何行：旧行原样保留、无新行
         rows = _table_rows(pg_test, "zt_pool", TODAY)
         assert [r["stock_code"] for r in rows] == ["600001"]
@@ -256,7 +384,7 @@ class TestZtPoolFuyaoPath:
             {"code": 2003, "message": "permission denied",
              "request_id": "x", "data": None}
         )
-        _stub_urlopen(monkeypatch, (403, body))
+        seen = _stub_urlopen(monkeypatch, (403, body))
         result = fetch_board_snapshot(trade_date=TODAY, sections=["zt_pool"])
         assert result["status"] == "error"
         assert result["failed_sections"] == ["zt_pool"]
@@ -264,6 +392,8 @@ class TestZtPoolFuyaoPath:
         assert section["status"] == "error"
         assert "2003" in section["error"]
         assert "配置错误" in section["error"]
+        # 三池各打一次（2003 致命不重试）
+        assert len(seen) == 3
         assert _table_rows(pg_test, "zt_pool", TODAY) == []
         (log,) = _ledger(pg_test)
         assert log["status"] == "error"
@@ -277,9 +407,31 @@ class TestZtPoolFuyaoPath:
         assert result["status"] == "error"  # 核心 section 中止线
         assert result["error_kind"] == "upstream_unreachable"
         section = result["sections"]["zt_pool"]
+        assert section["status"] == "error"
+        assert section["error_kind"] == "upstream_unreachable"
+        assert len(section["attempted_sources"]) == 3  # 三池各一条聚合
+        assert section["retry_advice"]
+        assert "fuyao" in section["retry_advice"]
+        assert _table_rows(pg_test, "zt_pool", TODAY) == []
+        (log,) = _ledger(pg_test)
+        assert log["status"] == "error"
+        assert log["error_kind"] == "upstream_unreachable"
+
+    def test_all_pools_connection_failure_via_fake_triggers_core_fail_fast(
+        self, pg_test, monkeypatch
+    ):
+        """fake 三池全连接级失败：段 error + upstream_unreachable + retry_advice。"""
+        _install_fake(monkeypatch, FakeFuyaoAdapter(
+            exc=urllib.error.URLError("no route")))
+        result = fetch_board_snapshot(trade_date=TODAY, sections=["zt_pool"])
+        assert result["status"] == "error"
+        assert result["error_kind"] == "upstream_unreachable"
+        section = result["sections"]["zt_pool"]
+        assert section["status"] == "error"
         assert section["error_kind"] == "upstream_unreachable"
         assert section["retry_advice"]
         assert "fuyao" in section["retry_advice"]
+        assert section["rows"] == 0
         assert _table_rows(pg_test, "zt_pool", TODAY) == []
         (log,) = _ledger(pg_test)
         assert log["status"] == "error"
@@ -288,24 +440,22 @@ class TestZtPoolFuyaoPath:
     def test_real_adapter_paginates_through_stubbed_http(
         self, pg_test, monkeypatch
     ):
-        """真实 FuyaoAdapter 路径：HTTP 层打桩为两页，串行间隔不真睡（注入 sleep）。"""
+        """真实 FuyaoAdapter 路径：HTTP 层按 URL path 分派（zt 两页，dt/zb 单页）。"""
         monkeypatch.setenv(fuyao_adapter.API_KEY_ENV, "test-key")
-        page1 = _payload()
+        page1 = _payload("zt")
         page1["data"]["pagination"].update({"total": 3, "pages": 2, "page": 1})
-        page2 = _payload()
+        page2 = _payload("zt")
         third = dict(page2["data"]["item"][1], ticker="300750", thscode="300750.SZ",
                      name="示例第三只")
         page2["data"]["item"] = [third]  # 第二页 1 只新代码（不与第一页重复）
         page2["data"]["pagination"].update({"total": 3, "pages": 2, "page": 2})
-        responses = [(200, json.dumps(page1)), (200, json.dumps(page2))]
-        seen: list[str] = []
-
-        def _urlopen(req, timeout=None):
-            seen.append(req.full_url)
-            status, body = responses.pop(0)
-            return _FakeResponse(status, body)
-
-        monkeypatch.setattr(fuyao_adapter.urllib.request, "urlopen", _urlopen)
+        zt_responses = [(200, json.dumps(page1)), (200, json.dumps(page2))]
+        paths = fuyao_adapter.POOL_PATHS
+        _stub_urlopen(monkeypatch, by_path={
+            paths["zt"]: lambda req: zt_responses.pop(0),
+            paths["dt"]: (200, json.dumps(_payload("dt"))),
+            paths["zb"]: (200, json.dumps(_payload("zb"))),
+        })
         real_cls = fuyao_adapter.FuyaoAdapter
         monkeypatch.setattr(
             fuyao_adapter, "FuyaoAdapter",
@@ -314,22 +464,21 @@ class TestZtPoolFuyaoPath:
         result = fetch_board_snapshot(trade_date=TODAY, sections=["zt_pool"])
         section = result["sections"]["zt_pool"]
         assert section["source"] == "fuyao"
-        assert section["rows"] == 3  # 2 + 1，两页全取
-        assert len(seen) == 2
-        assert "page=1" in seen[0] and "page=2" in seen[1]
-        assert len(_table_rows(pg_test, "zt_pool", TODAY)) == 3
+        assert section["rows"] == 7  # zt 3（两页）+ dt 2 + zb 2
+        assert not zt_responses  # zt 两页都取完
+        assert len(_table_rows(pg_test, "zt_pool", TODAY)) == 7
 
     def test_daily_once_guard_skips_second_run(self, pg_test, monkeypatch):
         _install_fake(monkeypatch, FakeFuyaoAdapter())
         first = fetch_board_snapshot(trade_date=TODAY, sections=["zt_pool"])
-        assert first["sections"]["zt_pool"]["rows"] == 2
+        assert first["sections"]["zt_pool"]["rows"] == 6
         fake = _install_fake(monkeypatch, FakeFuyaoAdapter())
         second = fetch_board_snapshot(trade_date=TODAY, sections=["zt_pool"])
         section = second["sections"]["zt_pool"]
         assert section["status"] == "ok"
-        assert section["rows"] == 2
+        assert section["rows"] == 6
         assert "每日一次" in section["note"]
-        assert fake.calls == 0  # 第二次未打上游
+        assert fake.calls == 0  # 第二次未打上游（三池都不发请求）
 
     def test_injected_adapters_keep_old_fetch_path(self, pg_test):
         """注入适配器（测试缝）仍走原 fetch 路径 + upsert_board_rows（边界不变）。"""
@@ -405,9 +554,9 @@ class TestLimitpoolCli:
         assert out["trade_date"] == TODAY
         assert out["failed_sections"] == []
         assert out["sections"]["zt_pool"]["source"] == "fuyao"
-        assert out["sections"]["zt_pool"]["rows"] == 2
+        assert out["sections"]["zt_pool"]["rows"] == 6
         assert out["sections"]["strong_stocks"]["source"] == "selfcalc"
-        assert fake.calls == 1
+        assert fake.calls_by_pool == {"zt": 1, "dt": 1, "zb": 1}
 
     def test_limitpool_upstream_error_exit_1(self, pg_test, monkeypatch, capsys):
         _install_fake(monkeypatch, FakeFuyaoAdapter(
@@ -481,4 +630,3 @@ def _clean_env(monkeypatch, tmp_path):
     """默认给足 Key 并把 .env 定位钉到不存在的文件（缺 Key 用例自行 delenv）。"""
     monkeypatch.setenv(fuyao_adapter.API_KEY_ENV, "test-key")
     _absent_env_file(monkeypatch, tmp_path)
-

@@ -1,4 +1,4 @@
-# limitpool CLI 手册：涨停池采集（同花顺官方 REST，issue #120/#269）+ 强势股库内自算
+# limitpool CLI 手册：三池采集（同花顺官方 REST，issue #120/#269/#271）+ 强势股库内自算
 
 `qstock-scheduler limitpool` 是 zt_pool（涨停/跌停/炸板三池）与
 strong_stocks 的固定采集入口（spec #111 交付形态：一次开发、可重复运行、
@@ -14,9 +14,10 @@ strong_stocks 的固定采集入口（spec #111 交付形态：一次开发、�
 - `--probe` 探测同花顺官方数据服务可达性与凭证（单次最小请求，不落库不触库）。
 - **不适用于**：盘中刷新（当日台账已有 ok/empty 行即跳过上游）；历史回补超出官方
   「今日 −1 年」滚动窗口的日期（ADR 0024）。
-- **当前只接涨停池**（#269）：跌停池（`dt`）与炸板池（`zb`）的官方 REST 接线在 #271。
-  合入 #269 起到 #271 之间，这两池不再产生自动采集新行（旧 dataapi 封装保留代码但不再
-  自动调用、不回退，ADR 0024）；断供窗口是已知影响，不是故障。
+- **三池均已接线上线**（#269 涨停 / #271 跌停与炸板）：zt/dt/zb 各走自己的官方端点、**各自独立
+  成败**——成功的池照常整日整池替换，失败的池报进 `partial_error`；只有三池**全部**失败时
+  `zt_pool` 段才按 error 上报（连接级全败 → `upstream_unreachable` 触发核心 section 中止线）。
+  每日一次守卫仍是 section 级：当日已有 ok/empty 台账行即整体跳过。
 
 ## 执行命令
 
@@ -24,7 +25,7 @@ strong_stocks 的固定采集入口（spec #111 交付形态：一次开发、�
 export PG_DSN=postgresql://localhost/qstock        # 业务库连接串（ADR 0002）
 export HITHINK_FINANCE_API_KEY=...                 # 或写进仓库根 .env，见下
 
-# 每日盘后：涨停池抓取落库 + strong_stocks 库内自算
+# 每日盘后：三池抓取落库（3 个上游请求）+ strong_stocks 库内自算
 qstock-scheduler limitpool --date 20261023
 
 # 官方服务与凭证探测：单次最小请求（page=1&size=1），不落库
@@ -90,28 +91,31 @@ qstock-scheduler limitpool --probe
 - 池内价格是**交易日当日未复权原始价**（ADR 0024）：与 `stock_daily_raw` 同口径、
   可与之对账；**不得与 `stock_daily_qfq`（前复权读模型）比较或据其派生**。
 
-## 字段映射（涨停池，既有 16 列；加列见 #270）
+## 字段映射（三池，既有 16 列；加列见 #270）
 
-| 库列 | 来源 |
-| --- | --- |
-| `pool_type` | 常量 `'zt'` |
-| `stock_code` | `ticker`（6 位纯代码） |
-| `stock_name` | `name` |
-| `latest_price` | `last_price`（元，未复权原值） |
-| `change_percent` | `price_change_ratio_pct`（百分数原值直传） |
-| `limit_up_time` | `limit_up_time`，上游 `HH:MM` → 库内 `HHMMSS`（如 `09:34` → `093400`） |
-| `consecutive_boards` | `continue_day_cnt` |
-| `sealed_amount` | `seal_money` 元 ÷ 10000 → 万元（ADR 0006） |
-| `reason_type` | `limit_up_reason`（上游 `null`/空 → NULL） |
+以同花顺为准，**上游不给的列一律 NULL 不伪造**：
 
-上游不提供的列**保持 NULL 不伪造**：`zt_price`、`limit_up_type`、`zb_info`、`volume`、
-`amount`、`industry`、`dt_price`。换源后不再有来源的历史值（旧源的 `limit_up_type`、
-`zb_info`，以及旧炸板池的 `zt_price`）在 #272 的对拍归因里逐条交代。
+| 库列 | zt（涨停池） | dt（跌停池） | zb（炸板池） |
+| --- | --- | --- | --- |
+| `stock_code` / `stock_name` | `ticker` / `name` | 同 | 同 |
+| `latest_price` | `last_price`（元，未复权原值） | 同 | 同 |
+| `change_percent` | `price_change_ratio_pct`（百分数原值直传） | 同 | 同 |
+| `limit_up_time` | `limit_up_time` | `first_limit_time` | `first_seal_time`（实测有、官方文档未列） |
+| `consecutive_boards` | `continue_day_cnt` | NULL | NULL |
+| `sealed_amount` | `seal_money` 元 ÷ 10000 → 万元 | NULL | NULL |
+| `reason_type` | `limit_up_reason`（上游 `null`/空 → NULL） | NULL | NULL |
+| `zb_info` | NULL | NULL | `open_times` → 文本 |
+| `amount` | NULL | NULL | `turnover` 元 ÷ 10000 → 万元 |
 
-- 新源给出的 `is_st`、`is_new`、`max_seal_money`、`continue_day_text` 尚未落库（加列见 #270）；
-  涨停池没有换手率字段（`turnover_ratio_pct` 只在跌停/炸板池）。
-- `limit_up_time` 口径：旧源取首次涨停时间，官方文档只写「涨停时间」——是否同为首次封板，
-  留 #272 真实响应核对。
+- 时间一律 `HH:MM` → 库内 `HHMMSS`（如 `09:34` → `093400`），三池统一取**首封**。
+- 三池都**没有源**的列：`zt_price`（涨停价）、`limit_up_type`（板型：一字板/换手板）、`volume`、
+  `industry`、`dt_price`——恒 NULL 不伪造（旧源曾给的板型与旧炸板池的 `zt_price` 不再有来源）。
+- `turnover_ratio_pct`（换手率）只有 dt/zb 返回、列未建（#270 的 `turnover_rate`），zt 本身也没有该字段；
+  新源另给的 zt `is_st`/`is_new`/`max_seal_money`/`continue_day_text` 同样待 #270 落库。
+- **ST 口径**：官方池**含 ST**（2026-12-19 对账 20261218：zt 57 vs 旧源 50 差 7 只全为 ST、dt 20 vs 12
+  差 8 只全为 ST、zb 17=17）。dt/zb 不返 `is_st`，不靠名称猜，家数与炸板率按官方口径解释。
+- `turnover` 单位文档未写，按实测与自洽推为元（仍标「待官方确认」）；`first_seal_time` 官方字段表未列、
+  实测存在。
 
 ## 数据库变更脚本与回滚（AGENTS.md 数据库纪律）
 

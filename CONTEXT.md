@@ -234,8 +234,8 @@ _Avoid_: point-in-time qfq、固定历史前复权价、归档响应即 qfq 可�
 _Avoid_: 用前复权价校验涨停池、把池内价格当 qfq、拿池内价格与 query_daily_qfq 对齐
 
 **涨跌停池采集源**:
-`zt_pool` 三池（涨停/跌停/炸板）由同花顺官方数据服务（fuyao REST，`X-api-key: HITHINK_FINANCE_API_KEY`）单源采集，交易日收盘后一次定为当日事实（ADR 0024）；旧 dataapi 薄封装保留代码但不自动调用、不回退。单日重采按 `(trade_date, pool_type)` 整日整池原子替换。
-_Avoid_: 两源混采同日、盘中写 zt_pool、逐只 upsert 留幽灵行、缺 key 时静默跳过
+`zt_pool` 三池（涨停/跌停/炸板）由同花顺官方数据服务（fuyao REST，`X-api-key: HITHINK_FINANCE_API_KEY`）单源采集，交易日收盘后一次定为当日事实（ADR 0024）；旧 dataapi 薄封装保留代码但不自动调用、不回退。单日重采按 `(trade_date, pool_type)` 整日整池原子替换。三池各自独立成败（单池失败不拖累已成功的池）；官方池**含 ST**（旧 dataapi 源不含），涨跌停家数与炸板率按官方口径解释。
+_Avoid_: 两源混采同日、盘中写 zt_pool、逐只 upsert 留幽灵行、缺 key 时静默跳过、按名称猜 ST 过滤、因一池失败丢弃他池
 
 **池历史滚动窗口**:
 官方涨跌停池接口只提供「今日 −1 年」滚动窗口（实测 2025-12-18 可取、2025-12-01 返回 `1002`）；窗口之外的池历史只能来自既有库内数据，不能重采或补采。

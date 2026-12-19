@@ -59,14 +59,17 @@ ADR 0024，issue #269）——仅生产路径（调用方未注入适配器）�
 测试走原 fetch 路径：
 
 - zt_pool → 同花顺官方 fuyao REST（FuyaoAdapter，ADR 0024 §2 唯一自动采集源，
-  issue #269；旧 dataapi ThsAdapter 保留代码但不再被自动采集调用、不做自动回退）：
-  台账"每日一次"守卫（当日已 ok/empty 即跳过上游）+ fetch_section_with_fallback
-  (max_retries=0)（串行节流与 rate_limited 有界退避在适配器内，工具层不叠同源
-  重试）+ 连接级故障按 upstream_unreachable 语义上报（触发核心 section 中止线）。
-  落库走 replace_zt_pool_day 按 (trade_date, 'zt') 整日整池原子替换（ADR 0024 §3，
-  不再走 upsert_board_rows 的按键 upsert）。缺 HITHINK_FINANCE_API_KEY 或上游 2003
-  为配置错误：段按 error 上报、不写任何行。本票只接涨停池（zt），旧源同一次抓的
-  dt/zb 两池不在本票范围。
+  issue #269 涨停池 + issue #271 跌停/炸板池；旧 dataapi ThsAdapter 保留代码但
+  不再被自动采集调用、不做自动回退）：三池（`pool_type` = zt 涨停 / dt 跌停 /
+  zb 炸板）**各自独立成败**（用户 2026-12-19 决策，与 #269 之前旧源语义一致）——
+  逐池 fetch_section_with_fallback([adapter], f"{pool}_pool", max_retries=0)
+  （串行节流与 rate_limited 有界退避在适配器内，工具层不叠同源重试）+
+  replace_zt_pool_day 按 (trade_date, pool_type) 逐池整日整池原子替换（ADR 0024
+  §3，不再走 upsert_board_rows 的按键 upsert）。至少一池成功段即 ok（失败池进
+  partial_error）；三池全失败段 error（error_kind 各池聚合，连接级 →
+  upstream_unreachable 触发核心 section 中止线）。台账"每日一次"守卫仍是
+  section 级（当日已 ok/empty 即跳过上游）。缺 HITHINK_FINANCE_API_KEY 或上游
+  2003 为配置错误：三池皆失败、段按 error 上报、不写任何行。
 - strong_stocks → 库内自算（tools_strong，#215）：固定 qfq 60 日新高 ∪
   zt_pool 近 10 日多次涨停；必需输入缺失按 no_data_for_date 正常语义跳过，
   pending/混合隔离仅阻断新高分支，非故障不中止。
@@ -157,18 +160,41 @@ _ZT_POOL_RETRY_ADVICE = (
 
 
 def _zt_pool_section(conn, trade_date: str, started) -> dict:
-    """zt_pool 段（ADR 0024，issue #269）：同花顺官方 fuyao REST 抓取 + 整日整池替换。
+    """zt_pool 段（ADR 0024，issue #269/#271）：同花顺官方 fuyao REST 三池抓取 +
+    逐池整日整池替换（`pool_type` = zt 涨停 / dt 跌停 / zb 炸板）。
 
-    每日一次守卫：当日台账已有 ok/empty 行即跳过上游（官方池接口收盘后只发一次，
-    重复执行不重复消耗额度；error 不在守卫之列，失败允许修复后当日重跑）。
+    **三池各自独立成败**（用户 2026-12-19 决策，与 #269 之前旧源语义一致）：
+    逐池经 FuyaoAdapter + `fetch_section_with_fallback([adapter], f"{pool}_pool",
+    trade_date, max_retries=0)`（内核按 `getattr(a, f"fetch_{section}")` 调
+    `fetch_zt_pool` / `fetch_dt_pool` / `fetch_zb_pool`）抓取；单池失败记录该池
+    error 并继续其余池。
+
+    - 至少一池成功 → 段 `status="ok"`、`rows` 为三池落库行数之和、`source="fuyao"`；
+      有池失败时 `res["partial_error"] = "dt: ...; zb: ..."`；每池 `data is None`
+      时给 note（保留旧行）。台账记 ok/empty 一行（`rows>0` 为 ok，否则 empty +
+      `no_data_for_date`），`detail` 含逐池 attempted 摘要与 partial_error。全部池
+      成功且三池皆 0 行 → 段 `empty_kind="no_data_for_date"`（既有语义）。
+    - 三池全失败 → 段 `status="error"`、`error_kind` 取各池聚合（任一连接级 →
+      `upstream_unreachable`，带 `_ZT_POOL_RETRY_ADVICE`）、`attempted_sources`
+      合并各池；台账记 error 一行。核心 section 中止线由 `fetch_board_snapshot`
+      按既有规则判定。
+
+    每日一次守卫（section 级，不动）：当日台账已有 ok/empty 行即跳过上游（官方池
+    接口收盘后只发一次，重复执行不重复消耗额度；error 不在守卫之列，失败允许修复
+    后当日重跑）。
+
     抓取经 FuyaoAdapter（ADR 0024 §2 唯一自动采集源；串行节流与 rate_limited 有界
-    退避在适配器内，工具层不再叠同源重试，max_retries=0）；旧 dataapi 薄封装
+    退避在适配器内，工具层不叠同源重试，max_retries=0）；旧 dataapi 薄封装
     ThsAdapter 保留代码但不再被调用、不做自动回退。落库走 replace_zt_pool_day 按
-    (trade_date, 'zt') 整日整池原子替换（ADR 0024 §3），不再走 upsert_board_rows 的
-    按键 upsert（换源后同一天两源并集不留幽灵行）。缺 HITHINK_FINANCE_API_KEY 或
-    上游 2003 为配置错误：段按 error 上报（zt_pool 属核心 section）、不静默跳过、
-    不回退旧源、不写任何行。本票只接涨停池（zt）；旧源同一次抓的 dt/zb 两池不在
-    本票范围。
+    `(trade_date, pool_type)` 整日整池原子替换（ADR 0024 §3）：`data is None`
+    （未取到/上游异常）保留旧行不删不写，空列表（上游确认当日该池为空）删空该日
+    该池。缺 HITHINK_FINANCE_API_KEY 或上游 2003 为配置错误：三池皆失败、段按
+    error 上报（zt_pool 属核心 section）、不静默跳过、不回退旧源、不写任何行。
+
+    口径：官方池含 ST（不伪造过滤，原样落库）；时间取首次（zt `limit_up_time`、
+    dt `first_limit_time`、zb 首封 `first_seal_time`——实测有而官方文档未列，待
+    官方确认）；`amount`（`turnover` 元÷10000→万元）与 `zb_info`（`open_times`
+    文本）只有炸板池有源，其余无源列一律 NULL 不伪造。
     """
     from .adapters.fuyao_adapter import FuyaoAdapter
 
@@ -186,50 +212,79 @@ def _zt_pool_section(conn, trade_date: str, started) -> dict:
             "note": "当日已采集（每日一次纪律），跳过上游请求",
         }
     adapter = FuyaoAdapter()
-    try:
-        r = fetch_section_with_fallback([adapter], "zt_pool", trade_date,
-                                        max_retries=0)
-    except AllSourcesFailed as e:
-        kind = aggregate_error_kind(e.attempted)
+    total_rows = 0
+    source = adapter.name
+    succeeded: list[str] = []
+    failed: dict[str, str] = {}
+    attempted_all: list[dict] = []
+    notes: list[str] = []
+    detail_parts: list[str] = []
+    for pool in ("zt", "dt", "zb"):
+        try:
+            r = fetch_section_with_fallback(
+                [adapter], f"{pool}_pool", trade_date, max_retries=0
+            )
+        except AllSourcesFailed as e:
+            failed[pool] = str(e)
+            attempted_all.extend(e.attempted)
+            detail_parts.append(f"{pool}: {summarize_attempted(e.attempted)}")
+            continue
+        data = r["data"]
+        # 整日整池替换（ADR 0024 §3）：None（未取到/上游异常）保留旧行不删不写；
+        # 空列表（上游确认当日池为空）删空该日该池。
+        n = replace_zt_pool_day(conn, trade_date, pool, data)
+        total_rows += n
+        source = r["source"]
+        succeeded.append(pool)
+        attempted_summary = summarize_attempted(r.get("attempted_sources"))
+        part = f"{pool}: rows={n}"
+        if data is None:
+            notes.append(f"{pool} 本次未确认当日池内容（rows=None）：保留旧行不做替换")
+            part += "（rows=None 保留旧行）"
+        if attempted_summary:
+            part += f"; {attempted_summary}"
+        detail_parts.append(part)
+    if not succeeded:
+        kind = aggregate_error_kind(attempted_all)
         entry = {
             "rows": 0,
             "status": "error",
-            "error": str(e),
+            "error": "; ".join(f"{p}: {msg}" for p, msg in failed.items()),
             "error_kind": kind,
-            "attempted_sources": e.attempted,
+            "attempted_sources": attempted_all,
         }
         if kind == "upstream_unreachable":
             entry["retry_advice"] = _ZT_POOL_RETRY_ADVICE
         record_collection(
             conn, trade_date=trade_date, section="zt_pool", status="error",
             source=adapter.name, error_kind=kind,
-            detail=summarize_attempted(e.attempted),
+            detail=summarize_attempted(attempted_all),
             started_at=started,
         )
         return entry
-    data = r["data"]
-    # 整日整池替换（ADR 0024 §3）：None（未取到/上游异常）保留旧行不删不写；
-    # 空列表（上游确认当日池为空）删空该日该池。
-    n = replace_zt_pool_day(conn, trade_date, "zt", data)
-    res = {
-        "rows": n,
-        "source": r["source"],
+    partial_error = "; ".join(f"{p}: {msg}" for p, msg in failed.items())
+    res: dict = {
+        "rows": total_rows,
+        "source": source,
         "status": "ok",
     }
-    detail = summarize_attempted(r["attempted_sources"])
-    if data is None:
-        res["note"] = "本次未确认当日涨停池内容（rows=None）：保留旧行不做替换"
-        detail = f"{detail}; rows=None 保留旧行".strip("; ")
-    elif not data:
+    if partial_error:
+        res["partial_error"] = partial_error
+    if notes:
+        res["note"] = "; ".join(notes)
+    if not failed and total_rows == 0:
         res["empty_kind"] = "no_data_for_date"
+    detail = "; ".join(p for p in detail_parts if p)
+    if partial_error:
+        detail = f"{detail}; partial_error={partial_error}".strip("; ")
     record_collection(
         conn,
         trade_date=trade_date,
         section="zt_pool",
-        status="ok" if n > 0 else "empty",
-        source=r["source"],
-        rows=n,
-        error_kind=None if n > 0 else "no_data_for_date",
+        status="ok" if total_rows > 0 else "empty",
+        source=source,
+        rows=total_rows,
+        error_kind=None if total_rows > 0 else "no_data_for_date",
         detail=detail,
         started_at=started,
     )

@@ -87,6 +87,14 @@ class TestOldDataapiKeptButNotCalledByProduction:
                 return [{"pool_type": "zt", "stock_code": "600519",
                          "stock_name": "贵州茅台"}]
 
+            # #271 三池各自独立成败：dt/zb 也要有方法，否则会因缺方法落进
+            # partial_error（不是我们要断言的语义）；当日两池为空属正常。
+            def fetch_dt_pool(self, trade_date):
+                return []
+
+            def fetch_zb_pool(self, trade_date):
+                return []
+
         monkeypatch.setattr(fuyao_adapter, "FuyaoAdapter",
                             lambda *a, **k: _FakeFuyao())
         result = fetch_board_snapshot(trade_date=TODAY, sections=["zt_pool"])

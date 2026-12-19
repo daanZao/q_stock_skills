@@ -1,24 +1,42 @@
-"""同花顺官方数据服务 fuyao REST 涨停股票池适配器（ADR 0024，issue #269）。
+"""同花顺官方数据服务 fuyao REST 股票池适配器（ADR 0024，issue #269/#271）。
 
-承载 `zt_pool` section 的涨停池（`pool_type='zt'`）：官方 REST 为唯一自动采集源
-（ADR 0024 §2），旧 dataapi 薄封装（`ths_adapter.ThsAdapter`）保留代码但不再被
-自动采集调用、亦不做自动回退。标准库 `urllib.request` 薄封装（先例见
-`ths_adapter.py`/`tencent_adapter.py`），不引新依赖。
+承载 `zt_pool` section 的三座股票池（`pool_type` = `'zt'` 涨停 / `'dt'` 跌停 /
+`'zb'` 炸板）：官方 REST 为唯一自动采集源（ADR 0024 §2），旧 dataapi 薄封装
+（`ths_adapter.ThsAdapter`）保留代码但不再被自动采集调用、亦不做自动回退。
+标准库 `urllib.request` 薄封装（先例见 `ths_adapter.py`/`tencent_adapter.py`），
+不引新依赖。
 
 官方契约（2026-12-19 复核，本地快照 `docs/api/a-share/limit-up-data.md` 与
-`docs/api/README.md` 错误处理段）：
+`docs/api/README.md` 错误处理段；三池共用同一响应信封、分页与排序参数形状）：
 
-- `GET https://fuyao.aicubes.cn/api/a-share/special-data/limit-up-pool`，请求头
-  `X-api-key: <HITHINK_FINANCE_API_KEY>`。
+- `GET https://fuyao.aicubes.cn/api/a-share/special-data/limit-up-pool`（zt）
+- `GET https://fuyao.aicubes.cn/api/a-share/special-data/limit-down-pool`（dt）
+- `GET https://fuyao.aicubes.cn/api/a-share/special-data/limit-break-pool`（zb）
+
+  请求头 `X-api-key: <HITHINK_FINANCE_API_KEY>`。
 - query：`date_ms`（交易日上海时区零点毫秒戳，long）、`page`（>=1）、`size`
-  （1..200）、`sort_field`（白名单 last_price/continue_day_cnt/seal_money/
-  limit_up_time）、`sort_dir`（asc/desc）。非法 `sort_field` → `code=1002`；
-  `page<1` 或 `size` 越界 → `code=1003`。
+  （1..200）、`sort_field`（各池白名单；三池都含 `last_price`，故本适配器统一钉
+  `SORT_FIELD="last_price"`）、`sort_dir`（asc/desc）。非法 `sort_field` →
+  `code=1002`；`page<1` 或 `size` 越界 → `code=1003`。
 - 响应信封 `{code, message, request_id, data}`；成功 = HTTP 200 且 `code == 0`。
   `data = {timestamp, pagination:{total,pages,size,page}, item:[...]}`。
+- 各池 `item[]` 字段（2026-12-19 复核 + 实测）：
+
+  * zt：`thscode`/`ticker`/`name`/`is_st`/`is_new`/`last_price`/
+    `price_change_ratio_pct`/`limit_up_time`(`HH:MM`)/`limit_up_reason`/
+    `continue_day_text`/`continue_day_cnt`/`seal_money`/`max_seal_money`。
+  * dt：`thscode`/`ticker`/`name`/`last_price`/`price_change_ratio_pct`/
+    `first_limit_time`(`HH:MM`)/`last_limit_time`(`HH:MM`)/`turnover_ratio_pct`。
+  * zb：`thscode`/`ticker`/`name`/`last_price`/`price_change_ratio_pct`/
+    `open_times`(int)/`turnover_ratio_pct`/`turnover`；**实测还返回官方文档未列的
+    `first_seal_time`/`last_seal_time`（`HH:MM`）**——本适配器以 `first_seal_time`
+    作首封时间（文档未列字段，待官方确认）；`turnover` 官方文档只写「成交额」
+    未标单位，按实测与同行量级自洽推为元（÷10000 → 万元），单位仍**待验证/
+    待官方确认**。
+  * ST 口径：官方池含 ST（如 `*ST启环`；zt 另有 `is_st` 仅展示不筛选），本适配器
+    不伪造过滤，原样落库。
 - 错误码分档：`1xxx`/`2xxx` 调用方可修复错误（不重试）；`2003` 无权限或 Key
   无效；`4001` 限流（REST 返回 HTTP 429 + `data=null`）；`5xxx` 服务端异常。
-
 **数据源纪律（ADR 0024 决策 7 与 Consequences；官方只写机制、一个数值都不公布）**：
 
 - 官方文档仅写明「秒限额或日限额触发时 HTTP 429 + `code=4001`，`message` 分
@@ -74,7 +92,18 @@ log = logging.getLogger(__name__)
 
 BASE_URL = "https://fuyao.aicubes.cn"
 LIMIT_UP_POOL_PATH = "/api/a-share/special-data/limit-up-pool"
+LIMIT_DOWN_POOL_PATH = "/api/a-share/special-data/limit-down-pool"
+LIMIT_BREAK_POOL_PATH = "/api/a-share/special-data/limit-break-pool"
 TIMEOUT_SEC = 20
+
+# 三池端点与池标识（`zt_pool` section 逐池独立成败，见 tools_board._zt_pool_section）
+POOLS = ("zt", "dt", "zb")
+POOL_PATHS = {
+    "zt": LIMIT_UP_POOL_PATH,
+    "dt": LIMIT_DOWN_POOL_PATH,
+    "zb": LIMIT_BREAK_POOL_PATH,
+}
+_POOL_LABELS = {"zt": "涨停池", "dt": "跌停池", "zb": "炸板池"}
 
 # 凭证环境变量（仓库根 .env 或进程环境；环境变量优先，见 env_file）
 API_KEY_ENV = "HITHINK_FINANCE_API_KEY"
@@ -88,6 +117,7 @@ MAX_PAGES = 50  # 防御：pages 超上限报错而非静默截断（50×200=100
 
 # 排序参数钉住官方白名单值：排序只影响分页顺序，全池落库不依赖顺序；显式传参避免
 # 上游默认值漂移（sort_field 白名单外 → code=1002，sort_dir 仅 asc/desc）。
+# 三池白名单都含 `last_price`（2026-12-19 复核），故三池通用同一组排序参数。
 SORT_FIELD = "last_price"
 SORT_DIR = "desc"
 
@@ -102,7 +132,8 @@ def date_ms(trade_date: str) -> int:
 
 
 def normalize_limit_time(value) -> str | None:
-    """官方 `limit_up_time`（`HH:MM`）→ 库内 `HHMMSS`（ADR 0024 §5：历史零迁移）。
+    """官方时间字段（zt `limit_up_time` / dt `first_limit_time` / zb `first_seal_time`，
+    `HH:MM`）→ 库内 `HHMMSS`（ADR 0024 §5：历史零迁移）。
 
     缺失/非 `HH:MM`（或 `HH:MM:SS`）形态/越界 → None（不伪造）。
     """
@@ -117,43 +148,73 @@ def normalize_limit_time(value) -> str | None:
     return f"{int(hour):02d}{minute}{second}"
 
 
-def map_limit_up_pool_rows(
-    items: list[dict], pool_type: str = "zt"
-) -> list[dict]:
-    """fuyao `item[]` → `zt_pool` 落库行（**只产出既有 16 列** `ZT_POOL_FIELDS`）。
+def _open_times_text(value) -> str | None:
+    """炸板池 `open_times`（int）→ `zb_info` 文本（与旧源 open_num→zb_info 同构）。
 
-    字段映射（库内列 ↔ 上游字段）：
-
-    - `pool_type` ← 常量 `pool_type`（本适配器恒 `'zt'`）
-    - `stock_code` ← `ticker`（6 位纯代码，与库内既有格式一致；非 `thscode`）；
-      业务键不可伪造：**任一 `ticker` 缺失/空白整日拒绝抛 `FetchError`**（不把空串
-      `zfill(6)` 成 `000000`，照 lhb「异常行整日拒绝」先例）
-    - `stock_name` ← `name`
-    - `latest_price` ← `last_price`（元，未复权原价，ADR 0024 §1）
-    - `change_percent` ← `price_change_ratio_pct`（百分数原值，不再 ×100）
-    - `limit_up_time` ← `limit_up_time`（`HH:MM` → `HHMMSS`，见 normalize_limit_time）
-    - `consecutive_boards` ← `continue_day_cnt`（int）
-    - `sealed_amount` ← `seal_money`（元 ÷ 10000 → 万元，ADR 0006）
-    - `reason_type` ← `limit_up_reason`（上游空串已标准化为 null；空/缺 → None）
-
-    **上游不给的列一律 NULL，不补零不伪造**（旧 dataapi 映射里这些列的来源见
-    `_board_ths.map_ths_pool_rows`，换源后不再有值）：
-
-    - `zt_price`：官方涨停池不返回涨停价（旧源取扩展字段 `limit_up_price`/`zt_price`）
-    - `limit_up_type`：官方不返回板型（旧源取 `limit_up_type`，值如 换手板/一字板）
-    - `zb_info`：官方不返回开板/炸板次数（旧源取 `open_num`）
-    - `volume`/`amount`/`industry`/`dt_price`：旧源同样恒 NULL（上游无对应字段）
-
-    官方另有 `is_st`/`is_new`/`max_seal_money`/`continue_day_text`、`thscode`：本票
-    不加列、**不落库**（新列留 #270）。
+    None/空/非法 → None（不伪造）。
     """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    n = _int(value)
+    return None if n is None else str(n)
+
+
+def map_pool_rows(items: list[dict], pool_type: str = "zt") -> list[dict]:
+    """fuyao 三池 `item[]` → `zt_pool` 落库行（**只产出既有 16 列** `ZT_POOL_FIELDS`）。
+
+    以同花顺为准；**上游不给的列一律 NULL，不补零不伪造**。字段映射
+    （库内列 ↔ 上游字段，按池）：
+
+    | 库列 | zt | dt | zb |
+    | --- | --- | --- | --- |
+    | `pool_type` | `'zt'` | `'dt'` | `'zb'` |
+    | `stock_code` | `ticker`（缺/空白 → 整日拒绝抛 FetchError） | 同 | 同 |
+    | `stock_name` | `name` | `name` | `name` |
+    | `latest_price` | `last_price` | `last_price` | `last_price` |
+    | `change_percent` | `price_change_ratio_pct` | 同 | 同 |
+    | `limit_up_time` | `limit_up_time` | `first_limit_time` | `first_seal_time` |
+    | `consecutive_boards` | `continue_day_cnt` | None | None |
+    | `sealed_amount` | `seal_money` 元÷10000→万元 | None | None |
+    | `reason_type` | `limit_up_reason`（null/空→None） | None | None |
+    | `zb_info` | None | None | `open_times` → 文本 |
+    | `amount` | None | None | `turnover` 元÷10000→万元 |
+    | 其余列 | None | None | None |
+
+    - 时间一律 `normalize_limit_time`（`HH:MM`→`HHMMSS`，非法→None）：zt 取涨停
+      时间 `limit_up_time`；dt 取首次跌停时间 `first_limit_time`；zb 取首封时间
+      `first_seal_time`（**实测返回而官方文档未列**，待官方确认）。
+    - `stock_code` ← `ticker`（6 位纯代码，与库内既有格式一致；非 `thscode`）；
+      业务键不可伪造：**任一 `ticker` 缺失/空白整日拒绝抛 `FetchError`**（不把
+      空串 `zfill(6)` 成 `000000`，照 lhb「异常行整日拒绝」先例），三池同样生效。
+    - `latest_price` ← `last_price`（元，未复权原价，ADR 0024 §1）；
+      `change_percent` ← `price_change_ratio_pct`（百分数原值，不再 ×100）；
+      `sealed_amount`/`amount` 元 ÷ 10000 → 万元（ADR 0006）。
+    - 无源列恒 NULL，不补零不伪造：`zt_price`（涨停价）、`limit_up_type`（板型）、
+      `volume`、`industry`、`dt_price` 三池均无源；`amount`（zb `turnover` →
+      万元）与 `zb_info`（zb `open_times` → 文本）只有炸板池有源；
+      `consecutive_boards`/`sealed_amount`/`reason_type` 只有涨停池有源。
+    - 官方另有 `thscode`/`is_st`/`is_new`/`max_seal_money`/`continue_day_text`
+      （zt）与三池共有的 `turnover_ratio_pct`：本票不加列、**不落库**（新列留 #270）。
+    - ST 口径：官方池含 ST（不伪造过滤），原样落库。
+    """
+    if pool_type not in POOLS:
+        raise ValueError(
+            f"未知 pool_type: {pool_type!r}（可选: {', '.join(POOLS)}）"
+        )
+    label = _POOL_LABELS[pool_type]
     rows: list[dict] = []
     for index, item in enumerate(items):
         ticker = str(item.get("ticker") or "").strip()
         if not ticker:
             raise FetchError(
-                f"fuyao 涨停池第 {index} 行缺 ticker：业务键不可伪造，整日拒绝落库"
+                f"fuyao {label}第 {index} 行缺 ticker：业务键不可伪造，整日拒绝落库"
             )
+        if pool_type == "zt":
+            limit_up_time = normalize_limit_time(item.get("limit_up_time"))
+        elif pool_type == "dt":
+            limit_up_time = normalize_limit_time(item.get("first_limit_time"))
+        else:
+            limit_up_time = normalize_limit_time(item.get("first_seal_time"))
         rows.append(
             {
                 "pool_type": pool_type,
@@ -163,18 +224,39 @@ def map_limit_up_pool_rows(
                 "change_percent": _num(item.get("price_change_ratio_pct")),
                 "zt_price": None,  # 上游不给 → NULL（不伪造）
                 "volume": None,  # 上游不给 → NULL
-                "amount": None,  # 上游不给 → NULL
-                "limit_up_time": normalize_limit_time(item.get("limit_up_time")),
+                "amount": (  # 只有炸板池有源：turnover 元 → 万元
+                    _wan(item.get("turnover")) if pool_type == "zb" else None
+                ),
+                "limit_up_time": limit_up_time,
                 "limit_up_type": None,  # 上游不给 → NULL（板型）
-                "consecutive_boards": _int(item.get("continue_day_cnt")),
+                "consecutive_boards": (
+                    _int(item.get("continue_day_cnt")) if pool_type == "zt" else None
+                ),
                 "industry": None,  # 上游不给 → NULL
                 "dt_price": None,  # 上游不给 → NULL
-                "zb_info": None,  # 上游不给 → NULL（开板次数）
-                "sealed_amount": _wan(item.get("seal_money")),  # 元 → 万元
-                "reason_type": item.get("limit_up_reason") or None,
+                "zb_info": (  # 只有炸板池有源：open_times → 文本
+                    _open_times_text(item.get("open_times"))
+                    if pool_type == "zb"
+                    else None
+                ),
+                "sealed_amount": (  # 只有涨停池有源：seal_money 元 → 万元
+                    _wan(item.get("seal_money")) if pool_type == "zt" else None
+                ),
+                "reason_type": (
+                    (item.get("limit_up_reason") or None)
+                    if pool_type == "zt"
+                    else None
+                ),
             }
         )
     return rows
+
+
+def map_limit_up_pool_rows(
+    items: list[dict], pool_type: str = "zt"
+) -> list[dict]:
+    """zt 池映射入口（保留既有函数名与行为）；实现见 `map_pool_rows`。"""
+    return map_pool_rows(items, pool_type)
 
 
 def resolve_api_key(explicit: str | None = None) -> str:
@@ -249,10 +331,13 @@ def _http_get_json(url: str, headers: dict, timeout: float) -> tuple[int, dict]:
 
 
 class FuyaoAdapter:
-    """fuyao 官方 REST 涨停股票池源（`zt_pool` 唯一自动采集源，ADR 0024 §2）。
+    """fuyao 官方 REST 三池股票池源（`zt_pool` 唯一自动采集源，ADR 0024 §2）。
 
-    `fetch_zt_pool` 按 `date_ms` 逐页取当日涨停池（`size=200`，串行 + 最短间隔
-    0.5 秒 + 限流/网络两份有界退避预算），映射为既有 16 列行（`pool_type='zt'`）。
+    `fetch_pool(trade_date, pool_type)` 按 `date_ms` 逐页取指定池（`pool_type` ∈
+    zt 涨停 / dt 跌停 / zb 炸板，`size=200`，串行 + 最短间隔 0.5 秒 + 限流/网络两份
+    有界退避预算），映射为既有 16 列行（三池共用同一信封、分页与校验逻辑）。
+    `fetch_zt_pool` / `fetch_dt_pool` / `fetch_zb_pool` 为三池薄包装（`tools_board`
+    经 `fetch_section_with_fallback([adapter], f"{pool}_pool", ...)` 逐池调用）。
     失败一律抛 `FetchError`；成功但当日无池数据返回空列表（不是错误）。
     旧 dataapi 薄封装（`ths_adapter.ThsAdapter`）保留代码但不再被调用、不做回退。
     """
@@ -285,7 +370,9 @@ class FuyaoAdapter:
         self._requested = True
 
     # ------------------------------------------------------------ 单页请求
-    def _request_page(self, api_key: str, ms: int, page: int) -> dict:
+    def _request_page(
+        self, api_key: str, ms: int, page: int, pool_type: str = "zt"
+    ) -> dict:
         """单页请求（含两份有界退避预算）→ 成功信封 dict。
 
         成功判定 = HTTP 200 且 `code == 0`（官方契约）。其余按官方错误处理逻辑：
@@ -303,7 +390,7 @@ class FuyaoAdapter:
                 "sort_dir": SORT_DIR,
             }
         )
-        url = f"{BASE_URL}{LIMIT_UP_POOL_PATH}?{params}"
+        url = f"{BASE_URL}{POOL_PATHS[pool_type]}?{params}"
         headers = {"X-api-key": api_key, "Accept": "application/json"}
         rate_retries = 0
         net_retries = 0
@@ -378,14 +465,20 @@ class FuyaoAdapter:
                 )
             raise FetchError(f"fuyao 响应非成功（{detail}）")
 
-    # ------------------------------------------------------------ zt_pool
-    def fetch_zt_pool(self, trade_date: str) -> list[dict]:
-        """按 `date_ms` 逐页取当日涨停池 → 既有 16 列落库行（`pool_type='zt'`）。
+    # ------------------------------------------------------------ 三池抓取
+    def fetch_pool(self, trade_date: str, pool_type: str) -> list[dict]:
+        """按 `date_ms` 逐页取指定池（`pool_type` ∈ zt/dt/zb）→ 既有 16 列落库行。
 
         缺 Key 在当前函数的第一行解析（发任何请求之前）→ 配置错误 FetchError。
         分页按官方 `pagination.pages`；`pages` 缺失或超过 `MAX_PAGES` 报错而不是
-        静默截断。当日无池数据 → 空列表（正常语义，非错误）。
+        静默截断。当日无池数据 → 空列表（正常语义，非错误）。三池共用同一分页/
+        校验/映射路径（同构），仅端点与字段来源按池不同（见 `map_pool_rows`）。
         """
+        if pool_type not in POOLS:
+            raise FetchError(
+                f"fuyao 未知池类型：{pool_type!r}（可选: {', '.join(POOLS)}）"
+            )
+        label = _POOL_LABELS[pool_type]
         api_key = resolve_api_key(self._api_key)
         try:
             ms = date_ms(trade_date)
@@ -396,7 +489,7 @@ class FuyaoAdapter:
         items: list[dict] = []
         page = 1
         while True:
-            payload = self._request_page(api_key, ms, page)
+            payload = self._request_page(api_key, ms, page, pool_type)
             data = payload.get("data")
             data = data if isinstance(data, dict) else {}
             raw_items = data.get("item")
@@ -407,12 +500,12 @@ class FuyaoAdapter:
             pages = _int(pagination.get("pages"))
             if pages is None or pages < 1:
                 raise FetchError(
-                    f"fuyao 涨停池响应缺 pagination.pages（page={page}）：无法确认已取全，"
-                    "不静默截断"
+                    f"fuyao {label}响应缺 pagination.pages（page={page}）："
+                    "无法确认已取全，不静默截断"
                 )
             if pages > MAX_PAGES:
                 raise FetchError(
-                    f"fuyao 涨停池 pagination.pages={pages} 超过上限 {MAX_PAGES}"
+                    f"fuyao {label} pagination.pages={pages} 超过上限 {MAX_PAGES}"
                     f"（size={PAGE_SIZE}）：报错不静默截断"
                 )
             if page >= pages:
@@ -421,15 +514,28 @@ class FuyaoAdapter:
         total = _int(pagination.get("total"))
         if total is not None and total != len(items):
             log.warning(
-                "fuyao 涨停池 pagination.total=%s 与实取行数 %d 不一致（%s）",
-                total, len(items), trade_date,
+                "fuyao %s pagination.total=%s 与实取行数 %d 不一致（%s）",
+                label, total, len(items), trade_date,
             )
-        return map_limit_up_pool_rows(items, "zt")
+        return map_pool_rows(items, pool_type)
+
+    def fetch_zt_pool(self, trade_date: str) -> list[dict]:
+        """涨停池（`pool_type='zt'`）：`fetch_pool(trade_date, "zt")` 薄包装。"""
+        return self.fetch_pool(trade_date, "zt")
+
+    def fetch_dt_pool(self, trade_date: str) -> list[dict]:
+        """跌停池（`pool_type='dt'`）：`fetch_pool(trade_date, "dt")` 薄包装。"""
+        return self.fetch_pool(trade_date, "dt")
+
+    def fetch_zb_pool(self, trade_date: str) -> list[dict]:
+        """炸板池（`pool_type='zb'`）：`fetch_pool(trade_date, "zb")` 薄包装。"""
+        return self.fetch_pool(trade_date, "zb")
 
     # zt_pool 之外的 section 不由本适配器承载（strong_stocks 为库内自算）
     def fetch_strong_stocks(self, trade_date: str) -> list[dict]:
         raise FetchError(
-            "fuyao 适配器只承载涨停池（strong_stocks 为库内自算）", kind="unsupported"
+            "fuyao 适配器只承载 zt_pool 三池（strong_stocks 为库内自算）",
+            kind="unsupported",
         )
 
     def fetch_indices(self, trade_date: str) -> list[dict]:

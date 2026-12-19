@@ -1,0 +1,36 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "5d0430b287ab4fdc89f3c47cd080aa8e",
+  "data": {
+    "timestamp": 1786690800000,
+    "pagination": {
+      "total": 2,
+      "pages": 1,
+      "size": 50,
+      "page": 1
+    },
+    "item": [
+      {
+        "thscode": "603009.SH",
+        "ticker": "603009",
+        "name": "北特科技",
+        "last_price": 71.87,
+        "price_change_ratio_pct": -10.005,
+        "first_limit_time": "13:41",
+        "last_limit_time": "14:33",
+        "turnover_ratio_pct": 8.8301
+      },
+      {
+        "thscode": "000826.SZ",
+        "ticker": "000826",
+        "name": "*ST启环",
+        "last_price": 0.39,
+        "price_change_ratio_pct": -9.3023,
+        "first_limit_time": "09:25",
+        "last_limit_time": "09:25",
+        "turnover_ratio_pct": 0.1895
+      }
+    ]
+  }
+}
