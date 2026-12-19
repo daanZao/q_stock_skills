@@ -195,7 +195,7 @@
 - **读方**：当前仅落库，MCP 暂无查询面（消费方另立票）；外部契约 13 工具不变。
 - **字段来源**：`list_type` 入参（U/M）、`stock_code`←`ticker`（缺/空白整榜拒绝不伪造）、`stock_name`←`name`、`rank`←`rank`、`heat`←`heat` 原串 text（文档明示保留原始字符串，不转数值、不做算术）、`rank_change`←`rank_change`（上游 `null` → NULL）、`rank_trend`←`rank_trend`（`up`/`down`/`flat`/`unknown`）、`snap_ts`←`data.timestamp`；`thscode` 不落库；热榜不返回 `is_st`、无价格/量/额字段（**没有单位换算**）；无源列一律 NULL。
 - **获取边界**：`hot-stock-list-history` 日榜（固定 Top30、仅 `rank`、滚动一年）、`hot-stock-rank-trend`、`period=hour` 小时榜均**不落库**；当前榜无法重取过去时点——只有执行过的自然日有行、跨日不可回填。限流复用 ADR 0024 的未验证缺省（串行 0.5 秒、限流/网络各 `(1,2,4)` 秒最多 3 次重试、`daily_limited`/`2003`/`1xxx`/`2xxx` 立即致命），秒限额/日额度/并发上限与热榜-三池共用额度的关系**待验证**。手册 `docs/hot-pool-cli.md`、ADR 0025、一手调研 `docs/research/2026-12-19-ths-hot-list-fuyao-api.md`。
-- **时点证据**：尚无真实上游采集入库样本（离线 fixture 手写自调研字段形状 + 真实 PG 测试库验证）；生产库未写入。
+- **时点证据（2026-12-19 22:17–22:20 CST，`qstock_prod` 首采，单轮样本）**：`PG_DSN=postgresql://localhost/qstock_prod qstock-scheduler hotpool` 两次执行：① 两榜同取——`hot` 榜 4 次尝试均传输层失败（connection reset / SSL EOF，网络退避预算用尽）记 `partial_error`、`skyrocket` 榜重试 1 次成功落 100 行（110 s，exit 0）；② `--list hot` 补跑 1 次成功落 100 行（6 s，无重试）。结果 `snap_date=20261219`（周六，非交易日）共 200 行：`hot`/`skyrocket` 各 100 行、rank 1..100 连续、各 100 个不同 `stock_code`；`heat` 实测为字符串原值（`hot` 纯数字如 `6129289`，`skyrocket` 带小数如 `537223.0` → text 原样落库不改写）；`snap_ts` 两榜各一个值（`hot` 1797689963572、`skyrocket` 1797689956271）；`collection_log` 增 2 行（id 89372/89373，section=`hot_pool`，status=ok，rows=100）；DDL 仅新建 `hot_pool` 表/序列/索引（public 表 27→28）。离线 fixture 手写自一手调研字段形状，与本样本口径一致。单轮样本只代表当次，不外推上游稳定性、限流额度或全量可用性；热榜与三池共用额度的关系仍「待验证」。
 
 #### `strong_stocks`
 
