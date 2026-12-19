@@ -25,24 +25,32 @@
   `rate_limited`（请求过快：降频退避重试）与 `daily_limited`（今日额度已上限：
   停止自动重试、明日再试）」，**秒限额数值、日额度数值、并发上限与窗口一律未
   公布**（2026-12-19 复核，未实测任何数值）。
-- 下面这组参数是**用户 2026-12-19 决策的未验证缺省**（不是官方值、不是实测
-  结论，不按「没写就是没有」处理、不做分级放量），**待验证**：
-  * `MIN_INTERVAL_S = 0.5`：请求**串行**、无并发、单线程逐页，相邻请求（含分页
-    之间）最短间隔 0.5 秒；实现为「上一请求完成后至少等 0.5 秒再发下一请求」，
-    不引入单调时钟补偿（保守且可测）。
-  * `RATE_LIMIT_BACKOFF_S = (1.0, 2.0, 4.0)`：仅 `rate_limited` 有界退避重试；
-    序列长度 = 最多重试次数 3（首次请求之外最多再发 3 次，单页请求总数上限 4）。
-    ADR 0024 措辞「(1,2,4) 秒最多 3 次尝试」两种读法有歧义，这里取「退避序列
-    长度 = 重试上限」——否则第 3 个 4 秒元素永不使用（**待验证/待确认**）。
-  * `daily_limited`、`message` 缺失或未知的 `code=4001`：立即停本轮并报错（不烧
-    剩余重试）。
-  * 除 `rate_limited` 外**不做任何其它重试**：`1xxx`/`2xxx` 官方明示不重试；
-    `5xxx` 官方写「可在有界次数内退避重试」，本适配器按用户决策仍不重试（只当
-    次报错，由下一次采集重跑）——同上**待验证**。
-  * 节流状态只在进程内单实例持有，不跨进程/不并发共享；`rpc` 并发上限未公布，
-    未采用任何并发。
+- **请求失败的处理按官方错误处理逻辑**（2026-12-19 复核 `docs/api/README.md`：
+  「`1xxx` 和 `2xxx` 属于调用方可修复错误，不应无条件重试。网络错误和 `5xxx` 可
+  在有界次数内退避重试」；`4001` 限流「秒限时降频退避，日限时明日再试」）；
+  2026-12-19 用户决策：可重试的**两类各给一份独立预算**，单页请求最坏
+  `1 + 3 + 3 = 7` 次（首次 + 限流 3 次重试 + 网络/5xxx 3 次重试）：
+  * `RATE_LIMIT_BACKOFF_S = (1.0, 2.0, 4.0)`：`code=4001` 且 `message` 为
+    `rate_limited`，**或 `message` 缺失/未知**（官方「遇到其他限流提示时，请降低
+    并发量并稍后重试」）——同一份限流预算内有界退避重试最多 3 次。
+  * `NETWORK_BACKOFF_S = (1.0, 2.0, 4.0)`：**网络错误**（传输层异常 TLS/超时/连接/
+    URLError、非 JSON 信封的 HTTP 错误、HTTP 200 但响应体非 JSON）与 `5000..5999`
+    服务端异常——同一份网络预算内有界退避重试最多 3 次。
+  * `daily_limited`（4001）：**立即致命、不重试**（今日额度已上限，官方明示停止
+    自动重试、明日再试）；`2003` 配置错误致命；其余 `1xxx`/`2xxx` 致命不重试；
+    其它未知业务码（含 HTTP 非 200 而 `code=0`）致命不重试。
+- 下面这组参数是**用户 2026-12-19 决策的未验证缺省**（不是官方值、不是实测结论，
+  不按「没写就是没有」处理、不做分级放量），**待验证**：
+  * `MIN_INTERVAL_S = 0.5`：请求**串行**、无并发、单线程逐页，相邻请求（含分页之间）
+    最短间隔 0.5 秒；实现为「上一请求完成后至少等 0.5 秒再发下一请求」，不引入单调
+    时钟补偿（保守且可测）。
+  * 两条退避序列各 3 个元素 = 各最多 3 次重试（ADR 0024「(1,2,4) 秒最多 3 次重试」，
+    2026-12-19 用户确认取「重试 3 次」读法，否则第 3 个 4 秒元素永不使用）。
+  * 节流状态只在进程内单实例持有，不跨进程/不并发共享；官方未公布并发上限，未采用
+    任何并发。
 - 待验证项（尚未实测，禁止抄成已验证结论）：0.5 秒间隔是否足以避免
-  `rate_limited`；单日额度可支撑多少次全量池采集；`pages` 上限 50 的实际触达性。
+  `rate_limited`；单日额度可支撑多少次全量池采集；`pages` 上限 50 的实际触达性；
+  退避序列长度是否与官方真实限流窗口匹配（本仓库自选）。
 
 凭证：`HITHINK_FINANCE_API_KEY` 由仓库根 `.env` 或环境变量提供（`env_file`
 最小加载器，环境变量永远优先）。缺键或上游 `2003` 为**配置错误**：抛 FetchError、
@@ -57,10 +65,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
-from time import sleep as _default_sleep
-
 from ._num import _int, _num, _wan
 from qstock_core.domain.errors import FetchError
+from qstock_core.runtime import fallback as _fallback
 from qstock_core.runtime.env_file import load_env_file
 
 log = logging.getLogger(__name__)
@@ -74,7 +81,8 @@ API_KEY_ENV = "HITHINK_FINANCE_API_KEY"
 
 # 见模块头注「数据源纪律」：以下三个常量是用户 2026-12-19 决策的未验证缺省，待验证。
 MIN_INTERVAL_S = 0.5
-RATE_LIMIT_BACKOFF_S = (1.0, 2.0, 4.0)
+RATE_LIMIT_BACKOFF_S = (1.0, 2.0, 4.0)  # 4001 限流（rate_limited 与缺失/未知 message）
+NETWORK_BACKOFF_S = (1.0, 2.0, 4.0)  # 网络错误与 5xxx：与限流分开的一份独立预算
 PAGE_SIZE = 200  # 官方 `size` 取值范围 1..200，取上限减少请求数
 MAX_PAGES = 50  # 防御：pages 超上限报错而非静默截断（50×200=10000 行 > 全市场）
 
@@ -189,6 +197,17 @@ def resolve_api_key(explicit: str | None = None) -> str:
     return key.strip()
 
 
+class _RetryableNetworkFailure(Exception):
+    """适配器内部信号：可重试的网络/服务端故障（官方「网络错误和 `5xxx` 可在有界
+    次数内退避重试」）。不外泄——`_request_page` 在预算内退避重试，耗尽后转成
+    `FetchError` 并沿异常链保留 `cause`，使 `fetch_failure_kind` 仍能判定连接级。
+    """
+
+    def __init__(self, message: str, *, cause: BaseException | None = None):
+        super().__init__(message)
+        self.cause = cause
+
+
 def _try_json_object(text: str) -> dict | None:
     try:
         payload = json.loads(text)
@@ -217,13 +236,15 @@ def _http_get_json(url: str, headers: dict, timeout: float) -> tuple[int, dict]:
             pass
         payload = _try_json_object(body)
         if payload is None:
-            raise FetchError(f"fuyao HTTP 错误：status={e.code}（响应体非 JSON 信封）") from e
+            raise _RetryableNetworkFailure(
+                f"fuyao HTTP 错误：status={e.code}（响应体非 JSON 信封）", cause=e
+            ) from e
         return status, payload
     except Exception as e:  # noqa: BLE001 - URLError/超时/TLS 断连等传输错误
-        raise FetchError(f"fuyao 传输错误：{e}") from e
+        raise _RetryableNetworkFailure(f"fuyao 传输错误：{e}", cause=e) from e
     payload = _try_json_object(body)
     if payload is None:
-        raise FetchError(f"fuyao 返回非法 JSON 信封：status={status}")
+        raise _RetryableNetworkFailure(f"fuyao 返回非法 JSON 信封：status={status}")
     return status, payload
 
 
@@ -231,7 +252,7 @@ class FuyaoAdapter:
     """fuyao 官方 REST 涨停股票池源（`zt_pool` 唯一自动采集源，ADR 0024 §2）。
 
     `fetch_zt_pool` 按 `date_ms` 逐页取当日涨停池（`size=200`，串行 + 最短间隔
-    0.5 秒 + `rate_limited` 有界退避），映射为既有 16 列行（`pool_type='zt'`）。
+    0.5 秒 + 限流/网络两份有界退避预算），映射为既有 16 列行（`pool_type='zt'`）。
     失败一律抛 `FetchError`；成功但当日无池数据返回空列表（不是错误）。
     旧 dataapi 薄封装（`ths_adapter.ThsAdapter`）保留代码但不再被调用、不做回退。
     """
@@ -246,7 +267,8 @@ class FuyaoAdapter:
         timeout: float | None = None,
     ) -> None:
         self._api_key = api_key
-        self._sleep = sleep if sleep is not None else _default_sleep
+        # 默许走共享核心 `qstock_core.runtime.fallback.sleep`（测试夹具会把它置空）
+        self._sleep = sleep if sleep is not None else (lambda s: _fallback.sleep(s))
         self._timeout = TIMEOUT_SEC if timeout is None else timeout
         # 已发过请求且此后未等待 → 下一请求前补足最短间隔（串行节流状态）
         self._requested = False
@@ -264,11 +286,13 @@ class FuyaoAdapter:
 
     # ------------------------------------------------------------ 单页请求
     def _request_page(self, api_key: str, ms: int, page: int) -> dict:
-        """单页请求（含 `rate_limited` 有界退避）→ 成功信封 dict。
+        """单页请求（含两份有界退避预算）→ 成功信封 dict。
 
-        成功判定 = HTTP 200 且 `code == 0`（官方契约）。其余一律 FetchError：
-        `rate_limited` 有界退避重试；`daily_limited` 与缺失/未知 message 的 4001
-        立即致命；`2003` 配置错误；`1xxx`/`2xxx` 不重试；`5xxx` 按用户决策不重试。
+        成功判定 = HTTP 200 且 `code == 0`（官方契约）。其余按官方错误处理逻辑：
+        限流预算内重试 `code=4001`（`rate_limited`，及缺失/未知 message）；网络预算内
+        重试网络错误（传输层、非 JSON 信封的 HTTP 错误、HTTP 200 非 JSON 响应体）与
+        `5000..5999`；`daily_limited`、`2003` 与其余 `1xxx`/`2xxx` 立即致命不重试。
+        预算耗尽一律 FetchError。
         """
         params = urllib.parse.urlencode(
             {
@@ -281,10 +305,26 @@ class FuyaoAdapter:
         )
         url = f"{BASE_URL}{LIMIT_UP_POOL_PATH}?{params}"
         headers = {"X-api-key": api_key, "Accept": "application/json"}
-        retries_used = 0
+        rate_retries = 0
+        net_retries = 0
         while True:
             self._before_request()
-            status, payload = _http_get_json(url, headers, self._timeout)
+            try:
+                status, payload = _http_get_json(url, headers, self._timeout)
+            except _RetryableNetworkFailure as exc:
+                if net_retries >= len(NETWORK_BACKOFF_S):
+                    raise FetchError(
+                        f"{exc}（page={page}）：网络错误/5xxx 退避重试已用尽"
+                        f"（{len(NETWORK_BACKOFF_S)} 次）"
+                    ) from (exc.cause or exc)
+                wait = NETWORK_BACKOFF_S[net_retries]
+                net_retries += 1
+                log.warning(
+                    "fuyao 网络类失败（page=%s）：%s；%.1fs 后第 %d 次重试",
+                    page, exc, wait, net_retries,
+                )
+                self._wait(wait)
+                continue
             code = payload.get("code")
             message = payload.get("message")
             if status == 200 and code == 0:
@@ -296,23 +336,20 @@ class FuyaoAdapter:
                         f"fuyao 今日额度已达上限（HTTP {status} code=4001 "
                         f"daily_limited）：停止自动重试，明日再试；page={page}"
                     )
-                if msg == "rate_limited":
-                    if retries_used < len(RATE_LIMIT_BACKOFF_S):
-                        wait = RATE_LIMIT_BACKOFF_S[retries_used]
-                        retries_used += 1
-                        log.warning(
-                            "fuyao rate_limited（HTTP %s，page=%s）：%.1fs 后第 %d 次重试",
-                            status, page, wait, retries_used,
-                        )
-                        self._wait(wait)
-                        continue
-                    raise FetchError(
-                        f"fuyao rate_limited：退避重试已用尽（{len(RATE_LIMIT_BACKOFF_S)} 次，"
-                        f"HTTP {status}，page={page}），需降频后人工重跑"
+                # rate_limited 与缺失/未知 message 同一份限流预算（官方：请求过快请
+                # 降频退避；遇到其他限流提示请降低并发量并稍后重试）。
+                if rate_retries < len(RATE_LIMIT_BACKOFF_S):
+                    wait = RATE_LIMIT_BACKOFF_S[rate_retries]
+                    rate_retries += 1
+                    log.warning(
+                        "fuyao 限流 4001（message=%r，HTTP %s，page=%s）：%.1fs 后第 %d 次重试",
+                        message, status, page, wait, rate_retries,
                     )
+                    self._wait(wait)
+                    continue
                 raise FetchError(
-                    f"fuyao 限流（HTTP {status} code=4001 message={message!r}，page={page}）："
-                    "message 缺失或未知无法判定是否可重试，按致命处理、不重试"
+                    f"fuyao 限流 4001：退避重试已用尽（{len(RATE_LIMIT_BACKOFF_S)} 次，"
+                    f"message={message!r}，HTTP {status}，page={page}），需降频后人工重跑"
                 )
             detail = f"HTTP {status} code={code} message={message!r} page={page}"
             if code == 2003:
@@ -326,9 +363,18 @@ class FuyaoAdapter:
                     "修复参数/日期后再采"
                 )
             if isinstance(code, int) and 5000 <= code < 6000:
+                if net_retries < len(NETWORK_BACKOFF_S):
+                    wait = NETWORK_BACKOFF_S[net_retries]
+                    net_retries += 1
+                    log.warning(
+                        "fuyao 服务端异常（%s）：%.1fs 后第 %d 次重试",
+                        detail, wait, net_retries,
+                    )
+                    self._wait(wait)
+                    continue
                 raise FetchError(
-                    f"fuyao 服务端异常（{detail}）：按用户 2026-12-19 决策不做退避重试，"
-                    "下一轮采集重跑"
+                    f"fuyao 服务端异常（{detail}）：网络错误/5xxx 退避重试已用尽"
+                    f"（{len(NETWORK_BACKOFF_S)} 次），下一轮采集重跑"
                 )
             raise FetchError(f"fuyao 响应非成功（{detail}）")
 
@@ -420,7 +466,7 @@ def probe(timeout: float | None = None) -> dict:
     headers = {"X-api-key": api_key, "Accept": "application/json"}
     try:
         status, payload = _http_get_json(url, headers, adapter._timeout)
-    except FetchError as e:
+    except (_RetryableNetworkFailure, FetchError) as e:
         return {"reachable": False, "banned": False, "detail": str(e)}
     code = payload.get("code")
     if status == 200 and code == 0:

@@ -18,6 +18,7 @@ from qstock_cli.adapters import fuyao_adapter
 from qstock_cli.adapters.fuyao_adapter import (
     MAX_PAGES,
     MIN_INTERVAL_S,
+    NETWORK_BACKOFF_S,
     PAGE_SIZE,
     RATE_LIMIT_BACKOFF_S,
     FuyaoAdapter,
@@ -313,14 +314,16 @@ class TestRateLimit:
         {"code": 4001, "message": "", "request_id": "x", "data": None},
         {"code": 4001, "message": "something_else", "request_id": "x", "data": None},
     ])
-    def test_missing_or_unknown_4001_message_is_fatal(self, monkeypatch, payload):
+    def test_missing_or_unknown_4001_message_retries_then_fails(self, monkeypatch, payload):
+        """官方「遇到其他限流提示时…稍后重试」：缺失/未知 message 与 rate_limited 同一份预算。"""
         sleeps: list[float] = []
-        scripted = _install(monkeypatch, [(429, json.dumps(payload))])
+        limited = (429, json.dumps(payload))
+        scripted = _install(monkeypatch, [limited] * (1 + len(RATE_LIMIT_BACKOFF_S)))
         with pytest.raises(FetchError) as excinfo:
             _adapter(sleeps).fetch_zt_pool(TODAY)
-        assert len(scripted.requests) == 1
-        assert sleeps == []
-        assert "4001" in str(excinfo.value)
+        assert len(scripted.requests) == 1 + len(RATE_LIMIT_BACKOFF_S) == 4
+        assert sleeps == list(RATE_LIMIT_BACKOFF_S)
+        assert "4001" in str(excinfo.value) and "用尽" in str(excinfo.value)
 
 
 class TestNonRetryableErrors:
@@ -347,15 +350,29 @@ class TestNonRetryableErrors:
         assert sleeps == []
         assert str(code) in str(excinfo.value)
 
-    def test_5xxx_is_not_retried_per_user_decision(self, monkeypatch):
+    def test_5xxx_retries_bounded_then_fails(self, monkeypatch):
+        """官方：`5xxx` 可在有界次数内退避重试（2026-12-19 按官方错误处理逻辑改）。"""
         sleeps: list[float] = []
         body = {"code": 5001, "message": "internal", "request_id": "x", "data": None}
-        scripted = _install(monkeypatch, [(500, json.dumps(body))])
+        failed = (500, json.dumps(body))
+        scripted = _install(monkeypatch, [failed] * (1 + len(NETWORK_BACKOFF_S)))
         with pytest.raises(FetchError) as excinfo:
             _adapter(sleeps).fetch_zt_pool(TODAY)
-        assert len(scripted.requests) == 1  # 用户决策：除 rate_limited 外不重试
-        assert sleeps == []
-        assert "5001" in str(excinfo.value)
+        assert len(scripted.requests) == 1 + len(NETWORK_BACKOFF_S) == 4
+        assert sleeps == list(NETWORK_BACKOFF_S) == [1.0, 2.0, 4.0]
+        assert "5001" in str(excinfo.value) and "用尽" in str(excinfo.value)
+
+    def test_5xxx_then_success_recovers(self, monkeypatch):
+        sleeps: list[float] = []
+        body = {"code": 5002, "message": "bad gateway", "request_id": "x", "data": None}
+        scripted = _install(monkeypatch, [
+            (502, json.dumps(body)),
+            (200, json.dumps(_pool_payload(pages=1))),
+        ])
+        rows = _adapter(sleeps).fetch_zt_pool(TODAY)
+        assert len(scripted.requests) == 2
+        assert sleeps == [NETWORK_BACKOFF_S[0]]
+        assert len(rows) == len(_payload("limit_up_pool.json")["data"]["item"])
 
     def test_business_error_with_http_200_is_failure(self, monkeypatch):
         body = {"code": 1003, "message": "size out of range", "request_id": "x",
@@ -371,24 +388,69 @@ class TestNonRetryableErrors:
             _adapter().fetch_zt_pool(TODAY)
         assert "非成功" in str(excinfo.value)
 
-    def test_non_json_body_is_failure(self, monkeypatch):
-        _install(monkeypatch, [(200, "<html>oops</html>")])
+    def test_non_json_body_retries_as_network_error_then_fails(self, monkeypatch):
+        """HTTP 200 而响应体非 JSON：2026-12-19 决策算网络错误，有界重试后报错。"""
+        sleeps: list[float] = []
+        html = (200, "<html>oops</html>")
+        scripted = _install(monkeypatch, [html] * (1 + len(NETWORK_BACKOFF_S)))
         with pytest.raises(FetchError) as excinfo:
-            _adapter().fetch_zt_pool(TODAY)
+            _adapter(sleeps).fetch_zt_pool(TODAY)
+        assert len(scripted.requests) == 1 + len(NETWORK_BACKOFF_S)
+        assert sleeps == list(NETWORK_BACKOFF_S)
         assert "JSON" in str(excinfo.value)
 
-    def test_http_error_without_envelope_is_failure(self, monkeypatch):
-        _install(monkeypatch, [_http_error(502, "bad gateway")])
+    def test_http_error_without_envelope_retries_as_network_error_then_fails(self, monkeypatch):
+        sleeps: list[float] = []
+        scripted = _install(
+            monkeypatch, [_http_error(502, "bad gateway")] * (1 + len(NETWORK_BACKOFF_S))
+        )
         with pytest.raises(FetchError) as excinfo:
-            _adapter().fetch_zt_pool(TODAY)
+            _adapter(sleeps).fetch_zt_pool(TODAY)
+        assert len(scripted.requests) == 1 + len(NETWORK_BACKOFF_S)
+        assert sleeps == list(NETWORK_BACKOFF_S)
         assert "502" in str(excinfo.value)
 
-    def test_transport_error_stays_connection_level(self, monkeypatch):
-        _install(monkeypatch, [urllib.error.URLError("no route")])
+    def test_transport_error_retries_bounded_then_stays_connection_level(self, monkeypatch):
+        """传输层失败：有界退避重试耗尽后仍按连接级故障分类（核心中止线语义不变）。"""
+        sleeps: list[float] = []
+        scripted = _install(
+            monkeypatch, [urllib.error.URLError("no route")] * (1 + len(NETWORK_BACKOFF_S))
+        )
         with pytest.raises(FetchError) as excinfo:
-            _adapter().fetch_zt_pool(TODAY)
+            _adapter(sleeps).fetch_zt_pool(TODAY)
+        assert len(scripted.requests) == 1 + len(NETWORK_BACKOFF_S)
+        assert sleeps == list(NETWORK_BACKOFF_S)
         # 连接级故障 → 核心 section 中止线（上游不可达）语义，不被改写为业务错
         assert fetch_failure_kind(excinfo.value) == "connection"
+
+    def test_network_budget_and_rate_limit_budget_are_independent(self, monkeypatch):
+        """两份预算各 3 次：限流重试用尽后再用网络重试，之后成功 → 共 5 次请求。"""
+        sleeps: list[float] = []
+        limited = (429, json.dumps(_payload("rate_limited.json")))
+        ok = (200, json.dumps(_pool_payload(pages=1)))
+        scripted = _install(monkeypatch, [
+            limited, limited, limited, urllib.error.URLError("no route"), ok,
+        ])
+        rows = _adapter(sleeps).fetch_zt_pool(TODAY)
+        assert len(scripted.requests) == 5
+        assert sleeps == [*RATE_LIMIT_BACKOFF_S, NETWORK_BACKOFF_S[0]]
+        assert len(rows) == len(_payload("limit_up_pool.json")["data"]["item"])
+
+    def test_network_and_5xxx_share_one_budget(self, monkeypatch):
+        """网络错误与 5xxx 共用一份 3 次预算（不是各 3 次）。"""
+        sleeps: list[float] = []
+        body = {"code": 5003, "message": "upstream", "request_id": "x", "data": None}
+        scripted = _install(monkeypatch, [
+            urllib.error.URLError("no route"),
+            (500, json.dumps(body)),
+            urllib.error.URLError("reset"),
+            urllib.error.URLError("reset again"),
+        ])
+        with pytest.raises(FetchError) as excinfo:
+            _adapter(sleeps).fetch_zt_pool(TODAY)
+        assert len(scripted.requests) == 1 + len(NETWORK_BACKOFF_S) == 4
+        assert sleeps == list(NETWORK_BACKOFF_S)
+        assert "用尽" in str(excinfo.value)
 
 
 class TestConfig:
