@@ -1,21 +1,15 @@
-"""query_sw_board_daily 申万查询时自算（issue #75/#215，ADR 0020/0021）。
-
-当日使用 point-in-time 成分字典 × stock_daily_qfq 的有效非价格字段，复用 #224
-核心做成交额加权，仅供研究/诊断；sw_amount_weighted 与官网指数未证明对齐，
-不作为 current 缺失降级或正式报告数据源。历史只读 market_boards 的官网 trend
-覆盖并披露缺口，不生成或拼接本地自算历史序列。
+"""共享只读查询：`query_sw_board_daily`（申万板块官方 trend 只读 + 当日自算，仅供研究/诊断）。
 """
 
 import logging
+from qstock_core.domain.output import error as _error
+from qstock_core.read_model.derived import check_sw_window, compute_sw_fallback_rows
+from qstock_core.read_model.repository import select_sw_dict_as_of
+from qstock_core.runtime.db import connect
+from qstock_core.utils.dates import normalize_date, today_str
 
-from .dates import normalize_date, today_str
-from .db import connect
-from .derived_replay import check_sw_window, compute_sw_fallback_rows
-from .output import error as _error
-from .repository import select_sw_dict_as_of
 
 log = logging.getLogger(__name__)
-
 
 def _normalize_industry_filter(code: str) -> str:
     """行业码过滤 → 2/4 位前缀或完整三级码；非法值抛 ValueError。"""
@@ -31,7 +25,6 @@ def _normalize_industry_filter(code: str) -> str:
     raise ValueError(
         f"无法识别的 industry_code: {code!r}（支持 2/4 位前缀或 6 位完整行业码）"
     )
-
 
 def query_sw_board_daily(
     trade_date: str | None = None,

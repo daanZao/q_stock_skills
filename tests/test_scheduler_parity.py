@@ -12,7 +12,7 @@ import pytest
 
 from qstock_mcp import scheduler
 from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 
 from fakes import FakeSnapshotAdapter, FakeSwBoardsAdapter
 

@@ -16,7 +16,7 @@ from qstock_mcp.adapters.sina_adapter import (
     parse_sina_index_quotes,
     to_sina_index_code,
 )
-from qstock_mcp.tools_init import MAJOR_INDICES
+from qstock_core.domain.indices import MAJOR_INDICES
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sina"
 

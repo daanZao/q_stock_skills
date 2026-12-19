@@ -14,7 +14,7 @@ from psycopg2.extensions import make_dsn
 
 from qstock_mcp.adapters.base import BOARD_FIELDS, ZT_POOL_FIELDS, json_safe
 from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.direct_delivery import run_direct_export, run_direct_restore
 from qstock_mcp.ledger import record_collection
 from qstock_mcp.qfq_backfill import (
@@ -24,14 +24,8 @@ from qstock_mcp.qfq_backfill import (
     response_sha256,
     run_qfq_backfill,
 )
-from qstock_mcp.repository import (
-    insert_qfq_commit,
-    replace_daily_qfq_rows,
-    select_qfq_business_rows,
-    upsert_board_history,
-    upsert_board_rows,
-    upsert_stock_list,
-)
+from qstock_mcp.repository import insert_qfq_commit, replace_daily_qfq_rows, upsert_board_history, upsert_board_rows, upsert_stock_list
+from qstock_core.read_model.repository import select_qfq_business_rows
 
 from conftest import MAINT_DSN
 from test_qfq_backfill import END, NOW, FakeQfqAdapter, _payload

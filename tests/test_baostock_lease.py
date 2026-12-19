@@ -10,8 +10,8 @@ from datetime import datetime
 
 import pytest
 
-from qstock_mcp.baostock_errors import BaostockBudgetExhausted, BaostockLocked
-from qstock_mcp.baostock_lease import (
+from qstock_core.runtime.baostock_errors import BaostockBudgetExhausted, BaostockLocked
+from qstock_core.runtime.baostock_lease import (
     CHINA_TZ,
     STOP_AT,
     WARN_AT,
@@ -218,7 +218,7 @@ def test_lease_defaults_to_env_lock_dir(tmp_path, monkeypatch):
 
 
 def test_lease_belongs_to_one_process_instance(tmp_path):
-    from qstock_mcp.baostock_lease import LeaseIdentity
+    from qstock_core.runtime.baostock_lease import LeaseIdentity
 
     holder = BaostockLease(
         tmp_path,
@@ -244,7 +244,7 @@ def test_lease_belongs_to_one_process_instance(tmp_path):
 
 
 def test_delayed_force_cannot_delete_a_newer_lease(tmp_path):
-    from qstock_mcp.baostock_lease import LeaseIdentity
+    from qstock_core.runtime.baostock_lease import LeaseIdentity
 
     holder = BaostockLease(
         tmp_path, identity=LeaseIdentity("cli", 101, "old")

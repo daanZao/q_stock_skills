@@ -10,10 +10,10 @@ from types import SimpleNamespace
 import pytest
 
 import qstock_mcp.adapters.baostock_adapter as adapter_module
-import qstock_mcp.baostock_api as baostock_api
+import qstock_core.runtime.baostock_api as baostock_api
 from qstock_mcp import scheduler
 from qstock_mcp.adapters.baostock_adapter import BaostockAdapter
-from qstock_mcp.baostock_lease import BaostockBudget, BaostockLease, LeaseIdentity
+from qstock_core.runtime.baostock_lease import BaostockBudget, BaostockLease, LeaseIdentity
 
 
 def _run(capsys, argv, **kwargs):
@@ -201,7 +201,7 @@ def test_cli_lock_conflict_stops_before_api_without_fallback(
 def test_data_command_preserves_existing_baostock_locked_error(
     pg_test, tmp_path, monkeypatch, capsys
 ):
-    from qstock_mcp.baostock_errors import BaostockLocked
+    from qstock_core.runtime.baostock_errors import BaostockLocked
 
     class LockedAdapter:
         name = "baostock"

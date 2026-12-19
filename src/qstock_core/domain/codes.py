@@ -21,7 +21,7 @@ import csv
 from functools import lru_cache
 from importlib import resources
 
-from .base import FetchError
+from qstock_core.domain.errors import FetchError
 
 _MARKET_PREFIXES = ("sh", "sz", "bj")
 
@@ -29,7 +29,7 @@ _MARKET_PREFIXES = ("sh", "sz", "bj")
 @lru_cache(maxsize=1)
 def bse_code_map() -> dict[str, str]:
     """北交所官方旧码 → 920 新码对照表（248 条，进程内缓存）。"""
-    seed = resources.files("qstock_mcp").joinpath("data/bse_code_map.csv")
+    seed = resources.files("qstock_core").joinpath("data/bse_code_map.csv")
     with seed.open(encoding="utf-8") as f:
         return {r["old_code"]: r["new_code"] for r in csv.DictReader(f)}
 

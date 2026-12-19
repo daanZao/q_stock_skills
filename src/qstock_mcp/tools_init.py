@@ -5,9 +5,9 @@
 部分失败才整体 error）。输出自描述 JSON（dict）：status / tool / params /
 schema_files / tables / parts / failed_parts。
 
-query_index_daily（issue #33/T1）：index_daily 已沉淀数据的纯读查询，不触发
-补抓；未知指数代码、坏日期、非法 limit 走统一 error 契约，空结果 count:0
-非错误。
+query_index_daily（issue #33/T1）已由 #241 迁到 `qstock_core.read_model.indices`：
+index_daily 纯读查询，不触发补抓；未知指数代码、坏日期、非法 limit 走统一 error
+契约，空结果 count:0 非错误。
 
 import_board_classification（issue #73，spec #70）：成分字典显式导入入口，
 以文件为准清空重载某 source_system（事务内删除后重载，陈旧行不残留），
@@ -28,7 +28,7 @@ from ._sw_classify import (
     load_sw_industry_meta_seed,
     parse_sw_classification,
 )
-from .baostock_errors import BaostockError
+from qstock_core.runtime.baostock_errors import BaostockError
 from .adapters import (
     DataAdapter,
     FetchError,
@@ -38,8 +38,10 @@ from .adapters import (
     default_adapters,
     default_snapshot_adapters,
 )
-from .dates import is_trading_time, normalize_date, today_str
-from .db import connect, ensure_schema, list_tables
+from qstock_core.utils.dates import is_trading_time, today_str
+from qstock_core.runtime.db import connect
+from .ddl import ensure_schema
+from qstock_core.read_model.catalog import list_tables
 from .fetch_chain import (
     AllSourcesFailed,
     aggregate_error_kind,
@@ -48,29 +50,14 @@ from .fetch_chain import (
     fetch_stock_list_with_fallback,
 )
 from .ledger import record_collection, summarize_attempted
-from .output import error as _error
-from .repository import (
-    replace_board_classification,
-    select_index_daily,
-    upsert_index_daily,
-    upsert_snapshot,
-    upsert_stock_list,
-    upsert_sw_industry_meta,
-)
-from .tools_baostock import baostock_error
+from qstock_core.domain.output import error as _error
+from qstock_core.domain.indices import MAJOR_INDICES
+
+from qstock_mcp.repository import replace_board_classification, upsert_index_daily, upsert_snapshot, upsert_stock_list, upsert_sw_industry_meta
+from qstock_core.runtime.baostock_lock import baostock_error
 
 log = logging.getLogger(__name__)
 
-# 主要指数（init 轻量初始化第三部分）
-MAJOR_INDICES = (
-    ("000001", "上证指数"),
-    ("399001", "深证成指"),
-    ("399006", "创业板指"),
-    ("000300", "沪深300"),
-    ("000016", "上证50"),
-    ("000905", "中证500"),
-    ("000688", "科创50"),
-)
 
 FULL_HISTORY_START = "19900101"  # 指数日线起点，各源自行截断到上市日
 
@@ -188,7 +175,6 @@ def _init_index_daily(
     }
 
 
-
 def init_database(
     adapters: Sequence[DataAdapter] | None = None,
     snapshot_adapters: Sequence[SnapshotAdapter] | None = None,
@@ -262,71 +248,6 @@ def init_database(
         }
     status = "partial_error" if failed_parts else "ok"
     return {"status": status, **payload}
-
-
-# ------------------------------------------------- query_index_daily（issue #33/T1）
-
-_INDEX_NAMES = dict(MAJOR_INDICES)
-
-# 缺省返回最近 120 根日线（约半年交易日）；start/end 给定时 limit 仍生效
-DEFAULT_INDEX_DAILY_LIMIT = 120
-
-
-def _normalize_or_error(tool: str, params: dict, value: str) -> tuple[str | None, dict | None]:
-    """可选日期参数归一化；非法时返回 (None, error_dict)。"""
-    try:
-        return normalize_date(value), None
-    except ValueError as e:
-        return None, _error(tool, params, str(e))
-
-
-def query_index_daily(
-    index_code: str,
-    start: str | None = None,
-    end: str | None = None,
-    limit: int = DEFAULT_INDEX_DAILY_LIMIT,
-) -> dict:
-    """库内主要指数日线查询（纯读，不补抓）：按日期范围过滤，升序返回最近
-    limit 行；空结果 count:0 非错误。"""
-    tool = "query_index_daily"
-    params = {
-        "index_code": index_code,
-        "start": start,
-        "end": end,
-        "limit": limit,
-    }
-    if index_code not in _INDEX_NAMES:
-        options = ", ".join(f"{c}({n})" for c, n in MAJOR_INDICES)
-        return _error(tool, params, f"未知指数代码: {index_code}（可选: {options}）")
-    if start is not None:
-        start, date_err = _normalize_or_error(tool, params, start)
-        if date_err:
-            return date_err
-    if end is not None:
-        end, date_err = _normalize_or_error(tool, params, end)
-        if date_err:
-            return date_err
-    if start is not None and end is not None and start > end:
-        return _error(tool, params, f"start({start}) 晚于 end({end})")
-    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
-        return _error(tool, params, f"limit 必须为正整数: {limit!r}")
-    conn, err = connect()
-    if err:
-        return _error(tool, params, err)
-    try:
-        rows = select_index_daily(conn, index_code, start, end, limit)
-    finally:
-        conn.close()
-    return {
-        "status": "ok",
-        "tool": tool,
-        "params": params,
-        "index_code": index_code,
-        "index_name": _INDEX_NAMES[index_code],
-        "range": {"start": start, "end": end},
-        "count": len(rows),
-        "rows": rows,
-    }
 
 
 # ------------------------------------------------- import_board_classification（issue #73）

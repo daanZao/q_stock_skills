@@ -8,21 +8,28 @@ from typing import Any, Callable
 
 from mcp.server.mcpserver import MCPServer
 
-from .baostock_lease import LeaseContext, use_lease_context
-from .db import MissingDsnError, get_dsn, use_dsn_env
-from .output import error as _error
+from qstock_core.runtime.baostock_lease import LeaseContext, use_lease_context
+from qstock_core.runtime.db import MissingDsnError, get_dsn, use_dsn_env
+from qstock_core.domain.output import error as _error
 
+from qstock_core.runtime.baostock_lock import (
+    MCP_COMMAND,
+    MCP_DEFAULT_OWNER,
+    baostock_lock as _core_baostock_lock,
+    require_mcp_data_lease,
+)
+
+
+from qstock_core.read_model.board import query_board_data as _read_board_data
+from qstock_core.read_model.daily import query_daily_qfq as _read_daily_qfq
+from qstock_core.read_model.indices import query_index_daily as _read_index_daily
+from qstock_core.read_model.snapshot import query_snapshot as _read_snapshot
+from qstock_core.read_model.sw_board import query_sw_board_daily as _read_sw_board_daily
 from . import (
-    tools_baostock,
-    tools_board,
     tools_conclusions,
-    tools_daily,
     tools_fundamentals,
-    tools_init,
     tools_ledger,
     tools_mx,
-    tools_snapshot,
-    tools_sw_board,
 )
 
 SERVER_INSTRUCTIONS = (
@@ -42,7 +49,7 @@ def _run_baostock_tool(
     tool: str, params: dict, operation: Callable[[], dict]
 ) -> dict:
     with use_lease_context(MCP_LEASE_CONTEXT):
-        locked = tools_baostock.require_mcp_data_lease(tool, params)
+        locked = require_mcp_data_lease(tool, params)
         if locked is not None:
             return locked
         return operation()
@@ -56,7 +63,7 @@ def _run_db_tool(
 ) -> dict:
     with use_dsn_env(MCP_DSN_ENV):
         try:
-            get_dsn()
+            get_dsn(MCP_DSN_ENV)
         except MissingDsnError as exc:
             return _error(tool, params, str(exc))
         return operation()
@@ -78,15 +85,14 @@ def baostock_lock(
     并关闭当前进程已有的 BaostockApi 会话；锁操作不自动发起数据查询。
     """
     with use_lease_context(MCP_LEASE_CONTEXT):
-        return tools_baostock.baostock_lock(
+        return _core_baostock_lock(
             action,
             owner=owner,
             reason=reason,
             force=force,
-            command=tools_baostock.MCP_COMMAND,
-            default_owner=tools_baostock.MCP_DEFAULT_OWNER,
+            command=MCP_COMMAND,
+            default_owner=MCP_DEFAULT_OWNER,
         )
-
 
 
 @mcp.tool()
@@ -108,7 +114,7 @@ def query_daily_qfq(
     return _run_db_tool(
         "query_daily_qfq",
         {"stock_code": stock_code, "days": days, "start": start, "end": end},
-        lambda: tools_daily.query_daily_qfq(
+        lambda: _read_daily_qfq(
             stock_code, days=days, start=start, end=end
         ),
     )
@@ -132,7 +138,7 @@ def query_sw_board_daily(
     return _run_db_tool(
         "query_sw_board_daily",
         {"trade_date": trade_date, "level": level, "industry_code": industry_code},
-        lambda: tools_sw_board.query_sw_board_daily(
+        lambda: _read_sw_board_daily(
             trade_date, level, industry_code
         ),
     )
@@ -160,7 +166,7 @@ def query_index_daily(
             "end": end,
             "limit": limit,
         },
-        lambda: tools_init.query_index_daily(
+        lambda: _read_index_daily(
             index_code, start=start, end=end, limit=limit
         ),
     )
@@ -196,7 +202,7 @@ def query_snapshot(
     return _run_db_tool(
         "query_snapshot",
         params,
-        lambda: tools_snapshot.query_snapshot(
+        lambda: _read_snapshot(
             trade_date, stock_code, aggregate, order_by, order, limit
         ),
     )
@@ -220,7 +226,7 @@ def query_board_data(
     return _run_db_tool(
         "query_board_data",
         {"table": table, "trade_date": trade_date, "code": code},
-        lambda: tools_board.query_board_data(table, trade_date, code),
+        lambda: _read_board_data(table, trade_date, code),
     )
 
 

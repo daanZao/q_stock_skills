@@ -23,7 +23,7 @@ from qstock_mcp.adapters.tencent_adapter import (
     parse_tx_index_quotes,
     to_tx_index_code,
 )
-from qstock_mcp.tools_init import MAJOR_INDICES
+from qstock_core.domain.indices import MAJOR_INDICES
 
 FIXTURES = Path(__file__).parent / "fixtures" / "tencent"
 

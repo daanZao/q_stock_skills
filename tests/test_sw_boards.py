@@ -14,7 +14,7 @@ import pytest
 
 from qstock_mcp import scheduler
 from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.sw_board_parity import compare_sw_board_sources
 from qstock_mcp.tools_board import (
     PLANNED_ABSENT_BOARD_FIELDS,

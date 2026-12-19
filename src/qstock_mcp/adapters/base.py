@@ -18,190 +18,21 @@ init 轻量初始化（issue #8）新增两协议：fetch_stock_list() 返回股
 
 from typing import Protocol
 
-BAR_FIELDS = (
-    "trade_date",
-    "open",
-    "high",
-    "low",
-    "close",
-    "volume",
-    "amount",
-    "amplitude",
-    "change_percent",
-    "change_amount",
-    "turnover_rate",
+from qstock_core.domain.errors import FetchError  # noqa: F401 - 入口侧经此再导出
+from qstock_core.domain.fields import (  # noqa: F401 - 入口侧经此再导出
+    BAR_FIELDS,
+    SNAPSHOT_FIELDS,
+    STOCK_LIST_FIELDS,
+    INDEX_FIELDS,
+    BOARD_FIELDS,
+    ZT_POOL_FIELDS,
+    STRONG_FIELDS,
+    LHB_BASIC_FIELDS,
+    LHB_DETAIL_FIELDS,
+    LHB_STATISTIC_FIELDS,
+    LHB_YYB_CAPITAL_FIELDS,
+    LHB_YYB_MOST_FIELDS,
 )
-
-SNAPSHOT_FIELDS = (
-    "stock_code",
-    "stock_name",
-    "latest_price",
-    "change_percent",
-    "change_amount",
-    "amplitude",
-    "high",
-    "low",
-    "open",
-    "pre_close",
-    "volume_ratio",
-    "turnover_rate",
-    "pe_ratio",
-    "pb_ratio",
-    "volume",
-    "amount",
-    "market_cap",
-    "float_cap",
-)
-
-# 股票清单（issue #8）：fetch_stock_list 行 dict 的键集，与 stock_list 表对应
-STOCK_LIST_FIELDS = ("stock_code", "stock_name")
-
-# 盘面快照（issue #5）：各 section 行 dict 的键集，与落库表列一一对应（日期列除外，
-# 见 repository.BOARD_SECTION_TABLES）。行可自带日期键（trade_date）覆盖工具层传入
-# 的日期（如 lhb_basic 的"上榜日"、指数快照源的"最新交易日"列）；yyb 两表另带
-# fetch_date 抓取日列（ADR 0023：trade_date 归属快照交易日、fetch_date 只记抓取日）。
-INDEX_FIELDS = (
-    "index_code",
-    "index_name",
-    "latest_price",
-    "change_percent",
-    "change_amount",
-    "volume",
-    "amount",
-    "amplitude",
-    "high",
-    "low",
-    "open",
-    "pre_close",
-    "volume_ratio",
-)
-
-BOARD_FIELDS = (
-    "board_type",
-    "board_code",
-    "board_name",
-    "latest_price",
-    "change_percent",
-    "change_amount",
-    "volume",
-    "amount",
-    "amplitude",
-    "high",
-    "low",
-    "open",
-    "pre_close",
-    "volume_ratio",
-    "stock_count",
-    "leading_stock",
-    "leading_change",
-)
-
-ZT_POOL_FIELDS = (
-    "pool_type",
-    "stock_code",
-    "stock_name",
-    "latest_price",
-    "change_percent",
-    "zt_price",
-    "volume",
-    "amount",
-    "limit_up_time",
-    "limit_up_type",
-    "consecutive_boards",
-    "industry",
-    "dt_price",
-    "zb_info",
-    "sealed_amount",
-    "reason_type",
-)
-
-STRONG_FIELDS = (
-    "stock_code",
-    "stock_name",
-    "latest_price",
-    "change_percent",
-    "volume",
-    "amount",
-    "turnover_rate",
-    "market_cap",
-    "consecutive_boards",
-    "industry",
-    "reason",
-)
-
-LHB_BASIC_FIELDS = (
-    "stock_code",
-    "stock_name",
-    "close_price",
-    "change_percent",
-    "turnover_rate",
-    "lhb_reason",
-    "net_buy_amount",
-    "buy_amount",
-    "sell_amount",
-    "total_amount",
-)
-
-LHB_DETAIL_FIELDS = (
-    "seat_name",
-    "seat_code",
-    "seat_type",
-    "amount",
-    "amount_percent",
-    "buy_count_3m",
-    "sell_count_3m",
-    "buy_amount",
-    "sell_amount",
-    "net_buy_amount",
-)
-
-LHB_STATISTIC_FIELDS = (
-    "stock_code",
-    "stock_name",
-    "appear_count_3m",
-    "buy_amount_3m",
-    "sell_amount_3m",
-    "net_buy_3m",
-    "buy_seat_count",
-    "sell_seat_count",
-)
-
-LHB_YYB_CAPITAL_FIELDS = (
-    "fetch_date",
-    "rank",
-    "seat_name",
-    "total_amount",
-    "buy_amount",
-    "sell_amount",
-    "net_buy_amount",
-    "avg_amount_per_trade",
-)
-
-LHB_YYB_MOST_FIELDS = (
-    "fetch_date",
-    "rank",
-    "seat_name",
-    "appear_count",
-    "buy_amount",
-    "buy_count",
-    "sell_amount",
-    "sell_count",
-    "net_buy_amount",
-)
-
-
-class FetchError(RuntimeError):
-    """单个数据源抓取失败（库未安装、网络错误、接口报错、代码不支持等）。
-
-    kind 为显式故障分类（三态契约，ADR 0007）："unsupported" 表示该源按设计
-    不支持此能力（如 baostock 无全市场快照），不算抓取故障；缺省 None 由
-    fetch_failure_kind 沿异常链自动判定。
-    """
-
-    def __init__(self, msg: str, *, kind: str | None = None):
-        self.kind = kind
-        self.source_meta: dict | None = None
-        super().__init__(msg)
 
 
 def import_akshare():

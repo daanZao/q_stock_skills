@@ -37,7 +37,7 @@ from .baostock_errors import (
 )
 from .baostock_lease import BaostockBudget
 from .baostock_throttle import ThrottlePolicy
-from .dates import dash_date
+from qstock_core.utils.dates import dash_date
 
 logger = logging.getLogger(__name__)
 

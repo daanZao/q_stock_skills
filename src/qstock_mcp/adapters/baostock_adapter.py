@@ -13,9 +13,9 @@ init 轻量初始化（issue #8）：支持股票清单（query_stock_basic 过�
 from decimal import Decimal
 from typing import NoReturn
 
-from ..baostock_api import BaostockApi
-from ..baostock_errors import BaostockTimeout, BaostockUpstreamError
-from ..baostock_lease import BaostockLease, current_lease_context
+from qstock_core.runtime.baostock_api import BaostockApi
+from qstock_core.runtime.baostock_errors import BaostockTimeout, BaostockUpstreamError
+from qstock_core.runtime.baostock_lease import BaostockLease, current_lease_context
 from ._num import _decimal, _int, _num, _wan
 from .base import FetchError, is_bse_code, json_safe
 

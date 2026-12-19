@@ -6,18 +6,9 @@ import psycopg2
 import pytest
 from psycopg2.extras import execute_values
 
-from qstock_mcp.dates import trading_day_window, trading_days_between
-from qstock_mcp.derived_replay import (
-    DERIVED_SECTION,
-    check_strong_input,
-    check_sw_window,
-    compute_strong_rows_frozen,
-    compute_sw_fallback_rows,
-    export_derived_delivery,
-    replay_strong_window,
-    sample_strong_delivery,
-    verify_strong_delivery,
-)
+from qstock_core.utils.dates import trading_day_window, trading_days_between
+from qstock_core.read_model.derived import DERIVED_SECTION, check_strong_input, check_sw_window, compute_strong_rows_frozen, compute_sw_fallback_rows, verify_strong_delivery
+from qstock_mcp.derived_replay import export_derived_delivery, replay_strong_window, sample_strong_delivery
 from qstock_mcp.ledger import record_collection
 
 END = "20261126"
@@ -351,7 +342,7 @@ def test_derived_replay_production_requires_explicit_write_enable(
     monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
     backup = tmp_path / "backup.dump"
     backup.write_bytes(b"backup")
-    monkeypatch.setattr("qstock_mcp.pg_tools.subprocess.run", lambda *args, **kwargs: None)
+    monkeypatch.setattr("qstock_core.runtime.pg_tools.subprocess.run", lambda *args, **kwargs: None)
     no_export = run_derived_replay(
         start=END, end=END, source_dsn=pg_test, allow_production=True,
         backup_path=str(backup),

@@ -10,7 +10,7 @@ from __future__ import annotations
 from .baostock_api import BaostockApi
 from .baostock_errors import BaostockError
 from .baostock_lease import BaostockLease, current_lease_context
-from .output import error as output_error
+from qstock_core.domain.output import error as output_error
 
 ACTIONS = ("acquire", "status", "release")
 BAOSTOCK_BATCH_STOP_ERRORS = frozenset({

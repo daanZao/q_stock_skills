@@ -9,7 +9,7 @@
 
 import psycopg2
 
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.migrate_volume import (
     audit_volume_units,
     classify_unit,

@@ -1,3 +1,9 @@
+"""PostgreSQL 外部工具定位与备份校验（issue #241 从 utils 迁入）。
+
+依赖 PATH 与外部进程（`pg_restore --list`），属有外部交互的运行时能力，
+不是确定性纯函数。
+"""
+
 import shutil
 import subprocess
 from pathlib import Path

@@ -18,16 +18,14 @@ from qstock_mcp import scheduler
 from qstock_mcp.adapters import FetchError
 from qstock_mcp.adapters import ths_adapter
 from qstock_mcp.adapters.base import ZT_POOL_FIELDS
-from qstock_mcp.dates import trading_day_window, trading_days_between
-from qstock_mcp.db import ensure_schema
-from qstock_mcp.ledger import record_collection, select_collection_log
+from qstock_core.utils.dates import trading_day_window, trading_days_between
+from qstock_mcp.ddl import ensure_schema
+from qstock_mcp.ledger import record_collection
+from qstock_core.read_model.ledger import select_collection_log
 from qstock_mcp.repository import upsert_board_rows
 from qstock_mcp.tools_board import fetch_board_snapshot
-from qstock_mcp.tools_strong import (
-    HIGH_WINDOW_DAYS,
-    MULTI_ZT_WINDOW_DAYS,
-    compute_strong_rows,
-)
+from qstock_core.read_model.derived import HIGH_WINDOW_DAYS, MULTI_ZT_WINDOW_DAYS
+from qstock_mcp.tools_strong import compute_strong_rows
 
 TODAY = date.today().strftime("%Y%m%d")
 FIXTURES = Path(__file__).parent / "fixtures" / "ths"

@@ -14,7 +14,7 @@ import pytest
 
 from qstock_mcp import scheduler
 from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.ledger import record_collection
 from qstock_mcp.repository import upsert_board_history
 from qstock_mcp.tools_backfill import fetch_sw_boards_backfill

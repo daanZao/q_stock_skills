@@ -12,8 +12,8 @@ from datetime import datetime, timedelta, timezone
 
 import psycopg2
 
-from qstock_mcp.dates import last_closed_trading_day
-from qstock_mcp.db import ensure_schema
+from qstock_core.utils.dates import last_closed_trading_day
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.repository import replace_lhb_yyb_day
 from qstock_mcp.tools_board import fetch_board_snapshot
 from qstock_mcp.tools_lhb import fetch_lhb_backfill

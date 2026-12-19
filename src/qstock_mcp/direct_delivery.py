@@ -17,10 +17,10 @@ from typing import Any, Iterable, Sequence
 import psycopg2  # type: ignore[import-untyped]
 from psycopg2.extras import execute_values  # type: ignore[import-untyped]
 
-from .db import get_dsn
+from qstock_core.runtime.db import get_dsn
 from .adapters.base import BOARD_FIELDS, ZT_POOL_FIELDS
-from .dates import normalize_date, trading_days_between
-from .runtime_policy import is_production_enabled
+from qstock_core.utils.dates import normalize_date, trading_days_between
+from qstock_core.runtime.runtime_policy import is_production_enabled
 from .qfq_backfill import (
     HASH_FIELDS,
     business_hash,
@@ -703,7 +703,7 @@ def _export_reference(conn, family_dir: Path, start: str, end: str, now: datetim
         )
         first_effective, last_effective, class_watermark = cur.fetchone()
     calendar = {
-        "source": "qstock_mcp.dates", "algorithm_version": "exchange-closures-v1",
+        "source": "qstock_core.utils.dates", "algorithm_version": "exchange-closures-v1",
         "start": start, "end": end, "days": days, "sha256": codes_sha256(days),
     }
     _write_json(family_dir / "trading_calendar.json", calendar)

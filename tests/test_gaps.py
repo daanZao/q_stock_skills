@@ -2,7 +2,7 @@
 
 import pytest
 
-from qstock_mcp.dates import (
+from qstock_core.utils.dates import (
     is_trading_day,
     next_trading_day,
     normalize_date,

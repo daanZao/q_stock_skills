@@ -17,7 +17,7 @@ from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT, make_dsn, parse_dsn
 import pytest
 
 from qstock_mcp import scheduler
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.restore_acceptance import _McpStdioClient
 
 from conftest import MAINT_DSN, TEST_DSN

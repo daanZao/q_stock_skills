@@ -550,7 +550,7 @@ def test_cli_final_summary_includes_cleanup_logout(
     pg_test, tmp_path, monkeypatch, capsys
 ):
     from qstock_mcp import scheduler
-    from qstock_mcp.baostock_lease import (
+    from qstock_core.runtime.baostock_lease import (
         BaostockBudget,
         BaostockLease,
         current_lease_context,
@@ -672,7 +672,7 @@ def test_commit_conflict_with_other_run_after_external_change(pg_test, tmp_path)
 
 
 def test_transient_baostock_error_is_isolated_per_stock(pg_test, tmp_path):
-    from qstock_mcp.baostock_errors import BaostockTimeout
+    from qstock_core.runtime.baostock_errors import BaostockTimeout
 
     adapter = FakeQfqAdapter({
         "600519": BaostockTimeout("单票超时", timeout_s=60),
@@ -690,7 +690,7 @@ def test_transient_baostock_error_is_isolated_per_stock(pg_test, tmp_path):
 
 
 def test_failed_fetch_records_actual_protocol_actions(pg_test, tmp_path):
-    from qstock_mcp.baostock_errors import BaostockTimeout
+    from qstock_core.runtime.baostock_errors import BaostockTimeout
 
     budget = {"total": 10}
 

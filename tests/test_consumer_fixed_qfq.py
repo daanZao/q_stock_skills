@@ -3,7 +3,7 @@
 import psycopg2
 import pytest
 
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.ledger import record_collection
 from qstock_mcp.repository import upsert_stock_list
 from qstock_mcp.tools_strong import compute_strong_rows
@@ -34,8 +34,8 @@ def test_strong_stock_window_uses_fixed_qfq(pg_test, monkeypatch):
             conn, trade_date=day, section="zt_pool", status="ok", source="ths", rows=0,
         )
     conn.close()
-    monkeypatch.setattr("qstock_mcp.derived_replay.HIGH_WINDOW_DAYS", 2)
-    monkeypatch.setattr("qstock_mcp.derived_replay.MULTI_ZT_WINDOW_DAYS", 2)
+    monkeypatch.setattr("qstock_core.read_model.derived.HIGH_WINDOW_DAYS", 2)
+    monkeypatch.setattr("qstock_core.read_model.derived.MULTI_ZT_WINDOW_DAYS", 2)
 
     conn = _conn(pg_test)
     rows = compute_strong_rows(conn, "20240103")
@@ -51,7 +51,7 @@ def test_strong_stock_window_uses_fixed_qfq(pg_test, monkeypatch):
 
 
 def test_sw_board_latest_date_and_aggregation_use_fixed_qfq(pg_test, monkeypatch):
-    from qstock_mcp.tools_sw_board import query_sw_board_daily
+    from qstock_core.read_model.sw_board import query_sw_board_daily
 
     conn = _conn(pg_test)
     with conn.cursor() as cur:
@@ -69,7 +69,7 @@ def test_sw_board_latest_date_and_aggregation_use_fixed_qfq(pg_test, monkeypatch
         _qfq(conn, code, "20240103", 11.0, pct=pct, amount=amount)
     conn.commit()
     conn.close()
-    monkeypatch.setattr("qstock_mcp.tools_sw_board.today_str", lambda: "20240103")
+    monkeypatch.setattr("qstock_core.read_model.sw_board.today_str", lambda: "20240103")
 
     result = query_sw_board_daily()
 

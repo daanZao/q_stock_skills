@@ -10,10 +10,11 @@ import json
 import logging
 from typing import Any
 
-from .db import connect
-from .dates import normalize_date
-from .output import error as _error
-from .repository import select_conclusions, upsert_conclusion
+from qstock_core.runtime.db import connect
+from qstock_core.utils.dates import normalize_date
+from qstock_core.domain.output import error as _error
+from qstock_core.read_model.repository import select_conclusions
+from qstock_mcp.repository import upsert_conclusion
 
 log = logging.getLogger(__name__)
 

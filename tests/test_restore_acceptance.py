@@ -11,8 +11,9 @@ from psycopg2 import sql
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT, make_dsn
 
 from qstock_mcp import scheduler
-from qstock_mcp.db import ensure_schema, list_tables
-from qstock_mcp.pg_tools import pg_tool
+from qstock_mcp.ddl import ensure_schema
+from qstock_core.read_model.catalog import list_tables
+from qstock_core.runtime.pg_tools import pg_tool
 from qstock_mcp.repository import replace_daily_qfq
 
 

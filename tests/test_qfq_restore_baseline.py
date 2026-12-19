@@ -7,11 +7,8 @@ import pytest
 from qstock_mcp import scheduler
 from qstock_mcp.qfq_backfill import business_hash, codes_sha256
 from qstock_mcp.qfq_restore_baseline import load_restore_baseline
-from qstock_mcp.repository import (
-    insert_qfq_commit,
-    replace_daily_qfq,
-    select_qfq_business_rows,
-)
+from qstock_mcp.repository import insert_qfq_commit, replace_daily_qfq
+from qstock_core.read_model.repository import select_qfq_business_rows
 
 
 def _seed_qfq(conn, code="600519", day="20240103"):

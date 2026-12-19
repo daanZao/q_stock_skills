@@ -12,7 +12,7 @@ import psycopg2
 import pytest
 
 from qstock_mcp import scheduler, tools_daily
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from fakes import (
     FakeAdapter, FakeBoardAdapter, FakeSnapshotAdapter, SNAPSHOT_ROWS,
 )
@@ -354,7 +354,7 @@ def test_daily_check_mismatch_exit_1(capsys):
 
 
 def test_daily_check_baostock_locked_returns_structured_error(capsys):
-    from qstock_mcp.baostock_errors import BaostockLocked
+    from qstock_core.runtime.baostock_errors import BaostockLocked
 
     locked = FakeAdapter(
         "baostock",
@@ -513,7 +513,7 @@ def test_fundamentals_all_fail_exit_1_still_declares_planned_absent(capsys):
 
 
 def test_fundamentals_baostock_locked_stops_batch(capsys):
-    from qstock_mcp.baostock_errors import BaostockLocked
+    from qstock_core.runtime.baostock_errors import BaostockLocked
 
     class LockedAdapter:
         name = "baostock"

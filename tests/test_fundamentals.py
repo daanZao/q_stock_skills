@@ -57,7 +57,7 @@ def test_all_sources_failed_returns_error_without_fabricated_data():
 
 
 def test_baostock_locked_returns_structured_error_without_retry():
-    from qstock_mcp.baostock_errors import BaostockLocked
+    from qstock_core.runtime.baostock_errors import BaostockLocked
 
     class LockedAdapter:
         name = "baostock"

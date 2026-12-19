@@ -30,3 +30,4 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 qstock_mcp = ["sql/*.sql", "data/*.csv", "data/*.json"]
+qstock_core = ["data/*.csv"]

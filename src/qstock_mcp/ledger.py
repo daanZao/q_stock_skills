@@ -9,13 +9,13 @@ planned_absent（issue #113，spec #111/#102）：已定方向待接线的 secti
 占位缺席——非抓取结果、非故障，消费方（复盘就绪归因）据此区分
 "计划缺席"与"未采集/采集失败/上游无数据"。
 
-select_collection_log 供 query_collection_log 工具（tools_ledger）与调度 CLI
-读取；复盘就绪检查"先读台账而非探测猜测"的依据即本表。
+台账读取（`select_collection_log`、`already_collected`）已由 #241 迁到
+`qstock_core.read_model.ledger`，供 query_collection_log 工具（tools_ledger）与
+调度 CLI 使用；复盘就绪检查"先读台账而非探测猜测"的依据即本表。
 """
 
-import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 
 log = logging.getLogger(__name__)
 
@@ -41,21 +41,6 @@ def summarize_attempted(attempted: list[dict] | None) -> str | None:
         f"{a.get('source')}:{a.get('failure_kind')}:{a.get('error')}" for a in attempted
     )
     return text[:_DETAIL_MAX]
-
-
-def already_collected(conn, trade_date: str, section: str) -> bool:
-    """当日该 section 已有 ok/empty 台账行（采集已成功完成）。
-
-    低频纪律（issue #120，THS 涨停池"每日每池一次"）守卫依据：采集已成功
-    的 section 当日不再打上游；error 不在其列（失败允许当日修复后重跑）。
-    """
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT 1 FROM collection_log WHERE trade_date = %s"
-            " AND section = %s AND status IN ('ok', 'empty') LIMIT 1",
-            (trade_date, section),
-        )
-        return cur.fetchone() is not None
 
 
 def record_collection(
@@ -101,62 +86,3 @@ def record_collection(
             pass
 
 
-_LOG_COLS = (
-    "trade_date", "section", "status", "source", "rows",
-    "error_kind", "detail", "started_at", "finished_at",
-)
-
-# 单次返回行数上限：约束输出体量（query_collection_log 契约 ≤50KB）
-DEFAULT_LOG_LIMIT = 100
-MAX_LOG_LIMIT = 500
-
-# 返回体量硬上限（query_collection_log 契约）：超限从最旧行起截断
-MAX_LOG_BYTES = 50 * 1024
-
-
-def truncate_rows_to_bytes(
-    rows: list[dict], max_bytes: int = MAX_LOG_BYTES
-) -> tuple[list[dict], bool]:
-    """按 JSON 体量上限截断行列表，返回 (保留行, 是否截断)。
-
-    保留"序列化体量不超过 max_bytes 的最大前缀"（调用方按稳定顺序给出行，
-    截断只丢尾部）；二分查找前缀长度，避免逐行 pop + 重序列化在万行级结果
-    上的 O(n²) 代价（#256 全量成分字典查询需要）。query_collection_log 与
-    query_board_data(sw_industry_class) 共用同一预算口径。
-    """
-    if len(json.dumps(rows, ensure_ascii=False).encode()) <= max_bytes:
-        return rows, False
-    low, high = 0, len(rows)
-    while low < high:
-        mid = (low + high + 1) // 2
-        if len(json.dumps(rows[:mid], ensure_ascii=False).encode()) <= max_bytes:
-            low = mid
-        else:
-            high = mid - 1
-    return rows[:low], True
-
-
-def select_collection_log(
-    conn,
-    trade_date: str | None = None,
-    section: str | None = None,
-    status: str | None = None,
-    limit: int = DEFAULT_LOG_LIMIT,
-) -> list[dict]:
-    """按日期/section/状态过滤查台账，按完成时间倒序（最新采集在前）。"""
-    filters = {"trade_date": trade_date, "section": section, "status": status}
-    where = [f"{col} = %s" for col, val in filters.items() if val is not None]
-    args: list = [val for val in filters.values() if val is not None]
-    sql = f"SELECT {', '.join(_LOG_COLS)} FROM collection_log"
-    if where:
-        sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY finished_at DESC, id DESC LIMIT %s"
-    args.append(limit)
-    with conn.cursor() as cur:
-        cur.execute(sql, args)
-        rows = [dict(zip(_LOG_COLS, row)) for row in cur.fetchall()]
-    for row in rows:
-        for key in ("started_at", "finished_at"):
-            if isinstance(row[key], datetime):
-                row[key] = row[key].astimezone(timezone.utc).isoformat()
-    return rows

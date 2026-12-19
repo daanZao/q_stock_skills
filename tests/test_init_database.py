@@ -51,7 +51,7 @@ def test_missing_pg_dsn_returns_clear_error(monkeypatch):
 
 
 def test_init_baostock_locked_returns_structured_error(pg_test):
-    from qstock_mcp.baostock_errors import BaostockLocked
+    from qstock_core.runtime.baostock_errors import BaostockLocked
 
     class LockedAdapter(FakeInitAdapter):
         def fetch_stock_list(self):

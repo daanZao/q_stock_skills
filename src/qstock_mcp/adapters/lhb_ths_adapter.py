@@ -6,7 +6,7 @@ import time
 import urllib.error
 import urllib.request
 
-from ._bse_codes import normalize_stock_code
+from qstock_core.domain.codes import normalize_stock_code
 from ._lhb_detail import seat_problem
 from ._num import _money_cn
 from .base import FetchError

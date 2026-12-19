@@ -5,7 +5,8 @@ import asyncio
 import psycopg2
 import pytest
 
-from qstock_mcp import db, mx_client, server
+from qstock_core.runtime import db, mx_client
+from qstock_mcp import server
 
 ORIGINAL_PG_DSN_ERROR = (
     "环境变量 PG_DSN 未设置：请配置 PostgreSQL 连接串，"

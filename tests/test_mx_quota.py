@@ -7,7 +7,7 @@
 
 import json
 
-from qstock_mcp.mx_quota import MxQuota
+from qstock_core.runtime.mx_quota import MxQuota
 
 
 def test_counts_are_independent_per_skill(tmp_path):

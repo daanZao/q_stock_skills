@@ -17,7 +17,7 @@ import random
 from time import sleep
 from typing import Any, Callable, Sequence
 
-from .baostock_errors import BaostockError
+from qstock_core.runtime.baostock_errors import BaostockError
 from .adapters.base import (
     BoardAdapter,
     FundamentalsAdapter,
