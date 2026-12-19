@@ -13,7 +13,7 @@ from datetime import date
 import psycopg2
 
 from qstock_mcp.adapters.base import INDEX_FIELDS
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.repository import upsert_board_rows
 from qstock_mcp.tools_board import fetch_board_snapshot, query_board_data
 

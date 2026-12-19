@@ -14,7 +14,7 @@ import psycopg2
 
 from qstock_mcp.adapters.baostock_adapter import BaostockAdapter
 from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.tools_snapshot import fetch_market_snapshot
 
 from fakes import FakeSnapshotAdapter, SNAPSHOT_ROWS

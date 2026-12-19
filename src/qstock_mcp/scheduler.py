@@ -114,13 +114,14 @@ from datetime import datetime, timezone
 from typing import Sequence
 
 from .adapters import BoardAdapter, SnapshotAdapter
-from .baostock_api import BaostockApi
-from .baostock_errors import BaostockError
-from .baostock_lease import BaostockLease, LeaseContext, use_lease_context
+from qstock_core.runtime.baostock_api import BaostockApi
+from qstock_core.runtime.baostock_errors import BaostockError
+from qstock_core.runtime.baostock_lease import BaostockLease, LeaseContext, use_lease_context
 from .cli_output import CliOutput
 from .daily_parity import compare_daily_sources
 from qstock_core.utils.dates import normalize_date, today_str, trading_day_window
-from .db import connect, ensure_schema
+from qstock_core.runtime.db import connect
+from .ddl import ensure_schema
 from .fetch_chain import (
     AllSourcesFailed,
     aggregate_error_kind,
@@ -137,12 +138,12 @@ from .qfq_restore_baseline import generate_restore_baseline
 from .restore_acceptance import run_restore_backup, run_restore_verify
 from .parity_acceptance import run_parity_acceptance
 from .repository import select_all_qfq_pending, upsert_stock_list
-from .runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
+from qstock_core.runtime.runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
 from .snapshot_parity import compare_snapshot_sources
 from .stock_list_parity import compare_stock_list_sources
 from .sw_board_parity import compare_sw_board_sources
 from .tools_backfill import fetch_sw_boards_backfill
-from .tools_baostock import (
+from qstock_core.runtime.baostock_lock import (
     BAOSTOCK_BATCH_STOP_ERRORS,
     BAOSTOCK_ERROR_FIELDS,
     baostock_error,
@@ -475,10 +476,10 @@ def cmd_qfq_restore(*, backup: str, dry_run: bool = False) -> int:
     """从 qfq-backfill 逻辑备份恢复 stock_daily_qfq（issue #211）。"""
     from pathlib import Path
 
-    from .db import connect
+    from qstock_core.runtime.db import connect
     from .qfq_backfill import _is_test_database, database_name
     from .qfq_backup import restore_qfq
-    from .runtime_policy import is_production_enabled
+    from qstock_core.runtime.runtime_policy import is_production_enabled
 
     tool = "qfq-restore"
     path = Path(backup)

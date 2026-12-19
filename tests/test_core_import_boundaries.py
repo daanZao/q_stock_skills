@@ -18,7 +18,22 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "src"
 CORE = SRC / "qstock_core"
 ENTRY = SRC / "qstock_mcp"
-SHIMMED_OUT = ("dates.py", "output.py", "deprecations.py", "pg_tools.py")
+SHIMMED_OUT = (
+    "dates.py",
+    "output.py",
+    "deprecations.py",
+    "pg_tools.py",
+    "db.py",
+    "baostock_api.py",
+    "baostock_lease.py",
+    "baostock_throttle.py",
+    "baostock_breaker.py",
+    "baostock_errors.py",
+    "runtime_policy.py",
+    "mx_quota.py",
+    "mx_client.py",
+    "tools_baostock.py",
+)
 PURE_SUBPACKAGES = ("domain", "utils")
 FORBIDDEN_FOR_PURE = ("psycopg2", "qstock_core.read_model", "qstock_core.runtime", "mcp")
 WRITE_SQL = re.compile(
@@ -103,3 +118,14 @@ def test_moved_modules_leave_no_import_shim_behind() -> None:
     leftovers = [name for name in SHIMMED_OUT if (ENTRY / name).exists()]
 
     assert not leftovers, f"旧模块路径不得保留转发 shim：{leftovers}"
+
+
+def test_schema_ddl_stays_on_cli_side() -> None:
+    offenders = [
+        str(path.relative_to(SRC))
+        for path in _core_modules()
+        if "def ensure_schema" in path.read_text(encoding="utf-8")
+    ]
+
+    assert not offenders, f"ensure_schema 只归 CLI，不进共享核心：{offenders}"
+    assert (ENTRY / "ddl.py").exists(), "CLI 侧应保有 ensure_schema 的落点"

@@ -24,7 +24,7 @@ import logging
 from typing import Callable, Sequence
 
 from qstock_core.utils.dates import add_days, normalize_date, today_str, trading_days_between
-from .db import connect
+from qstock_core.runtime.db import connect
 from .index_parity import compare_index_spot_sources
 from qstock_core.domain.output import error as _error
 from .snapshot_parity import compare_snapshot_sources

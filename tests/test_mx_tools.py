@@ -7,8 +7,8 @@ proxy 面契约：原样透传 mx-data 响应 body（不规格化、不落库、
 
 import pytest
 
-from qstock_mcp.mx_client import MXError
-from qstock_mcp.mx_quota import MxQuota
+from qstock_core.runtime.mx_client import MXError
+from qstock_core.runtime.mx_quota import MxQuota
 from qstock_mcp.tools_mx import mx_query
 
 from fakes import MX_BODY, FakeMxClient

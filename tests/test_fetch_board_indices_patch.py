@@ -21,7 +21,7 @@ from datetime import date
 import psycopg2
 
 from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp import tools_board, tools_init
 from qstock_mcp.tools_board import fetch_board_snapshot
 

@@ -13,7 +13,7 @@ import json
 
 import psycopg2
 from qstock_mcp import scheduler
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.tools_coverage import verify_history_coverage
 from qstock_mcp.tools_morning import fetch_sw_board_valuation_day
 from fakes import FakeSwBoardsAdapter, SW_VALUATION_ROWS

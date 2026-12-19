@@ -7,7 +7,7 @@ tests/test_collection_log.py）。台账为 append-only 审计表（sql/013）�
 """
 
 from qstock_core.utils.dates import normalize_date
-from .db import connect
+from qstock_core.runtime.db import connect
 from .ledger import (
     DEFAULT_LOG_LIMIT,
     LEDGER_STATUSES,

@@ -11,11 +11,11 @@ import logging
 from typing import Sequence
 
 from .adapters import FundamentalsAdapter, default_fundamentals_adapters
-from .baostock_errors import BaostockError
+from qstock_core.runtime.baostock_errors import BaostockError
 from qstock_core.domain.deprecations import PLANNED_ABSENT_SECTIONS
 from .fetch_chain import AllSourcesFailed, fetch_fundamentals_with_fallback
 from qstock_core.domain.output import error as _error
-from .tools_baostock import baostock_error
+from qstock_core.runtime.baostock_lock import baostock_error
 
 log = logging.getLogger(__name__)
 

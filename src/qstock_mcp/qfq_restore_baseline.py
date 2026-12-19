@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .db import connect
+from qstock_core.runtime.db import connect
 from .qfq_backfill import (
     _is_test_database,
     _write_json,

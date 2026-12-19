@@ -47,7 +47,7 @@ def test_default_daily_chain_order():
 
 
 def test_compare_baostock_locked_returns_structured_error():
-    from qstock_mcp.baostock_errors import BaostockLocked
+    from qstock_core.runtime.baostock_errors import BaostockLocked
 
     locked = FakeAdapter(
         "baostock", exc=BaostockLocked("未持有有效的 baostock 租约"), fail_times=1

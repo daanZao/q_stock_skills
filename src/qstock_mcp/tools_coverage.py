@@ -10,7 +10,7 @@ from collections.abc import Sequence
 
 from .adapters.base import is_bse_code
 from qstock_core.utils.dates import normalize_date, trading_days_between
-from .db import connect
+from qstock_core.runtime.db import connect
 from qstock_core.domain.output import error as _error
 from .repository import (
     select_qfq_mixed_window,

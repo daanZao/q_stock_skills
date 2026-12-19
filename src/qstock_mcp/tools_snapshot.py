@@ -27,7 +27,7 @@ from typing import Sequence
 
 from .adapters import SnapshotAdapter, default_snapshot_adapters
 from qstock_core.utils.dates import normalize_date, today_str
-from .db import connect
+from qstock_core.runtime.db import connect
 from .fetch_chain import (
     UPSTREAM_RETRY_ADVICE,
     AllSourcesFailed,

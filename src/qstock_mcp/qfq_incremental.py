@@ -14,10 +14,10 @@ from typing import Any
 from psycopg2.extras import execute_values  # type: ignore[import-untyped]
 
 from .adapters.base import FetchError, fetch_failure_kind
-from .baostock_breaker import ConnectionFailureBreaker
+from qstock_core.runtime.baostock_breaker import ConnectionFailureBreaker
 from .ledger import record_collection
 from .qfq_backfill import DEFAULT_START
-from .runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
+from qstock_core.runtime.runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
 from .tools_daily import append_daily_qfq, initialize_daily_qfq
 
 _RAW_SECTION = "stock_daily_raw"

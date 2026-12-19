@@ -14,10 +14,10 @@ mx_search 例外：搜索成功即按业务键幂等落库 news_items（默认�
 import logging
 from typing import Any, Callable, Protocol
 
-from .db import connect
+from qstock_core.runtime.db import connect
 from qstock_core.utils.dates import normalize_date
-from .mx_client import MXError, MxClient
-from .mx_quota import MxQuota
+from qstock_core.runtime.mx_client import MXError, MxClient
+from qstock_core.runtime.mx_quota import MxQuota
 from qstock_core.domain.output import error as _error
 from .repository import select_news_items, upsert_news_items
 

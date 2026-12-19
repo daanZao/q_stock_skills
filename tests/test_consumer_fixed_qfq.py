@@ -3,7 +3,7 @@
 import psycopg2
 import pytest
 
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.ledger import record_collection
 from qstock_mcp.repository import upsert_stock_list
 from qstock_mcp.tools_strong import compute_strong_rows

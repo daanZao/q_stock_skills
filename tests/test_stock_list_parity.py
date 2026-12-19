@@ -66,7 +66,7 @@ def test_single_source_failure_records_and_continues():
 
 
 def test_baostock_locked_is_structured_error_not_source_failure():
-    from qstock_mcp.baostock_errors import BaostockLocked
+    from qstock_core.runtime.baostock_errors import BaostockLocked
 
     out = compare_stock_list_sources(
         adapters=[_Fake("baostock", exc=BaostockLocked("未持有有效的 baostock 租约"))]

@@ -17,7 +17,7 @@ import argparse
 import json
 import logging
 
-from .db import connect
+from qstock_core.runtime.db import connect
 
 log = logging.getLogger(__name__)
 

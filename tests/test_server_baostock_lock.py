@@ -5,8 +5,8 @@ import json
 from types import SimpleNamespace
 
 from qstock_mcp import scheduler, server
-from qstock_mcp.baostock_api import BaostockApi
-from qstock_mcp.baostock_lease import BaostockBudget, BaostockLease, LeaseIdentity
+from qstock_core.runtime.baostock_api import BaostockApi
+from qstock_core.runtime.baostock_lease import BaostockBudget, BaostockLease, LeaseIdentity
 
 
 def _status(capsys):

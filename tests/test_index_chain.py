@@ -13,7 +13,7 @@ import psycopg2
 
 from qstock_mcp import scheduler
 from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.repository import select_index_daily, upsert_index_daily
 from qstock_mcp.tools_index import fetch_index_backfill, verify_index_coverage
 
@@ -104,7 +104,7 @@ def test_backfill_kc50_gap_lands_and_is_idempotent(pg_test):
 
 
 def test_backfill_baostock_locked_returns_structured_error(pg_test):
-    from qstock_mcp.baostock_errors import BaostockLocked
+    from qstock_core.runtime.baostock_errors import BaostockLocked
 
     conn = _conn(pg_test)
     conn.close()

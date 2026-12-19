@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import psycopg2
 import pytest
 
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.parity_acceptance import (
     check_history_continuity,
     run_parity_acceptance,

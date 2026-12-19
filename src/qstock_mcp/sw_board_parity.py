@@ -19,7 +19,7 @@ import logging
 
 from .adapters import default_boards_adapters
 from qstock_core.utils.dates import normalize_date, today_str
-from .db import connect
+from qstock_core.runtime.db import connect
 from .fetch_chain import (
     AllSourcesFailed,
     UPSTREAM_RETRY_ADVICE,

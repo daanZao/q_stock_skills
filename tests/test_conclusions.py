@@ -7,7 +7,7 @@ conclusion_type) 为业务唯一键，重复写入为 upsert 语义；payload �
 
 import psycopg2
 
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.tools_conclusions import query_conclusions, save_conclusion
 
 MARKET_REVIEW = {

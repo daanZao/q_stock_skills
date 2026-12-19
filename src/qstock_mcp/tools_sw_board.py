@@ -9,7 +9,7 @@
 import logging
 
 from qstock_core.utils.dates import normalize_date, today_str
-from .db import connect
+from qstock_core.runtime.db import connect
 from .derived_replay import check_sw_window, compute_sw_fallback_rows
 from qstock_core.domain.output import error as _error
 from .repository import select_sw_dict_as_of

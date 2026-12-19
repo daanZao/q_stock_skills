@@ -10,13 +10,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from qstock_mcp.baostock_api import BaostockApi, QueryResult
-from qstock_mcp.baostock_errors import (
+from qstock_core.runtime.baostock_api import BaostockApi, QueryResult
+from qstock_core.runtime.baostock_errors import (
     BaostockBudgetExhausted,
     BaostockTimeout,
     BaostockUpstreamError,
 )
-from qstock_mcp.baostock_lease import BaostockBudget
+from qstock_core.runtime.baostock_lease import BaostockBudget
 
 
 class FakeResult:

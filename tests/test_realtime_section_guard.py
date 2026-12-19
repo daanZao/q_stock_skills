@@ -12,7 +12,7 @@ from datetime import datetime, timezone, timedelta
 
 import psycopg2
 
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.tools_board import fetch_board_snapshot
 from qstock_mcp.tools_init import init_database
 from qstock_mcp.tools_snapshot import fetch_market_snapshot

@@ -8,12 +8,18 @@ from typing import Any, Callable
 
 from mcp.server.mcpserver import MCPServer
 
-from .baostock_lease import LeaseContext, use_lease_context
-from .db import MissingDsnError, get_dsn, use_dsn_env
+from qstock_core.runtime.baostock_lease import LeaseContext, use_lease_context
+from qstock_core.runtime.db import MissingDsnError, get_dsn, use_dsn_env
 from qstock_core.domain.output import error as _error
 
+from qstock_core.runtime.baostock_lock import (
+    MCP_COMMAND,
+    MCP_DEFAULT_OWNER,
+    baostock_lock as _core_baostock_lock,
+    require_mcp_data_lease,
+)
+
 from . import (
-    tools_baostock,
     tools_board,
     tools_conclusions,
     tools_daily,
@@ -42,7 +48,7 @@ def _run_baostock_tool(
     tool: str, params: dict, operation: Callable[[], dict]
 ) -> dict:
     with use_lease_context(MCP_LEASE_CONTEXT):
-        locked = tools_baostock.require_mcp_data_lease(tool, params)
+        locked = require_mcp_data_lease(tool, params)
         if locked is not None:
             return locked
         return operation()
@@ -78,13 +84,13 @@ def baostock_lock(
     并关闭当前进程已有的 BaostockApi 会话；锁操作不自动发起数据查询。
     """
     with use_lease_context(MCP_LEASE_CONTEXT):
-        return tools_baostock.baostock_lock(
+        return _core_baostock_lock(
             action,
             owner=owner,
             reason=reason,
             force=force,
-            command=tools_baostock.MCP_COMMAND,
-            default_owner=tools_baostock.MCP_DEFAULT_OWNER,
+            command=MCP_COMMAND,
+            default_owner=MCP_DEFAULT_OWNER,
         )
 
 

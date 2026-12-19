@@ -25,7 +25,7 @@ from qstock_core.utils.dates import (
     add_days, is_trading_day, last_closed_trading_day, normalize_date, today_str,
 )
 from .daily_parity import _within_tolerance
-from .db import connect
+from qstock_core.runtime.db import connect
 from .fetch_chain import (
     AllSourcesFailed, aggregate_error_kind, fetch_section_with_fallback,
 )

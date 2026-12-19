@@ -268,7 +268,7 @@ def test_default_codes_prefers_akshare(monkeypatch):
 def test_default_codes_falls_back_to_db(monkeypatch, pg_test):
     import psycopg2
 
-    from qstock_mcp.db import ensure_schema
+    from qstock_mcp.ddl import ensure_schema
     from qstock_mcp.repository import upsert_stock_list
 
     conn = psycopg2.connect(pg_test)
@@ -305,7 +305,7 @@ def test_tencent_snapshot_fixture_rows_land_in_pg(pg_test, monkeypatch):
     """真实 TencentSnapshotAdapter 解析录制响应 → tools 层按业务键落库（18 列对齐）。"""
     import psycopg2
 
-    from qstock_mcp.db import ensure_schema
+    from qstock_mcp.ddl import ensure_schema
     from qstock_mcp.tools_snapshot import fetch_market_snapshot
 
     conn = psycopg2.connect(pg_test)

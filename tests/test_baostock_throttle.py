@@ -1,8 +1,8 @@
 import pytest
 
-from qstock_mcp.baostock_api import BaostockApi
-from qstock_mcp.baostock_lease import BaostockBudget
-from qstock_mcp.baostock_throttle import ThrottlePolicy
+from qstock_core.runtime.baostock_api import BaostockApi
+from qstock_core.runtime.baostock_lease import BaostockBudget
+from qstock_core.runtime.baostock_throttle import ThrottlePolicy
 
 
 class Clock:

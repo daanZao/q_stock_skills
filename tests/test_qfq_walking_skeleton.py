@@ -7,7 +7,7 @@ import psycopg2
 import pytest
 
 from qstock_mcp.adapters import FetchError
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.tools_daily import (
     initialize_daily_qfq,
     query_daily_qfq,

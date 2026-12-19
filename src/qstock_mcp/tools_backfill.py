@@ -32,7 +32,7 @@ from qstock_core.utils.dates import (
     prev_trading_day,
     today_str,
 )
-from .db import connect
+from qstock_core.runtime.db import connect
 from .fetch_chain import (
     AllSourcesFailed,
     aggregate_error_kind,

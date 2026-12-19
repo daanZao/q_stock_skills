@@ -5,8 +5,8 @@ from types import SimpleNamespace
 import pytest
 
 import qstock_mcp.adapters.baostock_adapter as module
-from qstock_mcp.baostock_api import QueryResult
-from qstock_mcp.baostock_lease import BaostockLease
+from qstock_core.runtime.baostock_api import QueryResult
+from qstock_core.runtime.baostock_lease import BaostockLease
 
 
 class FakeApi:
@@ -46,7 +46,7 @@ def _install_api(monkeypatch, tmp_path, api):
 
 def test_adapter_surface_drops_legacy_factor_method_upstream_kept():
     """#234：适配器不再暴露旧 factor 方法；BaostockApi 上游同名方法保留。"""
-    from qstock_mcp.baostock_api import BaostockApi
+    from qstock_core.runtime.baostock_api import BaostockApi
 
     assert not hasattr(module.BaostockAdapter, "fetch_daily_adjust_factor")
     assert hasattr(BaostockApi, "fetch_daily_adjust_factor")
@@ -199,7 +199,7 @@ def test_fetch_fundamentals_delegates_to_api(monkeypatch, tmp_path):
 
 def test_api_timeout_is_connection_fetch_error(monkeypatch, tmp_path):
     from qstock_mcp.adapters.base import fetch_failure_kind
-    from qstock_mcp.baostock_errors import BaostockTimeout
+    from qstock_core.runtime.baostock_errors import BaostockTimeout
 
     class TimeoutApi(FakeApi):
         def fetch_stock_list(self):
@@ -216,7 +216,7 @@ def test_api_timeout_is_connection_fetch_error(monkeypatch, tmp_path):
 
 def test_missing_lease_interrupts_fallback_without_retry(monkeypatch, tmp_path):
     from qstock_mcp.adapters.base import FetchError
-    from qstock_mcp.baostock_errors import BaostockLocked
+    from qstock_core.runtime.baostock_errors import BaostockLocked
     from qstock_mcp.fetch_chain import fetch_stock_list_with_fallback
 
     class Primary:
@@ -249,7 +249,7 @@ def test_missing_lease_interrupts_fallback_without_retry(monkeypatch, tmp_path):
 
 
 def test_proxy_failure_is_not_retried_again_by_fallback(monkeypatch, tmp_path):
-    from qstock_mcp.baostock_errors import BaostockUpstreamError
+    from qstock_core.runtime.baostock_errors import BaostockUpstreamError
     from qstock_mcp.fetch_chain import AllSourcesFailed, fetch_stock_list_with_fallback
 
     class TransientApi(FakeApi):

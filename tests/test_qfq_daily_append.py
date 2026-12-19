@@ -10,7 +10,7 @@ import pytest
 from qstock_mcp.adapters import FetchError
 from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
 from qstock_mcp.qfq_backfill import FIELDS
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.tools_daily import initialize_daily_qfq, query_daily_qfq
 from qstock_mcp.repository import select_daily_raw_fixed
 

@@ -10,7 +10,7 @@ from fakes import FakeInitAdapter, FakeSwBoardsAdapter
 from qstock_mcp import scheduler
 from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
 from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.qfq_backfill import FIELDS
 from qstock_mcp.repository import replace_daily_qfq, select_index_daily, upsert_index_daily
 from qstock_mcp.tools_daily import query_daily_qfq
@@ -146,7 +146,7 @@ def _ledger(dsn, section):
 
 
 def test_baostock_locked_returns_structured_error(pg_ready):
-    from qstock_mcp.baostock_errors import BaostockLocked
+    from qstock_core.runtime.baostock_errors import BaostockLocked
 
     adapter = FakeMorningAdapter(exc=BaostockLocked("未持有有效的 baostock 租约"))
     out = fetch_morning_batch(

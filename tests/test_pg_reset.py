@@ -9,7 +9,7 @@ import psycopg2
 import pytest
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 
-from qstock_mcp.db import ensure_schema
+from qstock_mcp.ddl import ensure_schema
 
 from conftest import reset_test_db, reset_test_schema
 
