@@ -15,7 +15,7 @@ from decimal import Decimal
 from psycopg2.extras import execute_values
 
 from .adapters._num import _decimal
-from qstock_core.domain.fields import BAR_FIELDS, BOARD_FIELDS, INDEX_FIELDS, LHB_BASIC_FIELDS, LHB_DETAIL_FIELDS, LHB_YYB_CAPITAL_FIELDS, LHB_YYB_MOST_FIELDS, SNAPSHOT_FIELDS, ZT_POOL_FIELDS
+from qstock_core.domain.fields import BAR_FIELDS, BOARD_FIELDS, HOT_POOL_FIELDS, INDEX_FIELDS, LHB_BASIC_FIELDS, LHB_DETAIL_FIELDS, LHB_YYB_CAPITAL_FIELDS, LHB_YYB_MOST_FIELDS, SNAPSHOT_FIELDS, ZT_POOL_FIELDS
 from qstock_core.domain.fields import STRONG_FIELDS
 from qstock_core.utils.dates import add_days
 
@@ -480,6 +480,60 @@ def replace_zt_pool_day(
                 execute_values(
                     cur,
                     f"INSERT INTO zt_pool ({', '.join(cols)}) VALUES %s",
+                    list(deduped.values()),
+                    template="(" + ", ".join(["%s"] * len(cols)) + ")",
+                )
+                written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written
+
+
+def replace_hot_pool_day(
+    conn, snap_date: str, list_type: str, rows: list[dict] | None
+) -> int:
+    """hot_pool 按 `(snap_date, list_type)` 整日整榜原子替换（issue #292，ADR 0025）。
+
+    快照语义：同一自然日同一榜单只保留最近一次执行 CLI 取到的那一份完整快照——
+    先 `DELETE FROM hot_pool WHERE snap_date = %s AND list_type = %s` 再整批
+    INSERT（复用 `replace_zt_pool_day` 的整日替换范式：事务内 DELETE + INSERT，
+    异常 rollback）。跨日互不覆盖（快照日期是自然日 `snap_date`，不是交易日）。
+
+    - `rows is None` = 本次未取得上游响应（失败/异常未确认该榜内容）→ **不删不写、
+      保留旧行**，返回 0；空列表 `[]` = 上游确认该榜为空 → **删空该日该榜**，返回 0。
+    - 同代码重复行 last-wins 去重（上游脏数据防御）；落库 `list_type` 一律取入参
+      `list_type`（整函数只替换这一榜，行内不一致值不会把别的榜写进已删的本榜范围）。
+    - `heat` 原串直传（text，不转数值）；上游缺失列保持 None 不伪造。
+    """
+    if rows is None:
+        return 0
+    cols = ("snap_date",) + HOT_POOL_FIELDS
+    deduped: dict[str, list] = {}
+    for row in rows:
+        code = str(row.get("stock_code") or "")
+        deduped[code] = [snap_date] + [
+            list_type if field == "list_type" else row.get(field)
+            for field in HOT_POOL_FIELDS
+        ]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "replace_hot_pool_day: %s/%s 丢弃 %d 行业务键重复行（last-wins）",
+            snap_date, list_type, dropped,
+        )
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM hot_pool WHERE snap_date = %s AND list_type = %s",
+                (snap_date, list_type),
+            )
+            if deduped:
+                execute_values(
+                    cur,
+                    f"INSERT INTO hot_pool ({', '.join(cols)}) VALUES %s",
                     list(deduped.values()),
                     template="(" + ", ".join(["%s"] * len(cols)) + ")",
                 )

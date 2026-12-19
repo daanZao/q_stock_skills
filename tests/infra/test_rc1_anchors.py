@@ -7,6 +7,7 @@ ANCHOR = ROOT / "docs" / "contracts" / "qstock-rc1-database-anchor.json"
 EXPECTED_KEYS = {
     "collection_log": ["id"],
     "conclusions": ["subject_type", "subject_code", "trade_date", "conclusion_type"],
+    "hot_pool": ["snap_date", "list_type", "stock_code"],
     "index_daily": ["index_code", "trade_date"],
     "lhb_basic": ["trade_date", "stock_code", "lhb_reason"],
     "lhb_stock_detail": ["id"],

@@ -43,6 +43,25 @@
     （`HH:MM`→`HHMMSS`，同 `normalize_limit_time`）。无源一律 NULL 不伪造。
 - 错误码分档：`1xxx`/`2xxx` 调用方可修复错误（不重试）；`2003` 无权限或 Key
   无效；`4001` 限流（REST 返回 HTTP 429 + `data=null`）；`5xxx` 服务端异常。
+- **热榜当前榜（issue #292，ADR 0025）**：同一服务另有两条当前榜端点
+  `GET /api/a-share/special-data/hot-stock-list`（A股热股榜单）与
+  `GET /api/a-share/special-data/skyrocket-list`（飙升榜），`X-api-key` 与信封同三池，
+  但**无分页**（无 `page`/`size`/`pagination`）也无 `date_ms`/排序参数：query 只有
+  `period`（`day`|`hour`，默认 `day`）与 `limit`（1..100，默认 30；非法 `period` →
+  `code=1002`）。`period=day` 是 24 小时级别滚动榜，实测与 `hot-stock-list-history`
+  的当日日榜**不是同一份**（Top30 只重叠 21/30、Top1 不同），故只作「采集时刻快照」
+  落 `hot_pool`（`period=day`、`limit=100` 一次取全；`hour` 不采；history 日榜与
+  `hot-stock-rank-trend` 不落库——见 `docs/research/2026-12-19-ths-hot-list-fuyao-api.md`）。
+  `data = {timestamp, item[]}`（无 `pagination`）；`timestamp` 实测≈请求时刻，仅作审计
+  列 `snap_ts`，不作键、不当刷新时点或日切。`item[]` 7 字段：`thscode`/`ticker`/`name`/
+  `rank`/`heat`（**字符串**，文档明示保留上游原串，落库 text 不转数值）/`rank_change`
+  （整数，上游可 `null` → NULL）/`rank_trend`（`up`/`down`/`flat`/`unknown`），
+  热榜不做 ST 过滤也不返回 `is_st`。落库 `HOT_POOL_FIELDS` 8 列（`list_type` 取入参、
+  `stock_code`←`ticker` 缺/空白整榜拒绝、`stock_name`←`name`、`rank`、`heat`、
+  `rank_change`、`rank_trend`、`snap_ts`←`data.timestamp`；`thscode` 不落库），成功判定与
+  失败分派复用 `_request`（同三池：`1xxx`/`2xxx` 不重试、`daily_limited` 立即致命、
+  网络错误与 `5xxx` 有界退避）；请求数 = 所选榜单数（1 或 2，两榜间同样守 0.5 秒
+  串行最短间隔）。
 **数据源纪律（ADR 0024 决策 7 与 Consequences；官方只写机制、一个数值都不公布）**：
 
 - 官方文档仅写明「秒限额或日限额触发时 HTTP 429 + `code=4001`，`message` 分
@@ -110,6 +129,24 @@ POOL_PATHS = {
     "zb": LIMIT_BREAK_POOL_PATH,
 }
 _POOL_LABELS = {"zt": "涨停池", "dt": "跌停池", "zb": "炸板池"}
+
+# 热榜当前榜两端点（issue #292，ADR 0025）：同花顺官方 fuyao special-data 当前榜，
+# 与三池同一信封/认证/失败语义，但**无分页**（无 page/size/pagination）、无 date_ms、
+# 无 sort_field/sort_dir；参数只有 period（day|hour，默认 day）与 limit（1..100，默认 30）。
+# 只取 `period=day`（24 小时级别滚动榜，实测与 hot-stock-list-history 当日日榜不是
+# 同一份，见 docs/research/2026-12-19-ths-hot-list-fuyao-api.md §1-4）与 `limit=100`
+# （官方上限，单次取全）；`period=hour` 不采（节奏无官方口径、未验证，ADR 0025）；
+# `hot-stock-list-history` 日榜与 `hot-stock-rank-trend` 不落库。
+HOT_STOCK_LIST_PATH = "/api/a-share/special-data/hot-stock-list"
+SKYROCKET_LIST_PATH = "/api/a-share/special-data/skyrocket-list"
+HOT_LIST_TYPES = ("hot", "skyrocket")
+HOT_LIST_PATHS = {
+    "hot": HOT_STOCK_LIST_PATH,
+    "skyrocket": SKYROCKET_LIST_PATH,
+}
+_HOT_LIST_LABELS = {"hot": "A股热股榜单", "skyrocket": "飙升榜"}
+HOT_LIST_PERIOD = "day"
+HOT_LIST_LIMIT = 100  # 官方 `limit` 取值范围 1..100、默认 30，取上限一次取全
 
 # 凭证环境变量（仓库根 .env 或进程环境；环境变量优先，见 env_file）
 API_KEY_ENV = "HITHINK_FINANCE_API_KEY"
@@ -309,6 +346,66 @@ def map_limit_up_pool_rows(
     return map_pool_rows(items, pool_type)
 
 
+def _heat_text(value) -> str | None:
+    """热榜 `heat` → 库内 text：保留上游原始字符串（文档明示不转数值、不做算术）。
+
+    缺失/None/空串 → None（不伪造）。
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def map_hot_list_rows(
+    items: list[dict], list_type: str = "hot", snap_ts: int | None = None
+) -> list[dict]:
+    """fuyao 当前热榜 `item[]` → `hot_pool` 落库行（产出全部 8 列 `HOT_POOL_FIELDS`）。
+
+    current 两端点（`hot-stock-list` / `skyrocket-list`）同构（2026-12-19 一手调研
+    `docs/research/2026-12-19-ths-hot-list-fuyao-api.md` §3.1）。字段映射
+    （库列 ← 上游）：
+
+    | 库列 | 上游 | 说明 |
+    | --- | --- | --- |
+    | `list_type` | 入参 | `hot` A股热股榜单 / `skyrocket` 飙升榜 |
+    | `stock_code` | `ticker` | 6 位纯代码；缺/空白 → **整榜拒绝抛 FetchError**（业务键不可伪造） |
+    | `stock_name` | `name` | 上游原值（热榜不做 ST 过滤，名称原样落库） |
+    | `rank` | `rank` | 名次（1 起，整数） |
+    | `heat` | `heat` | 上游原串 text（不转数值、不做算术） |
+    | `rank_change` | `rank_change` | 名次差整数；上游 `null`/缺失 → None |
+    | `rank_trend` | `rank_trend` | `up`/`down`/`flat`/`unknown`；空串/缺失 → None |
+    | `snap_ts` | `data.timestamp`（入参） | 榜单时间戳原值（实测≈请求时刻，仅审计） |
+
+    `thscode` 不落库（可回推）；**上游不给的字段一律 NULL 不伪造**。
+    """
+    if list_type not in HOT_LIST_TYPES:
+        raise ValueError(
+            f"未知 list_type: {list_type!r}（可选: {', '.join(HOT_LIST_TYPES)}）"
+        )
+    label = _HOT_LIST_LABELS[list_type]
+    rows: list[dict] = []
+    for index, item in enumerate(items):
+        ticker = str(item.get("ticker") or "").strip()
+        if not ticker:
+            raise FetchError(
+                f"fuyao {label}第 {index} 行缺 ticker：业务键不可伪造，整榜拒绝落库"
+            )
+        rows.append(
+            {
+                "list_type": list_type,
+                "stock_code": ticker.zfill(6),
+                "stock_name": item.get("name"),
+                "rank": _int(item.get("rank")),
+                "heat": _heat_text(item.get("heat")),
+                "rank_change": _int(item.get("rank_change")),
+                "rank_trend": (item.get("rank_trend") or None),
+                "snap_ts": snap_ts,
+            }
+        )
+    return rows
+
+
 def resolve_api_key(explicit: str | None = None) -> str:
     """取 `HITHINK_FINANCE_API_KEY`：显式入参 → 进程环境 → 仓库根 `.env`。
 
@@ -420,28 +517,17 @@ class FuyaoAdapter:
             self._wait(MIN_INTERVAL_S)
         self._requested = True
 
-    # ------------------------------------------------------------ 单页请求
-    def _request_page(
-        self, api_key: str, ms: int, page: int, pool_type: str = "zt"
-    ) -> dict:
-        """单页请求（含两份有界退避预算）→ 成功信封 dict。
+    # ------------------------------------------------------------ 单次请求（含退避预算）
+    def _request(self, api_key: str, url: str, *, context: str) -> dict:
+        """单次 GET 请求（含两份有界退避预算）→ 成功信封 dict。
 
+        `context` 只进日志/错误文案（三池传 `page=N`，热榜传 `list_type=hot` 等）。
         成功判定 = HTTP 200 且 `code == 0`（官方契约）。其余按官方错误处理逻辑：
         限流预算内重试 `code=4001`（`rate_limited`，及缺失/未知 message）；网络预算内
         重试网络错误（传输层、非 JSON 信封的 HTTP 错误、HTTP 200 非 JSON 响应体）与
         `5000..5999`；`daily_limited`、`2003` 与其余 `1xxx`/`2xxx` 立即致命不重试。
         预算耗尽一律 FetchError。
         """
-        params = urllib.parse.urlencode(
-            {
-                "date_ms": ms,
-                "page": page,
-                "size": PAGE_SIZE,
-                "sort_field": SORT_FIELD,
-                "sort_dir": SORT_DIR,
-            }
-        )
-        url = f"{BASE_URL}{POOL_PATHS[pool_type]}?{params}"
         headers = {"X-api-key": api_key, "Accept": "application/json"}
         rate_retries = 0
         net_retries = 0
@@ -452,14 +538,14 @@ class FuyaoAdapter:
             except _RetryableNetworkFailure as exc:
                 if net_retries >= len(NETWORK_BACKOFF_S):
                     raise FetchError(
-                        f"{exc}（page={page}）：网络错误/5xxx 退避重试已用尽"
+                        f"{exc}（{context}）：网络错误/5xxx 退避重试已用尽"
                         f"（{len(NETWORK_BACKOFF_S)} 次）"
                     ) from (exc.cause or exc)
                 wait = NETWORK_BACKOFF_S[net_retries]
                 net_retries += 1
                 log.warning(
-                    "fuyao 网络类失败（page=%s）：%s；%.1fs 后第 %d 次重试",
-                    page, exc, wait, net_retries,
+                    "fuyao 网络类失败（%s）：%s；%.1fs 后第 %d 次重试",
+                    context, exc, wait, net_retries,
                 )
                 self._wait(wait)
                 continue
@@ -472,7 +558,7 @@ class FuyaoAdapter:
                 if msg == "daily_limited":
                     raise FetchError(
                         f"fuyao 今日额度已达上限（HTTP {status} code=4001 "
-                        f"daily_limited）：停止自动重试，明日再试；page={page}"
+                        f"daily_limited）：停止自动重试，明日再试；{context}"
                     )
                 # rate_limited 与缺失/未知 message 同一份限流预算（官方：请求过快请
                 # 降频退避；遇到其他限流提示请降低并发量并稍后重试）。
@@ -480,16 +566,16 @@ class FuyaoAdapter:
                     wait = RATE_LIMIT_BACKOFF_S[rate_retries]
                     rate_retries += 1
                     log.warning(
-                        "fuyao 限流 4001（message=%r，HTTP %s，page=%s）：%.1fs 后第 %d 次重试",
-                        message, status, page, wait, rate_retries,
+                        "fuyao 限流 4001（message=%r，HTTP %s，%s）：%.1fs 后第 %d 次重试",
+                        message, status, context, wait, rate_retries,
                     )
                     self._wait(wait)
                     continue
                 raise FetchError(
                     f"fuyao 限流 4001：退避重试已用尽（{len(RATE_LIMIT_BACKOFF_S)} 次，"
-                    f"message={message!r}，HTTP {status}，page={page}），需降频后人工重跑"
+                    f"message={message!r}，HTTP {status}，{context}），需降频后人工重跑"
                 )
-            detail = f"HTTP {status} code={code} message={message!r} page={page}"
+            detail = f"HTTP {status} code={code} message={message!r} {context}"
             if code == 2003:
                 raise FetchError(
                     f"fuyao 配置错误：无权限或 Key 无效（{detail}）——"
@@ -515,6 +601,23 @@ class FuyaoAdapter:
                     f"（{len(NETWORK_BACKOFF_S)} 次），下一轮采集重跑"
                 )
             raise FetchError(f"fuyao 响应非成功（{detail}）")
+
+    # ------------------------------------------------------------ 单页请求（三池）
+    def _request_page(
+        self, api_key: str, ms: int, page: int, pool_type: str = "zt"
+    ) -> dict:
+        """三池单页请求：拼 `date_ms/page/size/sort_*` query 后走 `_request`。"""
+        params = urllib.parse.urlencode(
+            {
+                "date_ms": ms,
+                "page": page,
+                "size": PAGE_SIZE,
+                "sort_field": SORT_FIELD,
+                "sort_dir": SORT_DIR,
+            }
+        )
+        url = f"{BASE_URL}{POOL_PATHS[pool_type]}?{params}"
+        return self._request(api_key, url, context=f"page={page}")
 
     # ------------------------------------------------------------ 三池抓取
     def fetch_pool(self, trade_date: str, pool_type: str) -> list[dict]:
@@ -581,6 +684,46 @@ class FuyaoAdapter:
     def fetch_zb_pool(self, trade_date: str) -> list[dict]:
         """炸板池（`pool_type='zb'`）：`fetch_pool(trade_date, "zb")` 薄包装。"""
         return self.fetch_pool(trade_date, "zb")
+
+    # ------------------------------------------------------------ 热榜当前榜（ADR 0025）
+    def fetch_hot_list(
+        self,
+        list_type: str = "hot",
+        period: str = HOT_LIST_PERIOD,
+        limit: int = HOT_LIST_LIMIT,
+    ) -> list[dict]:
+        """当前热榜快照（`hot-stock-list` 热股榜 / `skyrocket-list` 飙升榜）→ `hot_pool` 行。
+
+        官方 current 端点**无分页**（无 page/size/pagination）：单次请求即该榜当前全量，
+        `period` 固定 `day`（24 小时级别滚动榜，实测与 `hot-stock-list-history` 当日
+        日榜不是同一份，ADR 0025 只落采集时刻快照）、`limit` 取官方上限 100。缺 Key
+        在发任何请求之前解析（配置错误 FetchError）。成功但 `item` 为空列表 → 空列表
+        （上游确认该榜为空，正常语义）；响应缺 `data` 或 `data.item` → FetchError 不静默
+        当空榜（避免空列表触发删空当日快照）。节流与失败分派复用本类 `_request`
+        （串行 0.5 秒 + 限流/网络两份有界退避预算，ADR 0024 的未验证缺省待验证）。
+        """
+        if list_type not in HOT_LIST_TYPES:
+            raise FetchError(
+                f"fuyao 未知热榜类型：{list_type!r}（可选: {', '.join(HOT_LIST_TYPES)}）"
+            )
+        api_key = resolve_api_key(self._api_key)
+        params = urllib.parse.urlencode({"period": period, "limit": limit})
+        url = f"{BASE_URL}{HOT_LIST_PATHS[list_type]}?{params}"
+        payload = self._request(api_key, url, context=f"list_type={list_type}")
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise FetchError(
+                f"fuyao {_HOT_LIST_LABELS[list_type]}响应缺 data（list_type={list_type}）："
+                "无法确认榜单内容"
+            )
+        raw_items = data.get("item")
+        if not isinstance(raw_items, list):
+            raise FetchError(
+                f"fuyao {_HOT_LIST_LABELS[list_type]}响应缺 data.item（list_type={list_type}）："
+                "无法确认榜单内容，不静默当空榜"
+            )
+        items = [r for r in raw_items if isinstance(r, dict)]
+        return map_hot_list_rows(items, list_type, _int(data.get("timestamp")))
 
     # zt_pool 之外的 section 不由本适配器承载（strong_stocks 为库内自算）
     def fetch_strong_stocks(self, trade_date: str) -> list[dict]:

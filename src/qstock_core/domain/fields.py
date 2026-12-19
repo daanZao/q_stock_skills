@@ -108,6 +108,22 @@ ZT_POOL_FIELDS = (
     "last_limit_time",
 )
 
+# 同花顺热榜快照（issue #292，ADR 0025）：`hot_pool` 行 dict 键集（日期列
+# `snap_date` 除外，由 repository.replace_hot_pool_day 传入）。字段取官方 fuyao
+# current 榜单原值：`heat` 保留上游原始字符串（text，不转数值不做算术）、
+# `rank`/`rank_change` 整数、`rank_trend` 枚举文本；`snap_ts` 记响应
+# `data.timestamp` 原值（审计用，不参与业务键）。
+HOT_POOL_FIELDS = (
+    "list_type",
+    "stock_code",
+    "stock_name",
+    "rank",
+    "heat",
+    "rank_change",
+    "rank_trend",
+    "snap_ts",
+)
+
 STRONG_FIELDS = (
     "stock_code",
     "stock_name",

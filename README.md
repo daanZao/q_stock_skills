@@ -28,7 +28,7 @@
 
 市场数据与 schema 的生产写方是 `qstock-scheduler`；MCP 消费库内数据。资讯与业务产物是指定的 MCP 写例外，职责决策见 ADR 0022。
 
-当前边界（2026-12-16 #238）：MCP 恰好 13 个工具，已退出 #237 时点保留的四个市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）；市场数据与派生只经 `qstock-scheduler` CLI 写入，CLI 共 27 个命令，含 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）与 `sw-meta` 导入命令。`mx_search`/`save_conclusion` 保留为指定写例外。外部契约快照见 [docs/contracts/qstock-external-contract.json](docs/contracts/qstock-external-contract.json)，生成/校验脚本为 `scripts/qstock_external_contract.py`（capture/verify），黑盒测试为 `tests/integration/test_external_contract.py`。
+当前边界（2026-12-16 #238）：MCP 恰好 13 个工具，已退出 #237 时点保留的四个市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）；市场数据与派生只经 `qstock-scheduler` CLI 写入，CLI 共 28 个命令，含 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）、`sw-meta` 导入命令与热榜快照 `hotpool`。`mx_search`/`save_conclusion` 保留为指定写例外。外部契约快照见 [docs/contracts/qstock-external-contract.json](docs/contracts/qstock-external-contract.json)，生成/校验脚本为 `scripts/qstock_external_contract.py`（capture/verify），黑盒测试为 `tests/integration/test_external_contract.py`。
 
 ### Agent skill
 
@@ -150,6 +150,7 @@ psql -d <数据库名> -v ON_ERROR_STOP=1 -f scripts/qstock_schema.sql
 | 申万板块 | 官网 current/trend 为唯一正式口径；本地自算仅研究/诊断 |
 | 龙虎榜 | 单日为交易所官方源；深圳历史同花顺主采，校验通过即完整，失败才由官方补缺并保留完整官方日；其他市场可显式后备；新浪用于互补对拍 |
 | 涨停池（zt_pool 三池） | 同花顺官方数据服务（fuyao REST，`X-api-key`）；三池逐池独立成败、串行 0.5 秒、限流/网络有界退避（ADR 0024），旧 dataapi 封装保留但不自动调用 |
+| 热榜快照（hot_pool） | 同花顺官方数据服务（fuyao REST，`X-api-key`）当前榜两端点 `hot-stock-list`/`skyrocket-list`（`period=day`、`limit=100`）；按 CLI 执行时刻落当日快照（自然日键、同日重跑覆盖、两榜独立成败，ADR 0025），history 日榜/小时榜/rank-trend 不落库 |
 
 - **不伪造数据**：失败明确报错，空数据与连接故障分开表达。
 - **baostock 实例租约**：CLI 数据命令首次实际使用 baostock 时自动申请、命令结束自动释放；MCP 由 agent 获得用户确认后显式申请。租约归属具体进程实例，一个租约一个会话；锁冲突返回 `baostock_locked`，崩溃残留经人工确认后 force 清理。详见 [baostock-lease.md](docs/baostock-lease.md)（ADR 0019，#173）。
@@ -183,14 +184,14 @@ psql -d <数据库名> -v ON_ERROR_STOP=1 -f scripts/qstock_schema.sql
 
 单套件执行：`.venv/bin/pytest tests/cli`（其余套件同理，可分别收集与执行）。
 
-外部契约锚点由 `scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json` 与 `tests/integration/test_external_contract.py` 校验（MCP 13 工具名/`inputSchema`、CLI 27 命令集）。自动化测试使用 fake 适配器与 PostgreSQL 测试库；PG 不可达时自动跳过，真实网络抓取不进入自动化测试。真实 live 仅执行门禁指南定义的隔离抽样，不要求真实全市场流程。RC1 以 CLI + MCP 的完整行为、权限、构建和安装验收为核心；现有 skill 测试是补充集成证据，SEPA 与 limit-up-analysis 不在 #240 新增独立测试套件。
+外部契约锚点由 `scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json` 与 `tests/integration/test_external_contract.py` 校验（MCP 13 工具名/`inputSchema`、CLI 28 命令集）。自动化测试使用 fake 适配器与 PostgreSQL 测试库；PG 不可达时自动跳过，真实网络抓取不进入自动化测试。真实 live 仅执行门禁指南定义的隔离抽样，不要求真实全市场流程。RC1 以 CLI + MCP 的完整行为、权限、构建和安装验收为核心；现有 skill 测试是补充集成证据，SEPA 与 limit-up-analysis 不在 #240 新增独立测试套件。
 
 ## 文档导航
 
 - **[首次使用与 CLI 手册](docs/first-run.md)**：90 日数据准备、全部调度命令
 - **[MCP 受限角色授权](docs/mcp-pg-role.md)**：受限账号 SQL、回滚、验证与 `MCP_PG_DSN` 现役契约
 - **[项目知识图谱](docs/knowledge-graph.md)**：架构、实体、关键流程与修改入口
-- **专项 CLI 手册**：[daily](docs/daily-source-cli.md) · [index](docs/index-source-cli.md) · [sw-boards](docs/sw-boards-cli.md) · [lhb](docs/lhb-source-cli.md) · [limitpool](docs/limitpool-cli.md) · [snapshot](docs/snapshot-source-cli.md) · [stock-list](docs/stock-list-cli.md) · [parity](docs/parity-cli.md) · [直接数据冻结导出/恢复](docs/direct-delivery-cli.md) · [数据库备份恢复与保真验收](docs/restore-acceptance-cli.md)
+- **专项 CLI 手册**：[daily](docs/daily-source-cli.md) · [index](docs/index-source-cli.md) · [sw-boards](docs/sw-boards-cli.md) · [lhb](docs/lhb-source-cli.md) · [limitpool](docs/limitpool-cli.md) · [hotpool（热榜快照）](docs/hot-pool-cli.md) · [snapshot](docs/snapshot-source-cli.md) · [stock-list](docs/stock-list-cli.md) · [parity](docs/parity-cli.md) · [直接数据冻结导出/恢复](docs/direct-delivery-cli.md) · [数据库备份恢复与保真验收](docs/restore-acceptance-cli.md)
 - **[领域词汇](CONTEXT.md)**：统一术语与数据口径
 - **[v0.1.0-alpha 能力与边界](CHANGELOG.md)**：发布基线的简明能力与边界说明
 - **[发布标签规约](docs/release-tags.md)**：`main` 发布 tag 带 `v`、开发分支阶段 tag 数字开头

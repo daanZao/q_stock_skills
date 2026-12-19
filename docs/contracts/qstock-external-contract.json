@@ -1,6 +1,6 @@
 {
   "cli": {
-    "command_count": 27,
+    "command_count": 28,
     "commands": [
       "backfill",
       "baostock-lock",
@@ -11,6 +11,7 @@
       "direct-export",
       "direct-restore",
       "fundamentals",
+      "hotpool",
       "index",
       "init",
       "lhb",
