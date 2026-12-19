@@ -29,8 +29,8 @@ from qstock_cli.repository import insert_qfq_commit, replace_daily_qfq_rows, ups
 from qstock_core.read_model.repository import select_qfq_business_rows
 
 from tests.support.pg import MAINT_DSN
-from tests.support.qfq import (
-    END, NOW, FakeQfqAdapter, qfq_payload as _payload,
+from tests.cli.qfq_workbench import (
+    END, NOW, FakeQfqAdapter, qfq_payload,
 )
 
 
@@ -63,7 +63,7 @@ def _seed_qfq(pg_test: str, tmp_path: Path) -> tuple[Path, Path]:
     conn.close()
     lineage = tmp_path / "lineage"
     adapter = FakeQfqAdapter({
-        "600519": _payload("600519", ["2026-11-18", "2026-11-19"]),
+        "600519": qfq_payload("600519", ["2026-11-18", "2026-11-19"]),
     })
     result = run_qfq_backfill(
         codes=["600519"], start="20120101", end=END,
@@ -87,8 +87,8 @@ def _seed_mixed_qfq(pg_test: str, tmp_path: Path) -> tuple[Path, Path, Path, str
     conn.close()
     lineage = tmp_path / "lineage"
     adapter = FakeQfqAdapter({
-        "600519": _payload("600519", ["2026-11-18", "2026-11-19"]),
-        "000001": _payload("000001", ["2026-11-18", "2026-11-19"]),
+        "600519": qfq_payload("600519", ["2026-11-18", "2026-11-19"]),
+        "000001": qfq_payload("000001", ["2026-11-18", "2026-11-19"]),
     })
     result = run_qfq_backfill(
         codes=["000001", "600519"], start="20120101", end=END,

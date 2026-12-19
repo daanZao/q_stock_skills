@@ -18,19 +18,17 @@ from qstock_cli.qfq_backfill import (
 )
 from qstock_cli.repository import upsert_stock_list
 
-# 共享测试工件在 tests/support/qfq.py（#243：测试文件不再互相 import）
-from tests.support.qfq import (
+# qfq 回填测试工件在同套件的 qfq_workbench（#243：测试文件不再互相 import）
+from tests.cli.qfq_workbench import (
     END,
     TZ8,
     NOW,
     START,
     FakeQfqAdapter,
     NoCallAdapter,
-    bs_code as _bs_code,
-    days_from as _days,
-    qfq_payload as _payload,
-    raw_row as _raw_row,
-    run_backfill as _run,
+    days_from,
+    qfq_payload,
+    run_backfill,
 )
 
 
@@ -67,7 +65,7 @@ def test_select_universe_excludes_bse_and_is_deterministic():
 
 
 def test_validate_payload_complete_small_response():
-    payload = _payload("600519", ["2024-01-02", "2024-01-03"])
+    payload = qfq_payload("600519", ["2024-01-02", "2024-01-03"])
     result = validate_qfq_payload(
         stock_code="600519", start="20050101", end="20261119", source="baostock",
         fields=payload["fields"], raw_rows=payload["raw_rows"],
@@ -82,7 +80,7 @@ def test_validate_payload_complete_small_response():
 
 
 def test_validate_payload_exact_full_page_needs_terminal_empty_page():
-    payload = _payload("600519", _days(2000), pages=2)
+    payload = qfq_payload("600519", days_from(2000), pages=2)
     complete = validate_qfq_payload(
         stock_code="600519", start="20050101", end="20261119", source="baostock",
         fields=payload["fields"], raw_rows=payload["raw_rows"],
@@ -101,7 +99,7 @@ def test_validate_payload_exact_full_page_needs_terminal_empty_page():
 
 
 def test_validate_payload_rejects_duplicate_and_wrong_code():
-    payload = _payload("600519", ["2024-01-02", "2024-01-02"])
+    payload = qfq_payload("600519", ["2024-01-02", "2024-01-02"])
     duplicate = validate_qfq_payload(
         stock_code="600519", start="20050101", end="20261119", source="baostock",
         fields=payload["fields"], raw_rows=payload["raw_rows"],
@@ -109,7 +107,7 @@ def test_validate_payload_rejects_duplicate_and_wrong_code():
     )
     assert duplicate["ok"] is False
 
-    payload = _payload("000001", ["2024-01-02"])
+    payload = qfq_payload("000001", ["2024-01-02"])
     wrong = validate_qfq_payload(
         stock_code="600519", start="20050101", end="20261119", source="baostock",
         fields=payload["fields"], raw_rows=payload["raw_rows"],
@@ -119,7 +117,7 @@ def test_validate_payload_rejects_duplicate_and_wrong_code():
 
 
 def test_validate_payload_empty_is_not_committable():
-    payload = _payload("600519", [])
+    payload = qfq_payload("600519", [])
     result = validate_qfq_payload(
         stock_code="600519", start="20050101", end="20261119", source="baostock",
         fields=payload["fields"], raw_rows=[], mapped_rows=[], pages=1,
@@ -148,11 +146,11 @@ def test_build_manifest_has_codes_hash_and_no_dsn():
 
 def test_commits_two_stocks_and_writes_all_artifacts(pg_test, tmp_path):
     adapter = FakeQfqAdapter({
-        "600519": _payload("600519", ["2024-01-02", "2024-01-03"]),
-        "000001": _payload("000001", ["2024-01-02"]),
+        "600519": qfq_payload("600519", ["2024-01-02", "2024-01-03"]),
+        "000001": qfq_payload("000001", ["2024-01-02"]),
     })
     run_dir = tmp_path / "run"
-    out = _run(run_dir, adapter)
+    out = run_backfill(run_dir, adapter)
 
     assert out["status"] == "ok", out
     assert out["stage"] == "ingested"
@@ -201,11 +199,11 @@ def test_commits_two_stocks_and_writes_all_artifacts(pg_test, tmp_path):
 
 def test_resume_committed_does_not_touch_upstream(pg_test, tmp_path):
     adapter = FakeQfqAdapter({
-        "600519": _payload("600519", ["2024-01-02"]),
-        "000001": _payload("000001", ["2024-01-02"]),
+        "600519": qfq_payload("600519", ["2024-01-02"]),
+        "000001": qfq_payload("000001", ["2024-01-02"]),
     })
     run_dir = tmp_path / "run"
-    assert _run(run_dir, adapter)["status"] == "ok"
+    assert run_backfill(run_dir, adapter)["status"] == "ok"
 
     no_call = NoCallAdapter()
     out = run_qfq_backfill(
@@ -220,11 +218,11 @@ def test_resume_committed_does_not_touch_upstream(pg_test, tmp_path):
 
 def test_resume_uses_manifest_runtime_limit(pg_test, tmp_path):
     adapter = FakeQfqAdapter({
-        "600519": _payload("600519", ["2024-01-02"]),
-        "000001": _payload("000001", ["2024-01-02"]),
+        "600519": qfq_payload("600519", ["2024-01-02"]),
+        "000001": qfq_payload("000001", ["2024-01-02"]),
     })
     run_dir = tmp_path / "run"
-    first = _run(run_dir, adapter, max_runtime_seconds=0)
+    first = run_backfill(run_dir, adapter, max_runtime_seconds=0)
     assert first["summary"]["stopped"] == "runtime"
     assert adapter.calls == []
 
@@ -249,11 +247,11 @@ def test_runtime_stop_can_resume_remaining_stock(pg_test, tmp_path, monkeypatch)
             return result
 
     adapter = ClockAdapter({
-        "600519": _payload("600519", ["2024-01-02"]),
-        "000001": _payload("000001", ["2024-01-02"]),
+        "600519": qfq_payload("600519", ["2024-01-02"]),
+        "000001": qfq_payload("000001", ["2024-01-02"]),
     })
     run_dir = tmp_path / "run"
-    first = _run(run_dir, adapter, max_runtime_seconds=1)
+    first = run_backfill(run_dir, adapter, max_runtime_seconds=1)
     assert first["summary"]["committed"] == 1
     assert first["summary"]["stopped"] == "runtime"
     assert len(adapter.calls) == 1
@@ -279,11 +277,11 @@ def test_resume_fetched_valid_commits_without_upstream(pg_test, tmp_path, monkey
 
     monkeypatch.setattr(qb, "_commit_stock", boom)
     adapter = FakeQfqAdapter({
-        "600519": _payload("600519", ["2024-01-02"]),
-        "000001": _payload("000001", ["2024-01-02"]),
+        "600519": qfq_payload("600519", ["2024-01-02"]),
+        "000001": qfq_payload("000001", ["2024-01-02"]),
     })
     run_dir = tmp_path / "run"
-    first = _run(run_dir, adapter)
+    first = run_backfill(run_dir, adapter)
     assert first["status"] == "error"
     assert _fetch(pg_test, "SELECT count(*) FROM stock_daily_qfq")[0][0] == 0
 
@@ -299,11 +297,11 @@ def test_resume_fetched_valid_commits_without_upstream(pg_test, tmp_path, monkey
 
 def test_resume_committing_with_ledger_marks_committed(pg_test, tmp_path):
     adapter = FakeQfqAdapter({
-        "600519": _payload("600519", ["2024-01-02", "2024-01-03"]),
-        "000001": _payload("000001", ["2024-01-02"]),
+        "600519": qfq_payload("600519", ["2024-01-02", "2024-01-03"]),
+        "000001": qfq_payload("000001", ["2024-01-02"]),
     })
     run_dir = tmp_path / "run"
-    assert _run(run_dir, adapter)["status"] == "ok"
+    assert run_backfill(run_dir, adapter)["status"] == "ok"
 
     stock = run_dir / "stocks" / "600519"
     commit = json.loads((stock / "commit.json").read_text())
@@ -327,11 +325,11 @@ def test_resume_committing_with_ledger_marks_committed(pg_test, tmp_path):
 
 def test_resume_committing_conflict_stops_without_upstream(pg_test, tmp_path):
     adapter = FakeQfqAdapter({
-        "600519": _payload("600519", ["2024-01-02", "2024-01-03"]),
-        "000001": _payload("000001", ["2024-01-02"]),
+        "600519": qfq_payload("600519", ["2024-01-02", "2024-01-03"]),
+        "000001": qfq_payload("000001", ["2024-01-02"]),
     })
     run_dir = tmp_path / "run"
-    assert _run(run_dir, adapter)["status"] == "ok"
+    assert run_backfill(run_dir, adapter)["status"] == "ok"
     _exec(
         pg_test,
         "UPDATE stock_daily_qfq SET close = close + 1"
@@ -360,12 +358,12 @@ def test_resume_committing_conflict_stops_without_upstream(pg_test, tmp_path):
 def test_fetch_failure_then_resume_refetches(pg_test, tmp_path):
     failing = FakeQfqAdapter({"600519": FetchError("网络失败")})
     run_dir = tmp_path / "run"
-    first = _run(run_dir, failing, codes=("600519",))
+    first = run_backfill(run_dir, failing, codes=("600519",))
     assert first["status"] == "error"
     assert _fetch(pg_test, "SELECT count(*) FROM stock_daily_qfq")[0][0] == 0
     assert "fetch_failed" in (run_dir / "failures.csv").read_text()
 
-    good = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
+    good = FakeQfqAdapter({"600519": qfq_payload("600519", ["2024-01-02"])})
     second = run_qfq_backfill(
         report_dir=str(run_dir), resume=True, adapters=[good], now=NOW
     )
@@ -375,10 +373,10 @@ def test_fetch_failure_then_resume_refetches(pg_test, tmp_path):
 
 
 def test_incomplete_response_is_not_committed_or_refetched_on_resume(pg_test, tmp_path):
-    payload = _payload("600519", _days(2000), pages=1)
+    payload = qfq_payload("600519", days_from(2000), pages=1)
     adapter = FakeQfqAdapter({"600519": payload})
     run_dir = tmp_path / "run"
-    first = _run(run_dir, adapter, codes=("600519",))
+    first = run_backfill(run_dir, adapter, codes=("600519",))
     assert first["status"] == "error"
     assert _fetch(pg_test, "SELECT count(*) FROM stock_daily_qfq")[0][0] == 0
     assert "completeness_unverified" in (run_dir / "failures.csv").read_text()
@@ -403,8 +401,8 @@ def test_all_market_excludes_bse_and_records_excluded(pg_test, tmp_path):
     finally:
         conn.close()
     adapter = FakeQfqAdapter({
-        "600519": _payload("600519", ["2024-01-02"]),
-        "000001": _payload("000001", ["2024-01-02"]),
+        "600519": qfq_payload("600519", ["2024-01-02"]),
+        "000001": qfq_payload("000001", ["2024-01-02"]),
     })
     run_dir = tmp_path / "run"
     out = run_qfq_backfill(
@@ -423,16 +421,16 @@ def test_all_market_excludes_bse_and_records_excluded(pg_test, tmp_path):
 
 def test_codes_with_bse_is_rejected_before_upstream(pg_test, tmp_path):
     adapter = NoCallAdapter()
-    out = _run(tmp_path / "run", adapter, codes=("830799",))
+    out = run_backfill(tmp_path / "run", adapter, codes=("830799",))
     assert out["status"] == "error"
     assert out["error_kind"] == "unsupported"
     assert adapter.calls == []
 
 
 def test_resume_manifest_mismatch_stops_before_upstream(pg_test, tmp_path):
-    adapter = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
+    adapter = FakeQfqAdapter({"600519": qfq_payload("600519", ["2024-01-02"])})
     run_dir = tmp_path / "run"
-    assert _run(run_dir, adapter, codes=("600519",))["status"] == "ok"
+    assert run_backfill(run_dir, adapter, codes=("600519",))["status"] == "ok"
     manifest = json.loads((run_dir / "manifest.json").read_text())
     manifest["db_identity"] = "other-db"
     (run_dir / "manifest.json").write_text(json.dumps(manifest))
@@ -448,10 +446,10 @@ def test_resume_manifest_mismatch_stops_before_upstream(pg_test, tmp_path):
 
 def test_limit_on_test_db_marks_limited(pg_test, tmp_path):
     adapter = FakeQfqAdapter({
-        "600519": _payload("600519", ["2024-01-02"]),
-        "000001": _payload("000001", ["2024-01-02"]),
+        "600519": qfq_payload("600519", ["2024-01-02"]),
+        "000001": qfq_payload("000001", ["2024-01-02"]),
     })
-    out = _run(tmp_path / "run", adapter, codes=("600519", "000001"), limit=1)
+    out = run_backfill(tmp_path / "run", adapter, codes=("600519", "000001"), limit=1)
     assert out["status"] == "partial_error"
     assert out["stage"] == "limited"
     assert out["summary"]["limited"] is True
@@ -470,7 +468,7 @@ def test_cli_rejects_all_and_codes_together():
 def test_cli_runs_with_injected_adapter(pg_test, tmp_path, monkeypatch, capsys):
     from qstock_cli import scheduler
 
-    fake = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
+    fake = FakeQfqAdapter({"600519": qfq_payload("600519", ["2024-01-02"])})
     monkeypatch.setattr(
         "qstock_cli.qfq_backfill._default_adapter", lambda: fake
     )
@@ -520,7 +518,7 @@ def test_cli_final_summary_includes_cleanup_logout(
             return super().fetch_qfq_daily_result(stock_code, start, end)
 
         def __init__(self):
-            super().__init__({"600519": _payload("600519", ["2024-01-02"])})
+            super().__init__({"600519": qfq_payload("600519", ["2024-01-02"])})
             self.budget = budget
 
     monkeypatch.setattr("qstock_cli.qfq_backfill._default_adapter", Adapter)
@@ -560,9 +558,9 @@ def test_resolve_end_rejects_future_date():
 
 
 def test_empty_response_is_not_committed(pg_test, tmp_path):
-    adapter = FakeQfqAdapter({"600519": _payload("600519", [])})
+    adapter = FakeQfqAdapter({"600519": qfq_payload("600519", [])})
     run_dir = tmp_path / "run"
-    out = _run(run_dir, adapter, codes=("600519",))
+    out = run_backfill(run_dir, adapter, codes=("600519",))
     assert out["status"] == "error"
     assert _fetch(pg_test, "SELECT count(*) FROM stock_daily_qfq")[0][0] == 0
     assert "no_data_for_date" in (run_dir / "failures.csv").read_text()
@@ -587,7 +585,7 @@ def test_global_run_lock_blocks_second_run(pg_test, tmp_path):
     assert try_lock_qfq_run(blocker) is True
     try:
         adapter = NoCallAdapter()
-        out = _run(tmp_path / "run", adapter, codes=("600519",))
+        out = run_backfill(tmp_path / "run", adapter, codes=("600519",))
         assert out["status"] == "error"
         assert out["error_kind"] == "qfq_locked"
         assert adapter.calls == []
@@ -597,15 +595,15 @@ def test_global_run_lock_blocks_second_run(pg_test, tmp_path):
 
 
 def test_commit_conflict_with_other_run_after_external_change(pg_test, tmp_path):
-    payload = _payload("600519", ["2024-01-02"])
-    assert _run(tmp_path / "run1", FakeQfqAdapter({"600519": payload}),
+    payload = qfq_payload("600519", ["2024-01-02"])
+    assert run_backfill(tmp_path / "run1", FakeQfqAdapter({"600519": payload}),
                 codes=("600519",))["status"] == "ok"
     _exec(
         pg_test,
         "UPDATE stock_daily_qfq SET close = close + 1"
         " WHERE stock_code='600519' AND trade_date='20240102'",
     )
-    second = _run(tmp_path / "run2", FakeQfqAdapter({"600519": payload}),
+    second = run_backfill(tmp_path / "run2", FakeQfqAdapter({"600519": payload}),
                   codes=("600519",))
     assert second["status"] == "error"
     assert "commit_conflict" in (tmp_path / "run2" / "failures.csv").read_text()
@@ -616,9 +614,9 @@ def test_transient_baostock_error_is_isolated_per_stock(pg_test, tmp_path):
 
     adapter = FakeQfqAdapter({
         "600519": BaostockTimeout("单票超时", timeout_s=60),
-        "000001": _payload("000001", ["2024-01-02"]),
+        "000001": qfq_payload("000001", ["2024-01-02"]),
     })
-    out = _run(tmp_path / "run", adapter, codes=("600519", "000001"))
+    out = run_backfill(tmp_path / "run", adapter, codes=("600519", "000001"))
     assert out["status"] == "partial_error", out
     assert _fetch(
         pg_test, "SELECT count(*) FROM stock_daily_qfq WHERE stock_code='000001'"
@@ -641,7 +639,7 @@ def test_failed_fetch_records_actual_protocol_actions(pg_test, tmp_path):
             raise BaostockTimeout("单票超时", timeout_s=60)
 
     run_dir = tmp_path / "run"
-    out = _run(
+    out = run_backfill(
         run_dir,
         BudgetedFailureAdapter(),
         codes=("600519",),
@@ -658,7 +656,7 @@ def test_failed_fetch_records_actual_protocol_actions(pg_test, tmp_path):
 
 
 def test_default_start_is_2012(pg_test, tmp_path):
-    adapter = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
+    adapter = FakeQfqAdapter({"600519": qfq_payload("600519", ["2024-01-02"])})
     run_dir = tmp_path / "run"
     out = run_qfq_backfill(
         codes=["600519"], end=END, report_dir=str(run_dir),
@@ -670,9 +668,9 @@ def test_default_start_is_2012(pg_test, tmp_path):
 
 
 def test_different_window_run_is_allowed_and_preserves_outside_rows(pg_test, tmp_path):
-    first = _run(
+    first = run_backfill(
         tmp_path / "run2005",
-        FakeQfqAdapter({"600519": _payload("600519", ["2006-01-04", "2024-01-02"])}),
+        FakeQfqAdapter({"600519": qfq_payload("600519", ["2006-01-04", "2024-01-02"])}),
         codes=("600519",),
     )
     assert first["status"] == "ok", first
@@ -680,7 +678,7 @@ def test_different_window_run_is_allowed_and_preserves_outside_rows(pg_test, tmp
     second = run_qfq_backfill(
         codes=["600519"], start="20120101", end=END,
         report_dir=str(tmp_path / "run2012"),
-        adapters=[FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"], close="11.0")})],
+        adapters=[FakeQfqAdapter({"600519": qfq_payload("600519", ["2024-01-02"], close="11.0")})],
         throttle=0, now=NOW,
     )
     assert second["status"] == "ok", second
@@ -702,10 +700,10 @@ def test_different_window_run_is_allowed_and_preserves_outside_rows(pg_test, tmp
 
 
 def test_same_window_conflict_is_not_hidden_by_newer_different_window(pg_test, tmp_path):
-    first = _run(
+    first = run_backfill(
         tmp_path / "run-a1",
         FakeQfqAdapter({
-            "600519": _payload("600519", ["2006-01-04", "2024-01-02"])
+            "600519": qfq_payload("600519", ["2006-01-04", "2024-01-02"])
         }),
         codes=("600519",),
     )
@@ -714,16 +712,16 @@ def test_same_window_conflict_is_not_hidden_by_newer_different_window(pg_test, t
         codes=["600519"], start="20120101", end=END,
         report_dir=str(tmp_path / "run-b"),
         adapters=[FakeQfqAdapter({
-            "600519": _payload("600519", ["2024-01-02"], close="11.0")
+            "600519": qfq_payload("600519", ["2024-01-02"], close="11.0")
         })],
         throttle=0, now=NOW,
     )
     assert second["status"] == "ok", second
 
-    third = _run(
+    third = run_backfill(
         tmp_path / "run-a2",
         FakeQfqAdapter({
-            "600519": _payload(
+            "600519": qfq_payload(
                 "600519", ["2006-01-04", "2024-01-02"], close="12.0"
             )
         }),
@@ -771,11 +769,11 @@ def test_resume_explicitly_migrates_legacy_throttle(pg_test, tmp_path):
     conn.close()
     (report / "manifest.json").write_text(json.dumps(legacy))
     adapter = FakeQfqAdapter({
-        "000001": _payload("000001", ["2024-01-02"]),
-        "600519": _payload("600519", ["2024-01-02"]),
+        "000001": qfq_payload("000001", ["2024-01-02"]),
+        "600519": qfq_payload("600519", ["2024-01-02"]),
     })
 
-    out = _run(
+    out = run_backfill(
         report, adapter, resume=True, migrate_throttle=True,
         throttle=None, start="20120101", end=None, codes=None,
     )
@@ -810,9 +808,9 @@ def test_legacy_resume_does_not_silently_migrate(pg_test, tmp_path):
     legacy["db_identity"] = db_identity(conn)
     conn.close()
     (report / "manifest.json").write_text(json.dumps(legacy))
-    adapter = FakeQfqAdapter({"000001": _payload("000001", ["2024-01-02"])})
+    adapter = FakeQfqAdapter({"000001": qfq_payload("000001", ["2024-01-02"])})
 
-    out = _run(
+    out = run_backfill(
         report, adapter, resume=True, throttle=None, start="20120101", end=None, codes=None
     )
 
@@ -824,14 +822,14 @@ def test_legacy_resume_does_not_silently_migrate(pg_test, tmp_path):
 
 def test_three_connection_failures_stop_batch(pg_test, tmp_path):
     adapter = FakeQfqAdapter({
-        "600000": _payload("600000", ["2024-01-02"]),
+        "600000": qfq_payload("600000", ["2024-01-02"]),
         "600001": FetchError("login failed", kind="connection"),
         "600002": FetchError("login failed", kind="connection"),
         "600003": FetchError("login failed", kind="connection"),
-        "600004": _payload("600004", ["2024-01-02"]),
+        "600004": qfq_payload("600004", ["2024-01-02"]),
     })
 
-    out = _run(
+    out = run_backfill(
         tmp_path / "breaker", adapter,
         codes=("600000", "600001", "600002", "600003", "600004"),
     )
@@ -846,19 +844,19 @@ def test_three_connection_failures_stop_batch(pg_test, tmp_path):
 
 
 def test_upstream_response_resets_connection_failure_count(pg_test, tmp_path):
-    invalid_payload = _payload("600002", ["2024-01-02"])
+    invalid_payload = qfq_payload("600002", ["2024-01-02"])
     invalid_payload["raw_rows"][0][9] = "3"
     adapter = FakeQfqAdapter({
-        "600000": _payload("600000", ["2024-01-02"]),
+        "600000": qfq_payload("600000", ["2024-01-02"]),
         "600001": FetchError("login failed", kind="connection"),
         "600002": invalid_payload,
         "600003": FetchError("login failed", kind="connection"),
         "600004": FetchError("login failed", kind="connection"),
         "600005": FetchError("login failed", kind="connection"),
-        "600006": _payload("600006", ["2024-01-02"]),
+        "600006": qfq_payload("600006", ["2024-01-02"]),
     })
 
-    out = _run(
+    out = run_backfill(
         tmp_path / "breaker-reset", adapter,
         codes=("600000", "600001", "600002", "600003", "600004", "600005", "600006"),
     )
@@ -875,10 +873,10 @@ def test_connection_breaker_is_partial_error_without_commits(pg_test, tmp_path):
         "600000": FetchError("login failed", kind="connection"),
         "600001": FetchError("login failed", kind="connection"),
         "600002": FetchError("login failed", kind="connection"),
-        "600003": _payload("600003", ["2024-01-02"]),
+        "600003": qfq_payload("600003", ["2024-01-02"]),
     })
 
-    out = _run(
+    out = run_backfill(
         tmp_path / "breaker-zero", adapter,
         codes=("600000", "600001", "600002", "600003"),
     )
@@ -895,10 +893,10 @@ def test_nonconnection_error_resets_connection_failure_count(pg_test, tmp_path):
         "600001": FetchError("upstream business error", kind="other"),
         "600002": FetchError("login failed", kind="connection"),
         "600003": FetchError("login failed", kind="connection"),
-        "600004": _payload("600004", ["2024-01-02"]),
+        "600004": qfq_payload("600004", ["2024-01-02"]),
     })
 
-    out = _run(
+    out = run_backfill(
         tmp_path / "breaker-nonconnection", adapter,
         codes=("600000", "600001", "600002", "600003", "600004"),
     )
@@ -924,7 +922,7 @@ def test_duplicate_throttle_migration_returns_structured_error(pg_test, tmp_path
     conn.close()
     (report / "manifest.json").write_text(json.dumps(manifest))
 
-    out = _run(
+    out = run_backfill(
         report, FakeQfqAdapter(), resume=True, migrate_throttle=True,
         throttle=None, start="20120101", end=None, codes=None,
     )
@@ -934,7 +932,7 @@ def test_duplicate_throttle_migration_returns_structured_error(pg_test, tmp_path
 
 
 def test_negative_throttle_returns_invalid_args(pg_test, tmp_path):
-    out = _run(tmp_path / "negative", FakeQfqAdapter(), throttle=-1)
+    out = run_backfill(tmp_path / "negative", FakeQfqAdapter(), throttle=-1)
 
     assert out["status"] == "error"
     assert out["error_kind"] == "invalid_args"
@@ -943,13 +941,13 @@ def test_negative_throttle_returns_invalid_args(pg_test, tmp_path):
 def test_empty_upstream_response_resets_connection_failure_count(pg_test, tmp_path):
     adapter = FakeQfqAdapter({
         "600000": FetchError("login failed", kind="connection"),
-        "600001": _payload("600001", []),
+        "600001": qfq_payload("600001", []),
         "600002": FetchError("login failed", kind="connection"),
         "600003": FetchError("login failed", kind="connection"),
-        "600004": _payload("600004", ["2024-01-02"]),
+        "600004": qfq_payload("600004", ["2024-01-02"]),
     })
 
-    out = _run(
+    out = run_backfill(
         tmp_path / "breaker-empty", adapter,
         codes=("600000", "600001", "600002", "600003", "600004"),
     )
@@ -963,23 +961,23 @@ def test_empty_upstream_response_resets_connection_failure_count(pg_test, tmp_pa
 def test_resume_after_breaker_retries_remaining_and_resets_count(pg_test, tmp_path):
     report = tmp_path / "breaker-resume"
     adapter = FakeQfqAdapter({
-        "600000": _payload("600000", ["2024-01-02"]),
+        "600000": qfq_payload("600000", ["2024-01-02"]),
         "600001": FetchError("login failed", kind="connection"),
         "600002": FetchError("login failed", kind="connection"),
         "600003": FetchError("login failed", kind="connection"),
-        "600004": _payload("600004", ["2024-01-02"]),
+        "600004": qfq_payload("600004", ["2024-01-02"]),
     })
-    first = _run(
+    first = run_backfill(
         report, adapter,
         codes=("600000", "600001", "600002", "600003", "600004"),
         start="20120101",
     )
     assert first["summary"]["stopped"] == "upstream_unreachable"
 
-    adapter.responses["600001"] = _payload("600001", ["2024-01-02"])
-    adapter.responses["600002"] = _payload("600002", ["2024-01-02"])
-    adapter.responses["600003"] = _payload("600003", ["2024-01-02"])
-    second = _run(
+    adapter.responses["600001"] = qfq_payload("600001", ["2024-01-02"])
+    adapter.responses["600002"] = qfq_payload("600002", ["2024-01-02"])
+    adapter.responses["600003"] = qfq_payload("600003", ["2024-01-02"])
+    second = run_backfill(
         report, adapter, resume=True, codes=None, throttle=None, end=None,
         start="20120101",
     )

@@ -2,22 +2,29 @@
 
 分套后的硬约束，全部静态可得，不触库不触网：
 
-- `tests/` 顶层只剩 `conftest.py`、`support/` 与六个套件目录，测试文件都在套件内；
+- `tests/` 顶层只剩 `conftest.py`、`support/` 与六个套件目录，测试文件都在套件内（递归）；
 - 套件目录与 `tests/` 都带 `__init__.py`，模块名固定为 `tests.<suite>.<module>`；
 - `tests/support` 不被收集（无 `test_*.py`），且只提供中立数据/环境工具；
-- 测试文件不 import 另一个测试文件，也不再用 `from fakes import` / `from conftest
-  import` 这类隐式 `sys.path` 依赖（一律 `tests.support.*` 绝对导入）；
-- `tests/cli` 不 import `qstock_mcp`、`tests/mcp` 不 import `qstock_cli`；跨入口 import
-  只出现在 `tests/integration`；
+- 测试文件不 import 另一个测试文件、不用相对 import，也不再用 `from fakes import` /
+  `from conftest import` 这类隐式 `sys.path` 依赖（一律 `tests.<module>` 绝对导入）；
+- `tests/cli` 不 import `qstock_mcp`、`tests/mcp` 不 import `qstock_cli`（测试文件与套件
+  `conftest.py` 一并检查）；跨入口 import 只出现在 `tests/integration`；
 - `tests/adapters` 只打适配器与共享核心（不触 PG）；`tests/core` 只允许
   `qstock_cli.repository` / `qstock_cli.adapters` 作写侧种子；
-- 套件夹具的 DSN 注入各自单一：CLI 只注入 `PG_DSN`，MCP 只注入 `MCP_PG_DSN`；
-- `core`/`adapters`/`mcp`/`infra` 不直接读墙钟（`date.today()` / `datetime.now()`）：
-  确定性由固定日期常量或注入时钟给出；`cli`/`integration` 例外——实时语义 section
-  的用例必须用真实的今天，静态判不了，靠评审。
+- 套件夹具的 DSN 注入各自单一：CLI 只注入 `PG_DSN`，MCP 只注入 `MCP_PG_DSN`，其余套件
+  沿用根夹具（`PG_DSN`，同时删掉 `MCP_PG_DSN`）；
+- `core`/`adapters`/`mcp`/`infra` 不直接读墙钟（`date.today()` / `datetime.now()`），
+  用固定日期常量或注入时钟；`cli`/`integration` 允许读墙钟——实时语义 section
+  （`indices`/`boards` 历史日期防线）与收盘批用例必须用真实的今天，静态判不了，靠评审；
 
 默认路径（产品代码无参读时钟，如 `today_str()` / `is_trading_time()`）是允许的：那
 就是"以跑的时候为准"的正式语义；门禁只约束测试不许把墙钟当交易日。
+
+边界只在静态直接 import 上成立：`tests/support/pg.py` 与根 `tests/conftest.py` 依赖
+`qstock_cli.ddl` / `qstock_cli.testdb`（建表与 runner 锁只归 CLI），因此 MCP/core/adapters
+套件在**运行**时会传递加载 CLI 的这两个模块——这是唯一许可的传递路径，下面
+`test_support_and_root_conftest_entry_deps_are_documented` 把它钉死。被测路径本身仍不
+import CLI：`test_core_import_boundaries.py` 的干净子进程探针管产品侧那一段。
 """
 
 import ast
@@ -50,7 +57,14 @@ WALL_CLOCK_FORBIDDEN = ("core", "adapters", "mcp", "infra")
 
 
 def _test_files(suite: str) -> list[Path]:
-    return sorted((TESTS / suite).glob("test_*.py"))
+    """套件内全部测试文件（递归：子目录里的测试同样受门禁约束）。"""
+    return sorted((TESTS / suite).rglob("test_*.py"))
+
+
+def _boundary_files(suite: str) -> list[Path]:
+    """边界检查对象：测试文件 + 套件 conftest（夹具也不许越界 import）。"""
+    conftest = TESTS / suite / "conftest.py"
+    return _test_files(suite) + ([conftest] if conftest.is_file() else [])
 
 
 def _all_test_files() -> list[Path]:
@@ -84,7 +98,7 @@ def _touches(name: str, prefix: str) -> bool:
 
 def _offenders(suite: str, allowed_prefixes: tuple[str, ...], target: str) -> list[str]:
     offenders = []
-    for path in _test_files(suite):
+    for path in _boundary_files(suite):
         for name in _imported_modules(path):
             if not _touches(name, target):
                 continue
@@ -145,6 +159,37 @@ def test_no_implicit_sys_path_imports() -> None:
     assert not offenders, f"禁止隐式 sys.path 依赖，统一 tests.support.*：{offenders}"
 
 
+def test_no_relative_imports_in_tests() -> None:
+    """相对 import 会绕开绝对名边界判定（`from ..cli.x import y`），一律禁止。"""
+    offenders = []
+    for path in _all_test_files() + sorted(SUPPORT.glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level:
+                offenders.append(
+                    f"{path.relative_to(REPO_ROOT)}:{node.lineno} "
+                    f"from {'.' * node.level}{node.module or ''} import ..."
+                )
+    assert not offenders, f"测试与设施一律绝对 import（tests.<module>）：{offenders}"
+
+
+def test_support_and_root_conftest_entry_deps_are_documented() -> None:
+    """support / 根 conftest 对入口的依赖只能是建表与 runner 锁这两处。"""
+    allowed = ("qstock_cli.ddl", "qstock_cli.testdb")
+    offenders = []
+    for path in sorted(SUPPORT.glob("*.py")) + [TESTS / "conftest.py"]:
+        for name in _imported_modules(path):
+            if not (_touches(name, "qstock_cli") or _touches(name, "qstock_mcp")):
+                continue
+            if any(_touches(name, prefix) for prefix in allowed):
+                continue
+            offenders.append(f"{path.relative_to(REPO_ROOT)} → {name}")
+    assert not offenders, (
+        "support/根 conftest 只允许依赖 qstock_cli.ddl（建表）与 qstock_cli.testdb"
+        f"（runner 锁）；其余入口依赖必须留在对应套件：{offenders}"
+    )
+
+
 def test_cli_suite_never_imports_mcp() -> None:
     offenders = _offenders("cli", (), "qstock_mcp")
     assert not offenders, f"CLI 套件不得 import MCP（跨入口只放 integration）：{offenders}"
@@ -160,7 +205,7 @@ def test_cross_entry_imports_live_only_in_integration() -> None:
         if suite == "integration":
             continue
         both = []
-        for path in _test_files(suite):
+        for path in _boundary_files(suite):
             names = _imported_modules(path)
             has_cli = any(_touches(n, "qstock_cli") for n in names)
             has_mcp = any(_touches(n, "qstock_mcp") for n in names)
@@ -194,7 +239,8 @@ def test_adapters_suite_does_not_touch_postgres() -> None:
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 used = {
-                    arg.arg for arg in node.args.args + node.args.kwonlyargs
+                    arg.arg
+                    for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs
                 } & PG_FIXTURES
                 if used:
                     offenders.append(
@@ -256,7 +302,13 @@ def _dsn_env_calls(conftest: Path) -> tuple[set[str], set[str]]:
 def test_suites_inject_only_their_own_dsn() -> None:
     cli_set, cli_del = _dsn_env_calls(TESTS / "cli" / "conftest.py")
     mcp_set, mcp_del = _dsn_env_calls(TESTS / "mcp" / "conftest.py")
+    root_set, root_del = _dsn_env_calls(TESTS / "conftest.py")
 
+    # 其余套件（core/adapters/integration/infra）沿用根夹具：只注入 PG_DSN
+    assert "PG_DSN" in root_set, "根夹具必须注入 PG_DSN"
+    assert "MCP_PG_DSN" not in root_set and "MCP_PG_DSN" in root_del, (
+        "根夹具不得注入 MCP_PG_DSN，应显式删除（否则环境残留会渗入非 MCP 套件）"
+    )
     assert "PG_DSN" in cli_set, "CLI 套件必须注入 PG_DSN"
     assert "MCP_PG_DSN" not in cli_set and "MCP_PG_DSN" in cli_del, (
         "CLI 套件不得注入 MCP_PG_DSN，应显式删除"

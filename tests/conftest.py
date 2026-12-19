@@ -76,6 +76,11 @@ def pg_test_dsn(_prepared_test_db):
 
 @pytest.fixture
 def pg_test(pg_test_dsn, monkeypatch):
-    """注入 CLI/核心默认 DSN `PG_DSN`（MCP 套件由 tests/mcp/conftest.py 覆盖）。"""
+    """注入 CLI/核心默认 DSN `PG_DSN`，并删掉 `MCP_PG_DSN`（MCP 套件另行覆盖）。
+
+    非 MCP 套件不提供 `MCP_PG_DSN`：避免环境里残留的 MCP 受限配置渗入其他套件
+    的连接（#243「DSN 注入单一」）。
+    """
+    monkeypatch.delenv("MCP_PG_DSN", raising=False)
     monkeypatch.setenv("PG_DSN", pg_test_dsn)
     return pg_test_dsn

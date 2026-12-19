@@ -14,9 +14,9 @@ from qstock_cli._sw_classify import (
     parse_sw_classification,
 )
 
-from tests.support.fixtures import fixtures
+from tests.support.fixtures import CLASSIFY_XLS
 
-SAMPLE = fixtures("StockClassifyUse_stock.xls")
+SAMPLE = CLASSIFY_XLS
 
 
 @functools.lru_cache(maxsize=1)

@@ -12,9 +12,9 @@ import pytest
 
 from qstock_cli import tools_init
 from qstock_cli._sw_classify import ClassificationFileError, parse_sw_classification
-from tests.support.fixtures import fixtures
+from tests.support.fixtures import CLASSIFY_XLS
 
-SAMPLE = fixtures("StockClassifyUse_stock.xls")
+SAMPLE = CLASSIFY_XLS
 
 
 def _sw_count(conn) -> int:

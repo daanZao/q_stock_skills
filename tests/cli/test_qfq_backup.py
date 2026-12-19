@@ -9,8 +9,8 @@ import pytest
 from qstock_cli.qfq_backup import backup_qfq, restore_qfq
 from qstock_cli.qfq_backfill import run_qfq_backfill
 
-from tests.support.qfq import (
-    END, NOW, START, FakeQfqAdapter, qfq_payload as _payload, run_backfill as _run,
+from tests.cli.qfq_workbench import (
+    END, NOW, START, FakeQfqAdapter, qfq_payload, run_backfill,
 )
 
 
@@ -22,10 +22,10 @@ def _conn(dsn):
 
 def test_backup_and_restore_round_trip(pg_test, tmp_path):
     adapter = FakeQfqAdapter({
-        "600519": _payload("600519", ["2024-01-02", "2024-01-03"]),
-        "000001": _payload("000001", ["2024-01-02"]),
+        "600519": qfq_payload("600519", ["2024-01-02", "2024-01-03"]),
+        "000001": qfq_payload("000001", ["2024-01-02"]),
     })
-    assert _run(tmp_path / "run", adapter)["status"] == "ok"
+    assert run_backfill(tmp_path / "run", adapter)["status"] == "ok"
 
     conn = _conn(pg_test)
     try:
@@ -60,8 +60,8 @@ def test_backup_and_restore_round_trip(pg_test, tmp_path):
 
 
 def test_backup_dry_run_does_not_write(pg_test, tmp_path):
-    adapter = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
-    assert _run(tmp_path / "run", adapter, codes=("600519",))["status"] == "ok"
+    adapter = FakeQfqAdapter({"600519": qfq_payload("600519", ["2024-01-02"])})
+    assert run_backfill(tmp_path / "run", adapter, codes=("600519",))["status"] == "ok"
     conn = _conn(pg_test)
     try:
         backup_qfq(conn, tmp_path / "backup", stock_codes=["600519"])
@@ -79,8 +79,8 @@ def test_backup_dry_run_does_not_write(pg_test, tmp_path):
 
 
 def test_restore_verification_failure_rolls_back_existing_rows(pg_test, tmp_path):
-    adapter = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
-    assert _run(tmp_path / "run", adapter, codes=("600519",))["status"] == "ok"
+    adapter = FakeQfqAdapter({"600519": qfq_payload("600519", ["2024-01-02"])})
+    assert run_backfill(tmp_path / "run", adapter, codes=("600519",))["status"] == "ok"
     conn = _conn(pg_test)
     try:
         backup_qfq(conn, tmp_path / "backup", stock_codes=["600519"])
@@ -107,7 +107,7 @@ def test_restore_verification_failure_rolls_back_existing_rows(pg_test, tmp_path
 
 
 def test_run_writes_backup_when_requested(pg_test, tmp_path):
-    adapter = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
+    adapter = FakeQfqAdapter({"600519": qfq_payload("600519", ["2024-01-02"])})
     run_dir = tmp_path / "run"
     backup_dir = tmp_path / "backup"
     out = run_qfq_backfill(
@@ -125,7 +125,7 @@ def test_run_writes_backup_when_requested(pg_test, tmp_path):
 def test_cli_restore_dry_run_then_restore(pg_test, tmp_path, capsys):
     from qstock_cli import scheduler
 
-    adapter = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
+    adapter = FakeQfqAdapter({"600519": qfq_payload("600519", ["2024-01-02"])})
     run_dir = tmp_path / "run"
     backup_dir = tmp_path / "backup"
     out = run_qfq_backfill(

@@ -26,10 +26,10 @@
 | `tests/integration` | 跨入口契约、真实 console script 与真实 stdio | 唯一允许同时 import 两个入口 |
 | `tests/infra` | 设施自测与仓库级静态门禁 | 不跑产品逻辑 |
 
-- `tests/support`：`fakes.py`（中立 fake 适配器 + 确定性行常量/构造器）、`fixtures.py`（仓库根与 `tests/fixtures/` 定位）、`pg.py`（测试库 DSN、清库、schema 重建、`ensure_schema` 转出口）、`qfq.py`（qfq 回填测试工件）。**不被收集**（目录内不得有 `test_*.py`）。
+- `tests/support`：`fakes.py`（中立 fake 适配器 + 确定性行常量/构造器）、`fixtures.py`（仓库根与 `tests/fixtures/` 定位，含 `CLASSIFY_XLS`）、`pg.py`（测试库 DSN、清库、schema 重建、`ensure_schema` 转出口）。**不被收集**（目录内不得有 `test_*.py`），且不带入口依赖：只允许 `qstock_cli.ddl`（建表）与 `qstock_cli.testdb`（runner 锁），这是 MCP/core/adapters 套件唯一许可的 CLI 传递路径（门禁钉死）。CLI 专属的测试工件归本套件而不是 support，例如 `tests/cli/qfq_workbench.py`（qfq 回填固定时钟/fake 适配器/payload 构造器/runner，不含 `test_` 名、不被收集）。
 - 测试文件之间不得互相 import，也不得用 `from fakes import` / `from conftest import` 这类隐式 `sys.path` 依赖；一律 `from tests.support.* import ...`。仓库根由 `pyproject.toml` 的 `[tool.pytest.ini_options] pythonpath` 显式给出。
 - 布局与边界门禁是 `tests/infra/test_test_suites.py`：套件结构、不互相 import、套件 import 矩阵、DSN 注入单一、适配器套件不触 PG、无墙钟套件不读时间。跨入口用例只放 `tests/integration`，本可独立测试的单入口用例不放那里。
-- 确定性口径：产品代码的默认路径允许无参读时钟（`today_str()` / `is_trading_time()` 无参即"以跑的时候为准"，是正式语义）。**测试**里 `tests/core`、`tests/adapters`、`tests/mcp`、`tests/infra` 不得出现 `date.today()` / `datetime.now()`，用固定日期常量或注入 `now=` / `monkeypatch`；`tests/cli` 与 `tests/integration` 的实时语义 section 用例（`indices`/`boards` 历史日期防线）必须用真实的今天，这一条静态判不了，靠评审——其余用例同样应固定交易日。
+- 确定性口径：产品代码的默认路径允许无参读时钟（`today_str()` / `is_trading_time()` 无参即"以跑的时候为准"，是正式语义）。**测试**里 `tests/core`、`tests/adapters`、`tests/mcp`、`tests/infra` 不得出现 `date.today()` / `datetime.now()`，用固定日期常量或注入 `now=` / `monkeypatch`；`tests/cli` 与 `tests/integration` **允许**读墙钟——实时语义 section（`indices`/`boards` 历史日期防线）与收盘批用例必须用真实的今天，静态判不了，靠评审；即使在这些套件里，新增用例也优先固定交易日或注入时钟。
 - MCP 套件的 PG 夹具只注入 `MCP_PG_DSN`：schema 由 `tests/support/pg.py` 的 `ensure_schema` 转出口建（DDL 只归 CLI，测试文件不直接 import 它）。
 
 ```bash

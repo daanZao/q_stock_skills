@@ -1,8 +1,12 @@
-"""qfq 回填测试工件（#243）：固定时钟、fake 适配器、payload 构造器与 runner。
+"""qfq 回填测试工件：固定时钟、fake 适配器、payload 构造器与 runner（#243）。
 
 这些工件原在 `tests/test_qfq_backfill.py` 内定义，被 `test_qfq_backup` 与
 `test_direct_delivery` 以 `from test_qfq_backfill import ...` 取用（测试文件互相
-import）。#243 起统一放 support，测试文件各自从 support 取。
+import）。#243 起集中在同套件的这个模块，测试文件各自 import。
+
+放在 `tests/cli/` 而不是 `tests/support/`：它依赖 `qstock_cli.qfq_backfill` 与
+`qstock_cli.adapters.baostock_adapter`，不是中立设施——support 只放不带入口依赖的
+fake/行构造器/录制响应/PG 生命周期。本模块不含 `test_` 名（不被收集）。
 """
 
 from datetime import date, datetime, timedelta, timezone

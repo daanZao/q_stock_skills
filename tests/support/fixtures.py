@@ -14,3 +14,7 @@ FIXTURES = TESTS_DIR / "fixtures"
 def fixtures(*parts: str) -> Path:
     """`tests/fixtures/` 下的路径，例如 `fixtures("tencent")`。"""
     return FIXTURES.joinpath(*parts)
+
+
+# 成分字典真实 xls（12,929 行基准）：多个套件用例共用，路径只在这里出现一次
+CLASSIFY_XLS = fixtures("StockClassifyUse_stock.xls")
