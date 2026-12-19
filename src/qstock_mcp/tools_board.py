@@ -91,7 +91,8 @@ from .fetch_chain import (
     fetch_index_spot_with_fallback,
     fetch_section_with_fallback,
 )
-from qstock_mcp.ledger import already_collected, record_collection, summarize_attempted
+from qstock_core.read_model.ledger import already_collected
+from qstock_mcp.ledger import record_collection, summarize_attempted
 from qstock_core.utils.bytes import truncate_rows_to_bytes
 from qstock_core.domain.output import error as _error
 from qstock_mcp.repository import BOARD_SECTION_TABLES, recompute_lhb_statistic, replace_lhb_basic_day, replace_lhb_details_day, replace_lhb_yyb_day, upsert_board_rows, upsert_lhb_day

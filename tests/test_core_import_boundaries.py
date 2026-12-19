@@ -129,3 +129,14 @@ def test_schema_ddl_stays_on_cli_side() -> None:
 
     assert not offenders, f"ensure_schema 只归 CLI，不进共享核心：{offenders}"
     assert (ENTRY / "ddl.py").exists(), "CLI 侧应保有 ensure_schema 的落点"
+
+
+def test_write_repository_has_no_select_functions() -> None:
+    tree = ast.parse((ENTRY / "repository.py").read_text(encoding="utf-8"))
+    offenders = [
+        node.name
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("select_")
+    ]
+
+    assert not offenders, f"共享 SELECT 只在 qstock_core.read_model.repository：{offenders}"

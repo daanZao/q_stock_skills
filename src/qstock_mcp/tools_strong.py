@@ -5,13 +5,7 @@
 均直接读取 stock_daily_qfq / zt_pool。
 """
 
-from .derived_replay import (
-    HIGH_WINDOW_DAYS,
-    MULTI_ZT_MIN_COUNT,
-    MULTI_ZT_WINDOW_DAYS,
-    check_strong_input,
-    compute_strong_rows_frozen,
-)
+from qstock_core.read_model.derived import HIGH_WINDOW_DAYS, MULTI_ZT_MIN_COUNT, MULTI_ZT_WINDOW_DAYS, check_strong_input, compute_strong_rows_frozen
 
 
 def compute_strong_result(conn, trade_date: str) -> dict:

@@ -8,7 +8,9 @@ tests/test_collection_log.py）。台账为 append-only 审计表（sql/013）�
 
 from qstock_core.utils.dates import normalize_date
 from qstock_core.runtime.db import connect
-from qstock_mcp.ledger import DEFAULT_LOG_LIMIT, LEDGER_STATUSES, MAX_LOG_LIMIT, select_collection_log
+from qstock_core.read_model.ledger import DEFAULT_LOG_LIMIT, select_collection_log
+from qstock_mcp.ledger import LEDGER_STATUSES
+from qstock_core.read_model.ledger import MAX_LOG_LIMIT
 from qstock_core.utils.bytes import truncate_rows_to_bytes
 from qstock_core.domain.output import error as _error
 

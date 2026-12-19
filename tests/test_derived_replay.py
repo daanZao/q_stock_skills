@@ -7,17 +7,8 @@ import pytest
 from psycopg2.extras import execute_values
 
 from qstock_core.utils.dates import trading_day_window, trading_days_between
-from qstock_mcp.derived_replay import (
-    DERIVED_SECTION,
-    check_strong_input,
-    check_sw_window,
-    compute_strong_rows_frozen,
-    compute_sw_fallback_rows,
-    export_derived_delivery,
-    replay_strong_window,
-    sample_strong_delivery,
-    verify_strong_delivery,
-)
+from qstock_core.read_model.derived import DERIVED_SECTION, check_strong_input, check_sw_window, compute_strong_rows_frozen, compute_sw_fallback_rows, verify_strong_delivery
+from qstock_mcp.derived_replay import export_derived_delivery, replay_strong_window, sample_strong_delivery
 from qstock_mcp.ledger import record_collection
 
 END = "20261126"

@@ -15,19 +15,8 @@ from typing import Any
 from psycopg2.extras import Json, execute_values
 
 from .adapters._num import _decimal
-from .adapters.base import (
-    BAR_FIELDS,
-    BOARD_FIELDS,
-    INDEX_FIELDS,
-    LHB_BASIC_FIELDS,
-    LHB_DETAIL_FIELDS,
-    LHB_STATISTIC_FIELDS,
-    LHB_YYB_CAPITAL_FIELDS,
-    LHB_YYB_MOST_FIELDS,
-    SNAPSHOT_FIELDS,
-    STRONG_FIELDS,
-    ZT_POOL_FIELDS,
-)
+from qstock_mcp.adapters.base import BAR_FIELDS, BOARD_FIELDS, INDEX_FIELDS, LHB_BASIC_FIELDS, LHB_DETAIL_FIELDS, LHB_STATISTIC_FIELDS, LHB_YYB_CAPITAL_FIELDS, LHB_YYB_MOST_FIELDS, SNAPSHOT_FIELDS, ZT_POOL_FIELDS
+from qstock_core.domain.fields import STRONG_FIELDS
 from qstock_core.utils.dates import add_days
 from qstock_core.read_model.repository import _NEWS_COLS
 

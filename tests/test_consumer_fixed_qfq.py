@@ -34,8 +34,8 @@ def test_strong_stock_window_uses_fixed_qfq(pg_test, monkeypatch):
             conn, trade_date=day, section="zt_pool", status="ok", source="ths", rows=0,
         )
     conn.close()
-    monkeypatch.setattr("qstock_mcp.derived_replay.HIGH_WINDOW_DAYS", 2)
-    monkeypatch.setattr("qstock_mcp.derived_replay.MULTI_ZT_WINDOW_DAYS", 2)
+    monkeypatch.setattr("qstock_core.read_model.derived.HIGH_WINDOW_DAYS", 2)
+    monkeypatch.setattr("qstock_core.read_model.derived.MULTI_ZT_WINDOW_DAYS", 2)
 
     conn = _conn(pg_test)
     rows = compute_strong_rows(conn, "20240103")
