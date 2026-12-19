@@ -5785,6 +5785,48 @@
             "name": "reason_type",
             "not_null": false,
             "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "is_st",
+            "not_null": false,
+            "type": "boolean"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "is_new",
+            "not_null": false,
+            "type": "boolean"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "max_sealed_amount",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "turnover_rate",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "continue_day_text",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "last_limit_time",
+            "not_null": false,
+            "type": "text"
           }
         ],
         "constraints": [

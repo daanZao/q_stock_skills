@@ -100,6 +100,12 @@ ZT_POOL_FIELDS = (
     "zb_info",
     "sealed_amount",
     "reason_type",
+    "is_st",
+    "is_new",
+    "max_sealed_amount",
+    "turnover_rate",
+    "continue_day_text",
+    "last_limit_time",
 )
 
 STRONG_FIELDS = (

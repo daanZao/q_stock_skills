@@ -258,11 +258,13 @@ class TestStrongSelfCalc:
         assert rows == []  # 非新高 + 涨停次数不足
 
     def test_schema_migration_idempotent(self, pg_test):
-        """017 迁移幂等：ensure_schema 重复执行列不重复、列存在。"""
+        """017/025 迁移幂等：ensure_schema 重复执行列不重复、列存在。"""
         _init(pg_test)
-        _init(pg_test)  # 第二次执行全部 sql/*.sql（含 017 ALTER）
+        _init(pg_test)  # 第二次执行全部 sql/*.sql（含 017/025 ALTER）
         conn = psycopg2.connect(pg_test)
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT sealed_amount, reason_type FROM zt_pool LIMIT 0")
+                "SELECT sealed_amount, reason_type, is_st, is_new,"
+                " max_sealed_amount, turnover_rate, continue_day_text,"
+                " last_limit_time FROM zt_pool LIMIT 0")
         conn.close()

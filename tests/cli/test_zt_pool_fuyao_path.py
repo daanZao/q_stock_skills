@@ -57,7 +57,7 @@ def _payload(pool_or_name: str = "zt") -> dict:
 
 
 def _fixture_rows(pool: str = "zt") -> list[dict]:
-    """fixture item[] → 已映射的 16 列行（每池 2 行；默认 zt）。"""
+    """fixture item[] → 已映射的 22 列行（每池 2 行；默认 zt）。"""
     return map_pool_rows(_payload(pool)["data"]["item"], pool)
 
 
@@ -232,12 +232,25 @@ class TestZtPoolFuyaoPath:
         assert first["consecutive_boards"] == 2
         assert first["sealed_amount"] == pytest.approx(12345.678912)  # 元 → 万元
         assert first["reason_type"] == "存储芯片"
+        # #270 新列：zt 有源四列（保留 False）+ 无源两列 NULL
+        assert first["is_st"] is False
+        assert first["is_new"] is False
+        assert first["max_sealed_amount"] == pytest.approx(23456.789012)  # 元 → 万元
+        assert first["continue_day_text"] == "2连板"
+        assert first["turnover_rate"] is None  # zt 接口无换手率字段
+        assert first["last_limit_time"] is None  # zt 只有单一 limit_up_time
 
         second = by_key[("zt", "000555")]
         assert second["limit_up_time"] == "145700"
         assert second["consecutive_boards"] == 1
         assert second["sealed_amount"] == pytest.approx(6800.0)
         assert second["reason_type"] is None
+        assert second["is_st"] is False
+        assert second["is_new"] is True
+        assert second["max_sealed_amount"] == pytest.approx(6800.0)
+        assert second["continue_day_text"] == "首板"
+        assert second["turnover_rate"] is None
+        assert second["last_limit_time"] is None
 
         # dt：first_limit_time → limit_up_time；无源列 NULL
         dt_first = by_key[("dt", "603009")]
@@ -245,13 +258,18 @@ class TestZtPoolFuyaoPath:
         assert dt_first["latest_price"] == pytest.approx(71.87)
         assert dt_first["change_percent"] == pytest.approx(-10.005)
         assert dt_first["limit_up_time"] == "134100"
+        assert dt_first["turnover_rate"] == pytest.approx(8.8301)
+        assert dt_first["last_limit_time"] == "143300"
         dt_second = by_key[("dt", "000826")]
         assert dt_second["stock_name"] == "*ST启环"  # 官方池含 ST，不伪造过滤
         assert dt_second["limit_up_time"] == "092500"
+        assert dt_second["turnover_rate"] == pytest.approx(0.1895)
+        assert dt_second["last_limit_time"] == "092500"
         for row in (dt_first, dt_second):
             for column in ("consecutive_boards", "sealed_amount", "reason_type",
                            "zb_info", "amount", "zt_price", "limit_up_type",
-                           "volume", "industry", "dt_price"):
+                           "volume", "industry", "dt_price", "is_st", "is_new",
+                           "max_sealed_amount", "continue_day_text"):
                 assert row[column] is None, (row["stock_code"], column)
 
         # zb：open_times → zb_info 文本；turnover 元 ÷ 10000 → 万元；
@@ -261,14 +279,19 @@ class TestZtPoolFuyaoPath:
         assert zb_first["limit_up_time"] == "102500"
         assert zb_first["zb_info"] == "2"
         assert zb_first["amount"] == pytest.approx(442137.54)
+        assert zb_first["turnover_rate"] == pytest.approx(16.9388)
+        assert zb_first["last_limit_time"] == "112900"  # last_seal_time 11:29
         zb_second = by_key[("zb", "002256")]
         assert zb_second["limit_up_time"] == "093700"
         assert zb_second["zb_info"] == "1"
         assert zb_second["amount"] == pytest.approx(31793.793)
+        assert zb_second["turnover_rate"] == pytest.approx(6.4557)
+        assert zb_second["last_limit_time"] == "093900"  # last_seal_time 09:39
         for row in (zb_first, zb_second):
             for column in ("consecutive_boards", "sealed_amount", "reason_type",
                            "zt_price", "limit_up_type", "volume", "industry",
-                           "dt_price"):
+                           "dt_price", "is_st", "is_new", "max_sealed_amount",
+                           "continue_day_text"):
                 assert row[column] is None, (row["stock_code"], column)
 
         # 台账：单次 ok 行，source=fuyao，rows 为三池之和

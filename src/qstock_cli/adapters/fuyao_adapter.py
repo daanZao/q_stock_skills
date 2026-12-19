@@ -35,6 +35,12 @@
     待官方确认**。
   * ST 口径：官方池含 ST（如 `*ST启环`；zt 另有 `is_st` 仅展示不筛选），本适配器
     不伪造过滤，原样落库。
+  * 落库映射（issue #270 起全部 22 列 `ZT_POOL_FIELDS`，详表见 `map_pool_rows`）：
+    zt `is_st`/`is_new`/`max_seal_money`（元÷10000→万元→`max_sealed_amount`）/
+    `continue_day_text` 落对应列；zt 接口没有换手率与末次时间字段（`turnover_rate`/
+    `last_limit_time` 恒 NULL）。dt/zb `turnover_ratio_pct`→`turnover_rate`（百分数
+    原值直传），dt `last_limit_time` / zb `last_seal_time`→`last_limit_time`
+    （`HH:MM`→`HHMMSS`，同 `normalize_limit_time`）。无源一律 NULL 不伪造。
 - 错误码分档：`1xxx`/`2xxx` 调用方可修复错误（不重试）；`2003` 无权限或 Key
   无效；`4001` 限流（REST 返回 HTTP 429 + `data=null`）；`5xxx` 服务端异常。
 **数据源纪律（ADR 0024 决策 7 与 Consequences；官方只写机制、一个数值都不公布）**：
@@ -159,8 +165,17 @@ def _open_times_text(value) -> str | None:
     return None if n is None else str(n)
 
 
+def _bool_or_none(value) -> bool | None:
+    """上游布尔字段 → 库内 boolean：缺失/None → None，否则 `bool(value)`。
+
+    保留 JSON `false`（不把 `False` 误当缺失），不伪造。
+    """
+    if value is None:
+        return None
+    return bool(value)
+
 def map_pool_rows(items: list[dict], pool_type: str = "zt") -> list[dict]:
-    """fuyao 三池 `item[]` → `zt_pool` 落库行（**只产出既有 16 列** `ZT_POOL_FIELDS`）。
+    """fuyao 三池 `item[]` → `zt_pool` 落库行（产出全部 22 列 `ZT_POOL_FIELDS`）。
 
     以同花顺为准；**上游不给的列一律 NULL，不补零不伪造**。字段映射
     （库内列 ↔ 上游字段，按池）：
@@ -178,24 +193,35 @@ def map_pool_rows(items: list[dict], pool_type: str = "zt") -> list[dict]:
     | `reason_type` | `limit_up_reason`（null/空→None） | None | None |
     | `zb_info` | None | None | `open_times` → 文本 |
     | `amount` | None | None | `turnover` 元÷10000→万元 |
+    | `is_st` | `is_st`（保留 False；None→None） | None | None |
+    | `is_new` | `is_new`（保留 False；None→None） | None | None |
+    | `max_sealed_amount` | `max_seal_money` 元÷10000→万元 | None | None |
+    | `turnover_rate` | None（zt 接口无换手率字段） | `turnover_ratio_pct` | 同 |
+    | `continue_day_text` | `continue_day_text`（空→None） | None | None |
+    | `last_limit_time` | None（zt 只有单一 `limit_up_time`） | `last_limit_time` | `last_seal_time` |
     | 其余列 | None | None | None |
 
     - 时间一律 `normalize_limit_time`（`HH:MM`→`HHMMSS`，非法→None）：zt 取涨停
       时间 `limit_up_time`；dt 取首次跌停时间 `first_limit_time`；zb 取首封时间
-      `first_seal_time`（**实测返回而官方文档未列**，待官方确认）。
+      `first_seal_time`（**实测返回而官方文档未列**，待官方确认）；`last_limit_time`
+      取 dt `last_limit_time` / zb `last_seal_time`（同样实测返回、官方字段表未列）。
     - `stock_code` ← `ticker`（6 位纯代码，与库内既有格式一致；非 `thscode`）；
       业务键不可伪造：**任一 `ticker` 缺失/空白整日拒绝抛 `FetchError`**（不把
       空串 `zfill(6)` 成 `000000`，照 lhb「异常行整日拒绝」先例），三池同样生效。
     - `latest_price` ← `last_price`（元，未复权原价，ADR 0024 §1）；
       `change_percent` ← `price_change_ratio_pct`（百分数原值，不再 ×100）；
-      `sealed_amount`/`amount` 元 ÷ 10000 → 万元（ADR 0006）。
+      `sealed_amount`/`max_sealed_amount`/`amount` 元 ÷ 10000 → 万元（ADR 0006）；
+      `turnover_rate` ← `turnover_ratio_pct`（百分数原值直传，不再换算）。
+    - `is_st`/`is_new` 保留 JSON `false`（缺失/None → None，否则 `bool(value)`）；
+      `continue_day_text` 空串 → None。
     - 无源列恒 NULL，不补零不伪造：`zt_price`（涨停价）、`limit_up_type`（板型）、
       `volume`、`industry`、`dt_price` 三池均无源；`amount`（zb `turnover` →
       万元）与 `zb_info`（zb `open_times` → 文本）只有炸板池有源；
-      `consecutive_boards`/`sealed_amount`/`reason_type` 只有涨停池有源。
-    - 官方另有 `thscode`/`is_st`/`is_new`/`max_seal_money`/`continue_day_text`
-      （zt）与三池共有的 `turnover_ratio_pct`：本票不加列、**不落库**（新列留 #270）。
-    - ST 口径：官方池含 ST（不伪造过滤），原样落库。
+      `consecutive_boards`/`sealed_amount`/`reason_type`/`is_st`/`is_new`/
+      `max_sealed_amount`/`continue_day_text` 只有涨停池有源；
+      `turnover_rate`/`last_limit_time` 只有跌停池与炸板池有源（zt 无换手率字段、
+      只有单一 `limit_up_time`）。
+    - `thscode` 不落库；ST 口径：官方池含 ST（不伪造过滤），原样落库。
     """
     if pool_type not in POOLS:
         raise ValueError(
@@ -211,10 +237,14 @@ def map_pool_rows(items: list[dict], pool_type: str = "zt") -> list[dict]:
             )
         if pool_type == "zt":
             limit_up_time = normalize_limit_time(item.get("limit_up_time"))
+            last_limit_time = None  # zt 只有单一 limit_up_time，无末次时间字段
         elif pool_type == "dt":
             limit_up_time = normalize_limit_time(item.get("first_limit_time"))
+            last_limit_time = normalize_limit_time(item.get("last_limit_time"))
         else:
             limit_up_time = normalize_limit_time(item.get("first_seal_time"))
+            # zb 的 last_seal_time 实测返回、官方字段表未列（待官方确认）
+            last_limit_time = normalize_limit_time(item.get("last_seal_time"))
         rows.append(
             {
                 "pool_type": pool_type,
@@ -247,6 +277,26 @@ def map_pool_rows(items: list[dict], pool_type: str = "zt") -> list[dict]:
                     if pool_type == "zt"
                     else None
                 ),
+                "is_st": (  # 只有涨停池有源：保留 JSON false
+                    _bool_or_none(item.get("is_st")) if pool_type == "zt" else None
+                ),
+                "is_new": (  # 只有涨停池有源：保留 JSON false
+                    _bool_or_none(item.get("is_new")) if pool_type == "zt" else None
+                ),
+                "max_sealed_amount": (  # 只有涨停池有源：max_seal_money 元 → 万元
+                    _wan(item.get("max_seal_money")) if pool_type == "zt" else None
+                ),
+                "turnover_rate": (  # zt 接口无换手率字段；dt/zb 百分数原值直传
+                    _num(item.get("turnover_ratio_pct"))
+                    if pool_type in ("dt", "zb")
+                    else None
+                ),
+                "continue_day_text": (  # 只有涨停池有源：空串 → None
+                    (item.get("continue_day_text") or None)
+                    if pool_type == "zt"
+                    else None
+                ),
+                "last_limit_time": last_limit_time,
             }
         )
     return rows
@@ -335,7 +385,8 @@ class FuyaoAdapter:
 
     `fetch_pool(trade_date, pool_type)` 按 `date_ms` 逐页取指定池（`pool_type` ∈
     zt 涨停 / dt 跌停 / zb 炸板，`size=200`，串行 + 最短间隔 0.5 秒 + 限流/网络两份
-    有界退避预算），映射为既有 16 列行（三池共用同一信封、分页与校验逻辑）。
+    有界退避预算），映射为全部 22 列落库行（`ZT_POOL_FIELDS`；三池共用同一信封、
+    分页与校验逻辑）。
     `fetch_zt_pool` / `fetch_dt_pool` / `fetch_zb_pool` 为三池薄包装（`tools_board`
     经 `fetch_section_with_fallback([adapter], f"{pool}_pool", ...)` 逐池调用）。
     失败一律抛 `FetchError`；成功但当日无池数据返回空列表（不是错误）。
@@ -467,7 +518,7 @@ class FuyaoAdapter:
 
     # ------------------------------------------------------------ 三池抓取
     def fetch_pool(self, trade_date: str, pool_type: str) -> list[dict]:
-        """按 `date_ms` 逐页取指定池（`pool_type` ∈ zt/dt/zb）→ 既有 16 列落库行。
+        """按 `date_ms` 逐页取指定池（`pool_type` ∈ zt/dt/zb）→ 22 列落库行。
 
         缺 Key 在当前函数的第一行解析（发任何请求之前）→ 配置错误 FetchError。
         分页按官方 `pagination.pages`；`pages` 缺失或超过 `MAX_PAGES` 报错而不是

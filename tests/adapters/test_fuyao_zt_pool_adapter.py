@@ -125,10 +125,11 @@ def _adapter(sleeps: list[float] | None = None) -> FuyaoAdapter:
 
 
 class TestMapping:
-    def test_maps_exactly_existing_16_columns(self):
+    def test_maps_exactly_all_22_columns(self):
         rows = map_limit_up_pool_rows(_payload("limit_up_pool.json")["data"]["item"])
         assert len(rows) == 2
-        assert set(rows[0]) == set(ZT_POOL_FIELDS)  # 只产出既有 16 列，不加 #270 新列
+        assert set(rows[0]) == set(ZT_POOL_FIELDS)  # 全部 22 列（#270 新 6 列已落库）
+        assert len(ZT_POOL_FIELDS) == 22
 
     def test_first_row_field_values(self):
         row = map_limit_up_pool_rows(
@@ -143,6 +144,13 @@ class TestMapping:
         assert row["consecutive_boards"] == 2
         assert row["sealed_amount"] == pytest.approx(12345.678912)  # 元 ÷ 10000 → 万元
         assert row["reason_type"] == "存储芯片"
+        # #270 新列：zt 有源四列 + 无源两列
+        assert row["is_st"] is False  # JSON false 保留，不当缺失
+        assert row["is_new"] is False
+        assert row["max_sealed_amount"] == pytest.approx(23456.789012)  # 元 ÷ 10000
+        assert row["continue_day_text"] == "2连板"
+        assert row["turnover_rate"] is None  # zt 接口无换手率字段
+        assert row["last_limit_time"] is None  # zt 只有单一 limit_up_time
 
     def test_second_row_first_board_and_null_reason(self):
         row = map_limit_up_pool_rows(
@@ -153,6 +161,12 @@ class TestMapping:
         assert row["limit_up_time"] == "145700"
         assert row["reason_type"] is None  # 上游 null → None
         assert row["sealed_amount"] == pytest.approx(6800.0)
+        assert row["is_st"] is False
+        assert row["is_new"] is True
+        assert row["max_sealed_amount"] == pytest.approx(6800.0)
+        assert row["continue_day_text"] == "首板"
+        assert row["turnover_rate"] is None
+        assert row["last_limit_time"] is None
 
     def test_upstream_absent_columns_are_null_not_zero(self):
         row = map_limit_up_pool_rows(
@@ -169,13 +183,35 @@ class TestMapping:
         ):
             assert row[column] is None, column
 
-    def test_new_source_columns_are_not_landed(self):
+    def test_new_source_columns_are_landed(self):
+        """#270：is_st/is_new/max_sealed_amount/continue_day_text 已落库；thscode 仍不落。"""
         row = map_limit_up_pool_rows(
             _payload("limit_up_pool.json")["data"]["item"]
         )[0]
-        for not_landed in ("is_st", "is_new", "max_sealed_amount",
-                           "continue_day_text", "thscode"):
-            assert not_landed not in row
+        for landed in ("is_st", "is_new", "max_sealed_amount",
+                       "continue_day_text", "turnover_rate", "last_limit_time"):
+            assert landed in row
+        assert "thscode" not in row
+        assert all(key in ZT_POOL_FIELDS for key in row)
+
+    def test_is_st_is_new_bool_semantics_and_empty_text(self):
+        """bool 保留 False/True；缺失/None → None；continue_day_text 空串 → None。"""
+        (row,) = map_limit_up_pool_rows([{
+            "ticker": "600000",
+            "is_st": True,
+            "is_new": False,
+            "continue_day_text": "",
+        }])
+        assert row["is_st"] is True
+        assert row["is_new"] is False
+        assert row["continue_day_text"] is None
+        (missing,) = map_limit_up_pool_rows([{"ticker": "600001"}])
+        assert missing["is_st"] is None
+        assert missing["is_new"] is None
+        assert missing["max_sealed_amount"] is None
+        assert missing["continue_day_text"] is None
+        assert missing["turnover_rate"] is None
+        assert missing["last_limit_time"] is None
 
     @pytest.mark.parametrize(
         ("raw", "want"),
@@ -231,17 +267,26 @@ class TestDtAndZbMapping:
         assert first["latest_price"] == pytest.approx(71.87)
         assert first["change_percent"] == pytest.approx(-10.005)
         assert first["limit_up_time"] == "134100"  # first_limit_time HH:MM → HHMMSS
+        # #270 新列：dt 有源两列 + 四列无源（zt 专属字段 NULL）
+        assert first["turnover_rate"] == pytest.approx(8.8301)  # 百分数原值直传
+        assert first["last_limit_time"] == "143300"  # 14:33 → HHMMSS
         for column in (
             "consecutive_boards", "sealed_amount", "reason_type", "zb_info",
             "amount", "zt_price", "limit_up_type", "volume", "industry",
-            "dt_price",
+            "dt_price", "is_st", "is_new", "max_sealed_amount",
+            "continue_day_text",
         ):
             assert first[column] is None, column
         second = rows[1]
         assert second["stock_code"] == "000826"
         assert second["stock_name"] == "*ST启环"  # 官方池含 ST，不伪造过滤
         assert second["limit_up_time"] == "092500"
-        assert "turnover_ratio_pct" not in second  # #270 新列不落库
+        assert second["turnover_rate"] == pytest.approx(0.1895)
+        assert second["last_limit_time"] == "092500"
+        assert second["is_st"] is None  # dt 无 is_st 源，不按名称猜（不伪造）
+        assert second["is_new"] is None
+        assert second["max_sealed_amount"] is None
+        assert second["continue_day_text"] is None
 
     def test_zb_maps_open_times_to_zb_info_and_turnover_to_amount_wan(self):
         items = _payload("limit_break_pool.json")["data"]["item"]
@@ -257,9 +302,13 @@ class TestDtAndZbMapping:
         assert first["limit_up_time"] == "102500"  # first_seal_time（实测字段）
         assert first["zb_info"] == "2"  # open_times → 文本（与旧源 open_num 同构）
         assert first["amount"] == pytest.approx(442137.54)  # turnover 元 ÷ 10000
+        # #270 新列：zb 有源两列 + 四列无源
+        assert first["turnover_rate"] == pytest.approx(16.9388)  # 百分数原值直传
+        assert first["last_limit_time"] == "112900"  # last_seal_time 11:29 → HHMMSS
         for column in (
             "consecutive_boards", "sealed_amount", "reason_type",
             "zt_price", "limit_up_type", "volume", "industry", "dt_price",
+            "is_st", "is_new", "max_sealed_amount", "continue_day_text",
         ):
             assert first[column] is None, column
         second = rows[1]
@@ -267,6 +316,10 @@ class TestDtAndZbMapping:
         assert second["zb_info"] == "1"
         assert second["amount"] == pytest.approx(31793.793)
         assert second["limit_up_time"] == "093700"
+        assert second["turnover_rate"] == pytest.approx(6.4557)
+        assert second["last_limit_time"] == "093900"  # last_seal_time 09:39
+        assert second["is_st"] is None
+        assert second["continue_day_text"] is None
 
     def test_zb_missing_first_seal_time_maps_to_none(self):
         """first_seal_time 缺失 → limit_up_time None（不伪造）；open_times 缺失同理。"""
@@ -275,13 +328,28 @@ class TestDtAndZbMapping:
         assert row["zb_info"] is None
         assert row["amount"] is None
 
-    def test_new_source_columns_are_not_landed_for_dt_zb(self):
+    def test_new_source_columns_are_landed_for_dt_zb(self):
+        """#270：dt/zb 的 turnover_rate 与 last_limit_time 落库；上游原名不直接落库。"""
         for pool, name in (("dt", "limit_down_pool.json"),
                            ("zb", "limit_break_pool.json")):
             (row,) = map_pool_rows(_payload(name)["data"]["item"][:1], pool)
+            assert set(row) == set(ZT_POOL_FIELDS)
+            assert row["turnover_rate"] is not None
+            assert row["last_limit_time"] is not None
             for not_landed in ("turnover_ratio_pct", "thscode",
-                               "last_limit_time", "last_seal_time"):
+                               "last_seal_time"):
                 assert not_landed not in row, (pool, not_landed)
+
+    def test_missing_dt_zb_new_source_fields_map_to_none(self):
+        """dt/zb 上游缺 turnover_ratio_pct / 末次时间 → None（不伪造）。"""
+        for pool in ("dt", "zb"):
+            (row,) = map_pool_rows([{"ticker": "600000"}], pool)
+            assert row["turnover_rate"] is None
+            assert row["last_limit_time"] is None
+            assert row["is_st"] is None
+            assert row["is_new"] is None
+            assert row["max_sealed_amount"] is None
+            assert row["continue_day_text"] is None
 
     def test_unknown_pool_type_rejected(self):
         with pytest.raises(ValueError):

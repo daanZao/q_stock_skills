@@ -91,7 +91,7 @@ qstock-scheduler limitpool --probe
 - 池内价格是**交易日当日未复权原始价**（ADR 0024）：与 `stock_daily_raw` 同口径、
   可与之对账；**不得与 `stock_daily_qfq`（前复权读模型）比较或据其派生**。
 
-## 字段映射（三池，既有 16 列；加列见 #270）
+## 字段映射（三池，22 列；#270 加 6 列）
 
 以同花顺为准，**上游不给的列一律 NULL 不伪造**：
 
@@ -101,21 +101,26 @@ qstock-scheduler limitpool --probe
 | `latest_price` | `last_price`（元，未复权原值） | 同 | 同 |
 | `change_percent` | `price_change_ratio_pct`（百分数原值直传） | 同 | 同 |
 | `limit_up_time` | `limit_up_time` | `first_limit_time` | `first_seal_time`（实测有、官方文档未列） |
+| `last_limit_time` | NULL（涨停池只有单一 `limit_up_time`） | `last_limit_time` | `last_seal_time` |
 | `consecutive_boards` | `continue_day_cnt` | NULL | NULL |
 | `sealed_amount` | `seal_money` 元 ÷ 10000 → 万元 | NULL | NULL |
+| `max_sealed_amount` | `max_seal_money` 元 ÷ 10000 → 万元 | NULL | NULL |
+| `continue_day_text` | `continue_day_text`（`首板`/`5天4板`） | NULL | NULL |
+| `is_st` / `is_new` | `is_st` / `is_new`（布尔；保留 `false`，不猜不补） | NULL | NULL |
+| `turnover_rate` | NULL（涨停池接口无换手率字段） | `turnover_ratio_pct` | `turnover_ratio_pct` |
 | `reason_type` | `limit_up_reason`（上游 `null`/空 → NULL） | NULL | NULL |
 | `zb_info` | NULL | NULL | `open_times` → 文本 |
 | `amount` | NULL | NULL | `turnover` 元 ÷ 10000 → 万元 |
 
-- 时间一律 `HH:MM` → 库内 `HHMMSS`（如 `09:34` → `093400`），三池统一取**首封**。
+- 时间一律 `HH:MM` → 库内 `HHMMSS`（如 `09:34` → `093400`）：`limit_up_time` 三池取**首封**，`last_limit_time` 取末次（zt 无源）。
 - 三池都**没有源**的列：`zt_price`（涨停价）、`limit_up_type`（板型：一字板/换手板）、`volume`、
   `industry`、`dt_price`——恒 NULL 不伪造（旧源曾给的板型与旧炸板池的 `zt_price` 不再有来源）。
-- `turnover_ratio_pct`（换手率）只有 dt/zb 返回、列未建（#270 的 `turnover_rate`），zt 本身也没有该字段；
-  新源另给的 zt `is_st`/`is_new`/`max_seal_money`/`continue_day_text` 同样待 #270 落库。
+- 有源但分池的列：`is_st`/`is_new`/`max_sealed_amount`/`continue_day_text` 只有 zt；
+  `turnover_rate`/`last_limit_time` 只有 dt/zb。
 - **ST 口径**：官方池**含 ST**（2026-12-19 对账 20261218：zt 57 vs 旧源 50 差 7 只全为 ST、dt 20 vs 12
   差 8 只全为 ST、zb 17=17）。dt/zb 不返 `is_st`，不靠名称猜，家数与炸板率按官方口径解释。
-- `turnover` 单位文档未写，按实测与自洽推为元（仍标「待官方确认」）；`first_seal_time` 官方字段表未列、
-  实测存在。
+- `turnover` 单位文档未写，按实测与自洽推为元（仍标「待官方确认」）；`first_seal_time`/`last_seal_time`
+  官方字段表未列、实测存在。
 
 ## 数据库变更脚本与回滚（AGENTS.md 数据库纪律）
 
@@ -141,7 +146,24 @@ ALTER TABLE zt_pool DROP COLUMN IF EXISTS reason_type;
 注意：回滚仅在新列无消费方（limit-up-analysis 龙头点评/归因）后执行；
 `ZT_POOL_FIELDS` 含两列时旧代码写库会因列缺失报错，回滚须与代码版本配套。
 
-#269 换源本身**不加列、不改 schema**（新列在 #270），因此无新增迁移脚本。
+第二份迁移脚本（issue #270，ADR 0024）：`src/qstock_cli/sql/025_zt_pool_fuyao_columns.sql`，幂等加
+`is_st`、`is_new`、`max_sealed_amount`（万元）、`turnover_rate`、`continue_day_text`、`last_limit_time`
+六列承接同花顺三池接口字段。执行与回滚：
+
+```bash
+psql "$PG_DSN" -f src/qstock_cli/sql/025_zt_pool_fuyao_columns.sql
+```
+
+```sql
+ALTER TABLE zt_pool DROP COLUMN IF EXISTS is_st;
+ALTER TABLE zt_pool DROP COLUMN IF EXISTS is_new;
+ALTER TABLE zt_pool DROP COLUMN IF EXISTS max_sealed_amount;
+ALTER TABLE zt_pool DROP COLUMN IF EXISTS turnover_rate;
+ALTER TABLE zt_pool DROP COLUMN IF EXISTS continue_day_text;
+ALTER TABLE zt_pool DROP COLUMN IF EXISTS last_limit_time;
+```
+
+空库一次性安装用 `scripts/qstock_schema.sql`（#270 已按 22 列 schema 重生成）。
 
 ## 定时任务示例（launchd/cron，用户自行安装）
 

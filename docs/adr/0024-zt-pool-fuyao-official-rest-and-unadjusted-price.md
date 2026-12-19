@@ -12,7 +12,7 @@ Baseline: 0.1.0rc1
 1. **池内价格口径是未复权原始价**：`latest_price`/`zt_price`/`dt_price`/`sealed_amount`/`amount` 记录的是交易日当日的真实价与金额（金额按 ADR 0006 万元），与 `stock_daily_raw` 同口径；可用于与 raw 日线的对账，**禁止**与 `stock_daily_qfq` 比较或据其派生。前复权读模型不参与 `zt_pool` 任何字段的派生与校验。
 2. **官方 REST 为唯一自动采集源**：三池由 fuyao 官方 REST 采集，只发生在交易日收盘后一次，盘中不写库；旧 dataapi 薄封装保留代码但不再自动调用、不做自动回退。
 3. **写入语义改为整日整池原子替换**：按 `(trade_date, pool_type)` 事务内 DELETE + INSERT，替代按键 upsert，消除换源后同一天两源并集留下的幽灵行。
-4. **加列**：`is_st`、`is_new`、`max_sealed_amount`（万元）、`turnover_rate`、`continue_day_text`；上游 `turnover` 复用既有 `amount`，`limit_up_reason` 复用 `reason_type`；`volume`/`industry`/`dt_price` 继续恒 NULL。加列会同时触及四处契约（字段白名单、直接交付列集、恢复验收业务键、schema 快照），必须同一次交付同步。
+4. **加列**：`is_st`、`is_new`、`max_sealed_amount`（万元）、`turnover_rate`、`continue_day_text`，2026-12-19 又以同花顺字段为准追加 `last_limit_time`（dt 末次跌停时间 / zb 末次封板时间；zt 接口只有单一 `limit_up_time`，无源→NULL）——共六列，由 `025_zt_pool_fuyao_columns.sql` 幂等加（#270）。上游 `turnover` 复用既有 `amount`，`limit_up_reason` 复用 `reason_type`；`volume`/`industry`/`dt_price` 继续恒 NULL。加列触及字段白名单、直接交付列集与 schema 快照（恢复验收业务键不变），已同一次交付同步。
 5. **时间格式不变**：库内 `limit_up_time` 仍为 `HHMMSS`，上游 `HH:MM` 在适配层规范化，已落库历史零迁移。
 6. **历史深度是滚动一年**：官方池接口只提供「今日 −1 年」窗口（实测 2025-12-18 可取、2025-12-01 已返回 1002），回填只能抢救当前窗口；更早历史只保留既有库内数据，不重采。
 7. **凭证**：`HITHINK_FINANCE_API_KEY` 由仓库根 `.env` 提供，新增最小 `.env` 加载器（只补未被环境变量覆盖的键、不引新依赖）。缺键或上游 `2003` 视为配置错误，`zt_pool` 属核心 section，按现有语义让整次 `close` 报错，不静默跳过、不回退旧源。
