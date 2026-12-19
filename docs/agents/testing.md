@@ -13,15 +13,43 @@
 
 时间预算是反馈环目标，不是已验证性能指标。实际耗时按 #135 的正常测试采集机制记录，不为测性能额外增加一轮。
 
+## 套件布局与执行（#243）
+
+测试按被测入口分目录，各套件可分别收集与执行；公共设施只在 `tests/support/`：
+
+| 套件 | 覆盖 | 入口约束与夹具 |
+| --- | --- | --- |
+| `tests/cli` | `qstock_cli` 写侧与 CLI 侧接缝（`tools_*`、`scheduler`、qfq 管线、repository、DDL） | `pg_test` 只注入 `PG_DSN`（显式删掉 `MCP_PG_DSN`）；不得 import `qstock_mcp` |
+| `tests/mcp` | `qstock_mcp` 工具面、DSN 与 schema 边界 | `pg_test` 只注入 `MCP_PG_DSN`，整套在 MCP DSN 作用域内；不得 import `qstock_cli` |
+| `tests/core` | `qstock_core` 的 domain/utils/read_model/runtime | `qstock_cli` 只允许 `repository`/`adapters` 作写侧种子；不得 import `qstock_mcp` |
+| `tests/adapters` | 适配器协议解析与映射（录制响应 fixture） | 不触 PG（无 `pg_test`、无 `psycopg2.connect`）；不 import `qstock_mcp` |
+| `tests/integration` | 跨入口契约、真实 console script 与真实 stdio | 唯一允许同时 import 两个入口 |
+| `tests/infra` | 设施自测与仓库级静态门禁 | 不跑产品逻辑 |
+
+- `tests/support`：`fakes.py`（中立 fake 适配器 + 确定性行常量/构造器）、`fixtures.py`（仓库根与 `tests/fixtures/` 定位，含 `CLASSIFY_XLS`）、`pg.py`（测试库 DSN、清库、schema 重建、`ensure_schema` 转出口）。**不被收集**（目录内不得有 `test_*.py`），且不带入口依赖：只允许 `qstock_cli.ddl`（建表）与 `qstock_cli.testdb`（runner 锁），这是 MCP/core/adapters 套件唯一许可的 CLI 传递路径（门禁钉死）。CLI 专属的测试工件归本套件而不是 support，例如 `tests/cli/qfq_workbench.py`（qfq 回填固定时钟/fake 适配器/payload 构造器/runner，不含 `test_` 名、不被收集）。
+- 测试文件之间不得互相 import，也不得用 `from fakes import` / `from conftest import` 这类隐式 `sys.path` 依赖；一律 `from tests.support.* import ...`。仓库根由 `pyproject.toml` 的 `[tool.pytest.ini_options] pythonpath` 显式给出。
+- 布局与边界门禁是 `tests/infra/test_test_suites.py`：套件结构、不互相 import、套件 import 矩阵、DSN 注入单一、适配器套件不触 PG、无墙钟套件不读时间。跨入口用例只放 `tests/integration`，本可独立测试的单入口用例不放那里。
+- 确定性口径：产品代码的默认路径允许无参读时钟（`today_str()` / `is_trading_time()` 无参即"以跑的时候为准"，是正式语义）。**测试**里 `tests/core`、`tests/adapters`、`tests/mcp`、`tests/infra` 不得出现 `date.today()` / `datetime.now()`，用固定日期常量或注入 `now=` / `monkeypatch`；`tests/cli` 与 `tests/integration` **允许**读墙钟——实时语义 section（`indices`/`boards` 历史日期防线）与收盘批用例必须用真实的今天，静态判不了，靠评审；即使在这些套件里，新增用例也优先固定交易日或注入时钟。
+- MCP 套件的 PG 夹具只注入 `MCP_PG_DSN`：schema 由 `tests/support/pg.py` 的 `ensure_schema` 转出口建（DDL 只归 CLI，测试文件不直接 import 它）。
+
+```bash
+.venv/bin/pytest -q tests/cli
+.venv/bin/pytest -q tests/mcp
+.venv/bin/pytest -q tests/core
+.venv/bin/pytest -q tests/adapters
+.venv/bin/pytest -q tests/integration
+.venv/bin/pytest -q tests/infra
+```
+
 ## docs：文档与 CLI 说明
 
 先运行静态检查，再运行首次使用契约和受影响 CLI/核心测试：
 
 ```bash
 git diff --check
-.venv/bin/pytest -q tests/test_first_run.py
+.venv/bin/pytest -q tests/cli/test_first_run.py
 # 按实际修改的 CLI 追加对应测试文件，例如：
-.venv/bin/pytest -q tests/test_lhb_tools.py tests/test_lhb_exchange_adapter.py
+.venv/bin/pytest -q tests/cli/test_lhb_tools.py tests/adapters/test_lhb_exchange_adapter.py
 ```
 
 文档审查必须核对命令可执行、参数与实现一致、测试证据声明没有超出实际样本。仅文档变更不默认运行 `full`，也不执行真实上游回补。
@@ -32,15 +60,15 @@ git diff --check
 
 | 修改范围 | 必跑测试 |
 | --- | --- |
-| `tools_lhb.py`、`tools_board.py`、LHB CLI | `test_lhb_tools.py`、`test_fetch_board.py`、`test_collection_log.py` |
-| LHB 适配器或解析器 | `test_lhb_exchange_adapter.py`、`test_lhb_parsers.py`、`test_lhb_ths_adapter.py` |
-| `fetch_chain.py` | `test_fetch_chain.py` 及受影响数据源的核心测试 |
-| `daily` 链 | `test_daily_chain.py`、`test_scheduler.py`、`test_qfq_incremental.py` 及对应适配器测试 |
-| `index` 链 | `test_index_chain.py` 及对应指数适配器测试 |
-| 申万板块或自算 | `test_sw_boards.py`、`test_sw_backfill.py`、`test_sw_board_daily.py` |
+| `tools_lhb.py`、`tools_board.py`、LHB CLI | `tests/cli/test_lhb_tools.py`、`tests/cli/test_fetch_board.py`、`tests/integration/test_collection_log.py` |
+| LHB 适配器或解析器 | `tests/adapters/test_lhb_exchange_adapter.py`、`tests/adapters/test_lhb_parsers.py`、`tests/adapters/test_lhb_ths_adapter.py` |
+| `fetch_chain.py` | `tests/cli/test_fetch_chain.py` 及受影响数据源的核心测试 |
+| `daily` 链 | `tests/cli/test_daily_chain.py`、`tests/cli/test_scheduler.py`、`tests/cli/test_qfq_incremental.py` 及对应适配器测试 |
+| `index` 链 | `tests/cli/test_index_chain.py` 及对应指数适配器测试 |
+| 申万板块或自算 | `tests/cli/test_sw_boards.py`、`tests/cli/test_sw_backfill.py`、`tests/core/test_sw_board_daily.py` |
 | schema / repository | 对应 repository 测试和所有受影响写入面的核心测试 |
 | MCP 输出契约 | 对应工具测试及消费方契约测试 |
-| 数据库备份/恢复保真 | `test_restore_acceptance.py`、`test_qfq_restore_baseline.py`；真实 `pg_dump/pg_restore` + stdio MCP |
+| 数据库备份/恢复保真 | `tests/integration/test_restore_acceptance.py`、`tests/cli/test_qfq_restore_baseline.py`；真实 `pg_dump/pg_restore` + stdio MCP |
 
 共享 PG 测试库由 pytest 会话级 runner 锁保护，不并行启动多个触库 pytest 进程；其他触库 CLI 必须使用独立隔离库并避开 pytest 运行窗口，不得声称共用该锁。测试失败时先缩短到失败用例定位，不以跳过失败或缩小断言收尾。
 

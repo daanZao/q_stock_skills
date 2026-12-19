@@ -224,7 +224,7 @@ DELETE FROM lhb_stock_statistic WHERE trade_date = '20261020';
 
 ## 验证
 
-- 单元/集成：`.venv/bin/pytest tests/test_lhb_parsers.py tests/test_lhb_exchange_adapter.py tests/test_lhb_tools.py`
+- 单元/集成：`.venv/bin/pytest tests/adapters/test_lhb_parsers.py tests/adapters/test_lhb_exchange_adapter.py tests/cli/test_lhb_tools.py`
 - 全量：`.venv/bin/pytest tests/`（PG 不可达自动 skip）
 - 真实冒烟（写测试库，不写业务库）：
 

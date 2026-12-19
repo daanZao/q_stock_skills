@@ -1,11 +1,12 @@
 # q_stock_skills
 
-证券数据 MCP 服务 + agent skill 家族。代码分三个顶层包：`src/qstock_mcp` 是 stdio MCP server（`server.py` 只做 13 个工具的薄包装，逻辑在 `tools_*` 核心层与共享只读模型；MCP 实例显式租约入口 `baostock_lock` 见 ADR 0019），`src/qstock_cli` 是市场数据与 schema 的全部写入侧（console script `qstock-scheduler`），`src/qstock_core` 是两者共享的 domain/read_model/runtime/utils。依赖方向只有 CLI→core、MCP→core；入口之间、core 与入口之间的静态门禁见 `tests/test_core_import_boundaries.py`。数据落 PostgreSQL 独立库，`skills/` 下是交付给外部 agent 的 skill（indicator-tools / sepa / daily-review / limit-up-analysis）。
+证券数据 MCP 服务 + agent skill 家族。代码分三个顶层包：`src/qstock_mcp` 是 stdio MCP server（`server.py` 只做 13 个工具的薄包装，逻辑在 `tools_*` 核心层与共享只读模型；MCP 实例显式租约入口 `baostock_lock` 见 ADR 0019），`src/qstock_cli` 是市场数据与 schema 的全部写入侧（console script `qstock-scheduler`），`src/qstock_core` 是两者共享的 domain/read_model/runtime/utils。依赖方向只有 CLI→core、MCP→core；入口之间、core 与入口之间的静态门禁见 `tests/infra/test_core_import_boundaries.py`。数据落 PostgreSQL 独立库，`skills/` 下是交付给外部 agent 的 skill（indicator-tools / sepa / daily-review / limit-up-analysis）。
 
 ## Commands
 
-- 核心层测试：`.venv/bin/pytest tests/`（打 `tools_*` 层，fake 适配器 + 真实 PG 测试库，PG 不可达自动 skip）
-- 外部契约校验：`.venv/bin/pytest tests/test_external_contract.py`（快照 `docs/contracts/qstock-external-contract.json`；脚本 `scripts/qstock_external_contract.py capture/verify`）
+- 全量测试：`.venv/bin/pytest tests/`（fake 适配器 + 真实 PG 测试库，PG 不可达自动 skip）
+- 单套件：`.venv/bin/pytest tests/{cli,mcp,core,adapters,integration,infra}`（#243：`tests/cli` 只注入 `PG_DSN`，`tests/mcp` 只注入 `MCP_PG_DSN`；`tests/support` 放共享 fake/行构造器/录制响应/PG 生命周期且不被收集；跨入口 import 只许在 `tests/integration`；门禁 `tests/infra/test_test_suites.py`）
+- 外部契约校验：`.venv/bin/pytest tests/integration/test_external_contract.py`（快照 `docs/contracts/qstock-external-contract.json`；脚本 `scripts/qstock_external_contract.py capture/verify`）
 - indicator-tools 脚本测试：`.venv/bin/pytest skills/indicator-tools/tests/`
 
 ## 数据源与性能纪律
@@ -33,7 +34,7 @@
 **数据库角色与生命周期**：
 
 - **`qstock_prod` = 生产库**：业务数据只经上述可重复、可还原的工件写入；测试与专用验收库不得冒充生产验收。
-- **`qstock_test` = 通用测试库**：pytest 经维护库 `postgres` 自动创建，每个测试前清空表数据并保留预建 schema（`tests/conftest.py`，可用 `QSTOCK_TEST_PG_DSN` / `QSTOCK_TEST_MAINT_DSN` 覆盖）；CLI 工具与脚本的手工验证也使用它。
+- **`qstock_test` = 通用测试库**：pytest 经维护库 `postgres` 自动创建，每个测试前清空表数据并保留预建 schema（夹具 `tests/conftest.py`、生命周期与 DSN 在 `tests/support/pg.py`，可用 `QSTOCK_TEST_PG_DSN` / `QSTOCK_TEST_MAINT_DSN` 覆盖）；CLI 工具与脚本的手工验证也使用它。
 - **`qstock_test_qfq` = qfq 测试基准库**：qfq 初始化基准窗口为 `20120101`–`20261201`，可用于测试及测试数据产生；2026-12-16 实测库内行范围为 `20120104`–`20261204`，变更仍走固定 CLI 和可复验工件，不随专用测试库销毁。
 - **其他 `qstock_test_*` = 专用测试库**：服务单次或单项验收，使用后可以销毁，不作为共享测试基准。
 

@@ -112,13 +112,13 @@ export QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true
 
 ```bash
 .venv/bin/pytest -q \
-  tests/test_qfq_restore_baseline.py \
-  tests/test_qfq_restore_catchup.py \
-  tests/test_qfq_catchup.py \
-  tests/test_qfq_incremental.py \
-  tests/test_qfq_mixed_quarantine.py \
-  tests/test_qfq_daily_append.py \
-  tests/test_morning_batch.py
+  tests/cli/test_qfq_restore_baseline.py \
+  tests/cli/test_qfq_restore_catchup.py \
+  tests/cli/test_qfq_catchup.py \
+  tests/cli/test_qfq_incremental.py \
+  tests/cli/test_qfq_mixed_quarantine.py \
+  tests/cli/test_qfq_daily_append.py \
+  tests/cli/test_morning_batch.py
 
 .venv/bin/mypy \
   src/qstock_cli/qfq_restore_baseline.py \

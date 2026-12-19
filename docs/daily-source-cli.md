@@ -66,7 +66,7 @@ qstock-scheduler daily --check --codes 600519,000001 --date 20261023
 ## 验证
 
 ```bash
-.venv/bin/pytest tests/test_daily_chain.py tests/test_scheduler.py
+.venv/bin/pytest tests/cli/test_daily_chain.py tests/cli/test_scheduler.py
 ```
 
 真实上游冒烟只选择少量显式代码和一个交易日，记录当次样本的响应与失败分类，不外推长期可用性或全市场性能。

@@ -28,7 +28,7 @@
 
 市场数据与 schema 的生产写方是 `qstock-scheduler`；MCP 消费库内数据。资讯与业务产物是指定的 MCP 写例外，职责决策见 ADR 0022。
 
-当前边界（2026-12-16 #238）：MCP 恰好 13 个工具，已退出 #237 时点保留的四个市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）；市场数据与派生只经 `qstock-scheduler` CLI 写入，CLI 共 27 个命令，含 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）与 `sw-meta` 导入命令。`mx_search`/`save_conclusion` 保留为指定写例外。外部契约快照见 [docs/contracts/qstock-external-contract.json](docs/contracts/qstock-external-contract.json)，生成/校验脚本为 `scripts/qstock_external_contract.py`（capture/verify），黑盒测试为 `tests/test_external_contract.py`。
+当前边界（2026-12-16 #238）：MCP 恰好 13 个工具，已退出 #237 时点保留的四个市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）；市场数据与派生只经 `qstock-scheduler` CLI 写入，CLI 共 27 个命令，含 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）与 `sw-meta` 导入命令。`mx_search`/`save_conclusion` 保留为指定写例外。外部契约快照见 [docs/contracts/qstock-external-contract.json](docs/contracts/qstock-external-contract.json)，生成/校验脚本为 `scripts/qstock_external_contract.py`（capture/verify），黑盒测试为 `tests/integration/test_external_contract.py`。
 
 ### Agent skill
 
@@ -160,7 +160,20 @@ psql -d <数据库名> -v ON_ERROR_STOP=1 -f scripts/qstock_schema.sql
 
 ## 测试
 
-日常变更按 [分层测试门禁](docs/agents/testing.md) 选择 `docs` 或 `impacted`，不机械执行全量。阶段性/nightly 回归命令为：
+日常变更按 [分层测试门禁](docs/agents/testing.md) 选择 `docs` 或 `impacted`，不机械执行全量。测试按套件分目录（#243）：
+
+| 套件 | 覆盖 | 入口与夹具 |
+| --- | --- | --- |
+| `tests/cli` | `qstock_cli` 写侧与 CLI 侧接缝（`tools_*`、`scheduler`、qfq 管线、repository、DDL） | 只注入 `PG_DSN`；不得 import `qstock_mcp` |
+| `tests/mcp` | `qstock_mcp` 工具面、DSN 与 schema 边界 | 只注入 `MCP_PG_DSN`；不得 import `qstock_cli` |
+| `tests/core` | `qstock_core` 的 domain/utils/read_model/runtime | 不得 import `qstock_mcp` |
+| `tests/adapters` | 适配器协议解析与映射（录制响应 fixture） | 纯解析，不触 PG |
+| `tests/integration` | 跨入口契约、真实 console script 与真实 stdio | 唯一允许同时 import 两个入口 |
+| `tests/infra` | 测试设施自测与仓库级静态门禁 | 不跑产品逻辑 |
+
+`tests/support` 是共享设施（fake 适配器、行构造器、录制响应定位、PG 生命周期），不被收集；测试文件之间不互相 import，也不再依赖隐式 `sys.path`。布局与 import 边界由 `tests/infra/test_test_suites.py` 静态把关。
+
+阶段性/nightly 回归命令为：
 
 ```bash
 .venv/bin/pytest tests/
@@ -168,7 +181,9 @@ psql -d <数据库名> -v ON_ERROR_STOP=1 -f scripts/qstock_schema.sql
 .venv/bin/pytest skills/daily-review/tests/
 ```
 
-外部契约锚点由 `scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json` 与 `tests/test_external_contract.py` 校验（MCP 13 工具名/`inputSchema`、CLI 27 命令集）。自动化测试使用 fake 适配器与 PostgreSQL 测试库；PG 不可达时自动跳过，真实网络抓取不进入自动化测试。真实 live 仅执行门禁指南定义的隔离抽样，不要求真实全市场流程。RC1 以 CLI + MCP 的完整行为、权限、构建和安装验收为核心；现有 skill 测试是补充集成证据，SEPA 与 limit-up-analysis 不在 #240 新增独立测试套件。
+单套件执行：`.venv/bin/pytest tests/cli`（其余套件同理，可分别收集与执行）。
+
+外部契约锚点由 `scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json` 与 `tests/integration/test_external_contract.py` 校验（MCP 13 工具名/`inputSchema`、CLI 27 命令集）。自动化测试使用 fake 适配器与 PostgreSQL 测试库；PG 不可达时自动跳过，真实网络抓取不进入自动化测试。真实 live 仅执行门禁指南定义的隔离抽样，不要求真实全市场流程。RC1 以 CLI + MCP 的完整行为、权限、构建和安装验收为核心；现有 skill 测试是补充集成证据，SEPA 与 limit-up-analysis 不在 #240 新增独立测试套件。
 
 ## 文档导航
 

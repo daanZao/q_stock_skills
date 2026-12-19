@@ -124,7 +124,7 @@ export PG_DSN=postgresql://localhost/qstock_test_direct_restore
 ## 6. 验证
 
 ```bash
-.venv/bin/pytest -q tests/test_direct_delivery.py
+.venv/bin/pytest -q tests/cli/test_direct_delivery.py
 .venv/bin/mypy src/qstock_cli/direct_delivery.py src/qstock_cli/scheduler.py
 ```
 

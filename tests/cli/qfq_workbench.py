@@ -1,0 +1,91 @@
+"""qfq 回填测试工件：固定时钟、fake 适配器、payload 构造器与 runner（#243）。
+
+这些工件原在 `tests/test_qfq_backfill.py` 内定义，被 `test_qfq_backup` 与
+`test_direct_delivery` 以 `from test_qfq_backfill import ...` 取用（测试文件互相
+import）。#243 起集中在同套件的这个模块，测试文件各自 import。
+
+放在 `tests/cli/` 而不是 `tests/support/`：它依赖 `qstock_cli.qfq_backfill` 与
+`qstock_cli.adapters.baostock_adapter`，不是中立设施——support 只放不带入口依赖的
+fake/行构造器/录制响应/PG 生命周期。本模块不含 `test_` 名（不被收集）。
+"""
+
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.baostock_adapter import map_qfq_rows
+from qstock_cli.qfq_backfill import FIELDS, run_qfq_backfill
+
+TZ8 = timezone(timedelta(hours=8))
+# 固定时钟与固定窗口：用例不读墙钟，任何日期跑都同一结果
+NOW = datetime(2026, 11, 20, 20, 0, tzinfo=TZ8)
+END = "20261119"
+START = "20050101"
+
+
+class FakeQfqAdapter:
+    name = "baostock"
+
+    def __init__(self, responses=None):
+        self.responses = responses or {}
+        self.calls = []
+
+    def fetch_qfq_daily_result(self, stock_code, start, end):
+        self.calls.append((stock_code, start, end))
+        result = self.responses.get(stock_code)
+        if isinstance(result, Exception):
+            raise result
+        if result is None:
+            raise FetchError(f"没有 fake 响应: {stock_code}")
+        return result
+
+
+class NoCallAdapter(FakeQfqAdapter):
+    def fetch_qfq_daily_result(self, stock_code, start, end):
+        self.calls.append((stock_code, start, end))
+        raise AssertionError("该路径不应触达上游")
+
+
+def bs_code(code: str) -> str:
+    return f"sh.{code}" if code.startswith("6") else f"sz.{code}"
+
+
+def raw_row(code: str, day: str, close: str = "10.1234567891") -> list[str]:
+    return [
+        day, bs_code(code), close, close, close, close, "9.8765432109",
+        "1000", "123456.7890", "2", "1.25", "1", "0.50", "0",
+    ]
+
+
+def days_from(count: int, start: date = date(2020, 1, 1)) -> list[str]:
+    return [
+        (start + timedelta(days=index)).strftime("%Y-%m-%d")
+        for index in range(count)
+    ]
+
+
+def qfq_payload(
+    code: str, days: list[str], *, pages: int | None = None, close: str = "10.1234567891"
+) -> dict:
+    raw_rows = [raw_row(code, day, close) for day in days]
+    if pages is None:
+        pages = max(1, (len(raw_rows) + 1999) // 2000)
+    return {
+        "fields": list(FIELDS),
+        "raw_rows": raw_rows,
+        "rows": map_qfq_rows(list(FIELDS), raw_rows),
+        "pages": pages,
+    }
+
+
+def run_backfill(report_dir: Path, adapter, *, codes=("600519", "000001"), **kwargs):
+    kwargs.setdefault("throttle", 0)
+    kwargs.setdefault("start", START)
+    kwargs.setdefault("end", END)
+    return run_qfq_backfill(
+        codes=None if codes is None else list(codes),
+        report_dir=str(report_dir),
+        adapters=[adapter],
+        now=NOW,
+        **kwargs,
+    )
