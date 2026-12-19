@@ -119,7 +119,7 @@ strong_stocks 的库内派生产出口径（issue #120/#215，ADR 0012/0021）�
 _Avoid_: 强势股抓取、单分支冒充完整结果
 
 **采集台账**:
-一切写库动作（CLI 采集/初始化/调度/手动补抓/导入）的 append-only 审计表 `collection_log`：每次采集动作落一行（交易日/section/status/来源/行数/error_kind/起止时间），全历史保留。status 词表 = 采集结果三态 ok/empty/error + 编排第四态 planned_absent（计划缺席）。就绪检查先读台账：无行=未采集、empty=上游确认无数据、error=采集失败、planned_absent=计划缺席（迁移占位，非故障非未采集），表述不得混用。低频纪律的"每日一次"守卫也读台账（当日已 ok/empty 即跳过上游，issue #120）。内部日线以 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 采集和 qfq 初始化/追加；事件防重、提交断点和 pending 以业务表及运行工件为判据，不用台账代替事务状态。
+一切写库动作（CLI 采集/初始化/调度/手动补抓/导入）的 append-only 审计表 `collection_log`：每次采集动作落一行（交易日/section/status/来源/行数/error_kind/起止时间），全历史保留。status 词表 = 采集结果三态 ok/empty/error + 编排第四态 planned_absent（计划缺席）。就绪检查先读台账：无行=未采集、empty=上游确认无数据、error=采集失败、planned_absent=计划缺席（迁移占位，非故障非未采集），表述不得混用。`zt_pool` 的「每日一次」守卫也读台账（section 级：当日已 ok/empty 即跳过上游，issue #120）。内部日线以 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 采集和 qfq 初始化/追加；事件防重、提交断点和 pending 以业务表及运行工件为判据，不用台账代替事务状态。
 _Avoid_: 采集日志、抓取记录
 
 **计划缺席（planned_absent）**:

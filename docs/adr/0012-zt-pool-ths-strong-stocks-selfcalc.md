@@ -2,6 +2,9 @@
 
 Status: Accepted
 Baseline: 0.1.0rc1
+Superseded: zt_pool 承载与低频/封禁纪律部分已由 ADR 0024 取代（2026-12-19 三池改同花顺官方 REST）；
+strong_stocks 库内自算与「按 (trade_date, pool_type) 每池每日一次」守卫语义仍有效，历史证据保留。
+
 
 ## Context
 

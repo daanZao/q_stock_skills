@@ -149,7 +149,7 @@ psql -d <数据库名> -v ON_ERROR_STOP=1 -f scripts/qstock_schema.sql
 | 指数 | 腾讯 → baostock / 新浪（按日线或快照能力区分） |
 | 申万板块 | 官网 current/trend 为唯一正式口径；本地自算仅研究/诊断 |
 | 龙虎榜 | 单日为交易所官方源；深圳历史同花顺主采，校验通过即完整，失败才由官方补缺并保留完整官方日；其他市场可显式后备；新浪用于互补对拍 |
-| 涨停池 | 同花顺涨停揭秘，带低频纪律与封禁探测 |
+| 涨停池（zt_pool 三池） | 同花顺官方数据服务（fuyao REST，`X-api-key`）；三池逐池独立成败、串行 0.5 秒、限流/网络有界退避（ADR 0024），旧 dataapi 封装保留但不自动调用 |
 
 - **不伪造数据**：失败明确报错，空数据与连接故障分开表达。
 - **baostock 实例租约**：CLI 数据命令首次实际使用 baostock 时自动申请、命令结束自动释放；MCP 由 agent 获得用户确认后显式申请。租约归属具体进程实例，一个租约一个会话；锁冲突返回 `baostock_locked`，崩溃残留经人工确认后 force 清理。详见 [baostock-lease.md](docs/baostock-lease.md)（ADR 0019，#173）。

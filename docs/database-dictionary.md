@@ -83,7 +83,7 @@
 | `stock_qfq_event` | 原始事实（混合，含本地重锚判据） | `ex_date` | 每次事件按单票历史重取 fore；本地只保存前向事件；生产重置保留审计 | #212 fake + 测试库；#218 已在 qstock_prod 登记 44 条冻结后事件；#219 已完成只读切读验收 |
 | `qfq_backfill_commit` | 系统记录（提交台账） | 无业务日期轴；按 run_id + stock_code | 只能备份恢复；重跑不改历史台账；人工生产重置导出后清空且禁止旧 resume | 未专项验证 |
 | `market_boards` | 原始事实（混合，含留档） | `trade_date` | trend 按日期重取；current 仅取当前 | 未专项验证 |
-| `zt_pool` | 原始事实（混合） | `trade_date` | 可按日期重取；深史待验证 | 限定样本，见明细 |
+| `zt_pool` | 原始事实（混合） | `trade_date` | 可按日期重取（限官方三池接口「今日 −1 年」滚动窗口，窗口外不能重采）；深史待验证 | 限定样本，见明细 |
 | `strong_stocks` | 派生结果 | `trade_date` | 本地重算 | #215/#216 fake + 测试库；#224 测试库机检/抽样通过；#218 已在 qstock_prod 完成生产重放与机检/抽样；#219 已完成只读切读验收 |
 | `sw_board_valuation` | 原始事实（UD 为主） | `trade_date` | 按日期重取，T+1 修订口径 | 未专项验证 |
 | `sw_industry_meta` | 原始事实（参考种子） | 无业务日期轴 | 固定种子本地重放 | 未做生产重放 |
@@ -179,7 +179,7 @@
 
 - **含义/键**：涨停 zt、跌停 dt、炸板 zb 事件池，键 `(trade_date, pool_type, stock_code)`。这些事件是 close 复盘、涨停分析和强势股规则的必要输入；历史覆盖短或上游深史未验证，不构成删除该数据面的理由。
 - **何时写/来源**：CLI `close`、`limitpool` 经 `fetch_board_snapshot` 核心调用从同花顺官方数据服务（fuyao REST，`X-api-key: HITHINK_FINANCE_API_KEY`，`special-data/limit-up-pool`）写入（当前仅 CLI 写；凭证可取环境变量或仓库根 `.env`——最小加载器从 cwd 向上找含 `pyproject.toml` 的仓库根、环境变量优先、`QSTOCK_ENV_FILE` 可显式覆盖，缺 key 或上游 `2003` 视为配置错误让整次采集报错且不写行）；交易日收盘后一次，按 `(trade_date, pool_type)` 事务内 DELETE + INSERT **整日整池原子替换**（`repository.replace_zt_pool_day`：`rows is None` 保留旧行、确认空池删空该日该池），取代按键 upsert（ADR 0024）。三池均走官方端点（#269 涨停 `limit-up-pool`、#271 跌停 `limit-down-pool` 与炸板 `limit-break-pool`），**各自独立成败**（成功池照常替换、失败池报 `partial_error`，仅三池全败段才 error）；旧 dataapi 封装保留代码但不再自动调用、不回退。
-- **读方**：limit-up-analysis、daily-review 和强势股自算；#223 `direct-export` 逐交易日核对 THS 成功/空结果台账后冻结，`direct-restore` 恢复行与对应台账。
+- **读方**：limit-up-analysis、daily-review 和强势股自算；#223 `direct-export` 逐交易日核对 `zt_pool` 三池成功/空结果台账后冻结，`direct-restore` 恢复行与对应台账（冻结族按旧 17 列，需按 #273 以 22 列重做）。
 - **字段来源**：换源后（#269/ADR 0024）`latest_price`←`last_price`、`limit_up_time`←`limit_up_time`（上游 `HH:MM` 在适配层规范化为库内 `HHMMSS`）、`consecutive_boards`←`continue_day_cnt`、`sealed_amount`←`seal_money`（元÷10000→万元，ADR 0006）、`reason_type`←`limit_up_reason`（上游 null/空→NULL）为上游直供；上游不提供的 `zt_price`、`limit_up_type`、`zb_info`、`volume`、`amount`、`industry`、`dt_price` 保持 NULL 不伪造（换源后旧源曾有来源的 `limit_up_type`、`zb_info` 与旧炸板池的 `zt_price` 在 #272 对拍归因交代）。新源另给 `is_st`/`is_new`/`max_seal_money`/`continue_day_text` 尚未落库（加列见 #270）。dt/zb 的同口径落库：`limit_up_time` 三池统一取首封（zt `limit_up_time` / dt `first_limit_time` / zb `first_seal_time`）、zb `open_times`→`zb_info` 与 `turnover`（元÷10000）→`amount`，其余无源列 NULL；官方池**含 ST**（旧 dataapi 源不含，20261218 差 7/8 只全部由 ST 解释）。#270 起另加六列承接接口字段：`is_st`/`is_new`/`max_sealed_amount`（万元）/`continue_day_text`（只有 zt 有源）与 `turnover_rate`（换手率百分数原值）/`last_limit_time`（末封时间，dt `last_limit_time`、zb `last_seal_time`；只有 dt/zb 有源）——`src/qstock_cli/sql/025_zt_pool_fuyao_columns.sql` 幂等加。**池内价格是交易日当日的未复权原始价，与 `stock_daily_raw` 同口径、不得与 `stock_daily_qfq` 比较或据其派生**（ADR 0024）。
 - **获取边界**：2026-10-20 THS dataapi 限定调研记录 4 天历史可取，这是接口样本，不是库内总覆盖或已证明的最大历史深度。2026-10-23 `qstock_test_120` 三次低频冒烟验证当日三池字段，并非深史验证；详见 ADR 0012。换源后（#269/ADR 0024）官方池接口只提供「今日 −1 年」滚动窗口（实测 2025-12-18 可取、2025-12-01 返回 `1002`），窗口之外的池历史只能来自既有库内数据、不能重采；采集参数是串行 0.5 秒最小间隔的**未验证缺省**，请求失败按官方错误处理逻辑分两份独立预算（限流 `rate_limited` 与缺失/未知 message 的 `4001`、网络错误与 `5xxx`，各 (1,2,4) 秒最多 3 次重试；`daily_limited`/`2003`/其余 `1xxx`/`2xxx` 立即致命），官方文档只公布 429+`4001` 与 `rate_limited`/`daily_limited` 语义、无任何数值，秒限额、日额度与并发上限保持「待验证」。每日一次守卫使重跑可能故意零请求。
 - **时点证据（2026-11-19 只读核验）**：业务库现有 1,713 行、20 个有事件记录的交易日期，范围 20260914–20261019；有行日期不等于区间内每日三池均已成功采集，完整性仍须结合交易日历与采集台账核验。
@@ -283,7 +283,7 @@
 #### `collection_log`
 
 - **含义/键**：采集、导入、自算、拒收和计划缺席的 append-only 台账，仅代理 id，无业务唯一键。
-- **何时写/读**：各写路径执行动作时记录；就绪归因、断点续跑和 THS 低频守卫读取。内部日线使用 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 和 qfq 初始化/追加；qfq 事务状态与事件防重分别由 `qfq_backfill_commit`、`stock_qfq_event` 承载，不用本表代替。#223 `direct-export` 冻结申万/zt_pool 对应台账，`direct-restore` 恢复该数据族的台账快照并另写本地恢复报告，不伪造一次新采集。
+- **何时写/读**：各写路径执行动作时记录；就绪归因、断点续跑和 `zt_pool` 每日一次守卫（section 级）读取。内部日线使用 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 和 qfq 初始化/追加；qfq 事务状态与事件防重分别由 `qfq_backfill_commit`、`stock_qfq_event` 承载，不用本表代替。#223 `direct-export` 冻结申万/zt_pool 对应台账，`direct-restore` 恢复该数据族的台账快照并另写本地恢复报告，不伪造一次新采集。
 - **字段来源**：section/status/source/rows/error_kind/detail 都是一次动作的 M 摘要，detail 不是原始响应。
 - **获取边界**：故意非幂等，每次动作新增行；历史行只描述当时动作，不等于当前 pending 或覆盖状态，精确运行史只能由本地备份恢复。
 
