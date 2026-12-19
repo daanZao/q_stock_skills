@@ -461,6 +461,145 @@
         ]
       }
     },
+      "hot_pool": {
+        "key_columns": [
+          "snap_date",
+          "list_type",
+          "stock_code"
+        ],
+        "key_kind": "business_key",
+        "rows": 0,
+        "samples": [],
+        "schema": {
+          "columns": [
+            {
+              "default": "nextval('hot_pool_id_seq'::regclass)",
+              "identity": "",
+              "name": "id",
+              "not_null": true,
+              "type": "bigint"
+            },
+            {
+              "default": null,
+              "identity": "",
+              "name": "snap_date",
+              "not_null": true,
+              "type": "text"
+            },
+            {
+              "default": null,
+              "identity": "",
+              "name": "list_type",
+              "not_null": true,
+              "type": "text"
+            },
+            {
+              "default": null,
+              "identity": "",
+              "name": "stock_code",
+              "not_null": true,
+              "type": "text"
+            },
+            {
+              "default": null,
+              "identity": "",
+              "name": "stock_name",
+              "not_null": false,
+              "type": "text"
+            },
+            {
+              "default": null,
+              "identity": "",
+              "name": "rank",
+              "not_null": false,
+              "type": "integer"
+            },
+            {
+              "default": null,
+              "identity": "",
+              "name": "heat",
+              "not_null": false,
+              "type": "text"
+            },
+            {
+              "default": null,
+              "identity": "",
+              "name": "rank_change",
+              "not_null": false,
+              "type": "integer"
+            },
+            {
+              "default": null,
+              "identity": "",
+              "name": "rank_trend",
+              "not_null": false,
+              "type": "text"
+            },
+            {
+              "default": null,
+              "identity": "",
+              "name": "snap_ts",
+              "not_null": false,
+              "type": "bigint"
+            },
+            {
+              "default": "CURRENT_TIMESTAMP",
+              "identity": "",
+              "name": "created_at",
+              "not_null": false,
+              "type": "timestamp without time zone"
+            }
+          ],
+          "constraints": [
+            {
+              "definition": "UNIQUE (snap_date, list_type, stock_code)",
+              "name": "hot_pool_date_type_code_key"
+            },
+            {
+              "definition": "NOT NULL id",
+              "name": "hot_pool_id_not_null"
+            },
+            {
+              "definition": "NOT NULL list_type",
+              "name": "hot_pool_list_type_not_null"
+            },
+            {
+              "definition": "PRIMARY KEY (id)",
+              "name": "hot_pool_pkey"
+            },
+            {
+              "definition": "NOT NULL snap_date",
+              "name": "hot_pool_snap_date_not_null"
+            },
+            {
+              "definition": "NOT NULL stock_code",
+              "name": "hot_pool_stock_code_not_null"
+            }
+          ],
+          "indexes": [
+            {
+              "definition": "CREATE UNIQUE INDEX hot_pool_date_type_code_key ON public.hot_pool USING btree (snap_date, list_type, stock_code)",
+              "name": "hot_pool_date_type_code_key"
+            },
+            {
+              "definition": "CREATE UNIQUE INDEX hot_pool_pkey ON public.hot_pool USING btree (id)",
+              "name": "hot_pool_pkey"
+            },
+            {
+              "definition": "CREATE INDEX idx_hot_pool_code ON public.hot_pool USING btree (stock_code)",
+              "name": "idx_hot_pool_code"
+            },
+            {
+              "definition": "CREATE INDEX idx_hot_pool_date ON public.hot_pool USING btree (snap_date)",
+              "name": "idx_hot_pool_date"
+            },
+            {
+              "definition": "CREATE INDEX idx_hot_pool_type ON public.hot_pool USING btree (list_type)",
+              "name": "idx_hot_pool_type"
+            }
+          ]
+        }
+      },
     "index_daily": {
       "key_columns": [
         "index_code",

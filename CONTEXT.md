@@ -11,7 +11,7 @@
 _Avoid_: 后端、B/S 服务
 
 **CLI 写库 / MCP 消费**:
-市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。市场采集与派生只经 CLI（当前 27 个命令，含 `sw-dict --file PATH`/在线 `sw-dict` 与 `sw-meta`，相关写路径显式执行 `ensure_schema`）。空库 schema 初始化由现役 DDL 生成的独立 SQL 快照承担；CLI 继续提供幂等建表、轻量数据初始化和存量库 schema 迁移，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。配置契约（#239 已实现）：MCP 的 10 个 DB 工具只读独立受限 `MCP_PG_DSN`（缺失返回统一配置错误，不回退到 `PG_DSN`），CLI/核心默认使用 `PG_DSN`；生产授权未执行。两端入口与测试各自独立，共同能力只经显式共享核心复用，表结构是两端共同契约。
+市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。市场采集与派生只经 CLI（当前 28 个命令，含 `sw-dict --file PATH`/在线 `sw-dict`、`sw-meta` 与热榜快照 `hotpool`，相关写路径显式执行 `ensure_schema`）。空库 schema 初始化由现役 DDL 生成的独立 SQL 快照承担；CLI 继续提供幂等建表、轻量数据初始化和存量库 schema 迁移，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。配置契约（#239 已实现）：MCP 的 10 个 DB 工具只读独立受限 `MCP_PG_DSN`（缺失返回统一配置错误，不回退到 `PG_DSN`），CLI/核心默认使用 `PG_DSN`；生产授权未执行。两端入口与测试各自独立，共同能力只经显式共享核心复用，表结构是两端共同契约。
 _Avoid_: MCP 市场数据写入、MCP 初始化、MCP DDL、MCP 与 CLI 共用写账号、CLI/MCP 互相依赖、独立 SQL 承担旧库迁移
 
 **生产库**:
@@ -236,6 +236,10 @@ _Avoid_: 用前复权价校验涨停池、把池内价格当 qfq、拿池内价�
 **涨跌停池采集源**:
 `zt_pool` 三池（涨停/跌停/炸板）由同花顺官方数据服务（fuyao REST，`X-api-key: HITHINK_FINANCE_API_KEY`）单源采集，交易日收盘后一次定为当日事实（ADR 0024）；旧 dataapi 薄封装保留代码但不自动调用、不回退。单日重采按 `(trade_date, pool_type)` 整日整池原子替换。三池各自独立成败（单池失败不拖累已成功的池）；官方池**含 ST**（旧 dataapi 源不含），涨跌停家数与炸板率按官方口径解释。
 _Avoid_: 两源混采同日、盘中写 zt_pool、逐只 upsert 留幽灵行、缺 key 时静默跳过、按名称猜 ST 过滤、因一池失败丢弃他池
+
+**热榜快照（`hot_pool`）**:
+同花顺官方 fuyao 当前榜两端点（`hot-stock-list` 热股榜 / `skyrocket-list` 飙升榜，`period=day`、`limit=100`，无分页）按 CLI **执行时刻**落 `hot_pool` 当日快照（ADR 0025，issue #292）：业务键 `(snap_date, list_type, stock_code)`，`snap_date` 是执行时刻的上海自然日（非交易日也落，**不是**交易日），`snap_ts` 记响应 `data.timestamp` 原值仅审计；`heat` 按上游原串 text 落库不转数值。按 `(snap_date, list_type)` 整日整榜原子替换，同日重跑覆盖当日快照、跨日互不覆盖；两榜各自独立成败（失败入 `partial_error`，全败 error）。`hot-stock-list-history` 日榜、`hot-stock-rank-trend`、`period=hour` 榜不落库。
+_Avoid_: 把 `snap_date` 当交易日、把当前榜当 history 当日日榜、把 `heat` 当数值聚合、自称每日一次守卫（快照语义下同日重跑就是要覆盖）、用 `hot_pool` 当逐交易日必备面
 
 **池历史滚动窗口**:
 官方涨跌停池接口只提供「今日 −1 年」滚动窗口（实测 2025-12-18 可取、2025-12-01 返回 `1002`）；窗口之外的池历史只能来自既有库内数据，不能重采或补采。

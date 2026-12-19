@@ -51,7 +51,7 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 .venv/bin/qstock-scheduler init
 ```
 
-该命令完成建表和轻量初始化，不采集或写入个股 raw/qfq。MCP 不提供 `init_database`，也不执行 DDL；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。当前 MCP 固定 13 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI）。CLI 当前共 27 个子命令，外部契约快照见 `docs/contracts/qstock-external-contract.json`。全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
+该命令完成建表和轻量初始化，不采集或写入个股 raw/qfq。MCP 不提供 `init_database`，也不执行 DDL；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。当前 MCP 固定 13 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI）。CLI 当前共 28 个子命令，外部契约快照见 `docs/contracts/qstock-external-contract.json`。全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
 
 独立空库也可以使用纯 SQL bootstrap，再执行 `qstock-scheduler init` 初始化数据：
 
@@ -401,6 +401,21 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 - **关键参数**：`--date` 缺省当日；`--probe` 探同花顺官方数据服务与 `HITHINK_FINANCE_API_KEY`（单次最小请求 `page=1&size=1`，不落库；缺 key/限流/业务错均 `reachable=false` 且 exit 1）。三池（zt/dt/zb）逐池独立成败，当日已有 ok/empty 台账即整体跳过上游；请求串行 0.5 秒、限流与网络/5xxx 各有 (1,2,4) 秒 × 3 次有界退避（无 IP 封禁语义，详见 `docs/limitpool-cli.md`）。
 - **结果判断**：检查 `status`、各池结果和 `failed_sections`；历史深度有限，不能用本命令承诺补齐 90 日涨停池。
 - **详细手册**：[涨停池 CLI](limitpool-cli.md)。
+
+#### `hotpool`：同花顺热榜当日快照（ADR 0025，issue #292）
+
+```bash
+# 默认取两个榜单（热股榜 + 飙升榜）：按执行时刻落当日快照
+.venv/bin/qstock-scheduler hotpool
+# 只取一个榜单
+.venv/bin/qstock-scheduler hotpool --list hot
+.venv/bin/qstock-scheduler hotpool --list skyrocket
+```
+
+- **关键参数**：`--list` 逗号分隔，可选 `hot`（`hot-stock-list` A股热股榜单）/ `skyrocket`（`skyrocket-list` 飙升榜），缺省两者都取。`period=day`、`limit=100` 固定（无分页）。
+- **写入语义**：`snap_date` = 执行时刻的上海自然日（非交易日照常落，不是交易日）；按 `(snap_date, list_type)` 整日整榜 DELETE+INSERT 原子替换——**同日重跑覆盖当日快照**、跨日互不覆盖；两榜各自独立成败（成功榜落库、失败榜入 `partial_error`，两榜全败 error），缺 `HITHINK_FINANCE_API_KEY` 或上游 `2003` 为配置错误不写任何行。
+- **不覆盖**：`hot-stock-list-history` 日榜回填、`hot-stock-rank-trend`、`period=hour` 小时榜均不落库；`heat` 按上游原串 text 不改数值；台账 section `hot_pool` 的 `trade_date` 列记 `snap_date`（自然日）。
+- **详细手册**：[热榜快照 CLI](hot-pool-cli.md)。
 
 ### 巡检与质量核验
 

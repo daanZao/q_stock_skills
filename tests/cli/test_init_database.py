@@ -29,6 +29,7 @@ EXPECTED_TABLES = {
     "market_indices",
     "market_boards",
     "zt_pool",
+    "hot_pool",
     "strong_stocks",
     "lhb_basic",
     "lhb_stock_detail",
