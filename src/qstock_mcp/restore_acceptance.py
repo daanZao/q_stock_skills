@@ -19,7 +19,7 @@ from psycopg2 import sql
 from qstock_core.runtime.db import connect, get_dsn
 
 from qstock_core.read_model.catalog import list_tables
-from qstock_core.utils.pg_tools import pg_tool, validate_backup
+from qstock_core.runtime.pg_tools import pg_tool, validate_backup
 from .qfq_backfill import _is_test_database, _write_json, database_name, db_identity
 from qstock_core.runtime.runtime_policy import is_production_enabled
 

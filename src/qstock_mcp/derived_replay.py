@@ -43,10 +43,11 @@ from qstock_core.utils.dates import normalize_date, trading_days_between
 from qstock_core.runtime.db import get_dsn
 from qstock_core.read_model.ledger import already_collected
 from qstock_mcp.ledger import record_collection
-from qstock_core.utils.pg_tools import validate_backup
+from qstock_core.runtime.pg_tools import validate_backup
 from .qfq_backfill import database_name
 from qstock_core.read_model.repository import select_stock_list_snapshot
 from qstock_core.read_model.derived import (
+    DEFAULT_SAMPLE_SEED,
     DERIVED_SECTION,
     MULTI_ZT_MIN_COUNT,
     MULTI_ZT_WINDOW_DAYS,
@@ -56,6 +57,7 @@ from qstock_core.read_model.derived import (
     select_day_rows,
     check_strong_input,
     compute_strong_rows_frozen,
+    sample_strong_delivery,
     strong_input_snapshots,
     verify_strong_delivery,
 )
@@ -67,7 +69,6 @@ RULE_VERSION = "strong-frozen-v1"
 IMPLEMENTATION_VERSION = 1
 DERIVED_SOURCE = "derived_replay"
 
-DEFAULT_SAMPLE_SEED = 20261209
 
 _UTC = timezone.utc
 
@@ -190,62 +191,6 @@ def replay_strong_window(conn, start: str, end: str, *, force: bool = False) -> 
 # ------------------------------------------------------------------ 全量机检与独立抽样
 
 
-def sample_strong_delivery(conn, start: str, end: str, *, seed: int = DEFAULT_SAMPLE_SEED) -> dict:
-    """独立抽样：Python 侧重算规则（不经 SQL 聚合路径），复核入选理由与负例。"""
-    start, end = normalize_date(start), normalize_date(end)
-    rng = random.Random(seed)
-    findings = []
-    for day in trading_days_between(start, end):
-        actual = {r["stock_code"]: r for r in select_day_rows(conn, day)}
-        if not actual:
-            continue
-        check = check_strong_input(conn, day)
-        blocked = set(check["quarantined_codes"]) | set(check["pending_codes"])
-        picked = rng.sample(sorted(actual), min(5, len(actual)))
-        negatives = [c for c in ("600519", "000001") if c not in actual]
-        for code in picked + negatives:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT trade_date, close FROM stock_daily_qfq"
-                    " WHERE stock_code = %s AND trade_date BETWEEN %s AND %s"
-                    " AND adjustflag = 2 ORDER BY trade_date",
-                    (code, check["high_start"], day),
-                )
-                closes = cur.fetchall()
-                cur.execute(
-                    "SELECT COUNT(*) FROM zt_pool WHERE stock_code = %s"
-                    " AND pool_type = 'zt' AND trade_date BETWEEN %s AND %s",
-                    (code, check["zt_start"], day),
-                )
-                zt_count = cur.fetchone()[0]
-            today_close = next((c for d, c in closes if d == day), None)
-            is_high = (
-                code not in blocked and today_close is not None and closes
-                and today_close >= max(c for _, c in closes if c is not None)
-            )
-            multi_zt = zt_count >= MULTI_ZT_MIN_COUNT
-            expected_selected = bool(is_high or multi_zt)
-            ok = (code in actual) == expected_selected
-            if ok and code in actual:
-                reasons = []
-                if is_high:
-                    reasons.append("60日新高")
-                if multi_zt:
-                    reasons.append(f"多次涨停（近{MULTI_ZT_WINDOW_DAYS}日 {zt_count} 次）")
-                ok = actual[code]["reason"] == "+".join(reasons)
-            findings.append({
-                "trade_date": day, "stock_code": code, "passed": ok,
-                "expected_selected": expected_selected, "in_delivery": code in actual,
-            })
-    failed = [f for f in findings if not f["passed"]]
-    return {
-        "all_passed": not failed,
-        "seed": seed,
-        "window": {"start": start, "end": end},
-        "sampled": len(findings),
-        "failures": failed,
-        "note": "抽样只复核规则与结果，不替代全量覆盖证明",
-    }
 
 
 # ------------------------------------------------------------------ 派生工件导出

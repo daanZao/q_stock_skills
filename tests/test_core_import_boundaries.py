@@ -34,6 +34,7 @@ SHIMMED_OUT = (
     "mx_client.py",
     "tools_baostock.py",
     "adapters/_bse_codes.py",
+    "tools_sw_board.py",
 )
 PURE_SUBPACKAGES = ("domain", "utils")
 FORBIDDEN_FOR_PURE = ("psycopg2", "qstock_core.read_model", "qstock_core.runtime", "mcp")

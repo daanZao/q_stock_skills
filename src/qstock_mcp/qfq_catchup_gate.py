@@ -12,7 +12,7 @@ from typing import Any, Sequence
 from .adapters import default_qfq_event_adapters
 from qstock_core.utils.dates import normalize_date, trading_days_between
 from qstock_core.runtime.db import connect
-from qstock_core.utils.pg_tools import validate_backup
+from qstock_core.runtime.pg_tools import validate_backup
 from .qfq_backfill import _is_test_database, _write_json, database_name, db_identity
 from .qfq_incremental import run_daily_qfq_increment
 from .qfq_restore_baseline import load_restore_baseline, verify_restore_baseline

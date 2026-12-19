@@ -28,7 +28,7 @@ from .fetch_chain import (
 )
 from qstock_core.domain.output import error as _error
 from qstock_core.read_model.repository import select_board_rows
-from .tools_sw_board import query_sw_board_daily
+from qstock_core.read_model.sw_board import query_sw_board_daily
 
 log = logging.getLogger(__name__)
 

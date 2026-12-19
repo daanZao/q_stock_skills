@@ -342,7 +342,7 @@ def test_derived_replay_production_requires_explicit_write_enable(
     monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
     backup = tmp_path / "backup.dump"
     backup.write_bytes(b"backup")
-    monkeypatch.setattr("qstock_core.utils.pg_tools.subprocess.run", lambda *args, **kwargs: None)
+    monkeypatch.setattr("qstock_core.runtime.pg_tools.subprocess.run", lambda *args, **kwargs: None)
     no_export = run_derived_replay(
         start=END, end=END, source_dsn=pg_test, allow_production=True,
         backup_path=str(backup),

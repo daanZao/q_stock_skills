@@ -24,12 +24,12 @@ from qstock_core.read_model.board import query_board_data as _read_board_data
 from qstock_core.read_model.daily import query_daily_qfq as _read_daily_qfq
 from qstock_core.read_model.indices import query_index_daily as _read_index_daily
 from qstock_core.read_model.snapshot import query_snapshot as _read_snapshot
+from qstock_core.read_model.sw_board import query_sw_board_daily as _read_sw_board_daily
 from . import (
     tools_conclusions,
     tools_fundamentals,
     tools_ledger,
     tools_mx,
-    tools_sw_board,
 )
 
 SERVER_INSTRUCTIONS = (
@@ -138,7 +138,7 @@ def query_sw_board_daily(
     return _run_db_tool(
         "query_sw_board_daily",
         {"trade_date": trade_date, "level": level, "industry_code": industry_code},
-        lambda: tools_sw_board.query_sw_board_daily(
+        lambda: _read_sw_board_daily(
             trade_date, level, industry_code
         ),
     )
