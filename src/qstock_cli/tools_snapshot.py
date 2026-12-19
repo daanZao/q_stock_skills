@@ -29,12 +29,12 @@ from typing import Sequence
 from .adapters import SnapshotAdapter, default_snapshot_adapters
 from qstock_core.utils.dates import normalize_date, today_str
 from qstock_core.runtime.db import connect
-from .fetch_chain import (
+from qstock_core.runtime.fallback import (
     UPSTREAM_RETRY_ADVICE,
     AllSourcesFailed,
     aggregate_error_kind,
-    fetch_snapshot_with_fallback,
 )
+from .fetch_chain import fetch_snapshot_with_fallback
 from .ledger import record_collection, summarize_attempted
 from qstock_core.domain.output import error as _error
 from qstock_cli.repository import upsert_snapshot

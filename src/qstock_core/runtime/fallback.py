@@ -14,7 +14,7 @@ import random
 from time import sleep
 from typing import Callable
 
-from qstock_core.domain.errors import fetch_failure_kind
+from qstock_core.domain.errors import fetch_failure_kind, iter_exception_chain
 from qstock_core.runtime.baostock_errors import BaostockError
 
 DEFAULT_MAX_RETRIES = 2
@@ -44,15 +44,9 @@ class AllSourcesFailed(RuntimeError):
         super().__init__(f"全部数据源失败（{summary}）")
 
 
-def _from_baostock_api(exc: BaseException) -> bool:
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        if isinstance(current, BaostockError):
-            return True
-        current = current.__cause__ or current.__context__
-    return False
+def _originates_from_baostock_error(exc: BaseException) -> bool:
+    """异常链里是否出现 BaostockError：租约/会话故障切链不重试。"""
+    return any(isinstance(cur, BaostockError) for cur in iter_exception_chain(exc))
 
 
 def aggregate_error_kind(attempted: list[dict]) -> str:
@@ -115,7 +109,7 @@ def with_retry_fallback(adapters, call: Callable, max_retries: int) -> dict:
                 error = str(e)
                 kind = fetch_failure_kind(e)
                 source_meta = getattr(e, "source_meta", source_meta)
-                if kind == "unsupported" or _from_baostock_api(e):
+                if kind == "unsupported" or _originates_from_baostock_error(e):
                     break
         attempted.append(
             {

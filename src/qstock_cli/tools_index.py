@@ -21,11 +21,11 @@ from .adapters import IndexDailyAdapter, default_index_daily_adapters
 from qstock_core.runtime.baostock_errors import BaostockError
 from qstock_core.utils.dates import add_days, is_trading_time, normalize_date, today_str, trading_days_between
 from qstock_core.runtime.db import connect
-from .fetch_chain import (
+from qstock_core.runtime.fallback import (
     AllSourcesFailed,
     aggregate_error_kind,
-    fetch_index_daily_with_fallback,
 )
+from .fetch_chain import fetch_index_daily_with_fallback
 from .ledger import record_collection, summarize_attempted
 from qstock_core.read_model.repository import select_index_daily
 from qstock_cli.repository import upsert_index_daily

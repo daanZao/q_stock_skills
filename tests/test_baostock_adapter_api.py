@@ -256,7 +256,8 @@ def test_missing_lease_interrupts_fallback_without_retry(monkeypatch, tmp_path):
 
 def test_proxy_failure_is_not_retried_again_by_fallback(monkeypatch, tmp_path):
     from qstock_core.runtime.baostock_errors import BaostockUpstreamError
-    from qstock_cli.fetch_chain import AllSourcesFailed, fetch_stock_list_with_fallback
+    from qstock_core.runtime.fallback import AllSourcesFailed
+    from qstock_cli.fetch_chain import fetch_stock_list_with_fallback
 
     class TransientApi(FakeApi):
         def fetch_stock_list(self):

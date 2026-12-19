@@ -42,9 +42,11 @@ from qstock_core.utils.dates import is_trading_time, today_str
 from qstock_core.runtime.db import connect
 from .ddl import ensure_schema
 from qstock_core.read_model.catalog import list_tables
-from .fetch_chain import (
+from qstock_core.runtime.fallback import (
     AllSourcesFailed,
     aggregate_error_kind,
+)
+from .fetch_chain import (
     fetch_index_daily_with_fallback,
     fetch_snapshot_with_fallback,
     fetch_stock_list_with_fallback,

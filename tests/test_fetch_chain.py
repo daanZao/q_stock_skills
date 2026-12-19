@@ -9,7 +9,8 @@ qstock_core.runtime.fallback；本文件经 CLI 的现役链包装进入，退�
 
 import pytest
 
-from qstock_cli.fetch_chain import AllSourcesFailed, fetch_snapshot_with_fallback
+from qstock_core.runtime.fallback import AllSourcesFailed
+from qstock_cli.fetch_chain import fetch_snapshot_with_fallback
 
 from fakes import FakeSnapshotAdapter, SNAPSHOT_ROWS
 

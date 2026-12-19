@@ -22,7 +22,12 @@ from qstock_core.domain.errors import FetchError, fetch_failure_kind
 from qstock_core.runtime.baostock_errors import BaostockError
 from qstock_core.utils.dates import add_days, is_trading_time, normalize_date, prev_trading_day, today_str
 from qstock_core.runtime.db import connect
-from .fetch_chain import AllSourcesFailed, aggregate_error_kind, fetch_index_daily_with_fallback
+from qstock_core.runtime.fallback import (
+    AllSourcesFailed,
+    aggregate_error_kind,
+)
+from .fetch_chain import fetch_index_daily_with_fallback
+
 from .ledger import record_collection
 from qstock_core.domain.output import aggregate_batch_status
 from qstock_core.domain.output import error as _error

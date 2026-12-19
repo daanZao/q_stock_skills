@@ -84,11 +84,13 @@ from qstock_core.domain.codes import market_of
 from .adapters._lhb_detail import seat_problem
 from qstock_core.utils.dates import last_closed_trading_day, normalize_date, today_str
 from qstock_core.runtime.db import connect
-from .fetch_chain import (
+from qstock_core.runtime.fallback import (
     UPSTREAM_RETRY_ADVICE,
     AllSourcesFailed,
     aggregate_error_kind,
     aggregate_patch_error_kind,
+)
+from .fetch_chain import (
     fetch_index_spot_with_fallback,
     fetch_section_with_fallback,
 )

@@ -59,6 +59,7 @@ qstock_mcp ──┘
 - CLI 拥有迁移 DDL、市场 upsert 和台账写入；MCP 拥有 news/conclusions 专用写入；共享读模型供双方使用。
 - 基本面透传是 MCP 唯一向上游取数的能力面，其协议、承载源实现与默认链在 `core.runtime`：它不落库，但两个承载源与 CLI 采集共用可选依赖接缝，放进入口包会让一个入口连带另一入口的代码。可选依赖懒加载入口与全局 socket 超时守卫同处 core。
 - 采集台账的状态词表与只读查询同处 `core.read_model.ledger`；写入在 CLI，MCP 只用同一词表校验过滤参数。
+- 连接工厂 `connect(env_var=...)`/`get_dsn(env_var=...)` 的变量名由入口显式传给调用边界；MCP 在工具调用边界打开 `MCP_PG_DSN` 作用域，读模型函数内部按当前作用域取变量名，不把变量名逐层透传成参数。
 - 入口包不自持契约再导出：字段元组、错误类型、代码规则、JSON 安全化等契约由消费方直接从 `core` 取，避免适配层基类长期充当第二来源。
 - `qstock-mcp`、`qstock-scheduler` 和 MCP 工具契约保持外部兼容；旧 Python 内部 import 路径直接迁移，不保留转发 shim。
 - schema 是空库 SQL、CLI 迁移和 MCP 读取的共同契约，变更必须同步安装快照、读模型和集成验收。

@@ -53,6 +53,16 @@ _CONNECTION_ERROR_NAMES = frozenset(
 )
 
 
+def iter_exception_chain(exc: BaseException):
+    """沿 __cause__/__context__ 链迭代异常（按 id 去重，防环）。"""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        yield cur
+        cur = cur.__cause__ or cur.__context__
+
+
 def fetch_failure_kind(exc: BaseException) -> str:
     """抓取失败分类：unsupported / connection / other（ADR 0007 判定内核）。
 
@@ -61,14 +71,10 @@ def fetch_failure_kind(exc: BaseException) -> str:
     解析错误）归 other。
     """
     for want_connection in (False, True):
-        seen: set[int] = set()
-        cur: BaseException | None = exc
-        while cur is not None and id(cur) not in seen:
-            seen.add(id(cur))
+        for cur in iter_exception_chain(exc):
             if want_connection:
                 if type(cur).__name__ in _CONNECTION_ERROR_NAMES:
                     return "connection"
             elif isinstance(cur, FetchError) and cur.kind is not None:
                 return cur.kind
-            cur = cur.__cause__ or cur.__context__
     return "other"

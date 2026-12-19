@@ -2,8 +2,9 @@
 
 重试/退避/故障分类/全失败结构（ADR 0007 三态契约）由共享核心
 `qstock_core.runtime.fallback` 承担；本模块只定义 CLI 各 section 的链包装
-（谁调用适配器的哪个方法、成功结果怎么裁剪），并把这些供 CLI 工具层复用的
-名字集中在本入口模块。
+（谁调用适配器的哪个方法、成功结果怎么裁剪）。故障分类、失败聚合与
+`AllSourcesFailed` 由消费方直接从 `qstock_core.runtime.fallback` 取——入口不自持
+契约再导出（ADR 0022 §5）。
 
 空结果视为成功（该区间无交易日或停牌），不触发 fallback；全失败抛
 AllSourcesFailed，携带 attempted_sources（每源尝试次数、错误与 failure_kind）。
@@ -17,13 +18,9 @@ from qstock_cli.adapters.base import (
     ListAdapter,
     SnapshotAdapter,
 )
-from qstock_core.runtime.fallback import (  # noqa: F401 - 入口侧再导出供 tools_* 使用
+from qstock_core.runtime.fallback import (
     DEFAULT_MAX_RETRIES,
-    RETRY_BACKOFF_S,
-    UPSTREAM_RETRY_ADVICE,
     AllSourcesFailed,
-    aggregate_error_kind,
-    aggregate_patch_error_kind,
     with_retry_fallback as _with_fallback,
 )
 

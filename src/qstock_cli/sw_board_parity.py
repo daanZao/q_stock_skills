@@ -20,12 +20,12 @@ import logging
 from .adapters import default_boards_adapters
 from qstock_core.utils.dates import normalize_date, today_str
 from qstock_core.runtime.db import connect
-from .fetch_chain import (
+from qstock_core.runtime.fallback import (
     AllSourcesFailed,
     UPSTREAM_RETRY_ADVICE,
     aggregate_error_kind,
-    fetch_section_with_fallback,
 )
+from .fetch_chain import fetch_section_with_fallback
 from qstock_core.domain.output import error as _error
 from qstock_core.read_model.repository import select_board_rows
 from qstock_core.read_model.sw_board import query_sw_board_daily

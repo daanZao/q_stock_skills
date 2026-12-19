@@ -33,9 +33,11 @@ from qstock_core.utils.dates import (
     today_str,
 )
 from qstock_core.runtime.db import connect
-from .fetch_chain import (
+from qstock_core.runtime.fallback import (
     AllSourcesFailed,
     aggregate_error_kind,
+)
+from .fetch_chain import (
     fetch_sw_board_history_with_fallback,
     fetch_sw_board_list_with_fallback,
 )

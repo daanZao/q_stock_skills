@@ -122,11 +122,11 @@ from .daily_parity import compare_daily_sources
 from qstock_core.utils.dates import normalize_date, today_str, trading_day_window
 from qstock_core.runtime.db import connect
 from .ddl import ensure_schema
-from .fetch_chain import (
+from qstock_core.runtime.fallback import (
     AllSourcesFailed,
     aggregate_error_kind,
-    fetch_stock_list_with_fallback,
 )
+from .fetch_chain import fetch_stock_list_with_fallback
 from .ledger import record_collection, summarize_attempted
 from qstock_core.domain.output import aggregate_batch_status
 from .direct_delivery import run_direct_export, run_direct_restore
