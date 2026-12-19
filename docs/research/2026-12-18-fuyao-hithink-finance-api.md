@@ -43,7 +43,7 @@
 | 单位 | `volume` 股、`turnover`/`seal_money` 元（本仓库金额统一万元） | 需 ÷10000 |
 | 交易日历 | 固定「今日 −1 年」，实测 243 条 | 不能替代历史日历 |
 | MCP 工具面 | 线上 21 个；文档工具页 33 个是超集 | 以 `tools/list` 为准 |
-| 限流 | MCP 响应头 `X-RateLimit-Limit: 20`、`Remaining` 出现过 `19.14`/`18.66`（像令牌桶）、`Mcp-Session-Id`；REST 响应头**无任何限流字段**；连续 20 次 `tools/call` 与 22 次 `tools/list` + 25 次 `tools/call` 全部 200，**未触发 `4001`/429** | 未验证前按串行、低频用 |
+| 限流 | MCP 响应头 `X-RateLimit-Limit: 20`、`Remaining` 出现过 `19.14`/`18.66`（像令牌桶）、`Mcp-Session-Id`；REST 响应头**无任何限流字段**；连续 20 次 `tools/call` 与 22 次 `tools/list` + 25 次 `tools/call` 全部 200，**未触发 `4001`/429**；2026-12-19 复核官方文档：**机制写明、数值仍无**（见 §5） | 未验证前按串行、低频用 |
 | 认证失败 | 缺 Key 与错 Key 都回 `2003`（文档另有 `2001` 未认证码，本轮未取到样本） | 按 `2003` 处理 |
 | 端内专用 | `capital-flow/*`、`high-frequency/*`、`chip-shape/*`、`turnover-prediction-snapshot`、`news/events-search` 等 → `2004` + 引导下载客户端 | 继续不接 |
 
@@ -51,7 +51,7 @@
 
 | 疑点 | 现状 | 影响 |
 | --- | --- | --- |
-| 限流与额度 | 文档未公布日额度、并发上限、限流窗口；只有 `4001` → 指数退避最多 3 次。SDK 自己默认 `min_interval_seconds=0.2`，注释称「safe default」，但无出处 | 容量参数只能按未验证处理；本轮 90 次请求未撞限 |
+| 限流与额度 | 2026-12-19 复核官方文档（§5）：**机制写明、数值全无** —— 秒限额/日限额触发时 HTTP 429 + `code=4001`，`message` 分 `rate_limited`（降频退避重试）与 `daily_limited`（停止自动重试、明日再试）；日额度、并发上限、限流窗口与秒限额数值仍不公布。SDK 自己默认 `min_interval_seconds=0.2`，注释称「safe default」，但无出处 | 容量参数仍按未验证处理；但 `daily_limited` 说明**日额度确实存在**，不能按「没写就是没有」处理；本轮 90 次请求未撞限 |
 | 特色数据的历史年限 | `dragon-tiger-list`、热榜文档明写「一年内」；`limit-up-pool`/跌停/炸板/天梯**文档不写**，实测 2024 年即 `1002`，但分不清是「超年限」还是「不接受更早日期」 | 深史能力边界要靠试，不能靠文档 |
 | `interval` 枚举 | REST 文档写当前仅 `1d`；MCP `inputSchema` 却枚举 `1d/1w/1mo`；`5m` 被 `1002` 拒 | 以实际请求为准 |
 | `2001` 未认证 | 文档有该码，实测缺 Key/错 Key 都是 `2003` | 只写 `2003` 分支即可 |
@@ -75,7 +75,7 @@
 
 ## 4. 待验证
 
-1. 限流桶的窗口与补充速率、REST 与 MCP 是否共用、有无日额度与并发上限（两轮都未触发）。
+1. 限流桶的窗口与补充速率、秒限额与日额度的数值、REST 与 MCP 是否共用、并发上限（两轮都未触发）；「存在日额度」已由官方文档 `daily_limited` 确认（2026-12-19 复核，见 §5），数值仍未知。
 2. `1004`/`3002`/`3004`/`4001`/`5xxx` 的线上形态本轮均未遇到。
 3. `limit-up-pool` 系列返回 `1002` 的真实原因（超年限 vs 日期格式）。
 4. `daily-k` 全量 dump 的行数、10 年覆盖起点与全历史一致性（本轮只核 1 个交易日、5,218 只）。
@@ -87,3 +87,30 @@
 
 需要复验时，按 `docs/api/README.md` 的通用协议用 `HITHINK_FINANCE_API_KEY` 发最小请求即可；本文不
 重复接口清单与参数表，也不含任何凭据。探针原始响应与脚本只存在于会话临时目录，已随会话删除。
+
+## 5. 2026-12-19 补记：官方文档复核（限流语义与三池字段）
+
+来源：官方仓库 <https://github.com/Hithink-Tech-Org/Financial-API> 2026-12-19 当日 HEAD 树（只读拉取到会话
+临时目录，未落本仓库），`docs/api/README.md` 错误处理段与错误码表、`docs/api/a-share/limit-up-data.md`
+三池接口页。**本轮不发任何上游请求**，只核文档原文。
+
+| 项 | 文档原文口径 | 与本仓库的关系 |
+| --- | --- | --- |
+| 429 + `4001` | 「账户触发秒限额或日限额时，REST API 返回 HTTP 429 和 `code=4001`」 | 采集端按 `message` 分派，不按「一律退避」处理 |
+| `rate_limited` | 「请求过快，请降低请求频率并退避重试」 | 有界退避重试 |
+| `daily_limited` | 「今日额度已达上限，请停止自动重试，明日再试」 | 立即停本轮并报错；**日额度确实存在**（数值未知） |
+| 其他限流提示 | 「请降低并发量并稍后重试」 | 保持串行，不加并发 |
+| 错误码分档 | `4001` = 限流（秒限时降频退避，日限时明日重试）；`1xxx`/`2xxx` 属调用方可修复错误，不应无条件重试；网络错误与 `5xxx` 可有界退避 | 与 ADR 0024 的「`1xxx`/`2xxx` 不重试」一致 |
+| 数值 | 全库检索无次/秒、每分钟、并发上限、日配额数字（`配额`/`quota` 只命中 QDII 额度等无关内容） | 秒间隔与退避仍是用户决策的未验证参数起跑，注释标「待验证」 |
+
+三池端点与字段（同页一手依据，供 #269/#271 对照）：`GET /api/a-share/special-data/limit-up-pool`（涨停：
+`thscode`/`ticker`/`name`/`is_st`/`is_new`/`last_price`/`price_change_ratio_pct`/`limit_up_time`（`HH:MM`）/
+`limit_up_reason`（上游空串已标准化为 `null`）/`continue_day_text`/`continue_day_cnt`/`seal_money`/
+`max_seal_money`（元））、`limit-down-pool`（`first_limit_time`/`last_limit_time`/`turnover_ratio_pct`）、
+`limit-break-pool`（`open_times`/`turnover_ratio_pct`/`turnover`）。三池均分页：`date_ms`（交易日上海零点
+毫秒戳，省略时回退服务端当前自然日）、`page >= 1`、`size 1..200`、`sort_field`/`sort_dir` 白名单（非法
+`1002`、越界 `1003`），`pagination` 给 `total`/`pages`/`size`/`page`。
+
+两处对 #269/#271 的硬约束：**涨停池没有换手率字段**（`turnover_ratio_pct` 只在跌停池与炸板池），故
+`turnover_rate` 对 `pool_type='zt'` 恒 NULL；`turnover`（炸板成交额）文档只写「成交额」**未写单位**，
+响应示例 `1250000000` 推断为元，**待真实响应核验**。
