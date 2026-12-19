@@ -5,8 +5,6 @@ index_daily 业务键 (index_code, trade_date)；raw/qfq、盘面、资讯等表
 注释。每行记录实际来源 source；重复 upsert 幂等（不产生重复行，更新为最新值）。
 """
 
-import hashlib
-import json
 import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -15,10 +13,10 @@ from typing import Any
 from psycopg2.extras import Json, execute_values
 
 from .adapters._num import _decimal
-from qstock_mcp.adapters.base import BAR_FIELDS, BOARD_FIELDS, INDEX_FIELDS, LHB_BASIC_FIELDS, LHB_DETAIL_FIELDS, LHB_STATISTIC_FIELDS, LHB_YYB_CAPITAL_FIELDS, LHB_YYB_MOST_FIELDS, SNAPSHOT_FIELDS, ZT_POOL_FIELDS
+from qstock_mcp.adapters.base import BAR_FIELDS, BOARD_FIELDS, INDEX_FIELDS, LHB_BASIC_FIELDS, LHB_DETAIL_FIELDS, LHB_YYB_CAPITAL_FIELDS, LHB_YYB_MOST_FIELDS, SNAPSHOT_FIELDS, ZT_POOL_FIELDS
 from qstock_core.domain.fields import STRONG_FIELDS
 from qstock_core.utils.dates import add_days
-from qstock_core.read_model.repository import _NEWS_COLS
+from qstock_core.read_model.repository import NEWS_COLS
 
 log = logging.getLogger(__name__)
 
@@ -182,10 +180,6 @@ def clear_qfq_pending(cur, stock_code: str) -> int:
     return cur.rowcount
 
 
-
-
-
-
 def reanchor_daily_qfq(
     cur,
     stock_code: str,
@@ -234,10 +228,6 @@ def reanchor_daily_qfq(
     return True, reanchored
 
 
-
-
-
-
 def insert_qfq_commit(
     cur,
     *,
@@ -267,19 +257,6 @@ def insert_qfq_commit(
     return cur.rowcount
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
 _UPSERT_SNAPSHOT_SQL = """
 INSERT INTO market_snapshot (trade_date, {cols}, source, created_at)
 VALUES %s
@@ -292,9 +269,6 @@ ON CONFLICT (trade_date, stock_code) DO UPDATE SET
         f"{c} = EXCLUDED.{c}" for c in SNAPSHOT_FIELDS if c != "stock_code"
     ),
 )
-
-
-
 
 
 def upsert_snapshot(conn, trade_date: str, rows: list[dict], source: str) -> int:
@@ -315,15 +289,6 @@ def upsert_snapshot(conn, trade_date: str, rows: list[dict], source: str) -> int
         )
     conn.commit()
     return len(values)
-
-
-
-
-
-
-
-
-
 
 
 # ---------------------------------------------------------------- init 轻量初始化（issue #8）
@@ -359,10 +324,6 @@ def upsert_stock_list(conn, rows: list[dict], source: str) -> int:
     return len(values)
 
 
-
-
-
-
 _UPSERT_INDEX_DAILY_SQL = """
 INSERT INTO index_daily (index_code, trade_date, {cols}, source, updated_at)
 VALUES %s
@@ -396,10 +357,6 @@ def upsert_index_daily(conn, index_code: str, rows: list[dict], source: str) -> 
         )
     conn.commit()
     return len(values)
-
-
-
-
 
 
 # ---------------------------------------------------------------- 盘面快照（issue #5）
@@ -757,10 +714,6 @@ def recompute_lhb_statistic(conn, trade_date: str) -> int:
     return n
 
 
-
-
-
-
 _BOARD_HISTORY_COLS = ("trade_date",) + BOARD_FIELDS
 
 _BOARD_HISTORY_UPSERT_SQL = """
@@ -796,8 +749,6 @@ def upsert_board_history(conn, rows: list[dict], source: str) -> int:
         )
     conn.commit()
     return len(values)
-
-
 
 
 _SW_BOARD_VALUATION_COLS = (
@@ -840,15 +791,6 @@ def upsert_sw_board_valuation(conn, rows: list[dict]) -> int:
     return len(values)
 
 
-
-
-
-
-
-
-
-
-
 # ---------------------------------------------------------------- 结论存储（issue #7）
 
 # 业务唯一键 (subject_type, subject_code, trade_date, conclusion_type) 在 schema 层
@@ -870,7 +812,6 @@ SELECT EXISTS (SELECT 1 FROM prior)
 """
 
 
-
 def upsert_conclusion(
     conn,
     subject_type: str,
@@ -886,8 +827,6 @@ def upsert_conclusion(
         existed = cur.fetchone()[0]
     conn.commit()
     return "updated" if existed else "inserted"
-
-
 
 
 # ---------------------------------------------------------------- 资讯条目（issue #24/T2）
@@ -908,7 +847,7 @@ ON CONFLICT (news_code, subject_type, subject_code) DO UPDATE SET
     rating = EXCLUDED.rating,
     raw = EXCLUDED.raw,
     fetched_at = now()
-""".format(cols=", ".join(_NEWS_COLS))
+""".format(cols=", ".join(NEWS_COLS))
 
 # 上游 date 字段实测为 "2026-08-28 19:22:00"；容忍常见变体，解析失败跳过该条
 _NEWS_DATE_FORMATS = ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d")
@@ -988,17 +927,11 @@ def upsert_news_items(
             cur,
             _UPSERT_NEWS_SQL,
             values,
-            template="(" + ", ".join(["%s"] * len(_NEWS_COLS)) + ", now())",
+            template="(" + ", ".join(["%s"] * len(NEWS_COLS)) + ", now())",
         )
     conn.commit()
     inserted = sum(1 for v in values if v[0] not in existing)
     return {"inserted": inserted, "updated": len(values) - inserted, "skipped": skipped}
-
-
-
-
-
-
 
 
 # ---------------------------------------------------------------- 成分字典（issue #73）

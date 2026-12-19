@@ -1,4 +1,5 @@
-"""fetch/query 能力面核心：fetch_market_snapshot 全市场快照落库，query_snapshot 库内查询。
+"""fetch 能力面核心：fetch_market_snapshot 全市场快照落库（#241 起本模块只留写侧；
+`query_snapshot` 库内查询在 `qstock_core.read_model.snapshot`）。
 
 工具函数层（server.py）只做薄包装；本层是测试接缝：注入 fake 适配器 +
 真实 PG 测试库（见 tests/）。快照契约（issue #4）：单次全市场调用，
@@ -36,7 +37,6 @@ from .fetch_chain import (
 )
 from .ledger import record_collection, summarize_attempted
 from qstock_core.domain.output import error as _error
-from qstock_core.read_model.repository import SNAPSHOT_ORDER_COLUMNS, select_latest_snapshot_date, select_snapshot, select_snapshot_aggregate
 from qstock_mcp.repository import upsert_snapshot
 
 log = logging.getLogger(__name__)
@@ -155,7 +155,5 @@ def fetch_market_snapshot(
             "语义为正常而非失败"
         )
     return out
-
-
 
 

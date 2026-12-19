@@ -1,7 +1,7 @@
 """共享只读查询：`query_index_daily`（`index_daily` 纯读，白名单为 7 大主要指数）。
 """
 
-from qstock_core.domain.indices import DEFAULT_INDEX_DAILY_LIMIT, MAJOR_INDICES, _INDEX_NAMES
+from qstock_core.domain.indices import DEFAULT_INDEX_DAILY_LIMIT, MAJOR_INDICES, INDEX_NAMES
 from qstock_core.domain.output import error as _error
 from qstock_core.read_model.repository import select_index_daily
 from qstock_core.runtime.db import connect
@@ -30,7 +30,7 @@ def query_index_daily(
         "end": end,
         "limit": limit,
     }
-    if index_code not in _INDEX_NAMES:
+    if index_code not in INDEX_NAMES:
         options = ", ".join(f"{c}({n})" for c, n in MAJOR_INDICES)
         return _error(tool, params, f"未知指数代码: {index_code}（可选: {options}）")
     if start is not None:
@@ -57,7 +57,7 @@ def query_index_daily(
         "tool": tool,
         "params": params,
         "index_code": index_code,
-        "index_name": _INDEX_NAMES[index_code],
+        "index_name": INDEX_NAMES[index_code],
         "range": {"start": start, "end": end},
         "count": len(rows),
         "rows": rows,

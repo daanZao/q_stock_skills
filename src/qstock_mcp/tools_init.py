@@ -5,9 +5,9 @@
 部分失败才整体 error）。输出自描述 JSON（dict）：status / tool / params /
 schema_files / tables / parts / failed_parts。
 
-query_index_daily（issue #33/T1）：index_daily 已沉淀数据的纯读查询，不触发
-补抓；未知指数代码、坏日期、非法 limit 走统一 error 契约，空结果 count:0
-非错误。
+query_index_daily（issue #33/T1）已由 #241 迁到 `qstock_core.read_model.indices`：
+index_daily 纯读查询，不触发补抓；未知指数代码、坏日期、非法 limit 走统一 error
+契约，空结果 count:0 非错误。
 
 import_board_classification（issue #73，spec #70）：成分字典显式导入入口，
 以文件为准清空重载某 source_system（事务内删除后重载，陈旧行不残留），
@@ -38,7 +38,7 @@ from .adapters import (
     default_adapters,
     default_snapshot_adapters,
 )
-from qstock_core.utils.dates import is_trading_time, normalize_date, today_str
+from qstock_core.utils.dates import is_trading_time, today_str
 from qstock_core.runtime.db import connect
 from .ddl import ensure_schema
 from qstock_core.read_model.catalog import list_tables
@@ -51,14 +51,9 @@ from .fetch_chain import (
 )
 from .ledger import record_collection, summarize_attempted
 from qstock_core.domain.output import error as _error
-from qstock_core.domain.indices import (
-    DEFAULT_INDEX_DAILY_LIMIT,
-    MAJOR_INDICES,
-    _INDEX_NAMES,
-)
+from qstock_core.domain.indices import MAJOR_INDICES
 
 from qstock_mcp.repository import replace_board_classification, upsert_index_daily, upsert_snapshot, upsert_stock_list, upsert_sw_industry_meta
-from qstock_core.read_model.repository import select_index_daily
 from qstock_core.runtime.baostock_lock import baostock_error
 
 log = logging.getLogger(__name__)
@@ -253,13 +248,6 @@ def init_database(
         }
     status = "partial_error" if failed_parts else "ok"
     return {"status": status, **payload}
-
-
-# ------------------------------------------------- query_index_daily（issue #33/T1）
-
-
-
-
 
 
 # ------------------------------------------------- import_board_classification（issue #73）

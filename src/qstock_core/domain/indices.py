@@ -15,7 +15,7 @@ MAJOR_INDICES = (
     ("000688", "科创50"),
 )
 
-_INDEX_NAMES = dict(MAJOR_INDICES)
+INDEX_NAMES = dict(MAJOR_INDICES)
 
 # 缺省返回最近 120 根日线（约半年交易日）；start/end 给定时 limit 仍生效
 DEFAULT_INDEX_DAILY_LIMIT = 120

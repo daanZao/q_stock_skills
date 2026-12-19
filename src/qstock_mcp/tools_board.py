@@ -1,4 +1,5 @@
-"""fetch/query 能力面核心：fetch_board_snapshot 盘面快照落库，query_board_data 库内查询。
+"""fetch 能力面核心：fetch_board_snapshot 盘面快照落库（#241 起本模块只留写侧；
+`query_board_data` 库内查询在 `qstock_core.read_model.board`）。
 
 工具函数层（server.py）只做薄包装；本层是测试接缝：注入 fake 适配器 +
 真实 PG 测试库（见 tests/）。盘面快照契约（issue #5）：按 section
@@ -93,10 +94,9 @@ from .fetch_chain import (
 )
 from qstock_core.read_model.ledger import already_collected
 from qstock_mcp.ledger import record_collection, summarize_attempted
-from qstock_core.utils.bytes import truncate_rows_to_bytes
 from qstock_core.domain.output import error as _error
 from qstock_mcp.repository import BOARD_SECTION_TABLES, recompute_lhb_statistic, replace_lhb_basic_day, replace_lhb_details_day, replace_lhb_yyb_day, upsert_board_rows, upsert_lhb_day
-from qstock_core.read_model.repository import SW_CLASS_SOURCE_SYSTEM, select_board_rows, select_complete_lhb_detail_parent_keys, select_latest_board_date, select_lhb_statistic, select_sw_dict_as_of, select_sw_industry_class_as_of
+from qstock_core.read_model.repository import select_board_rows, select_complete_lhb_detail_parent_keys, select_lhb_statistic
 from qstock_core.domain.indices import MAJOR_INDICES
 
 log = logging.getLogger(__name__)
@@ -268,7 +268,6 @@ def _strong_stocks_section(conn, trade_date: str, started) -> dict:
     if not rows:
         res["empty_kind"] = "no_data_for_date"
     return res
-
 
 
 def _parse_sections(sections) -> list[str]:
@@ -990,7 +989,5 @@ def fetch_board_snapshot(
             out["retry_advice"] = UPSTREAM_RETRY_ADVICE
         return out
     return {"status": "ok", **payload}
-
-
 
 

@@ -33,14 +33,16 @@ SHIMMED_OUT = (
     "mx_quota.py",
     "mx_client.py",
     "tools_baostock.py",
+    "adapters/_bse_codes.py",
 )
 PURE_SUBPACKAGES = ("domain", "utils")
 FORBIDDEN_FOR_PURE = ("psycopg2", "qstock_core.read_model", "qstock_core.runtime", "mcp")
 WRITE_SQL = re.compile(
     r"\b(?:INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|CREATE\s+(?:TABLE|INDEX|VIEW|SEQUENCE)"
-    r"|ALTER\s+TABLE|DROP\s+(?:TABLE|INDEX|VIEW|SEQUENCE)|TRUNCATE)\b",
+    r"|ALTER\s+TABLE|DROP\s+(?:TABLE|INDEX|VIEW|SEQUENCE)|TRUNCATE|DO\s+UPDATE)\b",
     re.IGNORECASE,
 )
+EXECUTE_VALUES_CALL = re.compile(r"\bexecute_values\s*\(")
 COMMIT_CALL = re.compile(r"\.commit\(\)")
 
 
@@ -110,6 +112,8 @@ def test_read_model_contains_no_writes_or_ddl() -> None:
             offenders.append(f"{path.relative_to(SRC)} 出现写语句/DDL")
         if COMMIT_CALL.search(text):
             offenders.append(f"{path.relative_to(SRC)} 出现事务提交")
+        if EXECUTE_VALUES_CALL.search(text):
+            offenders.append(f"{path.relative_to(SRC)} 出现 execute_values 批量写")
 
     assert not offenders, f"read_model 只读：{offenders}"
 

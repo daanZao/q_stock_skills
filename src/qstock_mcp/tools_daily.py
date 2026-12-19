@@ -1,8 +1,8 @@
 """内部 qfq 初始化/追加与固定 qfq 查询。
 
 `initialize_daily_qfq` 与 `append_daily_qfq` 服务全市场 qfq 初始化、日常 raw_identity
-追加和前向事件处理；公共日线查询 `query_daily_qfq` 只读 `stock_daily_qfq`，
-不接受 adj、不触发上游自愈。
+追加和前向事件处理。公共日线查询 `query_daily_qfq` 已由 #241 迁到
+`qstock_core.read_model.daily`（纯读 `stock_daily_qfq`，不接受 adj、不触发上游自愈）。
 
 raw 单日对拍在 `daily_parity.py`，固定 CLI 为
 `qstock-scheduler daily --check --codes A,B [--date D]`。
@@ -23,7 +23,6 @@ from .adapters import (
     default_qfq_event_adapters,
     fetch_failure_kind,
 )
-from qstock_core.domain.codes import normalize_stock_code
 from qstock_core.runtime.baostock_errors import BaostockError
 from qstock_core.utils.dates import resolve_range
 from qstock_core.runtime.db import connect
@@ -37,15 +36,11 @@ from .qfq_backfill import (
 from .qfq_reconcile import reconcile_qfq_event
 from .qfq_refresh import run_qfq_refresh
 from qstock_mcp.repository import QfqBackfillAfterProcessedEvent, reanchor_daily_qfq, replace_daily_qfq, set_qfq_adjustment_status, upsert_qfq_raw_identity
-from qstock_core.read_model.repository import select_daily_qfq, select_latest_qfq_trade_date, select_qfq_mixed_window, select_qfq_pending_rows, select_qfq_anchor_baseline
+from qstock_core.read_model.repository import select_latest_qfq_trade_date, select_qfq_mixed_window, select_qfq_pending_rows, select_qfq_anchor_baseline
 from qstock_core.runtime.runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
 from qstock_core.runtime.baostock_lock import baostock_error
 
 log = logging.getLogger(__name__)
-
-
-
-
 
 
 def initialize_daily_qfq(
@@ -721,7 +716,5 @@ def append_daily_qfq(
         "pending_cleared": refreshed.get("summary", {}).get("pending_cleared"),
     }
     return resumed
-
-
 
 

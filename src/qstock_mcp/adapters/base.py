@@ -35,7 +35,6 @@ from qstock_core.domain.fields import (  # noqa: F401 - 入口侧经此再导出
 )
 
 
-
 def import_akshare():
     """akshare 懒加载（可选依赖 [sources]）：未安装时抛 FetchError。
 

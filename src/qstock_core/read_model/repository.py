@@ -520,7 +520,7 @@ def select_conclusions(
 # 业务唯一键 (news_code, subject_type, subject_code) 在 schema 层钉死
 # （sql/011_news_items.sql）。inserted/updated 判定用写入前预查业务键，
 # 不用 xmax 内部列（conclusions 先例）。
-_NEWS_COLS = (
+NEWS_COLS = (
     "news_code", "subject_type", "subject_code", "information_type",
     "title", "content", "publish_time", "source", "url", "author",
     "ins_name", "rating", "raw",
@@ -528,7 +528,7 @@ _NEWS_COLS = (
 
 # 查询不返回内部列（id/fetched_at）与 raw 原文（select_conclusions 不返回
 # 内部列的同先例）；publish_time 序列化为 ISO 字符串，保证输出 JSON 安全
-_NEWS_QUERY_COLS = tuple(c for c in _NEWS_COLS if c != "raw")
+_NEWS_QUERY_COLS = tuple(c for c in NEWS_COLS if c != "raw")
 
 def _day_start_plus8(yyyymmdd: str) -> str:
     """yyyymmdd → 东八区当日 00:00 的 timestamptz 字面量（与落库时区一致）。"""

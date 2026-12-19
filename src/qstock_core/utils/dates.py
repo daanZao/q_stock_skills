@@ -113,7 +113,6 @@ def is_trading_time(now: datetime | None = None) -> bool:
     return is_trading_day(now.strftime("%Y%m%d")) and _SESSION_OPEN <= now.time() <= _SESSION_CLOSE
 
 
-
 def last_closed_trading_day(now: datetime | None = None) -> str:
     """抓取时刻最近已收盘交易日（ADR 0023）：交易日 15:00 后为当日，否则向前取上一交易日。
 

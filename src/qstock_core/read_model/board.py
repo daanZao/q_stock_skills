@@ -8,7 +8,6 @@ from qstock_core.utils.bytes import truncate_rows_to_bytes
 from qstock_core.utils.dates import normalize_date
 
 
-
 def _sw_industry_class_query(
     conn, tool: str, params: dict, as_of: str | None, code: str | None
 ) -> dict:

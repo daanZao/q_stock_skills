@@ -63,7 +63,7 @@ def _run_db_tool(
 ) -> dict:
     with use_dsn_env(MCP_DSN_ENV):
         try:
-            get_dsn()
+            get_dsn(MCP_DSN_ENV)
         except MissingDsnError as exc:
             return _error(tool, params, str(exc))
         return operation()
@@ -93,7 +93,6 @@ def baostock_lock(
             command=MCP_COMMAND,
             default_owner=MCP_DEFAULT_OWNER,
         )
-
 
 
 @mcp.tool()

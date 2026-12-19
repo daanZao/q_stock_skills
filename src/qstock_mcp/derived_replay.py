@@ -29,10 +29,8 @@ import gzip
 import hashlib
 import json
 import logging
-import math
 import random
 from datetime import datetime, timezone
-from decimal import Decimal
 from pathlib import Path
 from subprocess import CalledProcessError
 from typing import Any
@@ -41,7 +39,7 @@ import psycopg2  # type: ignore[import-untyped]
 from psycopg2.extras import execute_values  # type: ignore[import-untyped]
 
 from qstock_core.domain.fields import STRONG_FIELDS
-from qstock_core.utils.dates import normalize_date, trading_day_window, trading_days_between
+from qstock_core.utils.dates import normalize_date, trading_days_between
 from qstock_core.runtime.db import get_dsn
 from qstock_core.read_model.ledger import already_collected
 from qstock_mcp.ledger import record_collection
@@ -52,10 +50,10 @@ from qstock_core.read_model.derived import (
     DERIVED_SECTION,
     MULTI_ZT_MIN_COUNT,
     MULTI_ZT_WINDOW_DAYS,
-    _canon,
-    _row_key,
-    _rows_sha256,
-    _select_day_rows,
+    canon,
+    row_key,
+    rows_sha256,
+    select_day_rows,
     check_strong_input,
     compute_strong_rows_frozen,
     strong_input_snapshots,
@@ -77,18 +75,10 @@ _UTC = timezone.utc
 # ------------------------------------------------------------------ 通用辅助
 
 
-
-
-
-
-
-
-
-
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, default=_canon) + "\n",
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, default=canon) + "\n",
         encoding="utf-8",
     )
 
@@ -97,18 +87,10 @@ def _file_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-
-
-
-
 # ------------------------------------------------------------------ 输入完整性
 
 
-
-
 # ------------------------------------------------------------------ 派生计算核心
-
-
 
 
 # ------------------------------------------------------------------ 连续窗口重放
@@ -208,17 +190,13 @@ def replay_strong_window(conn, start: str, end: str, *, force: bool = False) -> 
 # ------------------------------------------------------------------ 全量机检与独立抽样
 
 
-
-
-
-
 def sample_strong_delivery(conn, start: str, end: str, *, seed: int = DEFAULT_SAMPLE_SEED) -> dict:
     """独立抽样：Python 侧重算规则（不经 SQL 聚合路径），复核入选理由与负例。"""
     start, end = normalize_date(start), normalize_date(end)
     rng = random.Random(seed)
     findings = []
     for day in trading_days_between(start, end):
-        actual = {r["stock_code"]: r for r in _select_day_rows(conn, day)}
+        actual = {r["stock_code"]: r for r in select_day_rows(conn, day)}
         if not actual:
             continue
         check = check_strong_input(conn, day)
@@ -292,12 +270,12 @@ def export_derived_delivery(
     input_doc = json.loads(input_path.read_text(encoding="utf-8"))
     rows: list[dict] = []
     for day in trading_days_between(start, end):
-        rows.extend(_select_day_rows(conn, day))
+        rows.extend(select_day_rows(conn, day))
     data_path = out / "data" / "strong_stocks.jsonl.gz"
     data_path.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(data_path, "wt", encoding="utf-8") as fh:
         for row in rows:
-            fh.write(_row_key(row) + "\n")
+            fh.write(row_key(row) + "\n")
     manifest = {
         "schema_version": 2,
         "issue": 224,
@@ -321,7 +299,7 @@ def export_derived_delivery(
         },
         "output": {
             "rows": len(rows),
-            "content_sha256": _rows_sha256(rows),
+            "content_sha256": rows_sha256(rows),
             "data": {"relative_path": "data/strong_stocks.jsonl.gz", "file_sha256": _file_sha256(data_path)},
         },
         "verify": {"all_passed": True, "content_sha256": verify["content_sha256"]},
@@ -412,9 +390,5 @@ def run_derived_replay(
 
 
 # ------------------------------------------------------------------ 申万：历史只读 + 当日降级
-
-
-
-
 
 

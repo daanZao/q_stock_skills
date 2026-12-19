@@ -9,13 +9,13 @@ planned_absent（issue #113，spec #111/#102）：已定方向待接线的 secti
 占位缺席——非抓取结果、非故障，消费方（复盘就绪归因）据此区分
 "计划缺席"与"未采集/采集失败/上游无数据"。
 
-select_collection_log 供 query_collection_log 工具（tools_ledger）与调度 CLI
-读取；复盘就绪检查"先读台账而非探测猜测"的依据即本表。
+台账读取（`select_collection_log`、`already_collected`）已由 #241 迁到
+`qstock_core.read_model.ledger`，供 query_collection_log 工具（tools_ledger）与
+调度 CLI 使用；复盘就绪检查"先读台账而非探测猜测"的依据即本表。
 """
 
-import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 
 log = logging.getLogger(__name__)
 
@@ -41,8 +41,6 @@ def summarize_attempted(attempted: list[dict] | None) -> str | None:
         f"{a.get('source')}:{a.get('failure_kind')}:{a.get('error')}" for a in attempted
     )
     return text[:_DETAIL_MAX]
-
-
 
 
 def record_collection(
@@ -86,8 +84,5 @@ def record_collection(
             conn.rollback()
         except Exception:  # noqa: BLE001
             pass
-
-
-
 
 

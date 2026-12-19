@@ -20,7 +20,7 @@ MULTI_ZT_WINDOW_DAYS = 10
 
 MULTI_ZT_MIN_COUNT = 2
 
-def _canon(value: Any) -> Any:
+def canon(value: Any) -> Any:
     if isinstance(value, Decimal):
         return format(value, "f")
     if isinstance(value, float):
@@ -29,16 +29,16 @@ def _canon(value: Any) -> Any:
         return value.isoformat()
     return value
 
-def _row_key(row: dict) -> str:
+def row_key(row: dict) -> str:
     return json.dumps(
-        {k: _canon(row.get(k)) for k in ("trade_date",) + STRONG_FIELDS},
+        {k: canon(row.get(k)) for k in ("trade_date",) + STRONG_FIELDS},
         ensure_ascii=False, sort_keys=True,
     )
 
-def _rows_sha256(rows: list[dict]) -> str:
+def rows_sha256(rows: list[dict]) -> str:
     digest = hashlib.sha256()
     for row in sorted(rows, key=lambda r: (r["trade_date"], r["stock_code"])):
-        digest.update(_row_key(row).encode("utf-8"))
+        digest.update(row_key(row).encode("utf-8"))
         digest.update(b"\n")
     return digest.hexdigest()
 
@@ -55,8 +55,8 @@ def _input_snapshot(conn, columns, query, params, window) -> dict:
         for values in cur:
             row = dict(zip(columns, values, strict=True))
             encoded = json.dumps(
-                {key: _canon(value) for key, value in row.items()},
-                ensure_ascii=False, sort_keys=True, default=_canon,
+                {key: canon(value) for key, value in row.items()},
+                ensure_ascii=False, sort_keys=True, default=canon,
             )
             digest.update(encoded.encode("utf-8"))
             digest.update(b"\n")
@@ -270,7 +270,7 @@ def compute_strong_rows_frozen(conn, trade_date: str, check: dict | None = None)
         "zt_start": zt_start,
     }
 
-def _select_day_rows(conn, trade_date: str) -> list[dict]:
+def select_day_rows(conn, trade_date: str) -> list[dict]:
     with conn.cursor() as cur:
         cur.execute(
             f"SELECT trade_date, {', '.join(STRONG_FIELDS)} FROM strong_stocks"
@@ -292,7 +292,7 @@ def verify_strong_delivery(conn, start: str, end: str) -> dict:
     all_rows: list[dict] = []
     for day in days:
         check = check_strong_input(conn, day)
-        actual = _select_day_rows(conn, day)
+        actual = select_day_rows(conn, day)
         all_rows.extend(actual)
         expected = compute_strong_rows_frozen(conn, day, check)["rows"] if check["complete"] else None
         mismatches = []
@@ -310,7 +310,7 @@ def verify_strong_delivery(conn, start: str, end: str) -> dict:
                         "latest_price", "change_percent", "amount", "turnover_rate", "market_cap",
                     ) else a == b
                     if not same:
-                        mismatches.append({"stock_code": code, "field": field, "expected": _canon(a), "actual": _canon(b)})
+                        mismatches.append({"stock_code": code, "field": field, "expected": canon(a), "actual": canon(b)})
         ledger_ok = already_collected(conn, day, DERIVED_SECTION)
         passed = check["complete"] and ledger_ok and not mismatches
         reports.append({
@@ -332,7 +332,7 @@ def verify_strong_delivery(conn, start: str, end: str) -> dict:
         "days": reports,
         "outside_window_derived_days": outside_days,
         "rows": len(all_rows),
-        "content_sha256": _rows_sha256(all_rows),
+        "content_sha256": rows_sha256(all_rows),
     }
 
 def check_sw_window(conn, start: str, end: str) -> dict:
