@@ -4,10 +4,10 @@ import json
 import psycopg2
 import pytest
 
-from qstock_mcp import scheduler
-from qstock_mcp.qfq_backfill import business_hash, codes_sha256
-from qstock_mcp.qfq_restore_baseline import load_restore_baseline
-from qstock_mcp.repository import insert_qfq_commit, replace_daily_qfq
+from qstock_cli import scheduler
+from qstock_cli.qfq_backfill import business_hash, codes_sha256
+from qstock_cli.qfq_restore_baseline import load_restore_baseline
+from qstock_cli.repository import insert_qfq_commit, replace_daily_qfq
 from qstock_core.read_model.repository import select_qfq_business_rows
 
 
@@ -251,7 +251,7 @@ def test_restore_baseline_production_requires_source_report(
     _seed_qfq(conn)
     conn.close()
     monkeypatch.setattr(
-        "qstock_mcp.qfq_restore_baseline.database_name", lambda conn: "qstock_prod"
+        "qstock_cli.qfq_restore_baseline.database_name", lambda conn: "qstock_prod"
     )
 
     rc = scheduler.main([

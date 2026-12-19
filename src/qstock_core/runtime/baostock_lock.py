@@ -2,6 +2,7 @@
 
 `server.py` 只做薄包装；租约动作、实例归属、参数校验与结构化错误转换在这里。
 CLI 公开动作仅 status/stale force；MCP acquire 由 agent 经用户确认后显式调用。
+MCP 专属的 command/默认 owner 常量在 `qstock_mcp.server`（#242 回迁入口侧）。
 release 关闭本进程已有的 BaostockApi 会话；无活动会话时不创建 client。
 """
 
@@ -28,9 +29,6 @@ BAOSTOCK_ERROR_FIELDS = (
     "budget",
     "error_code",
 )
-MCP_COMMAND = "mcp:baostock_lock"
-MCP_DEFAULT_OWNER = "qstock-mcp"
-
 
 def _params(
     action: str,
@@ -155,8 +153,6 @@ def require_mcp_data_lease(tool: str, params: dict) -> dict | None:
 
 __all__ = [
     "ACTIONS",
-    "MCP_COMMAND",
-    "MCP_DEFAULT_OWNER",
     "baostock_lock",
     "require_mcp_data_lease",
 ]

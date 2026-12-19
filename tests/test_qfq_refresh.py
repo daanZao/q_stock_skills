@@ -3,10 +3,10 @@ from datetime import date, datetime, timedelta, timezone
 
 import psycopg2
 
-from qstock_mcp.adapters import FetchError
-from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
-from qstock_mcp.qfq_backfill import FIELDS, run_qfq_backfill
-from qstock_mcp.qfq_refresh import run_qfq_refresh
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.baostock_adapter import map_qfq_rows
+from qstock_cli.qfq_backfill import FIELDS, run_qfq_backfill
+from qstock_cli.qfq_refresh import run_qfq_refresh
 
 _TZ8 = timezone(timedelta(hours=8))
 NOW = datetime(2026, 11, 20, 20, 0, tzinfo=_TZ8)
@@ -112,7 +112,7 @@ def test_refresh_rejects_real_test_window_over_183_days_before_upstream(
     pg_test, tmp_path, monkeypatch
 ):
     adapter = FakeQfqAdapter([_row("2024-01-02")])
-    monkeypatch.setattr("qstock_mcp.qfq_backfill._default_adapter", lambda: adapter)
+    monkeypatch.setattr("qstock_cli.qfq_backfill._default_adapter", lambda: adapter)
     out = run_qfq_refresh(
         code="600519", start="20240101", end=END, reason="test",
         report_dir=str(tmp_path / "too-long"), throttle=0, now=NOW,
@@ -128,7 +128,7 @@ def test_refresh_allows_explicit_227_full_history_test_recovery(
     pg_test, tmp_path, monkeypatch
 ):
     adapter = FakeQfqAdapter([_row("2024-01-02")])
-    monkeypatch.setattr("qstock_mcp.qfq_backfill._default_adapter", lambda: adapter)
+    monkeypatch.setattr("qstock_cli.qfq_backfill._default_adapter", lambda: adapter)
 
     out = run_qfq_refresh(
         code="600519", end=END, reason="#227 候选核验恢复",
@@ -176,10 +176,10 @@ def test_invalid_refresh_preserves_original_version_and_pending(pg_test, tmp_pat
 def test_refresh_cli_maps_single_code_reason_and_short_test_window(
     pg_test, tmp_path, monkeypatch, capsys
 ):
-    from qstock_mcp import scheduler
+    from qstock_cli import scheduler
 
     adapter = FakeQfqAdapter([_row("2026-06-01")])
-    monkeypatch.setattr("qstock_mcp.qfq_backfill._default_adapter", lambda: adapter)
+    monkeypatch.setattr("qstock_cli.qfq_backfill._default_adapter", lambda: adapter)
     report = tmp_path / "cli-refresh"
     rc = scheduler.main([
         "qfq-refresh", "--code", "600519", "--start", "20260601",
@@ -199,7 +199,7 @@ def test_refresh_allows_explicit_single_code_under_production_guards(
     adapter = FakeQfqAdapter([_row("2024-01-02")])
     monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
     monkeypatch.setattr(
-        "qstock_mcp.qfq_backfill.database_name", lambda conn: "qstock_production"
+        "qstock_cli.qfq_backfill.database_name", lambda conn: "qstock_production"
     )
 
     out = run_qfq_refresh(
@@ -277,7 +277,7 @@ def test_real_resume_cannot_fetch_long_window_created_by_fake(pg_test, tmp_path,
     )
     assert first["status"] == "error"
     no_call = NoCallAdapter()
-    monkeypatch.setattr("qstock_mcp.qfq_backfill._default_adapter", lambda: no_call)
+    monkeypatch.setattr("qstock_cli.qfq_backfill._default_adapter", lambda: no_call)
 
     resumed = run_qfq_refresh(
         code="600519", resume=True, report_dir=str(report), now=NOW,

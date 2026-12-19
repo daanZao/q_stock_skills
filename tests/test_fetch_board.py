@@ -13,8 +13,8 @@ from datetime import date
 
 import psycopg2
 
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.tools_board import fetch_board_snapshot
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.tools_board import fetch_board_snapshot
 
 from fakes import BOARD_ROWS, INDEX_ROWS, LHB_ROWS, STRONG_ROWS, ZT_POOL_ROWS, FakeBoardAdapter
 

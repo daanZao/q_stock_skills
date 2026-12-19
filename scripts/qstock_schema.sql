@@ -1,6 +1,6 @@
 -- qstock active schema for empty PostgreSQL databases.
 -- Baseline: 0.1.0rc1
--- Generated from qstock_mcp.sql migrations; regenerate with scripts/qstock_schema.py.
+-- Generated from qstock_cli.sql migrations; regenerate with scripts/qstock_schema.py.
 -- Run once against an empty database. Data, roles, grants, and upgrades are excluded.
 
 BEGIN;

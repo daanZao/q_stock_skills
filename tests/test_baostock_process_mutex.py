@@ -7,7 +7,9 @@ import sys
 import time
 from pathlib import Path
 
-from qstock_mcp import scheduler, server
+from qstock_mcp import server
+from qstock_cli import scheduler
+import qstock_core.runtime.fundamentals as fundamentals_module
 
 
 def _child_code(root: Path, *, hold: bool) -> str:
@@ -16,9 +18,9 @@ import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from qstock_mcp import scheduler
-from qstock_mcp.adapters.baostock_adapter import BaostockAdapter
-import qstock_mcp.adapters.baostock_adapter as adapter_module
+from qstock_cli import scheduler
+import qstock_core.runtime.fundamentals as fundamentals_module
+from qstock_core.runtime.fundamentals import BaostockFundamentalsAdapter
 
 root = Path({str(root)!r})
 class Api:
@@ -33,10 +35,10 @@ class Api:
                 time.sleep(0.02)
         return {{"profit": [{{"code": code}}], "growth": []}}
 
-adapter_module.BaostockApi = SimpleNamespace(get=lambda: Api())
+fundamentals_module.BaostockApi = SimpleNamespace(get=lambda: Api())
 rc = scheduler.main(
     ["fundamentals", "--codes", "600519"],
-    fundamentals_adapters=[BaostockAdapter()],
+    fundamentals_adapters=[BaostockFundamentalsAdapter()],
 )
 raise SystemExit(rc)
 '''
@@ -70,7 +72,7 @@ def test_active_cli_lease_blocks_other_cli_and_mcp_until_finally_release(
 ):
     monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path))
     monkeypatch.setattr(
-        server.tools_fundamentals,
+        fundamentals_module,
         "get_fundamentals",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("MCP 不得越过实例租约门禁")

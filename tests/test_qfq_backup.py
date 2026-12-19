@@ -6,8 +6,8 @@ import json
 import psycopg2
 import pytest
 
-from qstock_mcp.qfq_backup import backup_qfq, restore_qfq
-from qstock_mcp.qfq_backfill import run_qfq_backfill
+from qstock_cli.qfq_backup import backup_qfq, restore_qfq
+from qstock_cli.qfq_backfill import run_qfq_backfill
 
 from test_qfq_backfill import (
     END, NOW, START, FakeQfqAdapter, _payload, _run,
@@ -123,7 +123,7 @@ def test_run_writes_backup_when_requested(pg_test, tmp_path):
 
 
 def test_cli_restore_dry_run_then_restore(pg_test, tmp_path, capsys):
-    from qstock_mcp import scheduler
+    from qstock_cli import scheduler
 
     adapter = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
     run_dir = tmp_path / "run"

@@ -15,10 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from qstock_mcp.adapters import _lhb_bse, _lhb_sse, _lhb_szse
-from qstock_mcp.adapters._lhb_detail import seat_problem
-from qstock_mcp.adapters._lhb_sina import parse_seat_jsonp, seat_net
-from qstock_mcp.adapters.base import FetchError
+from qstock_cli.adapters import _lhb_bse, _lhb_sse, _lhb_szse
+from qstock_cli.adapters._lhb_detail import seat_problem
+from qstock_cli.adapters._lhb_sina import parse_seat_jsonp, seat_net
+from qstock_core.domain.errors import FetchError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "lhb"
 
@@ -329,7 +329,7 @@ def test_sina_daily_detail_html_two_row_header():
     """真实页面每榜为双行头（首行榜名=指标，次行列头），逐表 skiprows=1 解析。"""
     pd = pytest.importorskip("pandas")
     pytest.importorskip("bs4")
-    from qstock_mcp.adapters._lhb_sina import parse_daily_detail_html
+    from qstock_cli.adapters._lhb_sina import parse_daily_detail_html
 
     rows = parse_daily_detail_html(_text("sina_daily_detail.html"))
     assert len(rows) == 3

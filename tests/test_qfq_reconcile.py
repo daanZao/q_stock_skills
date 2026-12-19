@@ -3,11 +3,11 @@ from decimal import Decimal
 
 import psycopg2
 
-from qstock_mcp.adapters import FetchError
-from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
-from qstock_mcp.qfq_backfill import FIELDS
-from qstock_mcp.qfq_reconcile import reconcile_qfq_event
-from qstock_mcp.tools_daily import initialize_daily_qfq
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.baostock_adapter import map_qfq_rows
+from qstock_cli.qfq_backfill import FIELDS
+from qstock_cli.qfq_reconcile import reconcile_qfq_event
+from qstock_cli.tools_daily import initialize_daily_qfq
 
 
 class InitAdapter:

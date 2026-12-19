@@ -11,8 +11,8 @@ from pathlib import Path
 import psycopg2
 import pytest
 
-from qstock_mcp import tools_init
-from qstock_mcp._sw_classify import ClassificationFileError, parse_sw_classification
+from qstock_cli import tools_init
+from qstock_cli._sw_classify import ClassificationFileError, parse_sw_classification
 
 SAMPLE = Path(__file__).resolve().parent / "fixtures" / "StockClassifyUse_stock.xls"
 

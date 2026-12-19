@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import qstock_mcp.adapters.baostock_adapter as module
+import qstock_cli.adapters.baostock_adapter as module
 from qstock_core.runtime.baostock_api import QueryResult
 from qstock_core.runtime.baostock_lease import BaostockLease
 
@@ -177,6 +177,9 @@ def test_fetch_index_daily_delegates_to_api(monkeypatch, tmp_path):
 
 
 def test_fetch_fundamentals_delegates_to_api(monkeypatch, tmp_path):
+    """基本面透传实现已归共享核心（#242），委托契约在 core 侧验证。"""
+    import qstock_core.runtime.fundamentals as fundamentals_module
+    from qstock_core.runtime.fundamentals import BaostockFundamentalsAdapter
     class FundamentalsApi(FakeApi):
         def fetch_fundamentals(self, code):
             self.fundamentals_code = code
@@ -187,8 +190,11 @@ def test_fetch_fundamentals_delegates_to_api(monkeypatch, tmp_path):
 
     api = FundamentalsApi()
     _install_api(monkeypatch, tmp_path, api)
+    monkeypatch.setattr(
+        fundamentals_module, "BaostockApi", SimpleNamespace(get=lambda: api)
+    )
 
-    payload = module.BaostockAdapter().fetch_fundamentals("600519")
+    payload = BaostockFundamentalsAdapter().fetch_fundamentals("600519")
 
     assert api.fundamentals_code == "sh.600519"
     assert payload == {
@@ -198,7 +204,7 @@ def test_fetch_fundamentals_delegates_to_api(monkeypatch, tmp_path):
 
 
 def test_api_timeout_is_connection_fetch_error(monkeypatch, tmp_path):
-    from qstock_mcp.adapters.base import fetch_failure_kind
+    from qstock_core.domain.errors import fetch_failure_kind
     from qstock_core.runtime.baostock_errors import BaostockTimeout
 
     class TimeoutApi(FakeApi):
@@ -215,9 +221,9 @@ def test_api_timeout_is_connection_fetch_error(monkeypatch, tmp_path):
 
 
 def test_missing_lease_interrupts_fallback_without_retry(monkeypatch, tmp_path):
-    from qstock_mcp.adapters.base import FetchError
+    from qstock_core.domain.errors import FetchError
     from qstock_core.runtime.baostock_errors import BaostockLocked
-    from qstock_mcp.fetch_chain import fetch_stock_list_with_fallback
+    from qstock_cli.fetch_chain import fetch_stock_list_with_fallback
 
     class Primary:
         name = "primary"
@@ -250,7 +256,7 @@ def test_missing_lease_interrupts_fallback_without_retry(monkeypatch, tmp_path):
 
 def test_proxy_failure_is_not_retried_again_by_fallback(monkeypatch, tmp_path):
     from qstock_core.runtime.baostock_errors import BaostockUpstreamError
-    from qstock_mcp.fetch_chain import AllSourcesFailed, fetch_stock_list_with_fallback
+    from qstock_cli.fetch_chain import AllSourcesFailed, fetch_stock_list_with_fallback
 
     class TransientApi(FakeApi):
         def fetch_stock_list(self):

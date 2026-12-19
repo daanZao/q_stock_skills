@@ -7,8 +7,8 @@ from datetime import date
 
 import pytest
 
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.adapters.sina_adapter import SinaAdapter, map_sina_rows
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.sina_adapter import SinaAdapter, map_sina_rows
 
 SINA_RECORDS = [
     {
@@ -39,7 +39,7 @@ SINA_RECORDS = [
 def test_sina_adapter_requests_extra_days_and_filters(monkeypatch):
     stub = _StubAk(_StubFrame(SINA_RECORDS))
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sina_adapter.import_akshare", lambda: stub
+        "qstock_cli.adapters.sina_adapter.import_akshare", lambda: stub
     )
     bars = SinaAdapter().fetch_daily("600519", "20261020", "20261020")
     assert [b["trade_date"] for b in bars] == ["20261020"]
@@ -53,7 +53,7 @@ def test_sina_adapter_requests_extra_days_and_filters(monkeypatch):
 def test_sina_adapter_normalizes_bse_old_code(monkeypatch):
     stub = _StubAk(_StubFrame(SINA_RECORDS))
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sina_adapter.import_akshare", lambda: stub
+        "qstock_cli.adapters.sina_adapter.import_akshare", lambda: stub
     )
     SinaAdapter().fetch_daily("430047", "20261020", "20261020")
     assert stub.calls[0]["symbol"] == "bj920047"
@@ -99,13 +99,13 @@ def test_sina_adapter_empty_and_errors(monkeypatch):
     empty = _StubAk(_StubFrame([]))
     empty.frame.empty = True
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sina_adapter.import_akshare", lambda: empty
+        "qstock_cli.adapters.sina_adapter.import_akshare", lambda: empty
     )
     assert SinaAdapter().fetch_daily("600519", "20261020", "20261020") == []
 
     boom = _StubAk(exc=RuntimeError("ip banned"))
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sina_adapter.import_akshare", lambda: boom
+        "qstock_cli.adapters.sina_adapter.import_akshare", lambda: boom
     )
     with pytest.raises(FetchError, match="新浪日线抓取失败"):
         SinaAdapter().fetch_daily("600519", "20261020", "20261020")

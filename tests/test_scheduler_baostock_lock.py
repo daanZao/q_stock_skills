@@ -9,10 +9,10 @@ from types import SimpleNamespace
 
 import pytest
 
-import qstock_mcp.adapters.baostock_adapter as adapter_module
 import qstock_core.runtime.baostock_api as baostock_api
-from qstock_mcp import scheduler
-from qstock_mcp.adapters.baostock_adapter import BaostockAdapter
+from qstock_cli import scheduler
+from qstock_core.runtime import fundamentals as fundamentals_module
+from qstock_core.runtime.fundamentals import BaostockFundamentalsAdapter
 from qstock_core.runtime.baostock_lease import BaostockBudget, BaostockLease, LeaseIdentity
 
 
@@ -37,7 +37,7 @@ class FundamentalsApi:
 def _install_fundamentals_api(monkeypatch, tmp_path, api):
     monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path))
     monkeypatch.setattr(
-        adapter_module, "BaostockApi", SimpleNamespace(get=lambda: api)
+        fundamentals_module, "BaostockApi", SimpleNamespace(get=lambda: api)
     )
 
 
@@ -45,7 +45,7 @@ def _run_fundamentals(capsys, codes="600519"):
     return _run(
         capsys,
         ["fundamentals", "--codes", codes],
-        fundamentals_adapters=[BaostockAdapter()],
+        fundamentals_adapters=[BaostockFundamentalsAdapter()],
     )
 
 

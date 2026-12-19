@@ -11,15 +11,15 @@ from pathlib import Path
 
 import pytest
 
-from qstock_mcp.adapters._sw_board import (
+from qstock_cli.adapters._sw_board import (
     check_sw_envelope,
     map_sw_analysis_rows,
     map_sw_board_list,
     map_sw_current_rows,
     map_sw_trend_rows,
 )
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.adapters.sw_adapter import SwSResearchAdapter
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.sw_adapter import SwSResearchAdapter
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sw"
 

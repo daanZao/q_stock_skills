@@ -7,8 +7,8 @@ baostock 映射与对外 qfq 读模型（stock_daily_qfq.tradestatus）。
 import psycopg2
 from psycopg2.extras import execute_values
 
-from qstock_mcp.adapters.baostock_adapter import map_baostock_rows
-from qstock_mcp.ddl import ensure_schema
+from qstock_cli.adapters.baostock_adapter import map_baostock_rows
+from qstock_cli.ddl import ensure_schema
 from qstock_core.read_model.daily import query_daily_qfq
 
 from conftest import reset_test_schema

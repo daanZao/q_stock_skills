@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import psycopg2
 
-from qstock_mcp.restore_acceptance import _McpStdioClient
+from qstock_cli.restore_acceptance import _McpStdioClient
 
 MCP_SERVER = Path(sys.executable).with_name("qstock-mcp")
 EXPECTED_TOOLS = {

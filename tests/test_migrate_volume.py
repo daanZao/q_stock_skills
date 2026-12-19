@@ -9,8 +9,8 @@
 
 import psycopg2
 
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.migrate_volume import (
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.migrate_volume import (
     audit_volume_units,
     classify_unit,
     migrate_volume_to_shares,

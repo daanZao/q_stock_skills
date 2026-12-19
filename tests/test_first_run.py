@@ -4,10 +4,10 @@ import json
 
 import psycopg2
 
-from qstock_mcp import scheduler
-from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
+from qstock_cli import scheduler
+from qstock_cli.adapters.baostock_adapter import map_qfq_rows
 from qstock_core.utils.dates import trading_day_window, trading_days_between
-from qstock_mcp.qfq_backfill import FIELDS
+from qstock_cli.qfq_backfill import FIELDS
 from fakes import (
     FakeInitAdapter, FakeSwBoardsAdapter, SW_BOARD_LIST, _sw_history_row,
     trading_rows,
@@ -117,7 +117,7 @@ def test_first_run_90_trading_day_path(
         "000001": _qfq_raw_rows("000001"),
     })
     monkeypatch.setattr(
-        "qstock_mcp.qfq_backfill._default_adapter", lambda: qfq_adapter
+        "qstock_cli.qfq_backfill._default_adapter", lambda: qfq_adapter
     )
 
     rc, init = _run(capsys, ["init"], adapters=[init_adapter])
@@ -146,7 +146,7 @@ def test_first_run_90_trading_day_path(
 
     sw = SwAdapter()
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sw_adapter.SwSResearchAdapter", lambda: sw
+        "qstock_cli.adapters.sw_adapter.SwSResearchAdapter", lambda: sw
     )
     rc, boards = _run(capsys, ["backfill", *WINDOW, "--force"])
     assert rc == 0 and boards["failed_boards"] == []

@@ -7,7 +7,7 @@
 
 import psycopg2
 
-from qstock_mcp.ddl import ensure_schema
+from qstock_cli.ddl import ensure_schema
 
 from conftest import reset_test_schema
 

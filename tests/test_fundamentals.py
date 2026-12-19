@@ -5,7 +5,7 @@ proxy 能力面契约：原样透传上游 payload（不规格化、不落库）
 原因，绝不伪造数据。
 """
 
-from qstock_mcp.tools_fundamentals import get_fundamentals
+from qstock_core.runtime.fundamentals import get_fundamentals
 
 import pytest
 
@@ -115,7 +115,7 @@ def test_json_safe_converts_upstream_types_without_renaming_keys():
     import json
     from datetime import date
 
-    from qstock_mcp.adapters import json_safe
+    from qstock_core.utils.json_safe import json_safe
 
     payload = {
         "指标": "营业总收入",
@@ -163,7 +163,7 @@ def test_planned_absent_declared_even_when_all_sources_fail():
 
 def test_default_chain_finalized():
     """基本面链定稿（issue #115/#121）：akshare → baostock，efinance 已退役摘除。"""
-    from qstock_mcp.adapters import default_fundamentals_adapters
+    from qstock_core.runtime.fundamentals import default_fundamentals_adapters
 
     names = [a.name for a in default_fundamentals_adapters()]
     assert names == ["akshare", "baostock"]
@@ -171,8 +171,8 @@ def test_default_chain_finalized():
 
 def test_akshare_eastmoney_fundamentals_retired_stubs():
     """akshare 东财基本面接口退役桩（issue #121）：显式 unsupported 拒绝。"""
-    from qstock_mcp.adapters import FetchError
-    from qstock_mcp.adapters.akshare_adapter import AkshareAdapter
+    from qstock_core.domain.errors import FetchError
+    from qstock_cli.adapters.akshare_adapter import AkshareAdapter
 
     adapter = AkshareAdapter()
     with pytest.raises(FetchError) as ei:

@@ -5,8 +5,8 @@
 全源失败 error、codes_limit 截断。fixture 级解析在 test_snapshot_adapters.py。
 """
 
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.snapshot_parity import compare_snapshot_sources
+from qstock_core.domain.errors import FetchError
+from qstock_cli.snapshot_parity import compare_snapshot_sources
 
 
 def _row(code, latest=10.0, **kw):

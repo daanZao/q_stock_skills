@@ -6,9 +6,9 @@ from decimal import Decimal
 import psycopg2
 import pytest
 
-from qstock_mcp.adapters import FetchError
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.tools_daily import initialize_daily_qfq
+from qstock_core.domain.errors import FetchError
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.tools_daily import initialize_daily_qfq
 from qstock_core.read_model.daily import query_daily_qfq
 
 
@@ -288,7 +288,7 @@ def test_initialize_qfq_empty_connection_and_write_failures_are_structured(
     def fail_write(*args):
         raise RuntimeError("db unavailable")
 
-    monkeypatch.setattr("qstock_mcp.tools_daily.replace_daily_qfq", fail_write)
+    monkeypatch.setattr("qstock_cli.tools_daily.replace_daily_qfq", fail_write)
     failed = initialize_daily_qfq(
         "600519", start="20050101", end="20240131", adapters=[FakeQfqAdapter(_rows())]
     )
@@ -312,7 +312,7 @@ def test_initialize_qfq_empty_connection_and_write_failures_are_structured(
 
 
 def test_qfq_baostock_mapping_preserves_decimal_prices_and_converts_amount():
-    from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
+    from qstock_cli.adapters.baostock_adapter import map_qfq_rows
 
     fields = [
         "date", "code", "open", "high", "low", "close", "preclose",

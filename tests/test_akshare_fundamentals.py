@@ -1,10 +1,12 @@
-"""akshare 适配器基本面透传（issue #115）：协议解析用录制响应 fixture，零网络。
+"""akshare 基本面透传能力（issue #115；#242 下沉到共享核心）：
+协议解析用录制响应 fixture，零网络。
 
 fixture 为 2026-10-21 真实拉取样本（tests/fixtures/baidu_valuation/）：
 - 600519.json：百度股市通估值近一年五指标日序列（date/value 列）；
 - sina_abstract_600519.json：新浪财务摘要节选（E 维度相关指标 × 最近 5 期）。
 
-fake ak 模块按 fixture 返回 DataFrame 驱动 AkshareAdapter.fetch_fundamentals。
+fake ak 模块按 fixture 返回 DataFrame 驱动
+`qstock_core.runtime.fundamentals.AkshareFundamentalsAdapter.fetch_fundamentals`。
 """
 
 import json
@@ -14,11 +16,11 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from qstock_mcp.adapters import FetchError
-from qstock_mcp.adapters import akshare_adapter
-from qstock_mcp.adapters.akshare_adapter import (
+from qstock_core.domain.errors import FetchError
+from qstock_core.runtime import fundamentals as fundamentals_module
+from qstock_core.runtime.fundamentals import (
     _BAIDU_VALUATION_INDICATORS,
-    AkshareAdapter,
+    AkshareFundamentalsAdapter,
 )
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "baidu_valuation"
@@ -72,8 +74,8 @@ class FakeAk:
 def make_adapter(monkeypatch):
     def _make(**kwargs):
         fake = FakeAk(**kwargs)
-        monkeypatch.setattr(akshare_adapter, "import_akshare", lambda: fake)
-        return AkshareAdapter(), fake
+        monkeypatch.setattr(fundamentals_module, "import_akshare", lambda: fake)
+        return AkshareFundamentalsAdapter(), fake
 
     return _make
 

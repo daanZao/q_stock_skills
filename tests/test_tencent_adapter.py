@@ -15,8 +15,8 @@ from qstock_core.domain.codes import (
     normalize_stock_code,
     to_market_code,
 )
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.adapters.tencent_adapter import (
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.tencent_adapter import (
     TencentAdapter,
     map_tencent_rows,
     parse_kline_response,
@@ -29,7 +29,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "tencent"
 def _no_chunk_pause(monkeypatch):
     """分段限速在测试里置零，避免多段回溯用例真实等待。"""
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.CHUNK_PAUSE_S", 0.0
+        "qstock_cli.adapters.tencent_adapter.CHUNK_PAUSE_S", 0.0
     )
 
 
@@ -190,7 +190,7 @@ def test_fetch_daily_chunks_backwards_and_filters(monkeypatch):
         return eligible[-3:], False  # 模拟小窗口，每次只回溯 3 根
 
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.fetch_kline_rows", fake_rows
+        "qstock_cli.adapters.tencent_adapter.fetch_kline_rows", fake_rows
     )
     bars = TencentAdapter().fetch_daily("600519", "20260105", "20260110")
     assert [b["trade_date"] for b in bars] == [
@@ -211,7 +211,7 @@ def test_fetch_daily_single_request_when_window_fits(monkeypatch):
         return [r for r in rows_all if r[0].replace("-", "") <= end_date], False
 
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.fetch_kline_rows", fake_rows
+        "qstock_cli.adapters.tencent_adapter.fetch_kline_rows", fake_rows
     )
     bars = TencentAdapter().fetch_daily("600519", "20260105", "20260110")
     assert len(bars) == 6
@@ -243,7 +243,7 @@ def test_urllib_connection_errors_classified_as_connection():
     """issue #112：urllib.URLError（未拿到响应）判 connection；HTTPError 判 other。"""
     from urllib.error import HTTPError, URLError
 
-    from qstock_mcp.adapters.base import fetch_failure_kind
+    from qstock_core.domain.errors import fetch_failure_kind
 
     try:
         raise FetchError("腾讯K线传输错误") from URLError("connection reset")
@@ -299,12 +299,12 @@ def test_fetch_daily_marks_adjust_fallback(monkeypatch, caplog):
     adapter = TencentAdapter()
     assert adapter.adjust_fallback is False
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.fetch_kline_rows",
+        "qstock_cli.adapters.tencent_adapter.fetch_kline_rows",
         lambda symbol, end_date, adjust: (
             [_raw_row("2026-10-20", 10.0)], True
         ),
     )
-    with caplog.at_level("WARNING", logger="qstock_mcp.adapters.tencent_adapter"):
+    with caplog.at_level("WARNING", logger="qstock_cli.adapters.tencent_adapter"):
         bars = adapter.fetch_daily("920047", "20261020", "20261020")
     assert adapter.adjust_fallback is True
     assert [b["trade_date"] for b in bars] == ["20261020"]
@@ -314,7 +314,7 @@ def test_fetch_daily_marks_adjust_fallback(monkeypatch, caplog):
 def test_fetch_daily_no_fallback_flag_stays_false(monkeypatch):
     adapter = TencentAdapter()
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.fetch_kline_rows",
+        "qstock_cli.adapters.tencent_adapter.fetch_kline_rows",
         lambda symbol, end_date, adjust: (
             [_raw_row("2026-10-20", 10.0)], False
         ),

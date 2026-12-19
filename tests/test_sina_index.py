@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.adapters.sina_adapter import (
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.sina_adapter import (
     SinaAdapter,
     parse_sina_index_quotes,
     to_sina_index_code,
@@ -62,7 +62,7 @@ def test_fetch_indices_and_spot(monkeypatch):
     raw = (FIXTURES / "index_batch_quote.txt").read_bytes().decode("gbk")
     calls: list[tuple[str, ...]] = []
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sina_adapter.fetch_sina_index_quotes",
+        "qstock_cli.adapters.sina_adapter.fetch_sina_index_quotes",
         lambda codes: calls.append(tuple(codes)) or raw,
     )
     adapter = SinaAdapter()
@@ -75,14 +75,14 @@ def test_fetch_indices_and_spot(monkeypatch):
     assert [r["index_code"] for r in spot] == ["000688"]
     assert calls[1] == ("sh000688",)
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sina_adapter.fetch_sina_index_quotes", lambda codes: ""
+        "qstock_cli.adapters.sina_adapter.fetch_sina_index_quotes", lambda codes: ""
     )
     assert adapter.fetch_index_spot("000688") == []
 
 
 def test_fetch_indices_empty_raises_fetch_error(monkeypatch):
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sina_adapter.fetch_sina_index_quotes", lambda codes: ""
+        "qstock_cli.adapters.sina_adapter.fetch_sina_index_quotes", lambda codes: ""
     )
     with pytest.raises(FetchError, match="为空"):
         SinaAdapter().fetch_indices("20261023")

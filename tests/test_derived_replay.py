@@ -8,8 +8,8 @@ from psycopg2.extras import execute_values
 
 from qstock_core.utils.dates import trading_day_window, trading_days_between
 from qstock_core.read_model.derived import DERIVED_SECTION, check_strong_input, check_sw_window, compute_strong_rows_frozen, compute_sw_fallback_rows, verify_strong_delivery
-from qstock_mcp.derived_replay import export_derived_delivery, replay_strong_window, sample_strong_delivery
-from qstock_mcp.ledger import record_collection
+from qstock_cli.derived_replay import export_derived_delivery, replay_strong_window, sample_strong_delivery
+from qstock_cli.ledger import record_collection
 
 END = "20261126"
 PREV = trading_days_between(*trading_day_window(2, END))[0]
@@ -169,7 +169,7 @@ def test_revision_removes_deselected_rows(conn):
 def test_failed_day_keeps_old_version_and_resume(conn, monkeypatch):
     _seed_strong(conn)
     _insert_old_strong(conn, PREV)
-    import qstock_mcp.derived_replay as dr
+    import qstock_cli.derived_replay as dr
 
     original = dr.compute_strong_rows_frozen
 
@@ -298,8 +298,8 @@ def test_outside_window_inputs_not_written_as_targets(conn):
 
 
 def test_run_derived_replay_entry_and_testdb_gate(conn, pg_test, tmp_path, monkeypatch):
-    from qstock_mcp.derived_replay import run_derived_replay
-    import qstock_mcp.derived_replay as dr
+    from qstock_cli.derived_replay import run_derived_replay
+    import qstock_cli.derived_replay as dr
 
     _seed_strong(conn)
     input_manifest = tmp_path / "input.json"
@@ -326,8 +326,8 @@ def test_run_derived_replay_entry_and_testdb_gate(conn, pg_test, tmp_path, monke
 def test_derived_replay_production_requires_explicit_write_enable(
     conn, pg_test, tmp_path, monkeypatch
 ):
-    from qstock_mcp.derived_replay import run_derived_replay
-    import qstock_mcp.derived_replay as dr
+    from qstock_cli.derived_replay import run_derived_replay
+    import qstock_cli.derived_replay as dr
 
     _seed_strong(conn)
     monkeypatch.setattr(dr, "database_name", lambda conn: "qstock_prod")

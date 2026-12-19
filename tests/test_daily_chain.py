@@ -7,8 +7,9 @@
 import pytest
 
 from fakes import FakeAdapter
-from qstock_mcp.adapters import FetchError, default_daily_adapters
-from qstock_mcp.daily_parity import compare_daily_sources
+from qstock_cli.adapters import default_daily_adapters
+from qstock_core.domain.errors import FetchError
+from qstock_cli.daily_parity import compare_daily_sources
 
 TRADE_DATE = "20261020"
 

@@ -12,19 +12,20 @@ import pytest
 from psycopg2 import sql
 from psycopg2.extensions import make_dsn
 
-from qstock_mcp.adapters.base import BOARD_FIELDS, ZT_POOL_FIELDS, json_safe
-from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.direct_delivery import run_direct_export, run_direct_restore
-from qstock_mcp.ledger import record_collection
-from qstock_mcp.qfq_backfill import (
+from qstock_core.domain.fields import BOARD_FIELDS, ZT_POOL_FIELDS
+from qstock_core.utils.json_safe import json_safe
+from qstock_cli.adapters.baostock_adapter import map_qfq_rows
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.direct_delivery import run_direct_export, run_direct_restore
+from qstock_cli.ledger import record_collection
+from qstock_cli.qfq_backfill import (
     FIELDS,
     business_hash,
     db_identity,
     response_sha256,
     run_qfq_backfill,
 )
-from qstock_mcp.repository import insert_qfq_commit, replace_daily_qfq_rows, upsert_board_history, upsert_board_rows, upsert_stock_list
+from qstock_cli.repository import insert_qfq_commit, replace_daily_qfq_rows, upsert_board_history, upsert_board_rows, upsert_stock_list
 from qstock_core.read_model.repository import select_qfq_business_rows
 
 from conftest import MAINT_DSN
@@ -539,7 +540,7 @@ def test_other_families_restore_into_empty_cross_database(pg_test, restore_dsn, 
 
 
 def test_cli_direct_export_and_restore(pg_test, restore_dsn, tmp_path, monkeypatch, capsys):
-    from qstock_mcp import scheduler
+    from qstock_cli import scheduler
 
     lineage, acceptance = _seed_qfq(pg_test, tmp_path)
     report_dir = tmp_path / "delivery"
@@ -667,7 +668,7 @@ def test_generic_restore_rejects_unregistered_manifest_table(pg_test, restore_ds
 
 
 def test_cli_reference_export_is_json_safe(pg_test, tmp_path, capsys):
-    from qstock_mcp import scheduler
+    from qstock_cli import scheduler
 
     _seed_reference(pg_test)
     rc = scheduler.main([

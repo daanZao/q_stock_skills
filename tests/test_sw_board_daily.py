@@ -15,7 +15,7 @@ import pytest
 from psycopg2.extras import execute_values
 
 from qstock_core.read_model import sw_board as tools_sw_board
-from qstock_mcp.ddl import ensure_schema
+from qstock_cli.ddl import ensure_schema
 
 
 @pytest.fixture(autouse=True)

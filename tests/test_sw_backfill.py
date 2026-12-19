@@ -12,12 +12,12 @@ from datetime import datetime, timedelta, timezone
 import psycopg2
 import pytest
 
-from qstock_mcp import scheduler
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.ledger import record_collection
-from qstock_mcp.repository import upsert_board_history
-from qstock_mcp.tools_backfill import fetch_sw_boards_backfill
+from qstock_cli import scheduler
+from qstock_core.domain.errors import FetchError
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.ledger import record_collection
+from qstock_cli.repository import upsert_board_history
+from qstock_cli.tools_backfill import fetch_sw_boards_backfill
 
 from fakes import FakeSwBoardsAdapter, SW_BOARD_LIST
 
@@ -265,7 +265,7 @@ def test_sw_backfill_single_board_failure_isolated(pg_ready):
 
 def test_cli_backfill_source_sw(pg_ready, capsys, monkeypatch):
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sw_adapter.SwSResearchAdapter",
+        "qstock_cli.adapters.sw_adapter.SwSResearchAdapter",
         lambda *a, **k: _adapter_with_window(),
     )
     rc = scheduler.main(["backfill", "--source", "sw",
@@ -281,7 +281,7 @@ def test_cli_backfill_source_sw(pg_ready, capsys, monkeypatch):
 def test_cli_backfill_trading_day_window_and_force(pg_ready, capsys, monkeypatch):
     adapter = _adapter_with_window()
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sw_adapter.SwSResearchAdapter",
+        "qstock_cli.adapters.sw_adapter.SwSResearchAdapter",
         lambda *a, **k: adapter,
     )
     rc = scheduler.main([
@@ -298,7 +298,7 @@ def test_cli_backfill_trading_day_window_and_force(pg_ready, capsys, monkeypatch
 def test_cli_backfill_default_is_sw(pg_ready, capsys, monkeypatch):
     """--source 缺省 = sw（issue #121 定稿）：走申万回补入口，不再回落东财。"""
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sw_adapter.SwSResearchAdapter",
+        "qstock_cli.adapters.sw_adapter.SwSResearchAdapter",
         lambda *a, **k: _adapter_with_window(),
     )
     rc = scheduler.main(["backfill", "--start", "20261001", "--end", END])

@@ -13,13 +13,17 @@ from qstock_core.runtime.db import MissingDsnError, get_dsn, use_dsn_env
 from qstock_core.domain.output import error as _error
 
 from qstock_core.runtime.baostock_lock import (
-    MCP_COMMAND,
-    MCP_DEFAULT_OWNER,
     baostock_lock as _core_baostock_lock,
     require_mcp_data_lease,
 )
 
+# MCP 专属租约标识（#242 从 core.runtime.baostock_lock 回迁入口侧）：锁文件里
+# command/owner 记录的是本入口的调用方，不进共享核心的契约面。
+MCP_COMMAND = "mcp:baostock_lock"
+MCP_DEFAULT_OWNER = "qstock-mcp"
 
+
+from qstock_core.runtime import fundamentals as _fundamentals
 from qstock_core.read_model.board import query_board_data as _read_board_data
 from qstock_core.read_model.daily import query_daily_qfq as _read_daily_qfq
 from qstock_core.read_model.indices import query_index_daily as _read_index_daily
@@ -27,7 +31,6 @@ from qstock_core.read_model.snapshot import query_snapshot as _read_snapshot
 from qstock_core.read_model.sw_board import query_sw_board_daily as _read_sw_board_daily
 from . import (
     tools_conclusions,
-    tools_fundamentals,
     tools_ledger,
     tools_mx,
 )
@@ -271,7 +274,7 @@ def get_fundamentals(stock_code: str) -> dict:
     return _run_baostock_tool(
         "get_fundamentals",
         {"stock_code": stock_code},
-        lambda: tools_fundamentals.get_fundamentals(stock_code),
+        lambda: _fundamentals.get_fundamentals(stock_code),
     )
 
 

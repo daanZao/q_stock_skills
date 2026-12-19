@@ -1,4 +1,5 @@
-"""fallback 编排共享内核的接缝测试：fake 适配器，不触网不触库。
+"""fallback 编排共享内核的接缝测试：fake 适配器，不触网不触库（内核在
+qstock_core.runtime.fallback；本文件经 CLI 的现役链包装进入，退避 sleep 亦在那里）。
 
 契约（issue #3）：按链顺序 fallback；每源最多重试 2 次（即每源最多尝试
 3 次）；空结果视为成功；全失败时报 attempted_sources（每个源的错误原因），
@@ -8,7 +9,7 @@
 
 import pytest
 
-from qstock_mcp.fetch_chain import AllSourcesFailed, fetch_snapshot_with_fallback
+from qstock_cli.fetch_chain import AllSourcesFailed, fetch_snapshot_with_fallback
 
 from fakes import FakeSnapshotAdapter, SNAPSHOT_ROWS
 
@@ -75,7 +76,7 @@ def test_empty_rows_is_success_not_fallback():
 def test_retry_backoff_sleeps_increasing_with_jitter(monkeypatch):
     """同源重试间退避（issue #87）：0.5s/1s 基数 ±25% 抖动（区间互不重叠）。"""
     sleeps = []
-    monkeypatch.setattr("qstock_mcp.fetch_chain.sleep", sleeps.append)
+    monkeypatch.setattr("qstock_core.runtime.fallback.sleep", sleeps.append)
     tx = _fake("tencent", fail_times=3)  # 3 次尝试全败 → 2 次退避
     sn = _fake("sina")
     result = fetch_snapshot_with_fallback([tx, sn])
@@ -87,7 +88,7 @@ def test_retry_backoff_sleeps_increasing_with_jitter(monkeypatch):
 
 def test_unsupported_source_not_retried():
     """by-design 不支持的源单次即弃（issue #87），记录 attempts=1 并正常 fallback。"""
-    from qstock_mcp.adapters import FetchError
+    from qstock_core.domain.errors import FetchError
 
     tx = _fake("tencent", fail_times=99,
                exc=FetchError("tencent 不支持该能力", kind="unsupported"))

@@ -3,10 +3,10 @@
 import psycopg2
 import pytest
 
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.ledger import record_collection
-from qstock_mcp.repository import upsert_stock_list
-from qstock_mcp.tools_strong import compute_strong_rows
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.ledger import record_collection
+from qstock_cli.repository import upsert_stock_list
+from qstock_cli.tools_strong import compute_strong_rows
 
 
 def _conn(pg_test):
@@ -85,7 +85,7 @@ def test_sw_board_latest_date_and_aggregation_use_fixed_qfq(pg_test, monkeypatch
 
 
 def test_qfq_coverage_rejects_pending_even_when_dates_are_complete(pg_test):
-    from qstock_mcp.tools_coverage import verify_history_coverage
+    from qstock_cli.tools_coverage import verify_history_coverage
 
     conn = _conn(pg_test)
     upsert_stock_list(conn, [{"stock_code": "600519", "stock_name": "贵州茅台"}], "fake")

@@ -125,7 +125,7 @@ export PG_DSN=postgresql://localhost/qstock_test_direct_restore
 
 ```bash
 .venv/bin/pytest -q tests/test_direct_delivery.py
-.venv/bin/mypy src/qstock_mcp/direct_delivery.py src/qstock_mcp/scheduler.py
+.venv/bin/mypy src/qstock_cli/direct_delivery.py src/qstock_cli/scheduler.py
 ```
 
 测试使用真实 `qstock_test*` 跨数据库，覆盖 dry-run 零写入、正式恢复、独立哈希重算、目标冲突、新鲜度、写后核验失败回滚、pending/硬验收/混合证据阻断，以及申万 trend/current、THS 逐日台账和参考事实恢复。

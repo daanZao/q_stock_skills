@@ -12,10 +12,10 @@
 import json
 
 import psycopg2
-from qstock_mcp import scheduler
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.tools_coverage import verify_history_coverage
-from qstock_mcp.tools_morning import fetch_sw_board_valuation_day
+from qstock_cli import scheduler
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.tools_coverage import verify_history_coverage
+from qstock_cli.tools_morning import fetch_sw_board_valuation_day
 from fakes import FakeSwBoardsAdapter, SW_VALUATION_ROWS
 
 TARGET = "20261217"
@@ -167,7 +167,7 @@ def test_fetch_sw_board_valuation_day_empty_when_report_not_published(pg_test):
 
 def test_cli_sw_boards_valuation_dispatch_and_conflict(pg_test, capsys, monkeypatch):
     monkeypatch.setattr(
-        "qstock_mcp.tools_morning.fetch_sw_board_valuation_day",
+        "qstock_cli.tools_morning.fetch_sw_board_valuation_day",
         lambda date_arg=None: {
             "tool": "fetch_sw_board_valuation_day",
             "trade_date": date_arg or TARGET,

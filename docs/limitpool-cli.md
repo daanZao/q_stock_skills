@@ -47,7 +47,7 @@ qstock-scheduler limitpool --probe
 
 ## 数据库变更脚本与回滚（AGENTS.md 数据库纪律）
 
-迁移脚本 `src/qstock_mcp/sql/017_zt_pool_ths_columns.sql`（幂等，
+迁移脚本 `src/qstock_cli/sql/017_zt_pool_ths_columns.sql`（幂等，
 ADD COLUMN IF NOT EXISTS）：zt_pool 加 `sealed_amount`（封单额，万元，
 ADR 0006）与 `reason_type`（涨停原因题材）两列。schema 初始化与迁移只经
 CLI（轻量初始化 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等
@@ -56,7 +56,7 @@ MCP 任意工具都不再隐式执行 `ensure_schema`，不能依赖工具调用
 手工执行亦可重复运行：
 
 ```bash
-psql "$PG_DSN" -f src/qstock_mcp/sql/017_zt_pool_ths_columns.sql
+psql "$PG_DSN" -f src/qstock_cli/sql/017_zt_pool_ths_columns.sql
 ```
 
 回滚（幂等，可重复执行）：

@@ -6,11 +6,12 @@
 import json
 
 
-# 返回体量硬上限（query_collection_log 契约）：超限从最旧行起截断
-MAX_LOG_BYTES = 50 * 1024
+# 工具响应的 JSON 体量预算（契约 ≤50KB）：query_collection_log 与
+# query_board_data(sw_industry_class) 共用同一上限，超限从尾部截断
+MAX_JSON_BYTES = 50 * 1024
 
 def truncate_rows_to_bytes(
-    rows: list[dict], max_bytes: int = MAX_LOG_BYTES
+    rows: list[dict], max_bytes: int = MAX_JSON_BYTES
 ) -> tuple[list[dict], bool]:
     """按 JSON 体量上限截断行列表，返回 (保留行, 是否截断)。
 

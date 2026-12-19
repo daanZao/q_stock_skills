@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from qstock_mcp import scheduler, tools_init
+from qstock_cli import scheduler, tools_init
 
 
 class _FakeConn:

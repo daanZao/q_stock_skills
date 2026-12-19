@@ -384,7 +384,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
   .venv/bin/qstock-scheduler sw-meta
   ```
 
-- **关键参数**：无参数；种子随仓库内置（`src/qstock_mcp/data/sw_industry_meta.csv`），重复执行行数不变。名称修正流程为改种子 CSV 后重跑本命令。stdout 输出 JSON，退出码 0 成功 / 1 失败 / 2 参数错误。
+- **关键参数**：无参数；种子随仓库内置（`src/qstock_cli/data/sw_industry_meta.csv`），重复执行行数不变。名称修正流程为改种子 CSV 后重跑本命令。stdout 输出 JSON，退出码 0 成功 / 1 失败 / 2 参数错误。
 - **结果判断**：检查 `status` 与 `rows`。
 - **详细手册**：[申万板块 CLI](sw-boards-cli.md)。
 

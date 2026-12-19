@@ -127,7 +127,7 @@ _Avoid_: 采集日志、抓取记录
 _Avoid_: 跳过 section、禁用 section
 
 **表承载契约**:
-每张表的写入方与读取方在其 DDL 文件头注释成文（`src/qstock_mcp/sql/NNN_*.sql` 头注"承载：写 X；读 Y"）；新增表或新写入路径必须同步头注。
+每张表的写入方与读取方在其 DDL 文件头注释成文（`src/qstock_cli/sql/NNN_*.sql` 头注"承载：写 X；读 Y"）；新增表或新写入路径必须同步头注。
 
 **停牌占位行**:
 `query_daily_qfq` 对停牌交易日输出的占位行：`tradestatus=0` 为权威标注（其余源为 null），无标注时启发式兜底（OHLC 全等且 volume/change_percent 为 null），行带 `suspended`/`suspended_basis` 字段。消费方（indicator-tools 等）按"无该交易日数据"剔除，不填充不伪造，剔除明细记 `excluded_suspended`（决策见 `docs/adr/0009`）。

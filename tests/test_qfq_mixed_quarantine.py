@@ -2,12 +2,12 @@
 
 import psycopg2
 
-from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
-from qstock_mcp.qfq_backfill import FIELDS, business_hash
-from qstock_mcp.qfq_backup import backup_qfq, restore_qfq
-from qstock_mcp.repository import insert_qfq_commit, replace_daily_qfq_rows
+from qstock_cli.adapters.baostock_adapter import map_qfq_rows
+from qstock_cli.qfq_backfill import FIELDS, business_hash
+from qstock_cli.qfq_backup import backup_qfq, restore_qfq
+from qstock_cli.repository import insert_qfq_commit, replace_daily_qfq_rows
 from qstock_core.read_model.repository import select_qfq_business_rows
-from qstock_mcp.tools_daily import append_daily_qfq, initialize_daily_qfq
+from qstock_cli.tools_daily import append_daily_qfq, initialize_daily_qfq
 from qstock_core.read_model.daily import query_daily_qfq
 
 _CODE = "600519"

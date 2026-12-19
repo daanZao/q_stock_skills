@@ -12,11 +12,11 @@ from datetime import date
 import psycopg2
 import pytest
 
-from qstock_mcp import scheduler
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.sw_board_parity import compare_sw_board_sources
-from qstock_mcp.tools_board import (
+from qstock_cli import scheduler
+from qstock_core.domain.errors import FetchError
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.sw_board_parity import compare_sw_board_sources
+from qstock_cli.tools_board import (
     PLANNED_ABSENT_BOARD_FIELDS,
     fetch_board_snapshot,
 )
@@ -94,7 +94,7 @@ def test_boards_section_lands_sw_rows(pg_ready):
 
 def test_boards_section_sw_chain_when_not_injected(pg_ready, monkeypatch):
     """未注入适配器时 boards 段解析为申万单源链（default_boards_adapters）。"""
-    from qstock_mcp import tools_board
+    from qstock_cli import tools_board
 
     monkeypatch.setattr(
         tools_board, "default_boards_adapters",
@@ -221,7 +221,7 @@ def test_parity_limit_scope(pg_ready, capsys):
 def test_cli_sw_dict_refresh(pg_ready, capsys, monkeypatch):
     """申万分类 xls（fake 返回内置 fixture 字节）→ 清空重载 'sw' 体系。"""
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sw_adapter.SwSResearchAdapter",
+        "qstock_cli.adapters.sw_adapter.SwSResearchAdapter",
         lambda *a, **k: FakeSwBoardsAdapter(),
     )
     rc, out = _run(capsys, ["sw-dict"], None)
@@ -252,10 +252,10 @@ def test_cli_sw_dict_refresh(pg_ready, capsys, monkeypatch):
 
 
 def test_refresh_sw_dict_download_failure(pg_ready, monkeypatch):
-    from qstock_mcp import tools_init
+    from qstock_cli import tools_init
 
     monkeypatch.setattr(
-        "qstock_mcp.adapters.sw_adapter.SwSResearchAdapter",
+        "qstock_cli.adapters.sw_adapter.SwSResearchAdapter",
         lambda *a, **k: FakeSwBoardsAdapter(fail=("class_file",)),
     )
     result = tools_init.refresh_sw_dict()

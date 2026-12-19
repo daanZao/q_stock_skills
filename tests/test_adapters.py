@@ -10,21 +10,21 @@ import socket
 
 import pytest
 
-import qstock_mcp.adapters  # noqa: F401 - 导入即装配全局 socket 超时（issue #88）
+import qstock_cli.adapters  # noqa: F401 - 导入即装配全局 socket 超时（issue #88）
 
-from qstock_mcp.adapters._num import _money_cn
-from qstock_mcp.adapters._lhb_yyb import (
+from qstock_cli.adapters._num import _money_cn
+from qstock_cli.adapters._lhb_yyb import (
     map_lhb_yyb_capital_rows,
     map_lhb_yyb_most_rows,
 )
-from qstock_mcp.adapters.baostock_adapter import (
+from qstock_cli.adapters.baostock_adapter import (
     BaostockAdapter,
     map_astock_daily_rows,
     map_baostock_rows,
     map_stock_basic_rows,
-    to_baostock_code,
 )
-from qstock_mcp.adapters.base import FetchError, is_bse_code
+from qstock_core.domain.codes import is_bse_code, to_baostock_code
+from qstock_core.domain.errors import FetchError
 
 
 def test_default_socket_timeout_assembled():
@@ -189,7 +189,7 @@ def test_baostock_rejects_all_board_sections():
 
 def test_baostock_fields_include_turn():
     """issue #112：单股日线 _FIELDS 补 turn，恢复换手率（个股/指数实测均可用）。"""
-    from qstock_mcp.adapters.baostock_adapter import _FIELDS
+    from qstock_cli.adapters.baostock_adapter import _FIELDS
 
     assert "turn" in _FIELDS.split(",")
 
@@ -205,9 +205,9 @@ def test_baostock_mapping_turnover_rate_from_turn():
 
 def test_legacy_adjustment_adapter_surface_removed():
     """#234：旧 B 适配器链与旧因子映射退出，raw/qfq 现役入口保留。"""
-    from qstock_mcp import adapters
-    from qstock_mcp.adapters import baostock_adapter, base
-    from qstock_mcp.adapters.akshare_adapter import AkshareAdapter
+    from qstock_cli import adapters
+    from qstock_cli.adapters import baostock_adapter, base
+    from qstock_cli.adapters.akshare_adapter import AkshareAdapter
 
     assert not hasattr(adapters, "default_adjustment_adapters")
     assert "default_adjustment_adapters" not in adapters.__all__
@@ -227,7 +227,7 @@ def test_qfq_factor_mapping_uses_fore_only():
     """#212/#234：单票 qfq 因子历史只映射 fore，不读取 back/adjustFacto(r)。"""
     from decimal import Decimal
 
-    from qstock_mcp.adapters.baostock_adapter import map_qfq_factor_rows
+    from qstock_cli.adapters.baostock_adapter import map_qfq_factor_rows
 
     fields = "code,dividOperateDate,foreAdjustFactor,backAdjustFactor,adjustFacto".split(",")
     rows = [["sh.600519", "2023-06-30", "0.898366", "6.889798", "0.988591"]]

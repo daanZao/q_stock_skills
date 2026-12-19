@@ -16,13 +16,14 @@ from pathlib import Path
 
 import pytest
 
-from qstock_mcp.adapters import _snapshot_codes
-from qstock_mcp.adapters.base import FetchError, SNAPSHOT_FIELDS
-from qstock_mcp.adapters.sina_adapter import (
+from qstock_cli.adapters import _snapshot_codes
+from qstock_core.domain.errors import FetchError
+from qstock_core.domain.fields import SNAPSHOT_FIELDS
+from qstock_cli.adapters.sina_adapter import (
     SinaSnapshotAdapter,
     parse_sina_spot_rows,
 )
-from qstock_mcp.adapters.tencent_adapter import (
+from qstock_cli.adapters.tencent_adapter import (
     TencentRankAdapter,
     TencentSnapshotAdapter,
     parse_qt_quotes,
@@ -111,10 +112,10 @@ def test_parse_qt_quotes_empty_fields_map_none():
 
 def _qt_adapter(provider, monkeypatch, batch_size=3):
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.QT_BATCH_SIZE", batch_size
+        "qstock_cli.adapters.tencent_adapter.QT_BATCH_SIZE", batch_size
     )
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.QT_BATCH_PAUSE_S", 0.0
+        "qstock_cli.adapters.tencent_adapter.QT_BATCH_PAUSE_S", 0.0
     )
     calls: list[list[str]] = []
 
@@ -123,7 +124,7 @@ def _qt_adapter(provider, monkeypatch, batch_size=3):
         return QT_TEXT
 
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.fetch_qt_quotes", fake_fetch
+        "qstock_cli.adapters.tencent_adapter.fetch_qt_quotes", fake_fetch
     )
     return TencentSnapshotAdapter(codes_provider=provider), calls
 
@@ -184,10 +185,10 @@ def test_parse_rank_page_bad_payload():
 
 def test_rank_adapter_paginates_by_total_and_dedups(monkeypatch):
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.RANK_PAGE_SIZE", 3
+        "qstock_cli.adapters.tencent_adapter.RANK_PAGE_SIZE", 3
     )
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.RANK_PAGE_PAUSE_S", 0.0
+        "qstock_cli.adapters.tencent_adapter.RANK_PAGE_PAUSE_S", 0.0
     )
     page_rows = RANK_PAYLOAD["data"]["rank_list"]
     offsets: list[int] = []
@@ -199,7 +200,7 @@ def test_rank_adapter_paginates_by_total_and_dedups(monkeypatch):
         return {"code": 0, "data": {"total": 4, "rank_list": page_rows[2:4]}}
 
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.fetch_rank_page", fake_page
+        "qstock_cli.adapters.tencent_adapter.fetch_rank_page", fake_page
     )
     result = TencentRankAdapter().fetch_market_snapshot()
     assert offsets == [0, 3]  # total=4、页大小 3 → 第 2 页 offset=3
@@ -236,8 +237,8 @@ def test_parse_sina_spot_rows_units_and_gaps():
 
 
 def test_sina_snapshot_paginates_by_count(monkeypatch):
-    monkeypatch.setattr("qstock_mcp.adapters.sina_adapter.SINA_PAGE_SIZE", 2)
-    monkeypatch.setattr("qstock_mcp.adapters.sina_adapter.SINA_PAGE_PAUSE_S", 0.0)
+    monkeypatch.setattr("qstock_cli.adapters.sina_adapter.SINA_PAGE_SIZE", 2)
+    monkeypatch.setattr("qstock_cli.adapters.sina_adapter.SINA_PAGE_PAUSE_S", 0.0)
     pages: list[int] = []
 
     def fake_count():
@@ -247,8 +248,8 @@ def test_sina_snapshot_paginates_by_count(monkeypatch):
         pages.append(page)
         return SINA_RECORDS[:2] if page == 1 else SINA_RECORDS[2:]
 
-    monkeypatch.setattr("qstock_mcp.adapters.sina_adapter.fetch_sina_spot_count", fake_count)
-    monkeypatch.setattr("qstock_mcp.adapters.sina_adapter.fetch_sina_spot_page", fake_page)
+    monkeypatch.setattr("qstock_cli.adapters.sina_adapter.fetch_sina_spot_count", fake_count)
+    monkeypatch.setattr("qstock_cli.adapters.sina_adapter.fetch_sina_spot_page", fake_page)
     result = SinaSnapshotAdapter().fetch_market_snapshot()
     assert pages == [1, 2]  # total=3、页大小 2 → 2 页
     assert result["trade_date"] is None  # ticktime 无日期
@@ -268,8 +269,8 @@ def test_default_codes_prefers_akshare(monkeypatch):
 def test_default_codes_falls_back_to_db(monkeypatch, pg_test):
     import psycopg2
 
-    from qstock_mcp.ddl import ensure_schema
-    from qstock_mcp.repository import upsert_stock_list
+    from qstock_cli.ddl import ensure_schema
+    from qstock_cli.repository import upsert_stock_list
 
     conn = psycopg2.connect(pg_test)
     ensure_schema(conn)
@@ -305,8 +306,8 @@ def test_tencent_snapshot_fixture_rows_land_in_pg(pg_test, monkeypatch):
     """真实 TencentSnapshotAdapter 解析录制响应 → tools 层按业务键落库（18 列对齐）。"""
     import psycopg2
 
-    from qstock_mcp.ddl import ensure_schema
-    from qstock_mcp.tools_snapshot import fetch_market_snapshot
+    from qstock_cli.ddl import ensure_schema
+    from qstock_cli.tools_snapshot import fetch_market_snapshot
 
     conn = psycopg2.connect(pg_test)
     ensure_schema(conn)

@@ -12,8 +12,8 @@ import pytest
 from psycopg2 import sql
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.testdb import TestRunnerConflict, reset_schema, test_runner_lock
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.testdb import TestRunnerConflict, reset_schema, test_runner_lock
 
 MAINT_DSN = os.environ.get("QSTOCK_TEST_MAINT_DSN", "postgresql://localhost/postgres")
 TEST_DSN = os.environ.get(
@@ -105,8 +105,9 @@ def _prepared_test_db(_single_test_runner):
 @pytest.fixture(autouse=True)
 def _no_backoff_sleep(monkeypatch):
     """重试退避 sleep 全局置空（issue #87）：测试不真的等待；退避专项测试
-    在本夹具生效后自行覆盖为记录器。"""
-    monkeypatch.setattr("qstock_mcp.fetch_chain.sleep", lambda _s: None)
+    在本夹具生效后自行覆盖为记录器。重试内核在共享核心
+    `qstock_core.runtime.fallback`，补丁目标随之（#242）。"""
+    monkeypatch.setattr("qstock_core.runtime.fallback.sleep", lambda _s: None)
 
 
 @pytest.fixture

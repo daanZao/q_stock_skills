@@ -10,9 +10,9 @@ import json
 import psycopg2
 import pytest
 
-from qstock_mcp import scheduler
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.ddl import ensure_schema
+from qstock_cli import scheduler
+from qstock_core.domain.errors import FetchError
+from qstock_cli.ddl import ensure_schema
 
 from fakes import FakeSnapshotAdapter, FakeSwBoardsAdapter
 
@@ -92,13 +92,13 @@ class TestParityCommand:
         若出现网络等待，说明注入遗漏或实现偏离本测试边界，不是预期耗时。
         """
         monkeypatch.setattr(
-            "qstock_mcp.adapters.ths_adapter.probe",
+            "qstock_cli.adapters.ths_adapter.probe",
             lambda: {"reachable": True, "banned": False, "detail": "fake"},
         )
         # lhb 面在 CLI 层无适配器注入缝（compare_lhb_sources 客户端直连），
         # 测试 monkeypatch 替换；其本身行为由 test_parity_acceptance 核心层覆盖
         monkeypatch.setattr(
-            "qstock_mcp.parity_acceptance.compare_lhb_sources",
+            "qstock_cli.parity_acceptance.compare_lhb_sources",
             lambda trade_date=None, exchange=None, sina=None: {
                 "status": "ok", "tool": "compare_lhb_sources",
                 "params": {"trade_date": trade_date}, "results": [],
@@ -207,7 +207,7 @@ class TestStockListCommand:
             seen["called"] = True
             return [_ListFake("baostock", [{"stock_code": "600519", "stock_name": "茅台"}])]
 
-        monkeypatch.setattr("qstock_mcp.adapters.default_adapters", _fake_default)
+        monkeypatch.setattr("qstock_cli.adapters.default_adapters", _fake_default)
         rc, out = _run(capsys, ["stock-list"])
         assert rc == 0
         assert seen.get("called") is True

@@ -7,7 +7,7 @@ issue #8 起 init 默认带数据初始化，测试注入 fake 适配器（真�
 
 import psycopg2
 
-from qstock_mcp.tools_init import init_database
+from qstock_cli.tools_init import init_database
 
 from conftest import reset_test_schema
 from fakes import FakeInitAdapter

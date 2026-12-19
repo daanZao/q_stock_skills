@@ -16,3 +16,59 @@ class FetchError(RuntimeError):
         self.kind = kind
         self.source_meta: dict | None = None
         super().__init__(msg)
+
+# 连接级故障（ADR 0007）：请求未获得任何 HTTP 响应——连接重置、TLS 后空响应、
+# 超时、DNS/建连失败。按异常类名鸭子类型判定，不 import requests/urllib3（可选依赖）；
+# 覆盖标准库、http.client、requests、urllib3 的对应类名。
+_CONNECTION_ERROR_NAMES = frozenset(
+    {
+        # 标准库 / socket
+        "ConnectionError",
+        "ConnectionResetError",
+        "ConnectionAbortedError",
+        "ConnectionRefusedError",
+        "TimeoutError",
+        "timeout",
+        "gaierror",
+        # http.client
+        "RemoteDisconnected",
+        "IncompleteRead",
+        "BadStatusLine",
+        # urllib（issue #112 腾讯薄封装）：URLError 表示请求未拿到响应
+        # （DNS/连接重置/TLS 断连/超时），HTTPError 是其子类但类名不同，
+        # 已收到状态码的失败仍归 other
+        "URLError",
+        # requests / urllib3
+        "ConnectTimeout",
+        "ReadTimeout",
+        "ConnectTimeoutError",
+        "ReadTimeoutError",
+        "MaxRetryError",
+        "NewConnectionError",
+        "NameResolutionError",
+        "ProtocolError",
+        "ChunkedEncodingError",
+        "SSLError",
+    }
+)
+
+
+def fetch_failure_kind(exc: BaseException) -> str:
+    """抓取失败分类：unsupported / connection / other（ADR 0007 判定内核）。
+
+    显式 kind（FetchError.kind）优先；否则沿 __cause__/__context__ 链按类名
+    判定连接级故障（请求未获得任何 HTTP 响应）；收到响应后的失败（含 4xx/5xx、
+    解析错误）归 other。
+    """
+    for want_connection in (False, True):
+        seen: set[int] = set()
+        cur: BaseException | None = exc
+        while cur is not None and id(cur) not in seen:
+            seen.add(id(cur))
+            if want_connection:
+                if type(cur).__name__ in _CONNECTION_ERROR_NAMES:
+                    return "connection"
+            elif isinstance(cur, FetchError) and cur.kind is not None:
+                return cur.kind
+            cur = cur.__cause__ or cur.__context__
+    return "other"

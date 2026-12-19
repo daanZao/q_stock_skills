@@ -10,7 +10,7 @@ PG 不可达时落库测试自动 skip（见 conftest.pg_test）。
 import psycopg2
 import pytest
 
-from qstock_mcp.ddl import ensure_schema
+from qstock_cli.ddl import ensure_schema
 from qstock_core.runtime.mx_client import MXError
 from qstock_core.runtime.mx_quota import MxQuota
 from qstock_mcp.repository import upsert_news_items

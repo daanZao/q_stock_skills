@@ -12,10 +12,10 @@ fake 适配器模拟：抛连接级异常 / 返回空结果 / 返回正常数据
 
 import psycopg2
 
-from qstock_mcp.adapters.baostock_adapter import BaostockAdapter
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.tools_snapshot import fetch_market_snapshot
+from qstock_cli.adapters.baostock_adapter import BaostockAdapter
+from qstock_core.domain.errors import FetchError
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.tools_snapshot import fetch_market_snapshot
 
 from fakes import FakeSnapshotAdapter, SNAPSHOT_ROWS
 

@@ -5,7 +5,7 @@
 项目核心交付是可接入 Claude Code / Kimi Code 等客户端的 **MCP 数据服务**和统一的 **`qstock-scheduler` CLI**，同时附带四个可独立加载的 **agent skill**。数据落 PostgreSQL，采集与补录由 CLI 执行。`v0.1.0-alpha` 以 CLI + MCP 为正式验收核心；skill 当前作为 MCP 的集成消费与验证工具，后续继续打磨，不视为四个独立完备产品。
 
 [![Python](https://img.shields.io/badge/Python-3.11%2B-blue)](pyproject.toml)
-[![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL-336791)](src/qstock_mcp/sql/)
+[![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL-336791)](src/qstock_cli/sql/)
 [![MCP](https://img.shields.io/badge/Protocol-MCP-6f42c1)](src/qstock_mcp/server.py)
 
 ## 为什么用它

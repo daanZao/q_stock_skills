@@ -13,10 +13,10 @@ from datetime import datetime, timedelta, timezone
 import psycopg2
 
 from qstock_core.utils.dates import last_closed_trading_day
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.repository import replace_lhb_yyb_day
-from qstock_mcp.tools_board import fetch_board_snapshot
-from qstock_mcp.tools_lhb import fetch_lhb_backfill
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.repository import replace_lhb_yyb_day
+from qstock_cli.tools_board import fetch_board_snapshot
+from qstock_cli.tools_lhb import fetch_lhb_backfill
 
 TZ8 = timezone(timedelta(hours=8))
 
@@ -103,9 +103,9 @@ def test_single_day_lhb_stamps_snapshot_trade_date_and_fetch_date(pg_test, monke
     """单日路径：trade_date=抓取时刻最近已收盘交易日，fetch_date=实际抓取日。"""
     _init(pg_test).close()
     monkeypatch.setattr(
-        "qstock_mcp.tools_board.last_closed_trading_day", lambda: "20261217"
+        "qstock_cli.tools_board.last_closed_trading_day", lambda: "20261217"
     )
-    monkeypatch.setattr("qstock_mcp.tools_board.today_str", lambda: "20261218")
+    monkeypatch.setattr("qstock_cli.tools_board.today_str", lambda: "20261218")
     result = fetch_board_snapshot(
         trade_date="20261217", sections="lhb", adapters=[_YybFakeLhbAdapter()]
     )
@@ -146,9 +146,9 @@ def test_backfill_writes_yyb_snapshot_once(pg_test, monkeypatch):
     """回溯运行只取一次当前快照、写一个交易日（ADR 0023）；窗口内历史日无 yyb 行。"""
     _init(pg_test).close()
     monkeypatch.setattr(
-        "qstock_mcp.tools_lhb.last_closed_trading_day", lambda: "20261217"
+        "qstock_cli.tools_lhb.last_closed_trading_day", lambda: "20261217"
     )
-    monkeypatch.setattr("qstock_mcp.tools_lhb.today_str", lambda: "20261218")
+    monkeypatch.setattr("qstock_cli.tools_lhb.today_str", lambda: "20261218")
     adapter = _YybBackfillAdapter()
     result = fetch_lhb_backfill("20261020", "20261020", lhb_adapters=[adapter])
     assert result["status"] == "ok"

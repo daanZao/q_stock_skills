@@ -12,8 +12,8 @@
 市场前缀口径与 repository 分市场统计一致：6→sh、0/3→sz、4/8/920→bj；
 9 开头非 920（900xxx 沪 B 股）与 2 开头（200xxx 深 B 股）明确拒绝。
 
-与 `base.is_bse_code` 的分工：后者是 baostock 的粗粒度拒绝守卫（4/8/9 一律
-不接，含 900xxx 沪 B 股）；本模块是 A 股市场路由，920xxx 与 4/8 旧码才归 bj。
+与 `is_bse_code` 的分工：后者是 baostock 的粗粒度拒绝守卫（4/8/9 一律
+不接，含 900xxx 沪 B 股）；本模块的市场路由以 920xxx 与 4/8 旧码为 bj。
 新增数据源接北交所时以本模块为准（ADR 0007 补记）。
 """
 
@@ -71,3 +71,21 @@ def to_market_code(stock_code: str) -> str:
     """600519 → sh600519；000001 → sz000001；430047/920047 → bj920047。"""
     code = normalize_stock_code(stock_code)
     return f"{market_of(code)}{code}"
+
+
+def is_bse_code(stock_code: str) -> bool:
+    """北交所代码：4/8/9 开头（baostock 不支持，需明确拒绝）。
+
+    baostock 适配器的粗粒度拒绝守卫；精确 A 股市场路由见
+    `market_of`（900xxx 沪 B 股不属北交所，ADR 0007 补记）。
+    """
+    return stock_code[:1] in ("4", "8", "9")
+
+
+def to_baostock_code(stock_code: str) -> str:
+    """600519 → sh.600519，000001/300408 → sz.*；不识别的代码明确报错。"""
+    if stock_code[:1] == "6":
+        return f"sh.{stock_code}"
+    if stock_code[:1] in ("0", "2", "3"):
+        return f"sz.{stock_code}"
+    raise FetchError(f"无法识别的 A 股代码: {stock_code}")

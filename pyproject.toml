@@ -18,8 +18,9 @@ sources = ["akshare", "baostock", "curl_cffi"]
 classify = ["xlrd>=2"]
 
 [project.scripts]
+# 两个 console script 是外部兼容边界；Python 内部模块路径不是（issue #242）。
 qstock-mcp = "qstock_mcp.server:main"
-qstock-scheduler = "qstock_mcp.scheduler:main"
+qstock-scheduler = "qstock_cli.scheduler:main"
 
 [build-system]
 requires = ["setuptools==84.2.1"]
@@ -29,5 +30,6 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-qstock_mcp = ["sql/*.sql", "data/*.csv", "data/*.json"]
+# DDL 与种子 CSV 随 CLI 包发布：MCP 不执行 DDL、不带种子数据。
+qstock_cli = ["sql/*.sql", "data/*.csv"]
 qstock_core = ["data/*.csv"]

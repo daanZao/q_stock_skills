@@ -5,9 +5,9 @@
 
 import pytest
 
-from qstock_mcp.adapters import lhb_exchange_adapter as mod
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.adapters.lhb_exchange_adapter import ExchangeLhbAdapter, _basic_row
+from qstock_cli.adapters import lhb_exchange_adapter as mod
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.lhb_exchange_adapter import ExchangeLhbAdapter, _basic_row
 
 TODAY = "20261020"
 
@@ -608,7 +608,7 @@ def test_history_adapter_skips_yyb_requests(monkeypatch):
 
 def test_history_adapters_disable_yyb_single_day_keeps_it():
     """#266：default_lhb_history_adapters 关闭 yyb，单日默认链保持开启。"""
-    from qstock_mcp.adapters import default_lhb_adapters, default_lhb_history_adapters
+    from qstock_cli.adapters import default_lhb_adapters, default_lhb_history_adapters
 
     assert default_lhb_history_adapters()[0]._include_yyb is False
     assert default_lhb_adapters()[0]._include_yyb is True

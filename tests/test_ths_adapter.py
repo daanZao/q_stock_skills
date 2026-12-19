@@ -10,14 +10,14 @@ from pathlib import Path
 
 import pytest
 
-from qstock_mcp.adapters import FetchError
-from qstock_mcp.adapters import ths_adapter
-from qstock_mcp.adapters._board_ths import (
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters import ths_adapter
+from qstock_cli.adapters._board_ths import (
     map_ths_pool_rows,
     parse_high_days,
     parse_limit_time,
 )
-from qstock_mcp.adapters.ths_adapter import (
+from qstock_cli.adapters.ths_adapter import (
     ThsAdapter,
     _check_ban,
     parse_pool_payload,

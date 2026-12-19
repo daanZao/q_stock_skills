@@ -57,6 +57,9 @@ qstock_mcp ──┘
 - `core.domain` 承载业务概念、字段契约和纯业务规则；`core.read_model` 承载共享 SELECT 和只读聚合；`core.runtime` 承载租约、上游会话和连接等有状态能力；`core.utils` 只承载确定性、无副作用的技术函数。
 - 不把全部共享能力统一视为无状态或幂等。
 - CLI 拥有迁移 DDL、市场 upsert 和台账写入；MCP 拥有 news/conclusions 专用写入；共享读模型供双方使用。
+- 基本面透传是 MCP 唯一向上游取数的能力面，其协议、承载源实现与默认链在 `core.runtime`：它不落库，但两个承载源与 CLI 采集共用可选依赖接缝，放进入口包会让一个入口连带另一入口的代码。可选依赖懒加载入口与全局 socket 超时守卫同处 core。
+- 采集台账的状态词表与只读查询同处 `core.read_model.ledger`；写入在 CLI，MCP 只用同一词表校验过滤参数。
+- 入口包不自持契约再导出：字段元组、错误类型、代码规则、JSON 安全化等契约由消费方直接从 `core` 取，避免适配层基类长期充当第二来源。
 - `qstock-mcp`、`qstock-scheduler` 和 MCP 工具契约保持外部兼容；旧 Python 内部 import 路径直接迁移，不保留转发 shim。
 - schema 是空库 SQL、CLI 迁移和 MCP 读取的共同契约，变更必须同步安装快照、读模型和集成验收。
 
@@ -78,7 +81,7 @@ qstock_mcp ──┘
 - 候选提交 C 包含代码、版本、changelog 和锚点定义，在 C 上构建、验收并创建本地 annotated tag；交付记录提交 R 收录实际证据并引用 C。
 - wheel 和 sdist 分别在干净环境安装，验证 console script、包资源、真实 stdio MCP 和现役 CLI。只声明实际验证的参考环境。
 - 完整核心测试零失败、零 deselect；关键 PG、权限和 stdio 用例实际执行，不以 skip/xfail 代替通过。
-- 全包 `mypy src/qstock_mcp` 和 `git diff --check` 是硬门禁。
+- 三个顶层包全包 `mypy src/qstock_cli src/qstock_core src/qstock_mcp` 和 `git diff --check` 是硬门禁。
 - 非重大缺陷必须显式登记 issue、影响范围和后续归属。
 - 既有生产备份/隔离恢复证据可以在实现、输入工件和哈希均无漂移时复用；候选提交仍执行恢复自动化测试。
 - 推送 tag、创建 GitHub Release、生产授权、生产重建和外部 client 切换均需独立确认。

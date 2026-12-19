@@ -121,8 +121,8 @@ export QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true
   tests/test_morning_batch.py
 
 .venv/bin/mypy \
-  src/qstock_mcp/qfq_restore_baseline.py \
-  src/qstock_mcp/qfq_catchup_gate.py \
-  src/qstock_mcp/qfq_incremental.py \
-  src/qstock_mcp/scheduler.py
+  src/qstock_cli/qfq_restore_baseline.py \
+  src/qstock_cli/qfq_catchup_gate.py \
+  src/qstock_cli/qfq_incremental.py \
+  src/qstock_cli/scheduler.py
 ```

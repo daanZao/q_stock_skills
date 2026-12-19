@@ -1,8 +1,8 @@
 import psycopg2
 
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.qfq_incremental import run_daily_qfq_increment
-from qstock_mcp.repository import replace_daily_qfq
+from qstock_core.domain.errors import FetchError
+from qstock_cli.qfq_incremental import run_daily_qfq_increment
+from qstock_cli.repository import replace_daily_qfq
 from qstock_core.read_model.daily import query_daily_qfq
 
 

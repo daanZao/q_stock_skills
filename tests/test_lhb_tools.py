@@ -11,11 +11,11 @@ from datetime import date, datetime
 import psycopg2
 import pytest
 
-from qstock_mcp import scheduler
-from qstock_mcp.adapters._lhb_detail import seat_problem
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.tools_lhb import (
+from qstock_cli import scheduler
+from qstock_cli.adapters._lhb_detail import seat_problem
+from qstock_core.domain.errors import FetchError
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.tools_lhb import (
     compare_lhb_sources,
     fetch_lhb_backfill,
     fetch_lhb_day,
@@ -574,7 +574,7 @@ def test_fetch_lhb_backfill_default_history_adapters_are_shared(pg_ready, monkey
         created.append(ths)
         return [recorder]
 
-    monkeypatch.setattr("qstock_mcp.tools_lhb.default_lhb_history_adapters", factory)
+    monkeypatch.setattr("qstock_cli.tools_lhb.default_lhb_history_adapters", factory)
     result = fetch_lhb_backfill("20261020", "20261020")
 
     assert result["status"] == "ok"
@@ -1669,7 +1669,7 @@ class TestLhbCli:
             def fetch_lhb_basic(self, trade_date):
                 return [dict(EXCHANGE_LHB["lhb_basic"][0], trade_date=trade_date)]
 
-        monkeypatch.setattr("qstock_mcp.tools_lhb.ThsLhbAdapter", FakeThs)
+        monkeypatch.setattr("qstock_cli.tools_lhb.ThsLhbAdapter", FakeThs)
         rc, out = _run(
             capsys,
             ["lhb", "--start", "20261020", "--end", "20261020", "--fallback", "ths"],
@@ -1684,7 +1684,7 @@ class TestLhbCli:
         def unexpected_ths():
             raise AssertionError("默认历史回溯不应构造同花顺后备")
 
-        monkeypatch.setattr("qstock_mcp.tools_lhb.ThsLhbAdapter", unexpected_ths)
+        monkeypatch.setattr("qstock_cli.tools_lhb.ThsLhbAdapter", unexpected_ths)
         rc, out = _run(
             capsys, ["lhb", "--start", "20261020", "--end", "20261020"],
             lhb_adapters=[FakeLhbAdapter()],
@@ -1745,12 +1745,12 @@ class TestLhbCli:
 
     def test_check_mode_no_db_write(self, pg_ready, capsys, monkeypatch):
         monkeypatch.setattr(
-            "qstock_mcp.tools_lhb.SinaLhbClient", lambda: _matched_sina()
+            "qstock_cli.tools_lhb.SinaLhbClient", lambda: _matched_sina()
         )
         # --check 路径用真实 ExchangeLhbAdapter 构造——换成 fake 走模块级注入
-        from qstock_mcp.tools_lhb import compare_lhb_sources as cmp_fn
+        from qstock_cli.tools_lhb import compare_lhb_sources as cmp_fn
         monkeypatch.setattr(
-            "qstock_mcp.scheduler.compare_lhb_sources",
+            "qstock_cli.scheduler.compare_lhb_sources",
             lambda trade_date=None: cmp_fn(
                 trade_date, exchange=FakeLhbAdapter(), sina=_matched_sina()),
         )

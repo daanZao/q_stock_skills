@@ -4,7 +4,9 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from qstock_mcp import scheduler, server
+from qstock_mcp import server
+from qstock_cli import scheduler
+from qstock_core.runtime import fundamentals as fundamentals_module
 from qstock_core.runtime.baostock_api import BaostockApi
 from qstock_core.runtime.baostock_lease import BaostockBudget, BaostockLease, LeaseIdentity
 
@@ -137,7 +139,7 @@ def test_mcp_baostock_tool_without_instance_lease_stops_before_core(
 ):
     monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path))
     monkeypatch.setattr(
-        server.tools_fundamentals,
+        fundamentals_module,
         "get_fundamentals",
         lambda *args, **kwargs: (_ for _ in ()).throw(
             AssertionError("无实例租约不得进入核心工具")
@@ -154,7 +156,7 @@ def test_mcp_holder_can_use_data_tool_and_then_release(tmp_path, monkeypatch):
     monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(tmp_path))
     expected = {"status": "ok", "data": {}}
     monkeypatch.setattr(
-        server.tools_fundamentals, "get_fundamentals", lambda *args, **kwargs: expected
+        fundamentals_module, "get_fundamentals", lambda *args, **kwargs: expected
     )
 
     assert server.baostock_lock("acquire")["status"] == "ok"

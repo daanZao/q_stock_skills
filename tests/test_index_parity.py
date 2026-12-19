@@ -5,8 +5,8 @@
 行级 trade_date 同一交易日判定。不触真实网络（本地 fake）。
 """
 
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.index_parity import compare_index_spot_sources
+from qstock_core.domain.errors import FetchError
+from qstock_cli.index_parity import compare_index_spot_sources
 
 
 def _row(code, name="上证指数", latest=3000.0, **kw):

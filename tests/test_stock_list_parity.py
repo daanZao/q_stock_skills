@@ -4,8 +4,8 @@
 单源失败不中断、全源失败 error。不触真实网络（本地 fake）。
 """
 
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.stock_list_parity import compare_stock_list_sources
+from qstock_core.domain.errors import FetchError
+from qstock_cli.stock_list_parity import compare_stock_list_sources
 
 
 class _Fake:

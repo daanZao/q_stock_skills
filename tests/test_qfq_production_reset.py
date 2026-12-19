@@ -7,10 +7,10 @@ from pathlib import Path
 import psycopg2
 import pytest
 
-from qstock_mcp.ledger import record_collection
-from qstock_mcp.qfq_backfill import insert_qfq_commit
-from qstock_mcp.qfq_backup import backup_qfq, restore_qfq
-from qstock_mcp.tools_daily import initialize_daily_qfq
+from qstock_cli.ledger import record_collection
+from qstock_cli.qfq_backfill import insert_qfq_commit
+from qstock_cli.qfq_backup import backup_qfq, restore_qfq
+from qstock_cli.tools_daily import initialize_daily_qfq
 
 RESET_SQL = Path("scripts/qfq_production_reset.sql")
 _POSTGRES_APP_BIN = Path("/Applications/Postgres.app/Contents/Versions/18/bin")

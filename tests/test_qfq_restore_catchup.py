@@ -5,11 +5,11 @@ import subprocess
 import psycopg2
 import pytest
 
-from qstock_mcp import scheduler
-from qstock_mcp.adapters import FetchError
-from qstock_mcp.qfq_backfill import business_hash
-from qstock_mcp.qfq_restore_baseline import generate_restore_baseline
-from qstock_mcp.repository import insert_qfq_commit, replace_daily_qfq
+from qstock_cli import scheduler
+from qstock_core.domain.errors import FetchError
+from qstock_cli.qfq_backfill import business_hash
+from qstock_cli.qfq_restore_baseline import generate_restore_baseline
+from qstock_cli.repository import insert_qfq_commit, replace_daily_qfq
 from qstock_core.read_model.repository import select_qfq_business_rows
 
 
@@ -114,7 +114,7 @@ def _record_verified_lag(conn, code="000001"):
 
 def _run_catchup_cli(monkeypatch, capsys, adapter, *args):
     monkeypatch.setattr(
-        "qstock_mcp.qfq_catchup_gate.default_qfq_event_adapters",
+        "qstock_cli.qfq_catchup_gate.default_qfq_event_adapters",
         lambda: [adapter],
     )
     rc = scheduler.main(list(args))
@@ -160,7 +160,7 @@ def test_catchup_cli_derives_window_and_limits_new_stock_to_window(
     capsys.readouterr()
     adapter = _RestoreCatchupAdapter()
     monkeypatch.setattr(
-        "qstock_mcp.qfq_catchup_gate.default_qfq_event_adapters",
+        "qstock_cli.qfq_catchup_gate.default_qfq_event_adapters",
         lambda: [adapter],
     )
     backup = tmp_path / "backup.dump"
@@ -490,7 +490,7 @@ def test_catchup_production_rejects_baseline_without_source(
     backup = tmp_path / "backup.dump"
     _make_backup(pg_test, backup)
     monkeypatch.setattr(
-        "qstock_mcp.qfq_catchup_gate.database_name", lambda conn: "qstock_prod"
+        "qstock_cli.qfq_catchup_gate.database_name", lambda conn: "qstock_prod"
     )
     monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
 

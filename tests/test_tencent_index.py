@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pytest
 
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.adapters.tencent_adapter import (
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.tencent_adapter import (
     MAJOR_INDEX_TX_CODES,
     TencentAdapter,
     map_tencent_rows,
@@ -32,7 +32,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "tencent"
 def _no_chunk_pause(monkeypatch):
     """分段限速在测试里置零，避免多段回溯用例真实等待。"""
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.CHUNK_PAUSE_S", 0.0
+        "qstock_cli.adapters.tencent_adapter.CHUNK_PAUSE_S", 0.0
     )
 
 
@@ -108,7 +108,7 @@ def test_fetch_indices_and_spot(monkeypatch):
     raw = (FIXTURES / "index_batch_quote.txt").read_bytes().decode("gbk")
     calls: list[tuple[str, ...]] = []
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.fetch_tx_index_quotes",
+        "qstock_cli.adapters.tencent_adapter.fetch_tx_index_quotes",
         lambda codes: calls.append(tuple(codes)) or raw,
     )
     adapter = TencentAdapter()
@@ -120,14 +120,14 @@ def test_fetch_indices_and_spot(monkeypatch):
     assert calls[1] == ("sh000688",)
     # 补漏专用空结果语义：上游无该指数 → []（工具层转下一源），不抛错
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.fetch_tx_index_quotes", lambda codes: ""
+        "qstock_cli.adapters.tencent_adapter.fetch_tx_index_quotes", lambda codes: ""
     )
     assert adapter.fetch_index_spot("000688") == []
 
 
 def test_fetch_indices_empty_raises_fetch_error(monkeypatch):
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.fetch_tx_index_quotes", lambda codes: ""
+        "qstock_cli.adapters.tencent_adapter.fetch_tx_index_quotes", lambda codes: ""
     )
     with pytest.raises(FetchError, match="为空"):
         TencentAdapter().fetch_indices("20261023")
@@ -186,7 +186,7 @@ def test_fetch_index_daily_chunks_and_clips(monkeypatch):
         return eligible[-4:], False  # 每次回溯 4 根
 
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.fetch_kline_rows", fake_rows
+        "qstock_cli.adapters.tencent_adapter.fetch_kline_rows", fake_rows
     )
     adapter = TencentAdapter()
     bars = adapter.fetch_index_daily("000001", "20261013", "20261020")
@@ -203,7 +203,7 @@ def test_fetch_index_daily_chunks_and_clips(monkeypatch):
 
 def test_fetch_index_daily_empty_window_is_not_error(monkeypatch):
     monkeypatch.setattr(
-        "qstock_mcp.adapters.tencent_adapter.fetch_kline_rows",
+        "qstock_cli.adapters.tencent_adapter.fetch_kline_rows",
         lambda symbol, end_date, adjust: ([], False),
     )
     assert TencentAdapter().fetch_index_daily("399006", "20261020", "20261020") == []

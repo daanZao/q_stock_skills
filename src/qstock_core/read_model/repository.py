@@ -1,6 +1,6 @@
 """共享只读数据访问：各业务表的 SELECT 查询（issue #241）。
 
-由 `qstock_mcp/repository.py` 的读写混合职责按名拆分而来：这里只发 SELECT，
+由 #241 对当时读写混合的落库模块（原 `repository.py`）按名拆分而来：这里只发 SELECT，
 不写库、不建表、不提交事务；写路径留在入口侧（CLI 市场写入 / MCP 指定写例外）。
 """
 

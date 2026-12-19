@@ -14,18 +14,18 @@ import psycopg2
 import pytest
 from psycopg2.extras import execute_values
 
-from qstock_mcp import scheduler
-from qstock_mcp.adapters import FetchError
-from qstock_mcp.adapters import ths_adapter
-from qstock_mcp.adapters.base import ZT_POOL_FIELDS
+from qstock_cli import scheduler
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters import ths_adapter
+from qstock_core.domain.fields import ZT_POOL_FIELDS
 from qstock_core.utils.dates import trading_day_window, trading_days_between
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.ledger import record_collection
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.ledger import record_collection
 from qstock_core.read_model.ledger import select_collection_log
-from qstock_mcp.repository import upsert_board_rows
-from qstock_mcp.tools_board import fetch_board_snapshot
+from qstock_cli.repository import upsert_board_rows
+from qstock_cli.tools_board import fetch_board_snapshot
 from qstock_core.read_model.derived import HIGH_WINDOW_DAYS, MULTI_ZT_WINDOW_DAYS
-from qstock_mcp.tools_strong import compute_strong_rows
+from qstock_cli.tools_strong import compute_strong_rows
 
 TODAY = date.today().strftime("%Y%m%d")
 FIXTURES = Path(__file__).parent / "fixtures" / "ths"
@@ -82,8 +82,8 @@ def _fixture_rows() -> list[dict]:
                           ("dt", "down_limit_pool.json"),
                           ("zb", "open_limit_pool.json")]:
         payload = json.loads((FIXTURES / fn).read_text())
-        from qstock_mcp.adapters._board_ths import map_ths_pool_rows
-        from qstock_mcp.adapters.ths_adapter import parse_pool_payload
+        from qstock_cli.adapters._board_ths import map_ths_pool_rows
+        from qstock_cli.adapters.ths_adapter import parse_pool_payload
 
         items, _ = parse_pool_payload(payload, pool_type)
         rows += map_ths_pool_rows(items, pool_type)

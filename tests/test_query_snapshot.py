@@ -6,8 +6,8 @@
 
 import psycopg2
 
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.tools_snapshot import fetch_market_snapshot
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.tools_snapshot import fetch_market_snapshot
 from qstock_core.read_model.snapshot import query_snapshot
 
 from fakes import SNAPSHOT_ROWS, FakeSnapshotAdapter

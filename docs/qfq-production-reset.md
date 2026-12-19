@@ -50,7 +50,7 @@ pg_dump "$PG_DSN" --format=custom --data-only \
 .venv/bin/python - <<'PY'
 from pathlib import Path
 from qstock_core.runtime.db import connect
-from qstock_mcp.qfq_backup import backup_qfq
+from qstock_cli.qfq_backup import backup_qfq
 import os
 
 conn, err = connect()

@@ -11,12 +11,12 @@ from datetime import datetime, timedelta, timezone
 
 import psycopg2
 
-from qstock_mcp import scheduler
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.ddl import ensure_schema
+from qstock_cli import scheduler
+from qstock_core.domain.errors import FetchError
+from qstock_cli.ddl import ensure_schema
 from qstock_core.read_model.repository import select_index_daily
-from qstock_mcp.repository import upsert_index_daily
-from qstock_mcp.tools_index import fetch_index_backfill, verify_index_coverage
+from qstock_cli.repository import upsert_index_daily
+from qstock_cli.tools_index import fetch_index_backfill, verify_index_coverage
 
 _TZ8 = timezone(timedelta(hours=8))
 # 2026-10-22（周四）15:00 后：非盘中，当日行不被 defer

@@ -12,10 +12,10 @@ from datetime import date
 
 import psycopg2
 
-from qstock_mcp.adapters.base import INDEX_FIELDS
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.repository import upsert_board_rows
-from qstock_mcp.tools_board import fetch_board_snapshot
+from qstock_core.domain.fields import INDEX_FIELDS
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.repository import upsert_board_rows
+from qstock_cli.tools_board import fetch_board_snapshot
 from qstock_core.read_model.board import query_board_data
 
 from fakes import BOARD_ROWS, INDEX_ROWS, FakeBoardAdapter
@@ -77,8 +77,8 @@ def test_query_defaults_to_latest_date_in_table(pg_test):
 
 def test_query_lhb_yyb_uses_trade_date(pg_test, monkeypatch):
     """yyb 两表按交易日快照（ADR 0023）：查询按 trade_date，fetch_date 只作溯源列。"""
-    monkeypatch.setattr("qstock_mcp.tools_board.last_closed_trading_day", lambda: TODAY)
-    monkeypatch.setattr("qstock_mcp.tools_board.today_str", lambda: TODAY)
+    monkeypatch.setattr("qstock_cli.tools_board.last_closed_trading_day", lambda: TODAY)
+    monkeypatch.setattr("qstock_cli.tools_board.today_str", lambda: TODAY)
     _init(pg_test)
     _seed(pg_test)
     result = query_board_data(table="lhb_yyb_capital", trade_date=TODAY)

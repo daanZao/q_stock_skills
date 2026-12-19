@@ -8,9 +8,9 @@ from types import SimpleNamespace
 import psycopg2
 import pytest
 
-from qstock_mcp.adapters import FetchError
-from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
-from qstock_mcp.qfq_backfill import (
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.baostock_adapter import map_qfq_rows
+from qstock_cli.qfq_backfill import (
     FIELDS,
     Universe,
     build_manifest,
@@ -19,7 +19,7 @@ from qstock_mcp.qfq_backfill import (
     select_universe,
     validate_qfq_payload,
 )
-from qstock_mcp.repository import upsert_stock_list
+from qstock_cli.repository import upsert_stock_list
 
 _TZ8 = timezone(timedelta(hours=8))
 NOW = datetime(2026, 11, 20, 20, 0, tzinfo=_TZ8)
@@ -299,7 +299,7 @@ def test_resume_uses_manifest_runtime_limit(pg_test, tmp_path):
 def test_runtime_stop_can_resume_remaining_stock(pg_test, tmp_path, monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(
-        "qstock_mcp.qfq_backfill.time.monotonic", lambda: clock[0]
+        "qstock_cli.qfq_backfill.time.monotonic", lambda: clock[0]
     )
 
     class ClockAdapter(FakeQfqAdapter):
@@ -330,7 +330,7 @@ def test_runtime_stop_can_resume_remaining_stock(pg_test, tmp_path, monkeypatch)
 
 
 def test_resume_fetched_valid_commits_without_upstream(pg_test, tmp_path, monkeypatch):
-    import qstock_mcp.qfq_backfill as qb
+    import qstock_cli.qfq_backfill as qb
 
     original = qb._commit_stock
 
@@ -519,7 +519,7 @@ def test_limit_on_test_db_marks_limited(pg_test, tmp_path):
 
 
 def test_cli_rejects_all_and_codes_together():
-    from qstock_mcp import scheduler
+    from qstock_cli import scheduler
 
     rc = scheduler.main([
         "qfq-backfill", "--all", "--codes", "600519", "--end", "20261119",
@@ -528,11 +528,11 @@ def test_cli_rejects_all_and_codes_together():
 
 
 def test_cli_runs_with_injected_adapter(pg_test, tmp_path, monkeypatch, capsys):
-    from qstock_mcp import scheduler
+    from qstock_cli import scheduler
 
     fake = FakeQfqAdapter({"600519": _payload("600519", ["2024-01-02"])})
     monkeypatch.setattr(
-        "qstock_mcp.qfq_backfill._default_adapter", lambda: fake
+        "qstock_cli.qfq_backfill._default_adapter", lambda: fake
     )
     run_dir = tmp_path / "cli-run"
     rc = scheduler.main([
@@ -549,7 +549,7 @@ def test_cli_runs_with_injected_adapter(pg_test, tmp_path, monkeypatch, capsys):
 def test_cli_final_summary_includes_cleanup_logout(
     pg_test, tmp_path, monkeypatch, capsys
 ):
-    from qstock_mcp import scheduler
+    from qstock_cli import scheduler
     from qstock_core.runtime.baostock_lease import (
         BaostockBudget,
         BaostockLease,
@@ -583,7 +583,7 @@ def test_cli_final_summary_includes_cleanup_logout(
             super().__init__({"600519": _payload("600519", ["2024-01-02"])})
             self.budget = budget
 
-    monkeypatch.setattr("qstock_mcp.qfq_backfill._default_adapter", Adapter)
+    monkeypatch.setattr("qstock_cli.qfq_backfill._default_adapter", Adapter)
     run_dir = tmp_path / "cli-run"
     rc = scheduler.main([
         "qfq-backfill", "--codes", "600519",
@@ -599,21 +599,21 @@ def test_cli_final_summary_includes_cleanup_logout(
 
 
 def test_resolve_end_rejects_today_before_close():
-    from qstock_mcp.qfq_backfill import resolve_end
+    from qstock_cli.qfq_backfill import resolve_end
 
     with pytest.raises(ValueError, match="收盘后"):
         resolve_end("20261120", now=datetime(2026, 11, 20, 14, 59, tzinfo=_TZ8))
 
 
 def test_resolve_end_accepts_today_at_close_and_past_date():
-    from qstock_mcp.qfq_backfill import resolve_end
+    from qstock_cli.qfq_backfill import resolve_end
 
     assert resolve_end("20261120", now=datetime(2026, 11, 20, 15, 0, tzinfo=_TZ8)) == "20261120"
     assert resolve_end("20261119", now=datetime(2026, 11, 20, 9, 30, tzinfo=_TZ8)) == "20261119"
 
 
 def test_resolve_end_rejects_future_date():
-    from qstock_mcp.qfq_backfill import resolve_end
+    from qstock_cli.qfq_backfill import resolve_end
 
     with pytest.raises(ValueError, match="晚于今天"):
         resolve_end("20261121", now=datetime(2026, 11, 20, 20, 0, tzinfo=_TZ8))
@@ -631,7 +631,7 @@ def test_empty_response_is_not_committed(pg_test, tmp_path):
 
 
 def test_cli_resume_rejects_run_arguments():
-    from qstock_mcp import scheduler
+    from qstock_cli import scheduler
 
     rc = scheduler.main([
         "qfq-backfill", "--resume", "--report-dir", "/tmp/x",
@@ -641,7 +641,7 @@ def test_cli_resume_rejects_run_arguments():
 
 
 def test_global_run_lock_blocks_second_run(pg_test, tmp_path):
-    from qstock_mcp.qfq_backfill import try_lock_qfq_run, unlock_qfq_run
+    from qstock_cli.qfq_backfill import try_lock_qfq_run, unlock_qfq_run
 
     blocker = psycopg2.connect(pg_test)
     assert try_lock_qfq_run(blocker) is True

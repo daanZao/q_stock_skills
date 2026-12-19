@@ -95,7 +95,7 @@ psql postgresql://localhost/postgres -v ON_ERROR_STOP=1 \
 
 ```bash
 .venv/bin/pytest -q tests/test_restore_acceptance.py
-.venv/bin/mypy src/qstock_mcp/restore_acceptance.py src/qstock_mcp/scheduler.py
+.venv/bin/mypy src/qstock_cli/restore_acceptance.py src/qstock_cli/scheduler.py
 ```
 
 测试使用真实 `qstock_test`、真实 `pg_dump/pg_restore` 和真实 stdio MCP，覆盖备份清单、非空目标拒绝、表结构与抽样哈希、8 个查询及 `#250` 恢复报告接力。测试创建并删除独立 `qstock_test_restore_acceptance` 数据库。

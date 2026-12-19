@@ -7,11 +7,11 @@ from types import SimpleNamespace
 import psycopg2
 import pytest
 
-from qstock_mcp.adapters import FetchError
-from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
-from qstock_mcp.qfq_backfill import FIELDS
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.tools_daily import initialize_daily_qfq
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.baostock_adapter import map_qfq_rows
+from qstock_cli.qfq_backfill import FIELDS
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.tools_daily import initialize_daily_qfq
 from qstock_core.read_model.daily import query_daily_qfq
 from qstock_core.read_model.repository import select_daily_raw_fixed
 
@@ -152,7 +152,7 @@ def _insert_raw(pg_test, **overrides):
 
 
 def test_append_without_initialization_preserves_invalid_response_contract(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     conn = psycopg2.connect(pg_test)
     ensure_schema(conn)
@@ -168,7 +168,7 @@ def test_append_without_initialization_preserves_invalid_response_contract(pg_te
 
 
 def test_append_without_event_copies_raw_identity_without_factor_history(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -206,7 +206,7 @@ def test_append_without_event_copies_raw_identity_without_factor_history(pg_test
 
 
 def test_append_existing_past_row_is_idempotent_after_later_tail(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -240,7 +240,7 @@ def test_append_existing_past_row_is_idempotent_after_later_tail(pg_test):
 def test_backfill_before_processed_event_is_rejected_without_inserting_raw_identity(
     pg_test, allow_backfill
 ):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -282,7 +282,7 @@ def test_backfill_before_processed_event_is_rejected_without_inserting_raw_ident
 
 
 def test_append_without_raw_preserves_existing_qfq_without_pending(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     adapter = FakeQfqEventAdapter(
@@ -302,7 +302,7 @@ def test_append_without_raw_preserves_existing_qfq_without_pending(pg_test):
 
 
 def test_append_without_raw_still_recovers_previous_pending(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -326,7 +326,7 @@ def test_append_without_raw_still_recovers_previous_pending(pg_test):
 
 
 def test_append_without_raw_preserves_same_day_factor_unverified(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -355,7 +355,7 @@ def test_append_without_raw_preserves_same_day_factor_unverified(pg_test):
 
 
 def test_previous_pending_failure_preserves_same_day_pending_without_raw(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -387,7 +387,7 @@ def test_previous_pending_failure_preserves_same_day_pending_without_raw(pg_test
 
 
 def test_daily_event_failure_commits_new_row_and_marks_factor_unverified(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -411,7 +411,7 @@ def test_daily_event_failure_commits_new_row_and_marks_factor_unverified(pg_test
 
 
 def test_factor_failure_commits_new_row_and_marks_reanchor_pending(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -434,7 +434,7 @@ def test_factor_failure_commits_new_row_and_marks_reanchor_pending(pg_test):
 
 
 def test_same_day_recheck_clears_factor_unverified_on_confirmed_empty(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -455,7 +455,7 @@ def test_same_day_recheck_clears_factor_unverified_on_confirmed_empty(pg_test):
 
 
 def test_later_append_rechecks_unverified_date_and_clears_confirmed_empty(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -482,7 +482,7 @@ def test_later_append_rechecks_unverified_date_and_clears_confirmed_empty(pg_tes
 
 
 def test_compensation_failure_still_commits_later_new_row(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -511,7 +511,7 @@ def test_compensation_failure_still_commits_later_new_row(pg_test):
 
 
 def test_daily_event_retry_failure_does_not_downgrade_reanchor_pending(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -534,7 +534,7 @@ def test_daily_event_retry_failure_does_not_downgrade_reanchor_pending(pg_test):
 
 
 def test_confirmed_pending_event_becomes_reanchor_pending_when_factor_fails(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -559,7 +559,7 @@ def test_confirmed_pending_event_becomes_reanchor_pending_when_factor_fails(pg_t
 
 
 def test_concurrent_append_cannot_pass_in_flight_older_pending(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -646,7 +646,7 @@ def _multi_pending_payload():
 
 
 def test_multiple_pending_recover_in_event_order_and_replay_is_idempotent(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     failing = FakeQfqEventAdapter(
@@ -711,7 +711,7 @@ def test_multiple_pending_recover_in_event_order_and_replay_is_idempotent(pg_tes
 
 
 def test_first_pending_failure_stops_later_events_but_commits_current(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     failing = FakeQfqEventAdapter(
@@ -750,7 +750,7 @@ def test_first_pending_failure_stops_later_events_but_commits_current(pg_test):
 
 
 def test_reanchor_write_failure_preserves_new_row_and_pending(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -799,7 +799,7 @@ def test_reanchor_write_failure_preserves_new_row_and_pending(pg_test):
 
 
 def test_query_discloses_all_pending_reasons_outside_empty_window(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     for day in ("20240104", "20240105"):
@@ -865,7 +865,7 @@ def _identity_payload():
 
 
 def test_candidate_event_already_in_baseline_only_advances_unified_anchor(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     conn = psycopg2.connect(pg_test)
@@ -908,8 +908,8 @@ def test_candidate_event_already_in_baseline_only_advances_unified_anchor(pg_tes
 
 
 def test_candidate_mismatch_refreshes_stock_and_unifies_anchor(pg_test, monkeypatch):
-    from qstock_mcp import tools_daily
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli import tools_daily
+    from qstock_cli.tools_daily import append_daily_qfq
 
     refresh_calls = {}
     original_refresh = tools_daily.run_qfq_refresh
@@ -962,7 +962,7 @@ def test_candidate_mismatch_refreshes_stock_and_unifies_anchor(pg_test, monkeypa
 
 
 def test_candidate_refresh_failure_preserves_pending(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     conn = psycopg2.connect(pg_test)
@@ -1007,7 +1007,7 @@ def test_candidate_refresh_failure_preserves_pending(pg_test):
 
 
 def test_applied_event_runs_reconciliation_without_changing_append_contract(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -1031,7 +1031,7 @@ def test_applied_event_runs_reconciliation_without_changing_append_contract(pg_t
 
 
 def test_single_event_reanchors_only_prior_prices_and_saves_forward_factor(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -1092,7 +1092,7 @@ def test_single_event_reanchors_only_prior_prices_and_saves_forward_factor(pg_te
 
 
 def test_new_stock_first_event_is_applied_at_most_once(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -1127,7 +1127,7 @@ def test_new_stock_first_event_is_applied_at_most_once(pg_test):
 
 
 def test_back_only_anomaly_does_not_change_prices_or_pending(pg_test):
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
 
     _init(pg_test)
     _insert_raw(pg_test)
@@ -1169,7 +1169,7 @@ def test_back_only_anomaly_does_not_change_prices_or_pending(pg_test):
 
 
 def test_baostock_qfq_event_adapter_ignores_back_and_adjust_factor(monkeypatch):
-    from qstock_mcp.adapters.baostock_adapter import BaostockAdapter
+    from qstock_cli.adapters.baostock_adapter import BaostockAdapter
 
     adapter = BaostockAdapter()
     calls = []

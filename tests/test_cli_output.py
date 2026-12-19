@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from qstock_mcp.cli_output import CliOutput
+from qstock_cli.cli_output import CliOutput
 
 
 def test_emit_writes_only_json_to_stdout():

@@ -7,7 +7,7 @@ import psycopg2
 from psycopg2 import sql
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT, make_dsn
 
-from qstock_mcp.ddl import ensure_schema
+from qstock_cli.ddl import ensure_schema
 
 from qstock_core.read_model.catalog import list_tables
 from conftest import MAINT_DSN

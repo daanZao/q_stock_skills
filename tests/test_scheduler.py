@@ -11,8 +11,8 @@ from datetime import date
 import psycopg2
 import pytest
 
-from qstock_mcp import scheduler, tools_daily
-from qstock_mcp.ddl import ensure_schema
+from qstock_cli import scheduler, tools_daily
+from qstock_cli.ddl import ensure_schema
 from fakes import (
     FakeAdapter, FakeBoardAdapter, FakeSnapshotAdapter, SNAPSHOT_ROWS,
 )

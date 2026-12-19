@@ -8,8 +8,8 @@ import functools
 
 import psycopg2
 
-from qstock_mcp import tools_init
-from qstock_mcp._sw_classify import (
+from qstock_cli import tools_init
+from qstock_cli._sw_classify import (
     load_sw_industry_meta_seed,
     parse_sw_classification,
 )

@@ -17,11 +17,11 @@ from datetime import date
 import psycopg2
 import pytest
 
-from qstock_mcp import scheduler, tools_board
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.ledger import record_collection
-from qstock_mcp.tools_board import fetch_board_snapshot
+from qstock_cli import scheduler, tools_board
+from qstock_core.domain.errors import FetchError
+from qstock_cli.ddl import ensure_schema
+from qstock_cli.ledger import record_collection
+from qstock_cli.tools_board import fetch_board_snapshot
 from qstock_mcp.tools_ledger import query_collection_log
 
 from conftest import reset_test_schema

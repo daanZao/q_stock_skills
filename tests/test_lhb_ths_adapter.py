@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from qstock_mcp.adapters.base import FetchError
-from qstock_mcp.adapters.lhb_ths_adapter import ThsLhbAdapter
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.lhb_ths_adapter import ThsLhbAdapter
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "lhb" / "ths_daily_basic.html"

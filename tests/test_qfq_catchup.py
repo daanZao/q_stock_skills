@@ -7,12 +7,12 @@ from pathlib import Path
 
 import psycopg2
 
-from qstock_mcp.adapters import FetchError
-from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
-from qstock_mcp.qfq_catchup_gate import run_incremental_acceptance as _run_incremental_acceptance
-from qstock_mcp.qfq_backfill import FIELDS, db_identity
-from qstock_mcp.qfq_restore_baseline import generate_restore_baseline
-from qstock_mcp.repository import replace_daily_qfq
+from qstock_core.domain.errors import FetchError
+from qstock_cli.adapters.baostock_adapter import map_qfq_rows
+from qstock_cli.qfq_catchup_gate import run_incremental_acceptance as _run_incremental_acceptance
+from qstock_cli.qfq_backfill import FIELDS, db_identity
+from qstock_cli.qfq_restore_baseline import generate_restore_baseline
+from qstock_cli.repository import replace_daily_qfq
 
 
 def _run_with_derived_baseline(*, start, end, report_dir, resume=False, **kwargs):
@@ -197,7 +197,7 @@ def test_incremental_event_is_applied_and_reconciled_exactly_once(pg_test, tmp_p
         assert cur.fetchone()[0] == 1
     conn.close()
 
-    from qstock_mcp.tools_daily import append_daily_qfq
+    from qstock_cli.tools_daily import append_daily_qfq
     repeated = append_daily_qfq("600519", "20240104", adapters=[adapter])
     assert repeated["event_applied"] is False
 
@@ -229,7 +229,7 @@ def test_incremental_production_requires_explicit_write_enable(
     backup = tmp_path / "backup.dump"
     _make_backup(pg_test, backup)
     monkeypatch.setattr(
-        "qstock_mcp.qfq_catchup_gate.database_name", lambda conn: "qstock_prod"
+        "qstock_cli.qfq_catchup_gate.database_name", lambda conn: "qstock_prod"
     )
     monkeypatch.delenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", raising=False)
 
@@ -252,7 +252,7 @@ def test_incremental_production_requires_fixed_catchup_entry(pg_test, tmp_path, 
     backup = tmp_path / "backup.dump"
     _make_backup(pg_test, backup)
     monkeypatch.setattr(
-        "qstock_mcp.qfq_catchup_gate.database_name", lambda conn: "qstock_prod"
+        "qstock_cli.qfq_catchup_gate.database_name", lambda conn: "qstock_prod"
     )
     monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
 
@@ -276,7 +276,7 @@ def test_incremental_production_runs_with_explicit_write_enable(
     backup = tmp_path / "backup.dump"
     _make_backup(pg_test, backup)
     monkeypatch.setattr(
-        "qstock_mcp.qfq_catchup_gate.database_name", lambda conn: "qstock_prod"
+        "qstock_cli.qfq_catchup_gate.database_name", lambda conn: "qstock_prod"
     )
     monkeypatch.setenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", "true")
 
@@ -294,7 +294,7 @@ def test_incremental_production_runs_with_explicit_write_enable(
 def test_catchup_cli_reuses_incremental_core_with_production_gate(
     tmp_path, monkeypatch, capsys
 ):
-    from qstock_mcp import scheduler
+    from qstock_cli import scheduler
 
     calls = {}
 
@@ -566,7 +566,7 @@ def test_incremental_runtime_limit_marks_partial_day_as_failed(
     backup = tmp_path / "backup.dump"
     _make_backup(pg_test, backup)
     monkeypatch.setattr(
-        "qstock_mcp.qfq_incremental.time.monotonic", iter([0, 0, 100]).__next__
+        "qstock_cli.qfq_incremental.time.monotonic", iter([0, 0, 100]).__next__
     )
 
     result = _run_with_derived_baseline(

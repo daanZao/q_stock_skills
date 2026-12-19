@@ -9,7 +9,7 @@ import psycopg2
 from psycopg2 import sql
 from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT, make_dsn
 
-from qstock_mcp.ddl import ensure_schema
+from qstock_cli.ddl import ensure_schema
 
 from qstock_core.read_model.catalog import list_tables
 from qstock_core.runtime.pg_tools import pg_tool
@@ -17,7 +17,7 @@ from qstock_core.runtime.pg_tools import pg_tool
 
 HEADER = """-- qstock active schema for empty PostgreSQL databases.
 -- Baseline: 0.1.0rc1
--- Generated from qstock_mcp.sql migrations; regenerate with scripts/qstock_schema.py.
+-- Generated from qstock_cli.sql migrations; regenerate with scripts/qstock_schema.py.
 -- Run once against an empty database. Data, roles, grants, and upgrades are excluded.
 """
 

@@ -6,9 +6,9 @@ import json
 import psycopg2
 
 from fakes import LIST_ROWS, SNAPSHOT_ROWS, FakeInitAdapter, weekday_rows
-from qstock_mcp import scheduler
+from qstock_cli import scheduler
 from qstock_core.domain.indices import MAJOR_INDICES
-from qstock_mcp.tools_init import init_database
+from qstock_cli.tools_init import init_database
 
 INDEX_ROWS = weekday_rows("20240101", "20240131")
 

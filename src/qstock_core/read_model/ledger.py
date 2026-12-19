@@ -3,6 +3,12 @@
 
 from datetime import datetime, timezone
 
+# status 词表：ok/empty/error（ADR 0007 三态）+ planned_absent（第四态占位，
+# issue #113）。CLI 落账（写入校验）与 MCP query_collection_log（过滤参数校验）
+# 共用同一词表，故归共享只读模型而不是任一入口包（#242）。取词表外值属编程
+# 错误，fail-fast 抛 ValueError（不落账、不吞没）。
+LEDGER_STATUSES = ("ok", "empty", "error", "planned_absent")
+
 
 def already_collected(conn, trade_date: str, section: str) -> bool:
     """当日该 section 已有 ok/empty 台账行（采集已成功完成）。
