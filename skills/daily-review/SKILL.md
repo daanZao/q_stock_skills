@@ -14,7 +14,7 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 ## 触发与模式
 
 - 由用户手动触发；技能不内置调度，收盘后定时执行的现成配置见末节"调度配置"。
-- **最佳复盘窗口 19:30 之后**（issue #121 落档）：各源当日数据就绪时间线为——腾讯 T+0（收盘后即可得当日行）、申万盘中实时、THS 涨停池盘后、baostock 日 K 约 17:30·复权约 18:00、交易所 lhb 约 16:30–18:00（详见仓库根 README「各源当日数据就绪时间线」）。19:30 前执行 close 模式可能遇 zt_pool 尚未就绪——核心 section 缺数据会走故障中止分支（宁可今日无复盘，不产出残缺复盘）。
+- **最佳复盘窗口 19:30 之后**（issue #121 落档）：各源当日数据就绪时间线为——腾讯 T+0（收盘后即可得当日行）、申万盘中实时、同花顺官方涨停池盘后、baostock 日 K 约 17:30·复权约 18:00、交易所 lhb 约 16:30–18:00（详见仓库根 README「各源当日数据就绪时间线」）。19:30 前执行 close 模式可能遇 zt_pool 尚未就绪——核心 section 缺数据会走故障中止分支（宁可今日无复盘，不产出残缺复盘）。
 - `mode` 仅两个取值：`close`（默认，收盘后全天复盘）、`midday`（午市盘中复盘，产物须标注午市时点）。
 - 结论类型与模式一一对应：`daily_review.close` / `daily_review.midday`；subject 固定为 `subject_type="market"`、`subject_code="_market"`。
 - 同日两个模式各自独立成行（业务键含 conclusion_type），同日同模式重复跑为 upsert，不产生重复结论；close 不覆盖 midday。
@@ -27,7 +27,7 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 | --- | --- | --- |
 | `market_snapshot` | `qstock-scheduler snapshot --date <D>` | `query_snapshot(trade_date=<D>, aggregate="breadth,amount")` 上涨+下跌+平盘家数 > 0 |
 | `boards`（`market_boards`） | `qstock-scheduler sw-boards --date <D>` | `query_board_data("market_boards", trade_date=<D>)` `count>0` |
-| `zt_pool` + `strong_stocks` | `qstock-scheduler limitpool --date <D>`（THS 低频：当日已采集自动跳过，封禁当日勿重试） | `query_board_data("zt_pool", <D>)` / `query_board_data("strong_stocks", <D>)` `count>0` |
+| `zt_pool` + `strong_stocks` | `qstock-scheduler limitpool --date <D>`（同花顺官方 REST fuyao：zt/dt/zb 三池各自独立成败，当日已采集自动跳过；限流/网络有界退避，无封禁语义） | `query_board_data("zt_pool", <D>)` / `query_board_data("strong_stocks", <D>)` `count>0` |
 | `indices`（`market_indices`） | `qstock-scheduler close --date <D>`（固定重跑五 section；按业务键幂等，其他段也会执行并保留结果） | `query_board_data("market_indices", <D>, code="000001")` `count>0` |
 | `lhb`（可选，非核心） | `qstock-scheduler lhb --date <D>` | `query_board_data("lhb_basic", <D>)` 有行即用，缺失不阻断 |
 | 指数历史 `index_daily` | `qstock-scheduler index --date <D>`（缺更早窗口时 `--codes <code> --start <首缺日> --end <D>`） | 逐指数 `query_index_daily(index_code, limit=60)` 重查、缺口收敛即完成；仍缺按缺失降级 |
@@ -151,12 +151,9 @@ python skills/daily-review/scripts/review_runner.py --trade-date <yyyymmdd> --mo
   curl -s -m 8 -o /dev/null -w "%{http_code}\n" -H "Referer: https://finance.sina.com.cn" "https://hq.sinajs.cn/list=sh000001"
   # 申万官网（boards 行业段单源；WAF 要求浏览器 UA，裸 curl 可能 508——带 UA 复测）
   curl -sk -m 8 -o /dev/null -w "%{http_code}\n" -H "User-Agent: Mozilla/5.0" -H "Referer: https://www.swsresearch.com/institute_sw/allIndex/releasedIndex" "https://www.swsresearch.com/institute-sw/api/index_publish/current/?indextype=%E4%B8%80%E7%BA%A7%E8%A1%8C%E4%B8%9A&page=1&page_size=1"
-  # THS 涨停揭秘 dataapi（zt_pool 单源；WAF 校验浏览器 UA，缺 UA 即 403 非封禁；
-  # 封禁口径 = 带 UA 仍 403/forbidden 页。连续探测会触发风控，仅各测一次）
-  curl -s -m 8 -o /dev/null -w "%{http_code}\n" \
-    -H "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36" \
-    -H "Referer: https://data.10jqka.com.cn/datacenterph/limitup/limtupInfo.html" \
-    "https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=1&limit=1&field=199112,10,9001"
+  # 同花顺官方数据服务 fuyao（zt_pool 三池单源，ADR 0024；X-api-key 取仓库根 .env 或
+  # 环境变量 HITHINK_FINANCE_API_KEY。无 IP 封禁语义；限流与网络/5xxx 各 (1,2,4)s × 3 次有界重试）
+  .venv/bin/qstock-scheduler limitpool --probe   # 单次最小请求 page=1&size=1，不落库
   # 交易所官方（lhb 主源，深所 JSON 零鉴权探活）
   curl -s -m 8 -o /dev/null -w "%{http_code}\n" -H "Referer: https://www.szse.cn/disclosure/deal/public/" "https://www.szse.cn/api/report/ShowReport/data?SHOWTYPE=JSON&CATALOGID=1842_xxpl&TABKEY=tab1&PAGENO=1&random=0.1"
   ```

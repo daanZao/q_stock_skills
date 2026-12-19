@@ -119,7 +119,7 @@ strong_stocks 的库内派生产出口径（issue #120/#215，ADR 0012/0021）�
 _Avoid_: 强势股抓取、单分支冒充完整结果
 
 **采集台账**:
-一切写库动作（CLI 采集/初始化/调度/手动补抓/导入）的 append-only 审计表 `collection_log`：每次采集动作落一行（交易日/section/status/来源/行数/error_kind/起止时间），全历史保留。status 词表 = 采集结果三态 ok/empty/error + 编排第四态 planned_absent（计划缺席）。就绪检查先读台账：无行=未采集、empty=上游确认无数据、error=采集失败、planned_absent=计划缺席（迁移占位，非故障非未采集），表述不得混用。低频纪律的"每日一次"守卫也读台账（当日已 ok/empty 即跳过上游，issue #120）。内部日线以 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 采集和 qfq 初始化/追加；事件防重、提交断点和 pending 以业务表及运行工件为判据，不用台账代替事务状态。
+一切写库动作（CLI 采集/初始化/调度/手动补抓/导入）的 append-only 审计表 `collection_log`：每次采集动作落一行（交易日/section/status/来源/行数/error_kind/起止时间），全历史保留。status 词表 = 采集结果三态 ok/empty/error + 编排第四态 planned_absent（计划缺席）。就绪检查先读台账：无行=未采集、empty=上游确认无数据、error=采集失败、planned_absent=计划缺席（迁移占位，非故障非未采集），表述不得混用。`zt_pool` 的「每日一次」守卫也读台账（section 级：当日已 ok/empty 即跳过上游，issue #120）。内部日线以 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 采集和 qfq 初始化/追加；事件防重、提交断点和 pending 以业务表及运行工件为判据，不用台账代替事务状态。
 _Avoid_: 采集日志、抓取记录
 
 **计划缺席（planned_absent）**:
@@ -228,6 +228,18 @@ _Avoid_: 用 back 或 adjustFactor 代替 fore、永久缓存随新事件重锚�
 **前复权读模型**:
 以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。
 _Avoid_: point-in-time qfq、固定历史前复权价、归档响应即 qfq 可用、对外 raw 日线
+
+**涨停池价格口径（未复权原值）**:
+`zt_pool` 三池的价格与金额列是交易日当日的未复权原始价（金额按 ADR 0006 万元），与 `stock_daily_raw` 同口径、可与之对账；不得与 `stock_daily_qfq`（前复权读模型）比较或据其派生（ADR 0024）。
+_Avoid_: 用前复权价校验涨停池、把池内价格当 qfq、拿池内价格与 query_daily_qfq 对齐
+
+**涨跌停池采集源**:
+`zt_pool` 三池（涨停/跌停/炸板）由同花顺官方数据服务（fuyao REST，`X-api-key: HITHINK_FINANCE_API_KEY`）单源采集，交易日收盘后一次定为当日事实（ADR 0024）；旧 dataapi 薄封装保留代码但不自动调用、不回退。单日重采按 `(trade_date, pool_type)` 整日整池原子替换。三池各自独立成败（单池失败不拖累已成功的池）；官方池**含 ST**（旧 dataapi 源不含），涨跌停家数与炸板率按官方口径解释。
+_Avoid_: 两源混采同日、盘中写 zt_pool、逐只 upsert 留幽灵行、缺 key 时静默跳过、按名称猜 ST 过滤、因一池失败丢弃他池
+
+**池历史滚动窗口**:
+官方涨跌停池接口只提供「今日 −1 年」滚动窗口（实测 2025-12-18 可取、2025-12-01 返回 `1002`）；窗口之外的池历史只能来自既有库内数据，不能重采或补采。
+_Avoid_: 承诺一年以前的池历史可回填、把 10 年日线深度当成池接口深度
 
 **全市场 qfq（qfq 全市场初始化）**:
 `qstock-scheduler qfq-backfill` 的默认 Universe：`stock_list` 中的沪深 A 股，北交所 4/8/9 显式排除并在 manifest/summary 记 excluded，不计 failed；首轮默认起点 2012，2005 为经批准的全历史扩展；截止日后上市股票经证据核实后排除。北交所数据路径与 opt-in 归 #168（ADR 0021 §1.1）。归档完成只表示完整响应入库，含 `3` 的隔离窗口不计为可用 qfq 覆盖。

@@ -18,7 +18,7 @@ THS 页面级探测）：
    | snapshot | `snapshot --check` 同工具（三源） | 腾讯批量报价 vs 腾讯 rank 榜单 vs 新浪直连，逐字段容差比对 |
    | indices | `index_parity.compare_index_spot_sources`（本 ticket 新增） | 腾讯 vs 新浪指数快照逐 code 字段级比对（新浪量比为结构性缺项跳过） |
    | lhb | `lhb --check` 同工具 | 交易所官方 vs 新浪互补：股票集合 / 全日成交额 / 席位净买额 |
-   | zt_pool | 跨源对拍**不可行**（东财不可达是迁移前提，ADR 0012 记录） | THS 封禁探测（页面级，不打 dataapi）+ 库内连续性为验收证据 |
+   | zt_pool | 跨源对拍**不可行**（东财不可达是迁移前提，ADR 0012 记录；源已换同花顺官方 REST，ADR 0024） | 接口探测（parity 仍沿用旧 THS 页面级探测，不打 dataapi）+ 库内连续性为验收证据 |
 
 2. **库内历史连续性**：逐交易日在库内表中查行数并对照采集台账归因——
    有行 = 已覆盖；无行但台账 ok/empty = 上游确认无数据（lhb/zt_pool 等
@@ -65,8 +65,8 @@ qstock-scheduler parity --no-probe --date 20261023
 - `--faces`：逗号分隔面集，缺省 `all` = boards,snapshot,indices,lhb,zt_pool。
 - `--window`：连续性检查窗口自然日，缺省 120（约半年交易日）。
 - `--limit`：快照/板块对拍抽样只数（冒烟用；indices/lhb 忽略）。
-- `--no-probe`：跳过 THS 封禁探测（探测为单次页面请求，不打 dataapi，
-  不违反低频纪律；默认开启）。
+- `--no-probe`：跳过 zt_pool 面的接口探测（parity 此项仍走旧 THS 页面级
+  单次探测，不打 dataapi；`limitpool --probe` 已改探同花顺官方 REST。默认开启）。
 
 ## 输出与退出码
 

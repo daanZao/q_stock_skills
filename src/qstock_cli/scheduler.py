@@ -68,12 +68,12 @@
   coverage [--start D --end D | --trading-days N] [--adj qfq|none]
                              历史分析窗口覆盖核验，纯读不触发抓取；缺省 qfq，none=raw。
   limitpool [--date D] [--probe]
-                             涨停池固定入口（issue #120，spec #111）：zt_pool
-                             三池经同花顺涨停揭秘低频纪律抓取落库（每日每池
-                             一次、长退避、封禁探测；当日已采集即跳过），
+                             涨停池固定入口（issue #120/#269）：zt_pool 涨停池
+                             经同花顺官方 fuyao REST 抓取落库（串行节流、rate_limited
+                             有界退避、整日整池替换；当日已采集即跳过），
                              strong_stocks 库内自算（60日新高 ∪ 近10日多次
-                             涨停）。--probe 只做封禁探测（单次页面请求，不打
-                             dataapi），不落库。
+                             涨停）。--probe 探测 fuyao 接口与 Key（单次最小请求
+                             page=1&size=1），不落库不触库。
   parity [--date D] [--faces LIST] [--window N] [--limit N] [--no-probe]
                              迁移总验收对拍（issue #122，spec #111）：五核心面
                              （boards/snapshot/indices/lhb/zt_pool）逐面对拍 +
@@ -957,17 +957,19 @@ def cmd_snapshot(
 
 
 def cmd_limitpool(date_arg: str | None, probe: bool = False) -> int:
-    """涨停池固定入口（issue #120）：zt_pool 三池 THS 抓取 + strong_stocks
-    库内自算；--probe 只做封禁探测（不落库、不触库）。
+    """涨停池固定入口（issue #120/#269）：zt_pool 涨停池经同花顺官方 fuyao REST
+    抓取 + strong_stocks 库内自算；--probe 探测 fuyao 接口与 Key（不落库、不触库）。
 
-    生产路径（不传适配器）走 tools_board 的 THS 低频纪律与自算段；抓取前
-    的"每日一次"守卫在 tools_board 内（读采集台账）。
+    生产路径（不传适配器）走 tools_board 的 fuyao 抓取与自算段（ADR 0024；旧 dataapi
+    ThsAdapter 保留代码但不再被自动采集调用）；抓取前的"每日一次"守卫在 tools_board
+    内（读采集台账）。--probe 只打一次最小请求（page=1&size=1），输出形状与退出码
+    语义沿用 `{"reachable","banned","detail"}`（fuyao 无封禁语义，banned 恒 False）。
     """
     tool = "limitpool"
     if probe:
-        from .adapters.ths_adapter import probe as ths_probe
+        from .adapters.fuyao_adapter import probe as fuyao_probe
 
-        result = ths_probe()
+        result = fuyao_probe()
         _emit({"job": tool, "mode": "probe", **result})
         return 0 if result["reachable"] and not result["banned"] else 1
     result = fetch_board_snapshot(
@@ -1426,11 +1428,11 @@ def _main(argv: list[str] | None = None,
                        help="历史整窗重抓；包括替换默认保留的完整官方日")
     p_pool = sub.add_parser(
         "limitpool",
-        help="涨停池：zt_pool 三池 THS 低频抓取 + strong_stocks 库内自算")
+        help="涨停池：zt_pool 涨停池经同花顺官方 fuyao REST 抓取 + strong_stocks 库内自算")
     p_pool.add_argument("--date", default=None,
                         help="交易日 yyyymmdd，缺省当日")
     p_pool.add_argument("--probe", action="store_true",
-                        help="只做封禁探测（单次页面请求，不打 dataapi），不落库")
+                        help="探测 fuyao 接口与 Key（单次最小请求 page=1&size=1），不落库")
     p_parity = sub.add_parser(
         "parity",
         help="迁移总验收对拍（issue #122）：五核心面逐面对拍 + 库内历史连续性，不落库")

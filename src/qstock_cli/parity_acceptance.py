@@ -10,7 +10,8 @@
   并列 tools_index.verify_index_coverage（库内日线覆盖）；
 - lhb：tools_lhb.compare_lhb_sources（交易所官方 vs 新浪互补）；
 - zt_pool：跨源字段级对拍不可行（东财本机不可达是迁移前提，ADR 0012
-  记录），该面以 THS 封禁探测 + 库内历史连续性作为验收证据。
+  记录；现由同花顺官方 fuyao REST 唯一自动采集，ADR 0024），该面以接口探测
+  （沿用旧 THS 页面级封禁探测）+ 库内历史连续性作为验收证据。
 
 历史连续性（check_history_continuity）：逐交易日查库内表行数，并对照
 采集台账归因（就绪检查语义，CONTEXT.md）——有行 = 已覆盖；无行但台账
@@ -38,10 +39,11 @@ FACES = ("boards", "snapshot", "indices", "lhb", "zt_pool")
 DEFAULT_WINDOW_DAYS = 120  # 连续性检查缺省窗口（自然日，约半年交易日）
 
 _ZT_POOL_INFEASIBLE_NOTE = (
-    "zt_pool 跨源字段级对拍不可行：东财本机不可达是迁移前提（2026-10-19 事故，"
-    "spec #111），原承载 efinance/akshare 东财函数整体不可用；THS 涨停揭秘为"
-    "唯一承载源（issue #120，ADR 0012 记录对拍不可行与字段实测冒烟）。本面"
-    "验收证据 = THS 封禁探测（页面级，不打 dataapi）+ 库内历史连续性。"
+    "zt_pool 跨源字段级对拍不可行（ADR 0012 记录不可行与字段实测冒烟）：东财本机"
+    "不可达是迁移前提（2026-10-19 事故，spec #111），原承载 efinance/akshare 东财"
+    "函数整体不可用；现由同花顺官方 fuyao REST 唯一自动采集（ADR 0024，issue #269；"
+    "旧 THS dataapi 薄封装保留代码但不再自动调用）。本面验收证据 = 接口探测（沿用"
+    "旧 THS 页面级封禁探测，不改对拍逻辑）+ 库内历史连续性。"
 )
 
 # 面的库表与台账 section 映射（表名/列名仅来自本内部常量，不接外部输入）；

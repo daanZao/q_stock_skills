@@ -51,7 +51,7 @@ PG_DSN=... .venv/bin/qstock-scheduler direct-export \
   --family sw --start 20120101 --end 20261204 \
   --report-dir files/direct-delivery_20120101_20261204
 
-# 每个交易日都必须有 THS 三池成功/空结果台账；至少 10 个交易日才具备强势股候选输入资格
+# 每个交易日都必须有 zt_pool 三池（zt/dt/zb）成功/空结果台账；至少 10 个交易日才具备强势股候选输入资格
 PG_DSN=... .venv/bin/qstock-scheduler direct-export \
   --family zt_pool --start 20261123 --end 20261204 \
   --report-dir files/direct-delivery_20120101_20261204

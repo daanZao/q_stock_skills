@@ -427,7 +427,13 @@ CREATE TABLE public.zt_pool (
     zb_info text,
     created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP,
     sealed_amount real,
-    reason_type text
+    reason_type text,
+    is_st boolean,
+    is_new boolean,
+    max_sealed_amount real,
+    turnover_rate real,
+    continue_day_text text,
+    last_limit_time text
 );
 CREATE SEQUENCE public.zt_pool_id_seq
     START WITH 1

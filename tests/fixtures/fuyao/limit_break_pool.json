@@ -1,0 +1,40 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "90015f998b184711bd65152750320b47",
+  "data": {
+    "timestamp": 1786690800000,
+    "pagination": {
+      "total": 2,
+      "pages": 1,
+      "size": 50,
+      "page": 1
+    },
+    "item": [
+      {
+        "thscode": "002242.SZ",
+        "ticker": "002242",
+        "name": "九阳股份",
+        "last_price": 33.36,
+        "price_change_ratio_pct": 1.8626,
+        "open_times": 2,
+        "turnover_ratio_pct": 16.9388,
+        "turnover": 4421375400.0,
+        "first_seal_time": "10:25",
+        "last_seal_time": "11:29"
+      },
+      {
+        "thscode": "002256.SZ",
+        "ticker": "002256",
+        "name": "兆新股份",
+        "last_price": 2.44,
+        "price_change_ratio_pct": 7.0175,
+        "open_times": 1,
+        "turnover_ratio_pct": 6.4557,
+        "turnover": 317937930.0,
+        "first_seal_time": "09:37",
+        "last_seal_time": "09:39"
+      }
+    ]
+  }
+}
