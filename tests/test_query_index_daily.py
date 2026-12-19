@@ -9,8 +9,9 @@ PG 不可达自动 skip（见 conftest.pg_test）。
 import psycopg2
 
 from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.repository import select_index_daily, upsert_index_daily
-from qstock_mcp.tools_init import query_index_daily
+from qstock_core.read_model.repository import select_index_daily
+from qstock_mcp.repository import upsert_index_daily
+from qstock_core.read_model.indices import query_index_daily
 
 from fakes import weekday_rows
 

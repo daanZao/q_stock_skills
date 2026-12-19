@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from qstock_mcp.adapters._bse_codes import (
+from qstock_core.domain.codes import (
     bse_code_map,
     market_of,
     normalize_stock_code,

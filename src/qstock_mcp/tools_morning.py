@@ -27,9 +27,10 @@ from .ledger import record_collection
 from qstock_core.domain.output import aggregate_batch_status
 from qstock_core.domain.output import error as _error
 from .qfq_incremental import run_daily_qfq_increment
-from .repository import select_index_daily, upsert_index_daily, upsert_sw_board_valuation
+from qstock_core.read_model.repository import select_index_daily
+from qstock_mcp.repository import upsert_index_daily, upsert_sw_board_valuation
 from qstock_core.runtime.baostock_lock import baostock_error
-from .tools_init import MAJOR_INDICES
+from qstock_core.domain.indices import MAJOR_INDICES
 
 log = logging.getLogger(__name__)
 

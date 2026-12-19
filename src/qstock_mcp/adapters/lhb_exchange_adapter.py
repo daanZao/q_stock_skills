@@ -28,7 +28,7 @@ import re
 import time
 
 from . import _lhb_bse, _lhb_sse, _lhb_szse
-from ._bse_codes import market_of, normalize_stock_code
+from qstock_core.domain.codes import market_of, normalize_stock_code
 from ._lhb_yyb import map_lhb_yyb_capital_rows, map_lhb_yyb_most_rows
 from .base import FetchError, import_akshare
 from qstock_core.utils.dates import dash_date

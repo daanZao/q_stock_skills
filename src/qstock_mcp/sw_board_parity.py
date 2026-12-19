@@ -27,7 +27,7 @@ from .fetch_chain import (
     fetch_section_with_fallback,
 )
 from qstock_core.domain.output import error as _error
-from .repository import select_board_rows
+from qstock_core.read_model.repository import select_board_rows
 from .tools_sw_board import query_sw_board_daily
 
 log = logging.getLogger(__name__)

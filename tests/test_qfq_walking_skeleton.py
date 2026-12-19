@@ -8,10 +8,8 @@ import pytest
 
 from qstock_mcp.adapters import FetchError
 from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.tools_daily import (
-    initialize_daily_qfq,
-    query_daily_qfq,
-)
+from qstock_mcp.tools_daily import initialize_daily_qfq
+from qstock_core.read_model.daily import query_daily_qfq
 
 
 class FakeQfqAdapter:

@@ -32,10 +32,8 @@ from .fetch_chain import (
 from .ledger import record_collection, select_collection_log, summarize_attempted
 from qstock_core.domain.output import aggregate_batch_status
 from qstock_core.domain.output import error as _error
-from .repository import (
-    LHB_STATISTIC_WINDOW_DAYS, replace_lhb_yyb_day, select_board_rows,
-    select_complete_lhb_detail_parent_keys, select_lhb_statistic,
-)
+from qstock_mcp.repository import LHB_STATISTIC_WINDOW_DAYS, replace_lhb_yyb_day
+from qstock_core.read_model.repository import select_board_rows, select_complete_lhb_detail_parent_keys, select_lhb_statistic
 from .tools_board import (
     _lhb_all_markets_failure_result,
     _lhb_detail_key_sets,

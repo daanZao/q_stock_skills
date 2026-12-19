@@ -27,7 +27,7 @@ def _codes_from_akshare() -> list[str]:
 
 def _codes_from_db() -> list[str]:
     from qstock_core.runtime.db import connect
-    from ..repository import select_stock_codes
+    from qstock_core.read_model.repository import select_stock_codes
 
     conn, err = connect()
     if err:

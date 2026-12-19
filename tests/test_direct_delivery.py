@@ -24,14 +24,8 @@ from qstock_mcp.qfq_backfill import (
     response_sha256,
     run_qfq_backfill,
 )
-from qstock_mcp.repository import (
-    insert_qfq_commit,
-    replace_daily_qfq_rows,
-    select_qfq_business_rows,
-    upsert_board_history,
-    upsert_board_rows,
-    upsert_stock_list,
-)
+from qstock_mcp.repository import insert_qfq_commit, replace_daily_qfq_rows, upsert_board_history, upsert_board_rows, upsert_stock_list
+from qstock_core.read_model.repository import select_qfq_business_rows
 
 from conftest import MAINT_DSN
 from test_qfq_backfill import END, NOW, FakeQfqAdapter, _payload

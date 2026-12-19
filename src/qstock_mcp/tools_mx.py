@@ -19,7 +19,8 @@ from qstock_core.utils.dates import normalize_date
 from qstock_core.runtime.mx_client import MXError, MxClient
 from qstock_core.runtime.mx_quota import MxQuota
 from qstock_core.domain.output import error as _error
-from .repository import select_news_items, upsert_news_items
+from qstock_core.read_model.repository import select_news_items
+from qstock_mcp.repository import upsert_news_items
 
 log = logging.getLogger(__name__)
 

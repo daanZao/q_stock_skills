@@ -12,8 +12,9 @@ from qstock_mcp.adapters.baostock_adapter import map_qfq_rows
 from qstock_mcp.adapters.base import FetchError
 from qstock_mcp.ddl import ensure_schema
 from qstock_mcp.qfq_backfill import FIELDS
-from qstock_mcp.repository import replace_daily_qfq, select_index_daily, upsert_index_daily
-from qstock_mcp.tools_daily import query_daily_qfq
+from qstock_mcp.repository import replace_daily_qfq, upsert_index_daily
+from qstock_core.read_model.repository import select_index_daily
+from qstock_core.read_model.daily import query_daily_qfq
 from qstock_mcp.tools_morning import fetch_morning_batch
 
 _TZ8 = timezone(timedelta(hours=8))
@@ -521,7 +522,7 @@ class TestSwBoardValuationPart:
         assert len(rows) == 2
         assert rows[0][:3] == ("801010", "农林牧渔", 1)
         assert rows[0][3:] == (2491.17, 4.65, 78.88, 2.37, 5_664_540_000.0, 1.43)
-        from qstock_mcp.tools_board import query_board_data
+        from qstock_core.read_model.board import query_board_data
 
         queried = query_board_data("sw_board_valuation", trade_date=TARGET)
         assert queried["status"] == "ok"

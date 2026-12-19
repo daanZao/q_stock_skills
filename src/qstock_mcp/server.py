@@ -19,15 +19,16 @@ from qstock_core.runtime.baostock_lock import (
     require_mcp_data_lease,
 )
 
+
+from qstock_core.read_model.board import query_board_data as _read_board_data
+from qstock_core.read_model.daily import query_daily_qfq as _read_daily_qfq
+from qstock_core.read_model.indices import query_index_daily as _read_index_daily
+from qstock_core.read_model.snapshot import query_snapshot as _read_snapshot
 from . import (
-    tools_board,
     tools_conclusions,
-    tools_daily,
     tools_fundamentals,
-    tools_init,
     tools_ledger,
     tools_mx,
-    tools_snapshot,
     tools_sw_board,
 )
 
@@ -114,7 +115,7 @@ def query_daily_qfq(
     return _run_db_tool(
         "query_daily_qfq",
         {"stock_code": stock_code, "days": days, "start": start, "end": end},
-        lambda: tools_daily.query_daily_qfq(
+        lambda: _read_daily_qfq(
             stock_code, days=days, start=start, end=end
         ),
     )
@@ -166,7 +167,7 @@ def query_index_daily(
             "end": end,
             "limit": limit,
         },
-        lambda: tools_init.query_index_daily(
+        lambda: _read_index_daily(
             index_code, start=start, end=end, limit=limit
         ),
     )
@@ -202,7 +203,7 @@ def query_snapshot(
     return _run_db_tool(
         "query_snapshot",
         params,
-        lambda: tools_snapshot.query_snapshot(
+        lambda: _read_snapshot(
             trade_date, stock_code, aggregate, order_by, order, limit
         ),
     )
@@ -226,7 +227,7 @@ def query_board_data(
     return _run_db_tool(
         "query_board_data",
         {"table": table, "trade_date": trade_date, "code": code},
-        lambda: tools_board.query_board_data(table, trade_date, code),
+        lambda: _read_board_data(table, trade_date, code),
     )
 
 

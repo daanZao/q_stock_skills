@@ -48,14 +48,8 @@ from qstock_core.utils.dates import is_trading_day, normalize_date, today_str
 from .ledger import record_collection
 from qstock_core.domain.output import aggregate_batch_status
 from qstock_core.runtime.runtime_policy import PRODUCTION_ENV, is_production_enabled
-from .repository import (
-    clear_qfq_pending,
-    insert_qfq_commit,
-    replace_daily_qfq_rows,
-    select_qfq_business_rows,
-    select_qfq_commit,
-    select_stock_codes,
-)
+from qstock_mcp.repository import clear_qfq_pending, insert_qfq_commit, replace_daily_qfq_rows
+from qstock_core.read_model.repository import select_qfq_business_rows, select_qfq_commit, select_stock_codes
 
 log = logging.getLogger(__name__)
 

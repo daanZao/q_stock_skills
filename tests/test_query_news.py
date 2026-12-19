@@ -9,7 +9,8 @@ error 契约，任何路径不抛异常。PG 不可达自动 skip（见 conftest
 import psycopg2
 
 from qstock_mcp.ddl import ensure_schema
-from qstock_mcp.repository import select_news_items, upsert_news_items
+from qstock_core.read_model.repository import select_news_items
+from qstock_mcp.repository import upsert_news_items
 from qstock_mcp.tools_mx import query_news
 
 from fakes import MX_SEARCH_ITEMS

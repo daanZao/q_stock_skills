@@ -46,7 +46,7 @@ from qstock_core.runtime.db import get_dsn
 from .ledger import already_collected, record_collection
 from qstock_core.utils.pg_tools import validate_backup
 from .qfq_backfill import database_name
-from .repository import select_stock_list_snapshot
+from qstock_core.read_model.repository import select_stock_list_snapshot
 from qstock_core.runtime.runtime_policy import is_production_enabled
 
 log = logging.getLogger(__name__)

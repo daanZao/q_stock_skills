@@ -21,7 +21,7 @@ import csv
 from functools import lru_cache
 from importlib import resources
 
-from .base import FetchError
+from qstock_core.domain.errors import FetchError
 
 _MARKET_PREFIXES = ("sh", "sz", "bj")
 

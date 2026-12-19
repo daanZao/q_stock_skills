@@ -137,7 +137,8 @@ from .qfq_refresh import run_qfq_refresh
 from .qfq_restore_baseline import generate_restore_baseline
 from .restore_acceptance import run_restore_backup, run_restore_verify
 from .parity_acceptance import run_parity_acceptance
-from .repository import select_all_qfq_pending, upsert_stock_list
+from qstock_core.read_model.repository import select_all_qfq_pending
+from qstock_mcp.repository import upsert_stock_list
 from qstock_core.runtime.runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
 from .snapshot_parity import compare_snapshot_sources
 from .stock_list_parity import compare_stock_list_sources

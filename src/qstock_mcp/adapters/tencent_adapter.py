@@ -75,7 +75,7 @@ from datetime import datetime, timedelta
 from time import sleep
 from typing import Sequence
 
-from ._bse_codes import to_market_code
+from qstock_core.domain.codes import to_market_code
 from ._daily_common import adjust_param, derive_change_fields
 from ._num import _int, _num
 from .base import FetchError

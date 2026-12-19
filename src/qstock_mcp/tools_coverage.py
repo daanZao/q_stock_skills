@@ -12,12 +12,8 @@ from .adapters.base import is_bse_code
 from qstock_core.utils.dates import normalize_date, trading_days_between
 from qstock_core.runtime.db import connect
 from qstock_core.domain.output import error as _error
-from .repository import (
-    select_qfq_mixed_window,
-    select_qfq_pending_rows,
-    select_stock_codes,
-)
-from .tools_init import MAJOR_INDICES
+from qstock_core.read_model.repository import select_qfq_mixed_window, select_qfq_pending_rows, select_stock_codes
+from qstock_core.domain.indices import MAJOR_INDICES
 
 
 def _dates(conn, table: str, code_column: str, code: str, start: str, end: str,

@@ -11,7 +11,7 @@ from .adapters import default_qfq_event_adapters
 from qstock_core.utils.dates import is_trading_day
 from qstock_core.runtime.db import connect
 from .qfq_backfill import _adapter_result, _write_json, validate_qfq_payload
-from .repository import select_daily_raw_fixed, select_qfq_business_rows
+from qstock_core.read_model.repository import select_daily_raw_fixed, select_qfq_business_rows
 
 FIXED_SAMPLE_DAY = "20150105"
 ABSOLUTE_TOLERANCE = Decimal("1E-9")

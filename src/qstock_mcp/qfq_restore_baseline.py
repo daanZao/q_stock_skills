@@ -17,11 +17,7 @@ from .qfq_backfill import (
     database_name,
     db_identity,
 )
-from .repository import (
-    select_all_qfq_pending,
-    select_qfq_business_rows,
-    select_qfq_mixed_window,
-)
+from qstock_core.read_model.repository import select_all_qfq_pending, select_qfq_business_rows, select_qfq_mixed_window
 
 
 def _table_state(conn, table: str, date_column: str) -> dict[str, Any]:
