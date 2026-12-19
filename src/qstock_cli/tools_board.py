@@ -54,14 +54,19 @@ boards 行业段申万承接（issue #118，spec #111）：boards section 的 fa
 由此区分"计划缺席"与"未采集"）。永久弃用面不占位：直接从 ALL_SECTIONS /
 调度采集清单删除（如概念维度资金流字段，见 daily-review skill）。
 
-zt_pool/strong_stocks 承载切换（issue #120，spec #111，ADR 0012）——仅生产
-路径（调用方未注入适配器）生效，注入 fake 的测试走原 fetch 路径：
+zt_pool/strong_stocks 承载切换（issue #120，spec #111，ADR 0012；zt_pool 换源见
+ADR 0024，issue #269）——仅生产路径（调用方未注入适配器）生效，注入 fake 的
+测试走原 fetch 路径：
 
-- zt_pool → 同花顺涨停揭秘 ThsAdapter 单源：台账"每日一次"守卫（当日已
-  ok/empty 即跳过上游）+ fetch_section_with_fallback(max_retries=0)（低频
-  纪律：不进入同源重试）+ 封禁探测命中按 upstream_unreachable 语义上报
-  （THS IP 级封禁视同连接级故障，触发核心 section 中止线）。单池失败、
-  他池成功时拿到的池照常落库并以 partial_error 报告（lhb 部分失败同构）。
+- zt_pool → 同花顺官方 fuyao REST（FuyaoAdapter，ADR 0024 §2 唯一自动采集源，
+  issue #269；旧 dataapi ThsAdapter 保留代码但不再被自动采集调用、不做自动回退）：
+  台账"每日一次"守卫（当日已 ok/empty 即跳过上游）+ fetch_section_with_fallback
+  (max_retries=0)（串行节流与 rate_limited 有界退避在适配器内，工具层不叠同源
+  重试）+ 连接级故障按 upstream_unreachable 语义上报（触发核心 section 中止线）。
+  落库走 replace_zt_pool_day 按 (trade_date, 'zt') 整日整池原子替换（ADR 0024 §3，
+  不再走 upsert_board_rows 的按键 upsert）。缺 HITHINK_FINANCE_API_KEY 或上游 2003
+  为配置错误：段按 error 上报、不写任何行。本票只接涨停池（zt），旧源同一次抓的
+  dt/zb 两池不在本票范围。
 - strong_stocks → 库内自算（tools_strong，#215）：固定 qfq 60 日新高 ∪
   zt_pool 近 10 日多次涨停；必需输入缺失按 no_data_for_date 正常语义跳过，
   pending/混合隔离仅阻断新高分支，非故障不中止。
@@ -97,7 +102,7 @@ from .fetch_chain import (
 from qstock_core.read_model.ledger import already_collected
 from qstock_cli.ledger import record_collection, summarize_attempted
 from qstock_core.domain.output import error as _error
-from qstock_cli.repository import BOARD_SECTION_TABLES, recompute_lhb_statistic, replace_lhb_basic_day, replace_lhb_details_day, replace_lhb_yyb_day, upsert_board_rows, upsert_lhb_day
+from qstock_cli.repository import BOARD_SECTION_TABLES, recompute_lhb_statistic, replace_lhb_basic_day, replace_lhb_details_day, replace_lhb_yyb_day, replace_zt_pool_day, upsert_board_rows, upsert_lhb_day
 from qstock_core.read_model.repository import select_board_rows, select_complete_lhb_detail_parent_keys, select_lhb_statistic
 from qstock_core.domain.indices import MAJOR_INDICES
 
@@ -141,22 +146,31 @@ PLANNED_ABSENT_BOARD_FIELDS: dict[str, str] = {
 
 _LHB_EMPTY_NOTE = "当日无龙虎榜数据（龙虎榜盘后发布）"
 
-# THS 封禁恢复建议（实测恢复 >5 分钟，issue #120 调研）：覆盖通用重试建议
-_THS_RETRY_ADVICE = (
-    "同花顺 IP 级封禁恢复时间 >5 分钟（2026-10-20 实测），今日勿再重试，"
-    "等次日采集窗口；可用 qstock-scheduler limitpool --probe 探测解封状态"
+# zt_pool 重试建议（ADR 0024，issue #269）：官方 fuyao REST 只写限流机制、不公布任何
+# 数值；rate_limited 已由适配器按有界退避处理完，daily_limited 为今日额度上限——
+# 再重试无用，故给人工建议（不再沿用旧 dataapi 的 IP 封禁措辞）。
+_ZT_POOL_RETRY_ADVICE = (
+    "同花顺官方 fuyao REST：连接级失败可稍后人工重跑；限流（HTTP 429 + code=4001）"
+    "rate_limited 需降频，daily_limited 为今日额度已上限、重试无用、等次日采集窗口；"
+    "可用 qstock-scheduler limitpool --probe 探测接口与 Key 状态"
 )
 
 
 def _zt_pool_section(conn, trade_date: str, started) -> dict:
-    """zt_pool 段（issue #120）：同花顺涨停揭秘低频纪律抓取 + 落库 + 落账。
+    """zt_pool 段（ADR 0024，issue #269）：同花顺官方 fuyao REST 抓取 + 整日整池替换。
 
-    每日一次守卫：当日台账已有 ok/empty 行即跳过上游（THS 风控极敏感，
-    重复执行不重复消耗配额）；error 不在守卫之列（失败允许修复后当日重跑）。
-    封禁探测命中（FetchError kind=connection）按 upstream_unreachable 上报，
-    触发核心 section 中止线（spec #111"新源故障含 THS 风控仍触发中止线"）。
+    每日一次守卫：当日台账已有 ok/empty 行即跳过上游（官方池接口收盘后只发一次，
+    重复执行不重复消耗额度；error 不在守卫之列，失败允许修复后当日重跑）。
+    抓取经 FuyaoAdapter（ADR 0024 §2 唯一自动采集源；串行节流与 rate_limited 有界
+    退避在适配器内，工具层不再叠同源重试，max_retries=0）；旧 dataapi 薄封装
+    ThsAdapter 保留代码但不再被调用、不做自动回退。落库走 replace_zt_pool_day 按
+    (trade_date, 'zt') 整日整池原子替换（ADR 0024 §3），不再走 upsert_board_rows 的
+    按键 upsert（换源后同一天两源并集不留幽灵行）。缺 HITHINK_FINANCE_API_KEY 或
+    上游 2003 为配置错误：段按 error 上报（zt_pool 属核心 section）、不静默跳过、
+    不回退旧源、不写任何行。本票只接涨停池（zt）；旧源同一次抓的 dt/zb 两池不在
+    本票范围。
     """
-    from .adapters.ths_adapter import ThsAdapter
+    from .adapters.fuyao_adapter import FuyaoAdapter
 
     if already_collected(conn, trade_date, "zt_pool"):
         n = len(select_board_rows(conn, "zt_pool", "trade_date", "stock_code",
@@ -171,7 +185,7 @@ def _zt_pool_section(conn, trade_date: str, started) -> dict:
             "status": "ok",
             "note": "当日已采集（每日一次纪律），跳过上游请求",
         }
-    adapter = ThsAdapter()
+    adapter = FuyaoAdapter()
     try:
         r = fetch_section_with_fallback([adapter], "zt_pool", trade_date,
                                         max_retries=0)
@@ -185,36 +199,38 @@ def _zt_pool_section(conn, trade_date: str, started) -> dict:
             "attempted_sources": e.attempted,
         }
         if kind == "upstream_unreachable":
-            entry["retry_advice"] = _THS_RETRY_ADVICE
+            entry["retry_advice"] = _ZT_POOL_RETRY_ADVICE
         record_collection(
             conn, trade_date=trade_date, section="zt_pool", status="error",
-            error_kind=kind, detail=summarize_attempted(e.attempted),
+            source=adapter.name, error_kind=kind,
+            detail=summarize_attempted(e.attempted),
             started_at=started,
         )
         return entry
     data = r["data"]
+    # 整日整池替换（ADR 0024 §3）：None（未取到/上游异常）保留旧行不删不写；
+    # 空列表（上游确认当日池为空）删空该日该池。
+    n = replace_zt_pool_day(conn, trade_date, "zt", data)
     res = {
-        "rows": _upsert_section(conn, "zt_pool", data, trade_date),
+        "rows": n,
         "source": r["source"],
         "status": "ok",
     }
-    partial = getattr(adapter, "pool_errors", None)
-    if partial:
-        # 单池失败他池成功：拿到的池照常落库，失败原因必须报告（lhb 同构）
-        res["partial_error"] = "; ".join(f"{k}: {v}" for k, v in partial.items())
-    if not data:
+    detail = summarize_attempted(r["attempted_sources"])
+    if data is None:
+        res["note"] = "本次未确认当日涨停池内容（rows=None）：保留旧行不做替换"
+        detail = f"{detail}; rows=None 保留旧行".strip("; ")
+    elif not data:
         res["empty_kind"] = "no_data_for_date"
     record_collection(
         conn,
         trade_date=trade_date,
         section="zt_pool",
-        status="ok" if res["rows"] > 0 else "empty",
+        status="ok" if n > 0 else "empty",
         source=r["source"],
-        rows=res["rows"],
-        error_kind=None if res["rows"] > 0 else "no_data_for_date",
-        detail="; ".join(f"{k}: {v}" for k, v in partial.items())
-        if partial
-        else summarize_attempted(r["attempted_sources"]),
+        rows=n,
+        error_kind=None if n > 0 else "no_data_for_date",
+        detail=detail,
         started_at=started,
     )
     return res
@@ -566,8 +582,8 @@ def fetch_board_snapshot(
         return _error(tool, params, str(e))
     # adapters 为 None 保留到循环内按 section 解析生产链（indices 走腾讯→新浪，
     # issue #117；boards 行业段走申万官网单源链，issue #118；lhb 走交易所官方链，
-    # issue #114/#121；zt_pool/strong_stocks 生产路径走 THS 低频纪律与库内自算，
-    # issue #120，见循环内分支；其余走 default_adapters——清单链，issue #121
+    # issue #114/#121；zt_pool 生产路径走同花顺官方 fuyao REST（ADR 0024，issue #269）、
+    # strong_stocks 走库内自算（issue #120），见循环内分支；其余走 default_adapters——清单链，issue #121
     # 定稿后盘面 section 均已各有专用链，本链仅兜底未来新增 section）；
     # 注入适配器（测试）时全 section 沿用注入
     injected = adapters is not None  # 测试注入走原 fetch 路径；生产路径见下
@@ -624,7 +640,7 @@ def fetch_board_snapshot(
             # （issue #114/#121）；注入适配器（测试）时全 section 沿用注入，显式传
             # lhb_adapters 时 lhb 以它为准
             if name == "zt_pool" and not injected:
-                # 生产路径：THS 涨停揭秘低频纪律抓取（issue #120）
+                # 生产路径：同花顺官方 fuyao REST 涨停池（ADR 0024，issue #269）
                 results[name] = _zt_pool_section(conn, effective, started)
                 continue
             if name == "strong_stocks" and not injected:

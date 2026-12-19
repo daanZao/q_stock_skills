@@ -434,6 +434,63 @@ def upsert_board_rows(
     return len(values)
 
 
+def replace_zt_pool_day(
+    conn, trade_date: str, pool_type: str, rows: list[dict] | None
+) -> int:
+    """zt_pool 按 `(trade_date, pool_type)` 整日整池原子替换（ADR 0024 §3，issue #269）。
+
+    换源同花顺官方 fuyao REST 后写入语义从「按键 upsert」改为「整日整池替换」：
+    同一交易日同一池只保留本轮上游返回的那一份完整快照，消除换源后同一天两源
+    并集留下的幽灵行。与 `upsert_board_rows` 的差异：
+
+    - `upsert_board_rows` 按业务键累积（只增/改，不删本轮上游不再返回的旧行）；
+      本函数先 `DELETE FROM zt_pool WHERE trade_date = %s AND pool_type = %s` 再
+      整批 INSERT（复用 `replace_lhb_yyb_day` 的整日替换范式，事务内 DELETE +
+      INSERT，异常 rollback）。
+    - `rows is None` = 本次未取到/上游异常未确认当日内容 → **不删不写、保留旧行**，
+      返回 0；空列表 `[]` = 上游确认当日该池为空 → **删空该日该池**，返回 0。
+    - 同代码重复行 last-wins 去重（上游脏数据防御，与 upsert_board_rows 同口径）；
+      落库 `pool_type` 列一律取入参 `pool_type`（整函数只替换这一池，行内不一致值
+      不会把别的池写进已删的本池范围）。
+    """
+    if rows is None:
+        return 0
+    cols = ("trade_date",) + ZT_POOL_FIELDS
+    deduped: dict[str, list] = {}
+    for row in rows:
+        code = str(row.get("stock_code") or "")
+        deduped[code] = [trade_date] + [
+            pool_type if field == "pool_type" else row.get(field)
+            for field in ZT_POOL_FIELDS
+        ]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "replace_zt_pool_day: %s/%s 丢弃 %d 行业务键重复行（last-wins）",
+            trade_date, pool_type, dropped,
+        )
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM zt_pool WHERE trade_date = %s AND pool_type = %s",
+                (trade_date, pool_type),
+            )
+            if deduped:
+                execute_values(
+                    cur,
+                    f"INSERT INTO zt_pool ({', '.join(cols)}) VALUES %s",
+                    list(deduped.values()),
+                    template="(" + ", ".join(["%s"] * len(cols)) + ")",
+                )
+                written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written
+
+
 def _insert_lhb_details(
     cur, trade_date: str, detail_rows: list[dict], parents: dict[tuple[str, str], int]
 ) -> int:
