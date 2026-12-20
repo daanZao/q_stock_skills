@@ -31,6 +31,17 @@ ADR 0007 命名：upstream_unreachable 带 retry_advice / fetch_failed /
 （default_index_spot_adapters）；东财口径已随 #121 摘除，白名单补漏机制保留
 （腾讯 7 指数全命中时零补抓请求）。注入适配器时（测试）全 section 沿用注入。
 
+**indices 段 fuyao 灾备显式开关（issue #314，ADR 0026 §5）**：`fallback="fuyao"` 时，
+indices section 在**主源链（腾讯 → 新浪）全败之后**才按显式降级取一次 fuyao 当日
+7 大指数截面（`qstock_cli.fuyao_fallback.degrade_market_indices`）；降级行
+`volume_ratio` 恒 NULL（上游无源）并在响应与台账同时披露；行 `trade_date` 取
+**本地交易日历**（`last_closed_trading_day`，fuyao 快照 `data.timestamp` 是响应时刻
+不是行情日期）；`market_indices` 无 `source` 列 → 每次降级写一行 `collection_log`
+（detail 记降级面、原因、缺失字段）归因，不得从单条台账反推整表来源。
+白名单只有 indices 段：其余 section 一律不降级。默认关闭（`fallback=None`）时
+行为与现役完全一致，fuyao 不进任何 `default_*` 自动链；实时 section 的历史日期
+防线不解除（ADR 0007 §3）。
+
 服务端防线（issue #78，ADR 0007 补记）：boards/indices 为实时语义 section
 （REALTIME_SECTIONS），对历史日期调用返回 section 级 unsupported
 （detail=realtime_section_no_backfill）零落库；indices 段落库前校验行级日期
@@ -101,6 +112,12 @@ from qstock_core.runtime.fallback import (
 from .fetch_chain import (
     fetch_index_spot_with_fallback,
     fetch_section_with_fallback,
+)
+from .fuyao_fallback import (
+    FuyaoDegradeError,
+    degrade_market_indices,
+    market_indices_degrade_detail,
+    validate_fallback,
 )
 from qstock_core.read_model.ledger import already_collected
 from qstock_cli.ledger import record_collection, summarize_attempted
@@ -614,8 +631,12 @@ def fetch_board_snapshot(
     lhb_fallback=None,
     lhb_detail_only: bool = False,
     lhb_basic_source: str | None = None,
+    fallback: str | None = None,
 ) -> dict:
     """抓取盘面快照并落库：各 section 独立 fallback 重试、独立成败报告。
+
+    `fallback="fuyao"`＝显式灾备开关（ADR 0026 §5，issue #314）：只对 indices
+    section 生效（`market_indices`），且只在主源链全败后；默认 `None`＝关闭、零漂移。
 
     lhb section 专用链（issue #114/#121，spec #111 定稿）：默认走
     default_lhb_adapters()（交易所官方单源，东财 legacy 兜底已摘除），其余
@@ -635,6 +656,12 @@ def fetch_board_snapshot(
         selected = _parse_sections(sections)
     except ValueError as e:
         return _error(tool, params, str(e))
+    try:
+        fallback = validate_fallback(fallback)
+    except ValueError as e:
+        return _error(tool, params, str(e))
+    if fallback:
+        params["fallback"] = fallback
     # adapters 为 None 保留到循环内按 section 解析生产链（indices 走腾讯→新浪，
     # issue #117；boards 行业段走申万官网单源链，issue #118；lhb 走交易所官方链，
     # issue #114/#121；zt_pool 生产路径走同花顺官方 fuyao REST（ADR 0024，issue #269）、
@@ -724,6 +751,69 @@ def fetch_board_snapshot(
             try:
                 r = fetch_section_with_fallback(chain, name, effective)
             except AllSourcesFailed as e:
+                if name == "indices" and fallback is not None:
+                    # 显式降级（ADR 0026 §5.2/§5.4）：仅 indices section、仅主源链
+                    # （腾讯 → 新浪）全败时；白名单外的 section 不走这里
+                    try:
+                        deg = degrade_market_indices(main_attempted=e.attempted)
+                    except FuyaoDegradeError as fde:
+                        entry = {
+                            "rows": 0,
+                            "status": "error",
+                            "error": str(fde),
+                            "error_kind": fde.error_kind,
+                            "attempted_sources": e.attempted + fde.fuyao_attempted,
+                        }
+                        if fde.retry_advice:
+                            entry["retry_advice"] = fde.retry_advice
+                        record_collection(
+                            conn,
+                            trade_date=effective,
+                            section=name,
+                            status="error",
+                            error_kind=fde.error_kind,
+                            detail=(
+                                f"{summarize_attempted(e.attempted)}; {fde.detail}"
+                            ),
+                            started_at=started,
+                        )
+                        results[name] = entry
+                        continue
+                    written = _upsert_section(
+                        conn, name, deg["rows"], deg["trade_date"]
+                    )
+                    # 本表无 source 列：每次降级写一行台账归因（detail=动作摘要，
+                    # 不是原始响应）；trade_date 用本地交易日历判定值
+                    record_collection(
+                        conn,
+                        trade_date=deg["trade_date"],
+                        section=name,
+                        status="ok",
+                        source=deg["source"],
+                        rows=written,
+                        detail=(
+                            f"{summarize_attempted(e.attempted)}; "
+                            + market_indices_degrade_detail(
+                                deg["trade_date"], effective
+                            )
+                        ),
+                        started_at=started,
+                    )
+                    res = {
+                        "rows": written,
+                        "source": deg["source"],
+                        "status": "ok",
+                        "fallback": deg["source"],
+                        "degraded": True,
+                        "trade_date": deg["trade_date"],
+                        "missing_fields": deg["missing_fields"],
+                        "disclosure": deg["disclosure"],
+                        "attempted_sources": e.attempted,
+                    }
+                    if written == 0:
+                        res["empty_kind"] = "no_data_for_date"
+                    results[name] = res
+                    continue
                 if name == "lhb" and lhb_history and lhb_fallback is not None:
                     r = _lhb_all_markets_failure_result(e)
                 else:

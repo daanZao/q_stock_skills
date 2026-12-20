@@ -1,6 +1,6 @@
 {
   "cli": {
-    "command_count": 28,
+    "command_count": 29,
     "commands": [
       "backfill",
       "baostock-lock",
@@ -20,6 +20,7 @@
       "parity",
       "qfq-backfill",
       "qfq-catchup",
+      "qfq-event-witness",
       "qfq-refresh",
       "qfq-restore",
       "qfq-restore-baseline",
