@@ -1,7 +1,8 @@
 """`index_daily` 的 fuyao 显式灾备开关（issue #314，ADR 0026 §5）测试。
 
 覆盖：开关**默认关闭时零漂移**、开启后成功/失败/越界/缺失字段披露、
-「主源成功不请求 fuyao」、fuyao 不进任何 `default_*` 自动链。
+「主源成功不请求 fuyao」、fuyao 不进清单链之外的任何 `default_*` 自动链
+（清单链 `default_adapters` 首位是 #311/Spec #300 D2 拍板的主源替换，不是灾备加链）。
 fake 注入（monkeypatch `fuyao_adapter.FuyaoAdapter`）+ 真实 PG 测试库；不触网。
 """
 
@@ -398,16 +399,21 @@ def test_cli_index_rejects_unknown_fallback_value():
 def test_fuyao_is_not_in_any_default_adapter_chain():
     from qstock_cli import adapters
 
+    # A 级主源替换（拍板过的例外，不是灾备加链）：
+    #   * 清单链 `default_adapters` 首位（#311/Spec #300 D2，`meta/tickers/list`）
+    #   * lhb 专用链首位（#313/ADR 0027 D4，组合适配器 `FuyaoLhbAdapter`，一年窗口内）
+    assert [a.name for a in adapters.default_adapters()][0] == "fuyao"
+    for factory in ("default_lhb_adapters", "default_lhb_history_adapters"):
+        assert getattr(adapters, factory)()[0].name == "fuyao"
+
+    # B 级灾备不进自动链（ADR 0026 §5.3）：下列链仍不得含 fuyao
     factories = (
-        "default_adapters",
         "default_snapshot_adapters",
         "default_daily_adapters",
         "default_qfq_adapters",
         "default_qfq_event_adapters",
         "default_index_spot_adapters",
         "default_index_daily_adapters",
-        "default_lhb_adapters",
-        "default_lhb_history_adapters",
         "default_boards_adapters",
     )
     for factory in factories:
@@ -416,7 +422,11 @@ def test_fuyao_is_not_in_any_default_adapter_chain():
 
 
 def test_fuyao_adapter_is_not_imported_by_adapters_package():
-    """`adapters/__init__.py` 不 import fuyao_adapter（不进任何默认链的结构性保证）。"""
+    """`adapters/__init__.py` 只为清单链 import fuyao_adapter（#311/Spec #300 D2 唯一例外）。
+
+    其它市场采集链（snapshot/daily/qfq/index_*/lhb/boards）不得出现 fuyao —— 这是
+    「B 级灾备不进自动链」（ADR 0026 §5.3）的结构性保证。
+    """
     import pathlib
 
     from tests.support.fixtures import REPO_ROOT
@@ -424,5 +434,5 @@ def test_fuyao_adapter_is_not_imported_by_adapters_package():
     text = (REPO_ROOT / "src" / "qstock_cli" / "adapters" / "__init__.py").read_text(
         encoding="utf-8"
     )
-    assert "fuyao_adapter" not in text
+    assert text.count("from .fuyao_adapter import") == 1
     assert pathlib.Path(REPO_ROOT).exists()

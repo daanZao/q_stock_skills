@@ -143,23 +143,34 @@ def default_index_daily_adapters() -> list[IndexDailyAdapter]:
 
 
 def default_lhb_adapters() -> list[LhbAdapter]:
-    """lhb section 专用链（issue #114/#121，spec #111 定稿）：交易所官方单源。
+    """lhb section 专用链：**同花顺官方 fuyao 主源（窗口内）+ 交易所官方（窗口外/席位明细）**
+    （issue #313，D4，ADR 0027）。
 
-    主源为沪深北交易所一手披露（深交所 ShowReport JSON + 上交所定宽文本 +
-    北交所 bseinfo.net JSONP，见 lhb_exchange_adapter），承载 lhb_basic 与
-    同花顺营业部榜两子表；lhb_stock_statistic 由库内 lhb_basic 滚动自算
-    （repository.recompute_lhb_statistic），不在链上。akshare 东财 lhb legacy
-    兜底随 issue #121 摘除；新浪互补校验（含 ggtj 统计窗口）为对拍通道
-    （`qstock-scheduler lhb --check`，不落库），不入 fallback 链。
-    其余 section 不走本链。
+    链上唯一成员是组合适配器 `FuyaoLhbAdapter`：按目标交易日做一年窗口判定——
+    窗口内 `lhb_basic` 取 fuyao `dragon-tiger-list`（只 `range_days == 1`）、
+    席位明细取交易所官方（深交所 ShowReport JSON + 上交所定宽文本 + 北交所
+    bseinfo.net JSONP，见 lhb_exchange_adapter），窗口外整日交回交易所官方
+    （窗口外不发 fuyao 请求，不降级不伪造）。营业部两榜（yyb）仍由
+    `ExchangeLhbAdapter` 内部承载、**未变**（ADR 0023）；lhb_stock_statistic 由
+    库内 lhb_basic 滚动自算（repository.recompute_lhb_statistic），不在链上。
+    新浪互补校验（含 ggtj 统计窗口）为对拍通道（`qstock-scheduler lhb --check`，
+    不落库），不入 fallback 链。其余 section 不走本链。
     """
     from .lhb_exchange_adapter import ExchangeLhbAdapter
+    from .lhb_fuyao_adapter import FuyaoLhbAdapter
 
-    return [ExchangeLhbAdapter()]
+    return [FuyaoLhbAdapter(exchange=ExchangeLhbAdapter())]
 
 
 def default_lhb_history_adapters(ths=None) -> list[LhbAdapter]:
-    """历史回溯专用：深圳同花顺主采，沪深北官方保留失败补缺能力。
+    """历史回溯专用：窗口内 fuyao 主源、窗口外深圳同花顺主采 + 沪深北官方补缺。
+
+    链上同样是 `FuyaoLhbAdapter`，但两处不同（#313/ADR 0027）：
+    - `exchange` 保留历史链既有配置（`szse_primary=ths`，ADR 0016：一年窗口外
+      的深市历史 basic 仍由同花顺历史页主采、失败才由深交所官方补缺；沪市/北交所
+      只在显式 `--fallback ths` 时补 basic）；
+    - `detail_exchange` 是**纯交易所官方**实例：窗口内的 `lhb_stock_detail` 席位
+      明细只由交易所官方承载（fuyao 无逐席金额），不为窗口内日期产生同花顺网页请求。
 
     两个营业部榜（`lhb_yyb_capital`/`lhb_yyb_most`）只有当前快照语义、上游无
     日期参数，历史回溯与统计前置 staging 都不写（docs/lhb-source-cli.md「链序」），
@@ -168,10 +179,16 @@ def default_lhb_history_adapters(ths=None) -> list[LhbAdapter]:
     `default_lhb_adapters()` 默认开启。
     """
     from .lhb_exchange_adapter import ExchangeLhbAdapter
+    from .lhb_fuyao_adapter import FuyaoLhbAdapter
     from .lhb_ths_adapter import ThsLhbAdapter
 
     return [
-        ExchangeLhbAdapter(szse_primary=ths or ThsLhbAdapter(), include_yyb=False)
+        FuyaoLhbAdapter(
+            exchange=ExchangeLhbAdapter(
+                szse_primary=ths or ThsLhbAdapter(), include_yyb=False
+            ),
+            detail_exchange=ExchangeLhbAdapter(include_yyb=False),
+        )
     ]
 
 
