@@ -37,6 +37,10 @@
 - **`qstock_test` = 通用测试库**：pytest 经维护库 `postgres` 自动创建，每个测试前清空表数据并保留预建 schema（夹具 `tests/conftest.py`、生命周期与 DSN 在 `tests/support/pg.py`，可用 `QSTOCK_TEST_PG_DSN` / `QSTOCK_TEST_MAINT_DSN` 覆盖）；CLI 工具与脚本的手工验证也使用它。
 - **`qstock_test_qfq` = qfq 测试基准库**：qfq 初始化基准窗口为 `20120101`–`20261201`，可用于测试及测试数据产生；2026-12-16 实测库内行范围为 `20120104`–`20261204`，变更仍走固定 CLI 和可复验工件，不随专用测试库销毁。
 - **其他 `qstock_test_*` = 专用测试库**：服务单次或单项验收，使用后可以销毁，不作为共享测试基准。
+- **spec 开发期的测试库（`qstock_test_{specId}` / `qstock_test_{specId}_{taskId}`）**：整张 spec 走两级——task 级隔离、spec 级收口；`{specId}` / `{taskId}` 取对应 GitHub issue 号（先例 `qstock_test_309`、`qstock_test_309_330`）。
+  - **task 级**：每张 task 票的测试用自己专属的 `qstock_test_{specId}_{taskId}`（`QSTOCK_TEST_PG_DSN` 指向它，pytest 经维护库按需建库）。并行实现时为每张票另建维护库 `qstock_maint_{specId}_{taskId}` 并交给 `QSTOCK_TEST_MAINT_DSN`——runner 的咨询锁按维护库独占，共用一个维护库的并发 pytest 会互相阻塞。这两个库与 `qstock_test` 同级，同享上面的豁免。
+  - **spec 级**：spec 分支的全部 task 合并完后，最终集成测试在 `qstock_test_{specId}` 上跑（`QSTOCK_TEST_PG_DSN=postgresql://localhost/qstock_test_{specId}`，维护库用默认 `postgres`）；全绿即该 spec 的验收证据，验收数据统一留在 `qstock_test_{specId}` 供查看与复验。
+  - **收口**：最终集成测试通过后，删除全部 `qstock_test_{specId}_{taskId}` 与配套 `qstock_maint_{specId}_{taskId}`；完成判据 = `SELECT datname FROM pg_database WHERE datname LIKE 'qstock%_{specId}_%'` 返回空。`qstock_test_{specId}` 保留，不需要时经用户确认后一并删除。
 
 ```bash
 PG_DSN=postgresql://localhost/qstock_test qstock-scheduler daily --codes 600519 --date 20261020
@@ -90,6 +94,7 @@ PG_DSN=postgresql://localhost/qstock_test qstock-scheduler daily --codes 600519 
   - spec 与其 task 先从 `main` 切 **spec 分支** `spec/<spec-issue-id>-<slug>`；每张 task 从该 spec 分支切 `<type>/<task-issue-id>-<slug>`。
   - task 完成后直接把 task 分支 merge 回 spec 分支（`main` 只接 spec 完成的 PR）。
   - spec 的全部 task 关闭后，spec 分支一次 PR 回 `main`，正文列已关闭 task 与验收证据；spec 分支存活期间把 `main` 合回它。
+  - 测试库：每张 task 用自己的 `qstock_test_{specId}_{taskId}` 隔离，PR 前在 `qstock_test_{specId}` 跑最终集成测试、通过后删 task 级库（规则见「数据库纪律」）。
   - `<type>` 取 `feat` / `fix` / `docs` / `refactor` / `test` / `chore`（先例 `feat/241-core-split`、`spec/158_new-price-adj`、`docs/release-tags`）。
 - **完成评论**：Issue 开发提交代码后、关闭或交付前，必须在该 Issue 发布完成摘要，列明提交哈希、实际交付与范围差异、验证命令及结果、未执行项与剩余阻断，并链接证据；评论发布后才算完成交付。
 
