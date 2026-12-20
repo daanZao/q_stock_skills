@@ -131,12 +131,7 @@ from .daily_parity import compare_daily_sources
 from qstock_core.utils.dates import normalize_date, today_str, trading_day_window
 from qstock_core.runtime.db import connect
 from .ddl import ensure_schema
-from qstock_core.runtime.fallback import (
-    AllSourcesFailed,
-    aggregate_error_kind,
-)
-from .fetch_chain import fetch_stock_list_with_fallback
-from .ledger import record_collection, summarize_attempted
+from .stock_list_refresh import run_stock_list_refresh
 from qstock_core.domain.output import aggregate_batch_status
 from .direct_delivery import run_direct_export, run_direct_restore
 from .derived_replay import run_derived_replay
@@ -147,7 +142,6 @@ from .qfq_restore_baseline import generate_restore_baseline
 from .restore_acceptance import run_restore_backup, run_restore_verify
 from .parity_acceptance import run_parity_acceptance
 from qstock_core.read_model.repository import select_all_qfq_pending
-from qstock_cli.repository import upsert_stock_list
 from qstock_core.runtime.runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
 from .snapshot_parity import compare_snapshot_sources
 from .stock_list_parity import compare_stock_list_sources
@@ -1078,12 +1072,14 @@ def cmd_stock_list(
 ) -> int:
     """股票清单固定入口（issue #122 长尾验收）：抓取落库 / 多源互证。
 
-    默认（fetch）经清单 fallback 链（akshare 交易所官网 →
-    baostock，efinance 已随 issue #121 退役）抓取并按 stock_code 幂等
-    upsert stock_list，落采集台账
-    （section=stock_list，与 init 清单 part 同语义）——清单链健康巡检与
-    长尾冒烟的固定入口；--check 逐源独立抓取互证（行数 + 代码集合差集 +
-    北交所覆盖），不落库不写台账。
+    默认（fetch）经清单 fallback 链（**fuyao `meta/tickers/list` 主源** → akshare
+    交易所官网 → baostock 显式 fallback，issue #311/ADR 0026 D2）抓取并按
+    `stock_code` 幂等 upsert `stock_list`，落采集台账（section=stock_list，与 init
+    清单 part 同语义，实现共用 `stock_list_refresh.run_stock_list_refresh`）——
+    清单链健康巡检与长尾冒烟的固定入口。落到旧源**不静默**：响应 `note`/
+    `disclosure` 与台账 detail 披露「本次清单来自旧源、北交所覆盖口径不同」；缺席
+    行不删、名称不覆盖也如实披露。`--check` 逐源独立抓取互证（行数 + 代码集合
+    差集 + 北交所覆盖），不落库不写台账。
     """
     tool = "stock-list"
     if check:
@@ -1101,39 +1097,17 @@ def cmd_stock_list(
         _emit({"status": "error", "job": tool, "error": db_err})
         return 1
     try:
-        try:
-            r = fetch_stock_list_with_fallback(list_adapters)
-        except AllSourcesFailed as e:
-            kind = aggregate_error_kind(e.attempted)
-            record_collection(
-                conn, trade_date=today, section="stock_list", status="error",
-                error_kind=kind, detail=summarize_attempted(e.attempted),
-                started_at=started,
-            )
-            _emit({"status": "error", "job": tool, "mode": "fetch",
-                   "error": str(e), "error_kind": kind,
-                   "attempted_sources": e.attempted})
+        r = run_stock_list_refresh(
+            conn, list_adapters, today=today, started=started
+        )
+        if r["status"] == "error":
+            _emit({
+                "status": "error", "job": tool, "mode": "fetch",
+                "error": r["error"], "error_kind": r["error_kind"],
+                "attempted_sources": r["attempted_sources"],
+            })
             return 1
-        n = upsert_stock_list(conn, r["rows"], r["source"])
-        record_collection(
-            conn, trade_date=today, section="stock_list",
-            status="ok" if n > 0 else "empty", source=r["source"], rows=n,
-            error_kind=None if n > 0 else "no_data_for_date",
-            detail=summarize_attempted(r["attempted_sources"]), started_at=started,
-        )
-        bse = sum(
-            1 for row in r["rows"]
-            if str(row.get("stock_code") or "")[:1] in ("4", "8", "9")
-        )
-        _emit({
-            "status": "ok" if n > 0 else "empty",
-            "job": tool,
-            "mode": "fetch",
-            "source": r["source"],
-            "rows_upserted": n,
-            "bse_rows": bse,
-            "attempted_sources": r["attempted_sources"],
-        })
+        _emit({"job": tool, "mode": "fetch", **r})
         # empty 为上游确认无数据的正常语义（非故障），退出码 0
         return 0
     finally:

@@ -49,18 +49,27 @@ __all__ = [
 
 
 def default_adapters() -> list[ListAdapter]:
-    """股票清单 fallback 链（issue #121 定稿）：akshare → baostock（懒加载真实库）。
+    """股票清单 fallback 链（issue #311，Spec #300 D2）：fuyao → akshare → baostock。
 
-    efinance 随东财链路整体退役（issue #121，spec #111 收口）：本链此前承载
-    盘面/快照等多面，各面迁移完成后（个股日线 #112 / 快照 #116 / 指数 #117 /
-    boards #118 / zt_pool·strong_stocks #120 / lhb #114+#121）仅剩股票清单
-    消费本链——akshare 交易所官网源（stock_info_a_code_name，含北交所）→
-    baostock（query_stock_basic）兜底。清单以外勿挂本链，各面专用链见下。
+    主源为同花顺官方 fuyao `meta/tickers/list`（`FuyaoAdapter.fetch_stock_list`，
+    `X-api-key` 与串行 0.5 秒/限流/网络两份退避预算复用 ADR 0024 的未验证缺省；
+    #302 单次快照样本 5,587 条 1 请求取尽，集合与库内 5,583 差 7 新增/3 仅库内）。
+    旧两源保留作**显式 fallback**（issue #311 Q1）：akshare 交易所官网源
+    （`stock_info_a_code_name`，含北交所腿但 bse.cn WAF 可致整函数失败）→
+    baostock（`query_stock_basic`，无 920xxx）。落到旧源**不静默**：
+    `fetch_chain.fetch_stock_list_with_fallback` 的 note 与
+    `stock_list_refresh.run_stock_list_refresh` 把「本次清单来自旧源、北交所覆盖
+    口径不同」写进响应与台账 detail（`source` 仍如实记具体源名）。
+
+    efinance 随东财链路整体退役（issue #121，spec #111 收口）；清单以外勿挂本链，
+    各面专用链见下。本链只服务股票清单（init 清单 part / `stock-list` /
+    `stock-list --check` 多源互证）。
     """
     from .akshare_adapter import AkshareAdapter
     from .baostock_adapter import BaostockAdapter
+    from .fuyao_adapter import FuyaoAdapter
 
-    return [AkshareAdapter(), BaostockAdapter()]
+    return [FuyaoAdapter(), AkshareAdapter(), BaostockAdapter()]
 
 
 def default_snapshot_adapters() -> list[SnapshotAdapter]:

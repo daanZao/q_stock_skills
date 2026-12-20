@@ -163,6 +163,19 @@ def _ledger_rows(dsn):
         conn.close()
 
 
+def _ledger_detail(dsn):
+    conn = psycopg2.connect(dsn)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT detail FROM collection_log WHERE section = 'stock_list'"
+                " ORDER BY id DESC LIMIT 1")
+            row = cur.fetchone()
+            return row[0] if row else None
+    finally:
+        conn.close()
+
+
 class TestStockListCommand:
     def test_fetch_upserts_and_ledger(self, pg_ready, capsys):
         rows = [{"stock_code": "600519", "stock_name": "贵州茅台"},
@@ -205,10 +218,81 @@ class TestStockListCommand:
 
         def _fake_default():
             seen["called"] = True
-            return [_ListFake("baostock", [{"stock_code": "600519", "stock_name": "茅台"}])]
+            return [_ListFake("fuyao", [{"stock_code": "600519", "stock_name": "茅台"}])]
 
         monkeypatch.setattr("qstock_cli.adapters.default_adapters", _fake_default)
         rc, out = _run(capsys, ["stock-list"])
         assert rc == 0
         assert seen.get("called") is True
-        assert out["source"] == "baostock" and out["rows_upserted"] == 1
+        assert out["source"] == "fuyao" and out["rows_upserted"] == 1
+        assert out["note"] is None  # 主源成功不披露旧源
+
+    def test_fetch_legacy_fallback_disclosed_in_output_and_ledger(self, pg_ready,
+                                                                  capsys):
+        """#311 Q1：落到旧源不静默——响应 note 与台账 detail 都披露北交所口径差。"""
+        boom = FetchError("fuyao 上游不可达")
+        boom.__cause__ = ConnectionResetError("reset")
+        rows = [{"stock_code": "600519", "stock_name": "贵州茅台"},
+                {"stock_code": "920097", "stock_name": "N泓毅"}]
+        rc, out = _run(
+            capsys, ["stock-list"],
+            list_adapters=[_ListFake("fuyao", exc=boom), _ListFake("akshare", rows)],
+        )
+        assert rc == 0
+        assert out["source"] == "akshare"  # source 如实记具体源名
+        assert out["rows_upserted"] == 2 and out["bse_rows"] == 1
+        assert "旧源" in out["note"] and "akshare" in out["note"]
+        assert "北交所" in out["note"] and "fuyao" in out["note"]
+        assert out["disclosure"]["fallback_from_primary"] is True
+        assert out["disclosure"]["primary_source"] == "fuyao"
+        ledger = _ledger_rows(pg_ready)
+        assert ledger[0][3] == "akshare"
+        detail = _ledger_detail(pg_ready)
+        assert "旧源" in detail and "北交所" in detail
+
+    def test_fetch_rerun_keeps_absent_rows_and_existing_names(self, pg_ready, capsys):
+        """#311 Q3：幂等 upsert 不删库内缺席行；库内既有名称不被展示名覆盖。"""
+        conn = psycopg2.connect(pg_ready)
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO stock_list (stock_code, stock_name, source)"
+                " VALUES ('002717', '*ST岭南', 'baostock'),"
+                " ('600519', '贵州茅台', 'baostock')"
+            )
+        conn.commit()
+        conn.close()
+        rows = [{"stock_code": "600519", "stock_name": "XD贵州茅"},
+                {"stock_code": "920097", "stock_name": "N泓毅"}]
+        for _ in range(2):  # 同日重跑幂等
+            rc, out = _run(capsys, ["stock-list"],
+                           list_adapters=[_ListFake("fuyao", rows)])
+            assert rc == 0 and out["status"] == "ok"
+        conn = psycopg2.connect(pg_ready)
+        with conn.cursor() as cur:
+            cur.execute("SELECT stock_code, stock_name FROM stock_list"
+                        " ORDER BY stock_code")
+            got = dict(cur.fetchall())
+        conn.close()
+        assert got == {"002717": "*ST岭南", "600519": "贵州茅台", "920097": "N泓毅"}
+        assert out["disclosure"]["absent_from_source_count"] == 1
+        assert out["disclosure"]["absent_from_source_sample"] == ["002717"]
+        assert "002717" in out["note"]
+        assert out["disclosure"]["name_diff_count"] == 1
+        ledger = _ledger_rows(pg_ready)
+        assert len(ledger) == 2  # 同一天两次都落台账
+
+    def test_check_chain_discloses_fuyao_reference(self, pg_ready, capsys):
+        """--check 逐源互证：#311 后参考源为 fuyao（含北交所），旧源差异如实呈现。"""
+        rc, out = _run(
+            capsys, ["stock-list", "--check"],
+            list_adapters=[
+                _ListFake("fuyao", [{"stock_code": "600519", "stock_name": "贵州茅台"},
+                                    {"stock_code": "920097", "stock_name": "N泓毅"}]),
+                _ListFake("baostock", [{"stock_code": "600519", "stock_name": "贵州茅台"}]),
+            ],
+        )
+        assert rc == 0
+        assert out["reference_source"] == "fuyao"
+        assert out["bse_coverage"] == {"fuyao": 1, "baostock": 0}
+        assert out["comparisons"]["baostock"]["reference_only_sample"] == ["920097"]
+        assert _ledger_rows(pg_ready) == []  # 对拍模式不写台账
