@@ -152,16 +152,11 @@ def test_switch_off_success_path_unchanged(pg_test, fuyao):
     )
     assert out["status"] == "ok"
     entry = out["indices"][0]
-    assert element_keys(entry) == {
-        "index_code", "status", "rows", "source"
-    }
+    assert set(entry) == {"index_code", "status", "rows", "source"}
     assert entry["source"] == "tencent"
     assert fuyao.instances == []
     assert _ledger(pg_test)[0][2] == "tencent"
 
-
-def element_keys(entry):
-    return set(entry)
 
 
 # ---------------------------------------------------------------- 开启后成功降级
