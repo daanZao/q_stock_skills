@@ -906,6 +906,156 @@
         ]
       }
     },
+    "ipo_calendar": {
+      "key_columns": [
+        "market",
+        "thscode",
+        "subscription_date"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('ipo_calendar_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "market",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "ticker",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "subscription_code",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "subscription_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "listing_date",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "issue_price",
+            "not_null": false,
+            "type": "numeric"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "status",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "'fuyao'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL id",
+            "name": "ipo_calendar_id_not_null"
+          },
+          {
+            "definition": "UNIQUE (market, thscode, subscription_date)",
+            "name": "ipo_calendar_key"
+          },
+          {
+            "definition": "NOT NULL market",
+            "name": "ipo_calendar_market_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "ipo_calendar_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "ipo_calendar_source_not_null"
+          },
+          {
+            "definition": "NOT NULL subscription_date",
+            "name": "ipo_calendar_subscription_date_not_null"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "ipo_calendar_thscode_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_ipo_calendar_listing_date ON public.ipo_calendar USING btree (listing_date)",
+            "name": "idx_ipo_calendar_listing_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_ipo_calendar_subscription_date ON public.ipo_calendar USING btree (subscription_date)",
+            "name": "idx_ipo_calendar_subscription_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_ipo_calendar_ticker ON public.ipo_calendar USING btree (ticker)",
+            "name": "idx_ipo_calendar_ticker"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX ipo_calendar_key ON public.ipo_calendar USING btree (market, thscode, subscription_date)",
+            "name": "ipo_calendar_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX ipo_calendar_pkey ON public.ipo_calendar USING btree (id)",
+            "name": "ipo_calendar_pkey"
+          }
+        ]
+      }
+    },
     "lhb_basic": {
       "key_columns": [
         "trade_date",

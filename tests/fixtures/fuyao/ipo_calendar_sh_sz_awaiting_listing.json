@@ -1,0 +1,20 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "a3320000000000000000000000000003",
+  "data": {
+    "market": "sh_sz",
+    "status": "awaiting_listing",
+    "item": [
+      {
+        "thscode": "301639.SZ",
+        "ticker": "301639",
+        "name": "优邦科技",
+        "subscription_code": "301639",
+        "subscription_date": "2026-12-21",
+        "listing_date": "2026-12-25",
+        "issue_price": 28.08
+      }
+    ]
+  }
+}

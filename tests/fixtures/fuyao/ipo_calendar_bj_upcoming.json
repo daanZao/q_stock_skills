@@ -1,0 +1,20 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "a3320000000000000000000000000004",
+  "data": {
+    "market": "bj",
+    "status": "upcoming",
+    "item": [
+      {
+        "thscode": "920316.BJ",
+        "ticker": "920316",
+        "name": "鑫巨宏",
+        "subscription_code": "920316",
+        "subscription_date": "2026-12-24",
+        "listing_date": null,
+        "issue_price": null
+      }
+    ]
+  }
+}

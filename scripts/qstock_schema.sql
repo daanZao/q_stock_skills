@@ -88,6 +88,27 @@ CREATE SEQUENCE public.index_daily_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.index_daily_id_seq OWNED BY public.index_daily.id;
+CREATE TABLE public.ipo_calendar (
+    id bigint NOT NULL,
+    market text NOT NULL,
+    thscode text NOT NULL,
+    ticker text,
+    name text,
+    subscription_code text,
+    subscription_date text NOT NULL,
+    listing_date text,
+    issue_price numeric,
+    status text,
+    source text DEFAULT 'fuyao'::text NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.ipo_calendar_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.ipo_calendar_id_seq OWNED BY public.ipo_calendar.id;
 CREATE TABLE public.lhb_basic (
     id bigint NOT NULL,
     trade_date text NOT NULL,
@@ -466,6 +487,7 @@ ALTER TABLE ONLY public.collection_log ALTER COLUMN id SET DEFAULT nextval('publ
 ALTER TABLE ONLY public.conclusions ALTER COLUMN id SET DEFAULT nextval('public.conclusions_id_seq'::regclass);
 ALTER TABLE ONLY public.hot_pool ALTER COLUMN id SET DEFAULT nextval('public.hot_pool_id_seq'::regclass);
 ALTER TABLE ONLY public.index_daily ALTER COLUMN id SET DEFAULT nextval('public.index_daily_id_seq'::regclass);
+ALTER TABLE ONLY public.ipo_calendar ALTER COLUMN id SET DEFAULT nextval('public.ipo_calendar_id_seq'::regclass);
 ALTER TABLE ONLY public.lhb_basic ALTER COLUMN id SET DEFAULT nextval('public.lhb_basic_id_seq'::regclass);
 ALTER TABLE ONLY public.lhb_stock_detail ALTER COLUMN id SET DEFAULT nextval('public.lhb_stock_detail_id_seq'::regclass);
 ALTER TABLE ONLY public.lhb_stock_statistic ALTER COLUMN id SET DEFAULT nextval('public.lhb_stock_statistic_id_seq'::regclass);
@@ -491,6 +513,10 @@ ALTER TABLE ONLY public.index_daily
     ADD CONSTRAINT index_daily_code_date_key UNIQUE (index_code, trade_date);
 ALTER TABLE ONLY public.index_daily
     ADD CONSTRAINT index_daily_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.ipo_calendar
+    ADD CONSTRAINT ipo_calendar_key UNIQUE (market, thscode, subscription_date);
+ALTER TABLE ONLY public.ipo_calendar
+    ADD CONSTRAINT ipo_calendar_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.lhb_basic
     ADD CONSTRAINT lhb_basic_date_code_reason_key UNIQUE (trade_date, stock_code, lhb_reason);
 ALTER TABLE ONLY public.lhb_basic
@@ -560,6 +586,9 @@ CREATE INDEX idx_hot_pool_date ON public.hot_pool USING btree (snap_date);
 CREATE INDEX idx_hot_pool_type ON public.hot_pool USING btree (list_type);
 CREATE INDEX idx_index_daily_code ON public.index_daily USING btree (index_code);
 CREATE INDEX idx_index_daily_date ON public.index_daily USING btree (trade_date);
+CREATE INDEX idx_ipo_calendar_listing_date ON public.ipo_calendar USING btree (listing_date);
+CREATE INDEX idx_ipo_calendar_subscription_date ON public.ipo_calendar USING btree (subscription_date);
+CREATE INDEX idx_ipo_calendar_ticker ON public.ipo_calendar USING btree (ticker);
 CREATE INDEX idx_lhb_basic_code ON public.lhb_basic USING btree (stock_code);
 CREATE INDEX idx_lhb_basic_date ON public.lhb_basic USING btree (trade_date);
 CREATE INDEX idx_lhb_detail_basic ON public.lhb_stock_detail USING btree (lhb_basic_id);

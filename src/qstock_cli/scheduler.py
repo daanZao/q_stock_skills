@@ -107,6 +107,16 @@
                             两榜各自独立成败（失败榜入 partial_error，全败 error）；
                             不接 history 日榜、不采 hour 榜、不接 rank-trend；
                             手册见 docs/hot-pool-cli.md。
+ ipo-calendar
+                            A 股打新日历固定入口（issue #332，Spec #309 D7）：同花顺
+                            官方 fuyao `IPO/calendar-list`，每日一次、串行采
+                            2 market（sh_sz/bj）× 3 status（upcoming/subscribable/
+                            awaiting_listing）= 6 组落 `ipo_calendar`，按业务键
+                            (market, thscode, subscription_date) 幂等 upsert（同一票
+                            在 3 个阶段都会返回，重复跑不产生重复行）；按天采即
+                            积累、过去不可回补；issue_price 单位元（不套万元）；
+                            listing_date 未确定 → NULL 不补造；本轮只 CLI 可查
+                            （不加 MCP 工具）；手册见 docs/ipo-calendar-cli.md。
   parity [--date D] [--faces LIST] [--window N] [--limit N] [--no-probe]
                              迁移总验收对拍（issue #122，spec #111）：五核心面
                              （boards/snapshot/indices/lhb/zt_pool）逐面对拍 +
@@ -1120,6 +1130,27 @@ def cmd_hotpool(list_arg: str | None = None) -> int:
     return 0 if result.get("status") == "ok" else 1
 
 
+def cmd_ipo_calendar() -> int:
+    """A 股打新日历固定入口（issue #332，Spec #309 D7）：6 组落 `ipo_calendar`。
+
+    每日一次、串行采同花顺官方 fuyao `ipo/calendar-list` 的 2 market（`sh_sz`/`bj`）
+    × 3 status（`upcoming`/`subscribable`/`awaiting_listing`）= **6 请求**，按业务键
+    `(market, thscode, subscription_date)` **幂等 upsert**（同一只票在 3 个阶段都会
+    被返回 → 重复跑一轮不产生重复行）。**按天采即积累；过去的新股日历不可回补**
+    （无日期参数）。6 组各自独立成败（失败组入 `partial_error`，全败 error）；缺 Key /
+    上游 `2003`（配置错误）与 `daily_limited` **立即停轮**、不再发后续组请求、配置
+    错误不写任何行。写路径显式 `ensure_schema`（ADR 0022）。本轮只 CLI 可查（不加 MCP
+    工具）。手册见 `docs/ipo-calendar-cli.md`。
+    """
+    tool = "ipo-calendar"
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_ipo import fetch_ipo_calendar
+
+    result = fetch_ipo_calendar()
+    _emit({"job": tool, "mode": "daily", **result})
+    return 0 if result.get("status") == "ok" else 1
+
 def cmd_parity(
     date_arg: str | None = None,
     faces_arg: str | None = None,
@@ -1565,6 +1596,10 @@ def _main(argv: list[str] | None = None,
     p_hot.add_argument(
         "--list", default=None,
         help="逗号分隔榜单：hot（A股热股榜单）/ skyrocket（飙升榜），缺省两者都取")
+    sub.add_parser(
+        "ipo-calendar",
+        help="A 股打新日历：每日一次串行采 2 market × 3 status = 6 组，"
+             "按业务键幂等 upsert 落 ipo_calendar（按天采即积累，过去不可回补）")
     p_witness = sub.add_parser(
         "qfq-event-witness",
         help="stock_qfq_event 事后旁证（只读）：比对同期有无分红/送转事件以抓漏登记，"
@@ -1771,6 +1806,8 @@ def _main(argv: list[str] | None = None,
                                  start_arg=args.start, end_arg=args.end)
         if args.command == "hotpool":
             return cmd_hotpool(args.list)
+        if args.command == "ipo-calendar":
+            return cmd_ipo_calendar()
         if args.command == "parity":
             return cmd_parity(
                 date_arg=args.date,

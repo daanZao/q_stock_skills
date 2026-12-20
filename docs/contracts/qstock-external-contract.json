@@ -1,6 +1,6 @@
 {
   "cli": {
-    "command_count": 29,
+    "command_count": 30,
     "commands": [
       "backfill",
       "baostock-lock",
@@ -14,6 +14,7 @@
       "hotpool",
       "index",
       "init",
+      "ipo-calendar",
       "lhb",
       "limitpool",
       "morning",

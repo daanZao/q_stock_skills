@@ -124,6 +124,25 @@ HOT_POOL_FIELDS = (
     "snap_ts",
 )
 
+# A 股打新日历（issue #332，Spec #309 D7 拍板）：`ipo_calendar` 行 dict 键集——上游
+# `a-share/ipo/calendar-list` `item[]` 字段逐字 `thscode/ticker/name/subscription_code/
+# subscription_date/listing_date/issue_price` + 两个查询参数列（`market` 取 `sh_sz`/`bj`、
+# `status` 取 `upcoming`/`subscribable`/`awaiting_listing`，由 repository.upsert_ipo_calendar
+# 按入参强制写入）。`source` 列不进本键集（恒 `'fuyao'`，由写库层按调用方给出的源填）。
+# 单位：**`issue_price` 是发行价、单位「元」**——价格不是金额，ADR 0006 的万元约定不适用；
+# 日期列 `subscription_date`/`listing_date` 落 `yyyymmdd` 文本（上游 `yyyy-MM-dd` 规范化）。
+IPO_CALENDAR_FIELDS = (
+    "market",
+    "thscode",
+    "ticker",
+    "name",
+    "subscription_code",
+    "subscription_date",
+    "listing_date",
+    "issue_price",
+    "status",
+)
+
 STRONG_FIELDS = (
     "stock_code",
     "stock_name",

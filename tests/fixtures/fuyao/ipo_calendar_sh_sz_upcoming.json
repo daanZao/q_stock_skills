@@ -1,0 +1,20 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "a3320000000000000000000000000001",
+  "data": {
+    "market": "sh_sz",
+    "status": "upcoming",
+    "item": [
+      {
+        "thscode": "301698.SZ",
+        "ticker": "301698",
+        "name": "宇隆科技",
+        "subscription_code": "301698",
+        "subscription_date": "2026-12-23",
+        "listing_date": null,
+        "issue_price": null
+      }
+    ]
+  }
+}
