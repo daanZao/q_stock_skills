@@ -254,8 +254,9 @@ def test_fetch_lhb_network_error_bounded_then_raises(monkeypatch) -> None:
 def test_fetch_lhb_missing_key_fails_before_any_request(monkeypatch) -> None:
     calls = []
     _install_urlopen(monkeypatch, [_lhb_payload()], calls)
+    # #312 起凭证解析下沉 core（`qstock_core.runtime.fuyao`），补丁目标随之下沉
     monkeypatch.setattr(
-        "qstock_cli.adapters.fuyao_adapter.load_env_file", lambda: None
+        "qstock_core.runtime.fuyao.load_env_file", lambda: None
     )
     monkeypatch.delenv("HITHINK_FINANCE_API_KEY", raising=False)
     adapter = FuyaoAdapter(sleep=lambda _s: None, today=lambda: REFERENCE)

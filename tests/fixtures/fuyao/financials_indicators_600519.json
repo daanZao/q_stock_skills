@@ -1,0 +1,68 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+  "data": {
+    "thscode": "600519.SH",
+    "ticker": "600519",
+    "report": "2025-3",
+    "abilities": [
+      {
+        "ability": "growth",
+        "index": [
+          {"index_id": "total_assets_growth_ratio", "value": "12.34000000"},
+          {"index_id": "net_profit_yoy_growth_ratio", "value": "8.91000000"},
+          {"index_id": "operating_income_yoy_growth_ratio", "value": "6.36000000"},
+          {"index_id": "operating_profit_yoy_growth_ratio", "value": "7.15000000"}
+        ]
+      },
+      {
+        "ability": "profitability",
+        "index": [
+          {"index_id": "sale_gross_margin", "value": "91.68000000"},
+          {"index_id": "sale_net_interest_ratio", "value": "52.08000000"},
+          {"index_id": "total_assets_net_ratio", "value": null},
+          {"index_id": "index_deduct_weighted_avg_roe", "value": "24.51000000"},
+          {"index_id": "index_weighted_avg_roe", "value": "25.67000000"}
+        ]
+      },
+      {
+        "ability": "solvency",
+        "index": [
+          {"index_id": "current_ratio", "value": "3.81000000"},
+          {"index_id": "quick_ratio", "value": "3.12000000"},
+          {"index_id": "assets_debt_ratio", "value": "18.29000000"},
+          {"index_id": "cash_ratio", "value": "2.87000000"},
+          {"index_id": "earned_interest_multiple", "value": null}
+        ]
+      },
+      {
+        "ability": "operation",
+        "index": [
+          {"index_id": "long_term_debt_equity_ratio", "value": "0.03000000"},
+          {"index_id": "total_assets_turnover_ratio", "value": "0.42000000"},
+          {"index_id": "inventory_turnover_ratio", "value": "0.18000000"},
+          {"index_id": "current_assets_turnover_ratio", "value": "0.51000000"},
+          {"index_id": "receive_account_turnover_ratio", "value": "9999.00000000"}
+        ]
+      },
+      {
+        "ability": "cash-flow",
+        "index": [
+          {"index_id": "cash_operating_index", "value": "1.03000000"},
+          {"index_id": "operating_cash_flow_net_divide_income", "value": "0.98000000"},
+          {"index_id": "net_profit_cash_content", "value": "1.05000000"},
+          {"index_id": "operating_cash_net_yoy_growth_ratio", "value": "-4.20000000"},
+          {"index_id": "cash_meet_invest_ratio", "value": "2.45000000"}
+        ]
+      },
+      {
+        "ability": "valuation",
+        "index": [
+          {"index_id": "pe_ttm", "value": "21.34000000"},
+          {"index_id": "not_in_v5_map_sample_ratio", "value": "0.61000000"}
+        ]
+      }
+    ]
+  }
+}

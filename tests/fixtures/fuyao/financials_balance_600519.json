@@ -1,0 +1,46 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "2a3b4c5d6e7f8091a2b3c4d5e6f70819",
+  "data": {
+    "thscode": "600519.SH",
+    "ticker": "600519",
+    "period": "quarterly",
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "ticker": "600519",
+        "period": "quarterly",
+        "fiscal_year": 2025,
+        "fiscal_period": "Q3",
+        "report_date_ms": 1761840000000,
+        "period_end_ms": 1759161600000,
+        "currency": "CNY",
+        "assets_total": 310000000000.0,
+        "total_current_assets": 250000000000.0,
+        "non_current_nets_total": 60000000000.0,
+        "cash": 165000000000.0,
+        "accounts_receivable": 1200000000.0,
+        "total_debt": 56700000000.0,
+        "holder_equity_total": 253000000000.0
+      },
+      {
+        "thscode": "600519.SH",
+        "ticker": "600519",
+        "period": "quarterly",
+        "fiscal_year": 2025,
+        "fiscal_period": "Q2",
+        "report_date_ms": 1755504000000,
+        "period_end_ms": 1751212800000,
+        "currency": "CNY",
+        "assets_total": 298000000000.0,
+        "total_current_assets": 240000000000.0,
+        "non_current_nets_total": 58000000000.0,
+        "cash": 158000000000.0,
+        "accounts_receivable": 1500000000.0,
+        "total_debt": 55000000000.0,
+        "holder_equity_total": 243000000000.0
+      }
+    ]
+  }
+}
