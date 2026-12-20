@@ -1,6 +1,6 @@
 {
   "cli": {
-    "command_count": 29,
+    "command_count": 30,
     "commands": [
       "backfill",
       "baostock-lock",
@@ -10,6 +10,7 @@
       "derived-replay",
       "direct-export",
       "direct-restore",
+      "financials-store",
       "fundamentals",
       "hotpool",
       "index",

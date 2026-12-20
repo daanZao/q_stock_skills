@@ -107,6 +107,21 @@
                             两榜各自独立成败（失败榜入 partial_error，全败 error）；
                             不接 history 日榜、不采 hour 榜、不接 rank-trend；
                             手册见 docs/hot-pool-cli.md。
+ financials-store --codes A,B [--period annual|quarterly|both] [--limit N]
+                [--statements income,balance,cash_flow]
+                            三大报表落库固定入口（issue #331，Spec #309 D8）：
+                            同花顺官方 fuyao 三张报表（income-statements /
+                            balance-sheets / cash-flow-statements 的 `-batch`
+                            端点，`thscodes` ≤10 自动分批、`limit` 1..20）落
+                            三张自有事实表 income_statement / balance_sheet /
+                            cash_flow_statement，业务键
+                            (thscode, report_period, report_type)；科目名逐字照
+                            上游落列、金额原币元 ÷10000 落万元（ADR 0006，
+                            `basic_eps` 元/股不换算）；financials/indicators
+                            **不落库**（O3，继续走 #312 透传 section）；逐报表
+                            独立成败、全败 error、空结果 empty、缺 Key/`2003` 与
+                            `daily_limited` 立即停轮；写路径显式 ensure_schema；
+                            手册见 docs/financial-statements-cli.md。
   parity [--date D] [--faces LIST] [--window N] [--limit N] [--no-probe]
                              迁移总验收对拍（issue #122，spec #111）：五核心面
                              （boards/snapshot/indices/lhb/zt_pool）逐面对拍 +
@@ -1120,6 +1135,48 @@ def cmd_hotpool(list_arg: str | None = None) -> int:
     return 0 if result.get("status") == "ok" else 1
 
 
+def cmd_financials_store(
+    codes_arg: str | None = None,
+    period_arg: str = "both",
+    limit: int = 4,
+    statements_arg: str | None = None,
+) -> int:
+    """三大报表落库固定入口（issue #331，Spec #309 D8）：fuyao 三报表 → 三张事实表。
+
+    `--codes` 必填（逗号分隔 6 位 A 股代码，≤10 个一批自动分批、去重后请求）；`--period`
+    取 `annual`/`quarterly`/`both`（缺省两批都取）；`--limit` 官方 1..20；`--statements`
+    可只取部分报表（默认三张都取）。`financials/indicators` **不落库**（O3，继续走 #312
+    透传 section）；单次请求数 = 报表数 × 报告类型数 × ceil(代码数/10)。写路径显式
+    `ensure_schema`（ADR 0022）；逐报表独立成败、全败 error、空结果 empty、缺 Key/`2003`
+    与 `daily_limited` 立即停轮（语义见 `tools_financials` 模块头注）。手册见
+    `docs/financial-statements-cli.md`。
+    """
+    tool = "financials-store"
+    codes = _parse_codes(codes_arg)
+    if not codes:
+        _emit({"status": "error", "job": tool,
+               "error": "需要 --codes 指定标的（逗号分隔 6 位 A 股代码）"})
+        return 1
+    report_types = (
+        ["annual", "quarterly"] if period_arg == "both" else [period_arg]
+    )
+    statements: list[str] | None = None
+    if statements_arg:
+        statements = [part.strip() for part in statements_arg.split(",") if part.strip()]
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_financials import fetch_financial_statements
+
+    result = fetch_financial_statements(
+        codes,
+        report_types=report_types,
+        limit=limit,
+        statements=statements,
+    )
+    _emit({"job": tool, "mode": "store", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
 def cmd_parity(
     date_arg: str | None = None,
     faces_arg: str | None = None,
@@ -1565,6 +1622,23 @@ def _main(argv: list[str] | None = None,
     p_hot.add_argument(
         "--list", default=None,
         help="逗号分隔榜单：hot（A股热股榜单）/ skyrocket（飙升榜），缺省两者都取")
+    p_fin = sub.add_parser(
+        "financials-store",
+        help="三大报表落库：同花顺官方 fuyao 三张报表（利润表/资产负债表/现金流量表）"
+             "按 thscodes ≤10 分批落自有事实表（indicators 不落库）")
+    p_fin.add_argument(
+        "--codes", required=True,
+        help="逗号分隔 6 位 A 股代码（必填），如 600519,000001；≤10 个一批分批请求")
+    p_fin.add_argument(
+        "--period", default="both", choices=("annual", "quarterly", "both"),
+        help="报告类型：annual（年度累计，仅 FY）/ quarterly（年累计到该季）/ "
+             "both（缺省，两批都取）；同一报告期末两类型口径不同，是两行")
+    p_fin.add_argument(
+        "--limit", type=int, default=4,
+        help="每个（报表×报告类型×批次）取最近 N 期，官方 1..20、缺省 4")
+    p_fin.add_argument(
+        "--statements", default=None,
+        help="只取指定报表（逗号分隔）：income,balance,cash_flow；缺省三张都取")
     p_witness = sub.add_parser(
         "qfq-event-witness",
         help="stock_qfq_event 事后旁证（只读）：比对同期有无分红/送转事件以抓漏登记，"
@@ -1771,6 +1845,13 @@ def _main(argv: list[str] | None = None,
                                  start_arg=args.start, end_arg=args.end)
         if args.command == "hotpool":
             return cmd_hotpool(args.list)
+        if args.command == "financials-store":
+            return cmd_financials_store(
+                codes_arg=args.codes,
+                period_arg=args.period,
+                limit=args.limit,
+                statements_arg=args.statements,
+            )
         if args.command == "parity":
             return cmd_parity(
                 date_arg=args.date,

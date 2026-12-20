@@ -80,6 +80,7 @@ EXPECTED_CLI_COMMANDS = sorted(
         "parity",
         "stock-list",
         "baostock-lock",
+        "financials-store",
     ]
 )
 
@@ -157,7 +158,7 @@ def test_baseline_snapshot_is_self_consistent_and_canonical():
 
     cli = contract["cli"]
     assert set(cli) == {"command_count", "commands"}
-    assert cli["command_count"] == len(cli["commands"]) == 29
+    assert cli["command_count"] == len(cli["commands"]) == 30
     assert cli["commands"] == EXPECTED_CLI_COMMANDS
     assert cli["commands"] == sorted(set(cli["commands"]))
     assert "sw-meta" in cli["commands"]

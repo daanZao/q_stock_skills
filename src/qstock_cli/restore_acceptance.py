@@ -24,9 +24,12 @@ from .qfq_backfill import _is_test_database, _write_json, database_name, db_iden
 from qstock_core.runtime.runtime_policy import is_production_enabled
 
 RESTORE_TABLE_KEYS: dict[str, tuple[tuple[str, ...], str]] = {
+    "balance_sheet": (("thscode", "report_period", "report_type"), "business_key"),
+    "cash_flow_statement": (("thscode", "report_period", "report_type"), "business_key"),
     "collection_log": (("id",), "primary_key"),
     "conclusions": (("subject_type", "subject_code", "trade_date", "conclusion_type"), "business_key"),
     "hot_pool": (("snap_date", "list_type", "stock_code"), "business_key"),
+    "income_statement": (("thscode", "report_period", "report_type"), "business_key"),
     "index_daily": (("index_code", "trade_date"), "business_key"),
     "lhb_basic": (("trade_date", "stock_code", "lhb_reason"), "business_key"),
     "lhb_stock_detail": (("id",), "primary_key"),
