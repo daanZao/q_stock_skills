@@ -111,16 +111,57 @@ def fetch_index_spot_with_fallback(
     raise AllSourcesFailed(attempted)
 
 
+def legacy_stock_list_note(source: str, primary: str) -> str:
+    """落到旧源时的不静默披露（issue #311 Q1）：本次清单来自旧源、北交所覆盖口径不同。
+
+    `source` 仍如实记具体旧源名（akshare/baostock），本 note 只作披露与归因
+    （写进命令响应 `note` 与 `collection_log.detail`）。
+    """
+    return (
+        f"本次清单来自旧源 {source}（非主源 {primary}，主源不可用已回退）："
+        "北交所覆盖口径不同（baostock 不含 920xxx；akshare 交易所官网源含 bse.cn "
+        "北交所腿但可能被 WAF 拦截致整函数失败），清单集合与主源不可比"
+    )
+
+
+def _stock_list_payload(adapter: ListAdapter) -> dict:
+    """适配器清单抓取的统一载荷：fuyao 带采集元信息（跳过计数/快照时点/页数），
+    其余旧源只给 `rows`（`adapters.base.ListAdapter` 协议的最小形状）。
+    """
+    result_fn = getattr(adapter, "fetch_stock_list_result", None)
+    if callable(result_fn):
+        result = result_fn()
+        if isinstance(result, dict) and isinstance(result.get("rows"), list):
+            return result
+    return {"rows": adapter.fetch_stock_list()}
+
+
 def fetch_stock_list_with_fallback(
     adapters: Sequence[ListAdapter],
     max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> dict:
-    """股票清单抓取（issue #8），成功返回 {rows, source, attempted_sources}。"""
-    r = _with_fallback(adapters, lambda a: a.fetch_stock_list(), max_retries)
+    """股票清单抓取（issue #8），成功返回
+    `{rows, source, attempted_sources, meta, note}`。
+
+    - `meta`：适配器附带的采集元信息（fuyao: `skipped`/`reasons`/`snapshot_ts`/
+      `pages`；旧源为空 dict），供响应与台账披露；
+    - `note`：落到**非链首源**（旧源显式 fallback）时披露「本次清单来自旧源、
+      北交所覆盖口径不同」（#311 Q1），主源成功时为 None；
+    - `source`：始终如实记实际承载源名。
+    """
+    r = _with_fallback(adapters, _stock_list_payload, max_retries)
+    payload = r["result"]
+    meta = {k: v for k, v in payload.items() if k != "rows"}
+    primary = getattr(adapters[0], "name", None) if adapters else None
+    note = None
+    if primary is not None and r["source"] != primary:
+        note = legacy_stock_list_note(r["source"], primary)
     return {
-        "rows": r["result"],
+        "rows": payload["rows"],
         "source": r["source"],
         "attempted_sources": r["attempted_sources"],
+        "meta": meta,
+        "note": note,
     }
 
 

@@ -129,6 +129,25 @@ _HOT_LIST_LABELS = {"hot": "A股热股榜单", "skyrocket": "飙升榜"}
 HOT_LIST_PERIOD = "day"
 HOT_LIST_LIMIT = 100  # 官方 `limit` 取值范围 1..100、默认 30，取上限一次取全
 
+# 股票清单（issue #311，Spec #300 D2）：同花顺官方 `meta/tickers/list`。
+# 官方契约（2026-12-20 复核 + #302 实采样本，见
+# docs/research/2026-12-20-fuyao-field-parity-302.md §1/§4.1）：
+# - `GET /api/meta/tickers/list?asset_type=a-share&limit=10000&offset=0`；
+#   取尽规则 = 循环 `offset += limit` 直到 `len(item) < limit`（#302 实测 5,587 条
+#   在 limit=10000 下 1 请求取尽；保留循环防未来突破 10,000）。
+# - `ticker` 恒 6 位 = 库内 `stock_code`；`thscode == ticker + "." + exchange`
+#   （单次快照 0 条不一致），`exchange ∈ {SH, SZ, BJ}`。
+# - `name` 是**展示名**（`XD`/`N` 前缀、`-U/-W/-UW` 后缀、截断、全半角，77/5,580
+#   与库内不同）→ 不覆盖库内既有 `stock_name`（写库层策略，见
+#   `stock_list_refresh` 与 `repository._UPSERT_STOCK_LIST_SQL`）。
+# - `list_date`/`end_date`/`last_trade_date` 不落列（#311 Q2，schema 不改）。
+# - `data.timestamp` 是秒级 Unix 时间戳（#302 实测 1797732000 ≈ 2026-12-20
+#   10:00:20 CST，与热榜毫秒戳不同），只透传作台账/披露的 `snapshot_ts`，不解读。
+TICKERS_LIST_PATH = "/api/meta/tickers/list"
+TICKER_LIST_ASSET_TYPE = "a-share"
+TICKER_LIST_LIMIT = 10000  # 官方 `limit` 上限 10000（单页取尽；分页按 offset 递增）
+TICKER_LIST_MAX_PAGES = 10  # 防御：10×10000=100,000 行 > 全市场，超限报错不静默截断
+TICKER_EXCHANGES = ("SH", "SZ", "BJ")
 # 凭证环境变量（仓库根 .env 或进程环境；环境变量优先，见 env_file）
 API_KEY_ENV = "HITHINK_FINANCE_API_KEY"
 
@@ -387,6 +406,103 @@ def map_hot_list_rows(
     return rows
 
 
+_TICKER_RE = re.compile(r"^\d{6}$")
+
+
+def thscode_to_stock_code(thscode: object) -> str | None:
+    """同花顺 `thscode`（`ticker.exchange`，如 `600519.SH` / `920097.BJ`）→ 6 位 `stock_code`。
+
+    纯字符串映射（#302：`thscode == ticker + "." + exchange`，5,587/5,587 一致）：
+    必须 `<6 位数字>.<SH|SZ|BJ>`（交易所大小写不敏感，空白容忍）。任何不符
+    （缺后缀、未知交易所、非 6 位数字、空值/非字符串）→ None（非法不伪造，
+    调用方跳过并计数）。
+    """
+    if not isinstance(thscode, str):
+        return None
+    code, sep, exchange = thscode.strip().upper().partition(".")
+    if not sep or exchange not in TICKER_EXCHANGES or not _TICKER_RE.match(code):
+        return None
+    return code
+
+
+def stock_code_to_thscode(stock_code: object, exchange: object) -> str | None:
+    """6 位 `stock_code` + 交易所（`SH`/`SZ`/`BJ`）→ `thscode`（`600519.SH`）。
+
+    反向映射：代码必须 6 位数字、交易所必须 `SH`/`SZ`/`BJ`（大小写不敏感）；
+    任一非法 → None（不伪造）。
+    """
+    code = str(stock_code or "").strip()
+    ex = str(exchange or "").strip().upper()
+    if not _TICKER_RE.match(code) or ex not in TICKER_EXCHANGES:
+        return None
+    return f"{code}.{ex}"
+
+
+def map_stock_list_items(items: list[dict]) -> dict:
+    """fuyao `meta/tickers/list` `item[]` → 清单落库行与跳过计数（`stock_list`，issue #311）。
+
+    返回 `{"rows": [{"stock_code", "stock_name"}], "skipped": int, "reasons": {...}}`：
+    - `stock_code` ← `ticker`（必须 **恰好 6 位数字**；不 `zfill`、不伪造）；
+    - `stock_name` ← `name`（同花顺**展示名**原样透传，是否覆盖库内名称由写库层
+      决定——`stock_list_refresh` + `repository._UPSERT_STOCK_LIST_SQL` 保留库内
+      既有名称，只补空名）；
+    - 行级校验（任一失败**跳过该行并计数**，不整表拒绝也不伪造）：
+      `missing_ticker`（缺 `ticker`/空白）、`invalid_ticker`（非 6 位数字）、
+      `thscode_mismatch`（给了 `thscode` 但与 `ticker` 不自洽，含非法形态）、
+      `missing_name`（缺/空白，`stock_name` 为 NOT NULL 列）、
+      `duplicate_ticker`（同一代码重复出现，保留首次出现）；
+    - `list_date`/`end_date`/`last_trade_date`/`last_delivery_date`/`exchange`/
+      `thscode` **不落列也不进落库行**（#311 Q2：schema 不改）；
+    - 跳过行逐条记 log（含计数），不静默丢弃。
+    """
+    reasons = {
+        "missing_ticker": 0,
+        "invalid_ticker": 0,
+        "thscode_mismatch": 0,
+        "missing_name": 0,
+        "duplicate_ticker": 0,
+    }
+    rows: list[dict] = []
+    seen: set[str] = set()
+    skipped_samples: list[str] = []
+    for index, item in enumerate(items):
+        raw_ticker = item.get("ticker")
+        ticker = raw_ticker.strip() if isinstance(raw_ticker, str) else ""
+        if not ticker:
+            reasons["missing_ticker"] += 1
+            skipped_samples.append(f"第{index}行:missing_ticker")
+            continue
+        if not _TICKER_RE.match(ticker):
+            reasons["invalid_ticker"] += 1
+            skipped_samples.append(f"第{index}行:invalid_ticker")
+            continue
+        raw_thscode = item.get("thscode")
+        if raw_thscode is not None and str(raw_thscode).strip():
+            if thscode_to_stock_code(raw_thscode) != ticker:
+                reasons["thscode_mismatch"] += 1
+                skipped_samples.append(f"第{index}行:thscode_mismatch")
+                continue
+        raw_name = item.get("name")
+        name = raw_name.strip() if isinstance(raw_name, str) else ""
+        if not name:
+            reasons["missing_name"] += 1
+            skipped_samples.append(f"第{index}行:missing_name")
+            continue
+        if ticker in seen:
+            reasons["duplicate_ticker"] += 1
+            skipped_samples.append(f"第{index}行:duplicate_ticker:{ticker}")
+            continue
+        seen.add(ticker)
+        rows.append({"stock_code": ticker, "stock_name": name})
+    skipped = sum(reasons.values())
+    if skipped:
+        log.warning(
+            "fuyao 股票清单跳过 %d 行（不伪造业务键/名称）：%s；样本：%s",
+            skipped, reasons, skipped_samples[:5],
+        )
+    return {"rows": rows, "skipped": skipped, "reasons": reasons}
+
+
 class FuyaoAdapter(FuyaoRestClient):
     """fuyao 官方 REST 三池股票池源（`zt_pool` 唯一自动采集源，ADR 0024 §2）。
 
@@ -397,9 +513,11 @@ class FuyaoAdapter(FuyaoRestClient):
     `fetch_zt_pool` / `fetch_dt_pool` / `fetch_zb_pool` 为三池薄包装（`tools_board`
     经 `fetch_section_with_fallback([adapter], f"{pool}_pool", ...)` 逐池调用）。
     失败一律抛 `FetchError`；成功但当日无池数据返回空列表（不是错误）。
-    旧 dataapi 薄封装（`ths_adapter.ThsAdapter`）保留代码但不再被调用、不做回退。
-    传输内核（`__init__`/节流/`_request` 的退避预算与错误码分派）继承
-    `qstock_core.runtime.fuyao.FuyaoRestClient`（#312 下沉），本类只拼端点与映射。
+    股票清单（issue #311，Spec #300 D2）走同类的 `fetch_stock_list` /
+    `fetch_stock_list_result`（`meta/tickers/list`，清单链主源），节流与失败分派
+    同样复用 `_request`（#312 起传输内核在 `qstock_core.runtime.fuyao.FuyaoRestClient`，
+    本类只拼端点与映射）。旧 dataapi 薄封装（`ths_adapter.ThsAdapter`）保留代码但
+    不再被调用、不做回退。
     """
 
     name = "fuyao"
@@ -526,6 +644,85 @@ class FuyaoAdapter(FuyaoRestClient):
             )
         items = [r for r in raw_items if isinstance(r, dict)]
         return map_hot_list_rows(items, list_type, _int(data.get("timestamp")))
+
+    # ------------------------------------------------------------ 股票清单（issue #311 / Spec #300 D2）
+    def fetch_stock_list_result(self) -> dict:
+        """同花顺官方 `meta/tickers/list` 全量清单 → 行 + 采集元信息。
+
+        返回 `{"rows": [{stock_code, stock_name}], "skipped": int, "reasons": {...},
+        "snapshot_ts": int | None, "pages": int}`：
+        - `asset_type=a-share&limit=10000&offset=0` 起，循环 `offset += limit`
+          直到 `len(item) < limit`（官方取尽规则；#302 实测 5,587 条 1 请求取尽，
+          保留循环防未来突破 10,000）；翻页上限 `TICKER_LIST_MAX_PAGES`，超限报错
+          不静默截断；
+        - 缺 Key 在发任何请求之前解析（配置错误 FetchError）；节流（串行 0.5 秒、
+          分页之间同样守最短间隔）与失败分派（限流/网络两份退避预算）复用本类
+          `_request`（ADR 0024 未验证缺省，待验证）；
+        - 响应缺 `data`/`data.item` → FetchError 不静默当空清单；`item` 为空列表
+          → 空行（上游确认无数据，正常语义）；`item` 非空但**全部行非法** →
+          FetchError（不把整表脏数据当空清单成功）；
+        - `ticker`/`name` 非法行跳过并计数（`map_stock_list_items`），不伪造；
+        - `snapshot_ts` ← `data.timestamp` 原值（秒级 Unix 戳，只审计不解读）。
+        """
+        api_key = resolve_api_key(self._api_key)
+        items: list[dict] = []
+        pages = 0
+        snapshot_ts = None
+        offset = 0
+        while True:
+            pages += 1
+            if pages > TICKER_LIST_MAX_PAGES:
+                raise FetchError(
+                    f"fuyao 股票清单翻页超过上限 {TICKER_LIST_MAX_PAGES} 页"
+                    f"（limit={TICKER_LIST_LIMIT}，offset={offset}）：报错不静默截断"
+                )
+            params = urllib.parse.urlencode({
+                "asset_type": TICKER_LIST_ASSET_TYPE,
+                "limit": TICKER_LIST_LIMIT,
+                "offset": offset,
+            })
+            url = f"{BASE_URL}{TICKERS_LIST_PATH}?{params}"
+            payload = self._request(api_key, url, context=f"offset={offset}")
+            data = payload.get("data")
+            if not isinstance(data, dict):
+                raise FetchError(
+                    f"fuyao 股票清单响应缺 data（offset={offset}）："
+                    "无法确认清单内容，不静默当空"
+                )
+            raw_items = data.get("item")
+            if not isinstance(raw_items, list):
+                raise FetchError(
+                    f"fuyao 股票清单响应缺 data.item（offset={offset}）："
+                    "无法确认清单内容，不静默当空"
+                )
+            if snapshot_ts is None:
+                snapshot_ts = _int(data.get("timestamp"))
+            page_items = [r for r in raw_items if isinstance(r, dict)]
+            items.extend(page_items)
+            if len(raw_items) < TICKER_LIST_LIMIT:
+                break
+            offset += TICKER_LIST_LIMIT
+        mapped = map_stock_list_items(items)
+        if items and not mapped["rows"]:
+            raise FetchError(
+                f"fuyao 股票清单 {len(items)} 行全部非法（{mapped['reasons']}）："
+                "不把整表脏数据当空清单成功"
+            )
+        return {
+            "rows": mapped["rows"],
+            "skipped": mapped["skipped"],
+            "reasons": mapped["reasons"],
+            "snapshot_ts": snapshot_ts,
+            "pages": pages,
+        }
+
+    def fetch_stock_list(self) -> list[dict]:
+        """股票清单（`ListAdapter` 协议）：`meta/tickers/list` 主源（#311，Spec #300 D2）。
+
+        行键 `{stock_code, stock_name}`；采集元信息（跳过计数/快照时点/页数）见
+        `fetch_stock_list_result`，链包装用其透传到响应与台账披露。
+        """
+        return self.fetch_stock_list_result()["rows"]
 
     # zt_pool 之外的 section 不由本适配器承载（strong_stocks 为库内自算）
     def fetch_strong_stocks(self, trade_date: str) -> list[dict]:

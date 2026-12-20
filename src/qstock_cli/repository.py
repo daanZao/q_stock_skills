@@ -298,7 +298,7 @@ _UPSERT_STOCK_LIST_SQL = """
 INSERT INTO stock_list (stock_code, stock_name, source, updated_at)
 VALUES %s
 ON CONFLICT (stock_code) DO UPDATE SET
-    stock_name = EXCLUDED.stock_name,
+    stock_name = COALESCE(NULLIF(stock_list.stock_name, ''), EXCLUDED.stock_name),
     source = EXCLUDED.source,
     updated_at = CURRENT_TIMESTAMP
 """
@@ -307,7 +307,15 @@ ON CONFLICT (stock_code) DO UPDATE SET
 def upsert_stock_list(conn, rows: list[dict], source: str) -> int:
     """按 stock_code upsert 股票清单（幂等），返回写入行数。
 
-    缺代码/名称的行跳过（stock_name 为 NOT NULL 列，一行脏数据不拖垮整批）。
+    - 缺代码/名称的行跳过（stock_name 为 NOT NULL 列，一行脏数据不拖垮整批）。
+    - **不覆盖库内既有名称**（issue #311，`#302 §1.5`）：同花顺 fuyao 的 `name`
+      是随交易日变化的展示名（`XD`/`N` 前缀、`-U/-W/-UW` 后缀、截断、全半角，
+      单次快照 77/5,580 与库内不同），故 `stock_name` 用
+      `COALESCE(NULLIF(旧名, ''), 新名)`：库内已有非空名称则保留，只有空名/缺失
+      才用本次名称补；新代码照常插入。`source` 记本次实际承载源（归因最近一次
+      刷新），`updated_at` 刷新。
+    - **不删除**库内缺席行（issue #311 Q3）：只按键 upsert，本次清单没有的
+      `stock_code` 保留旧行，缺席数量/样本由调用方（`stock_list_refresh`）披露。
     """
     values = [
         [row["stock_code"], row["stock_name"], source]
