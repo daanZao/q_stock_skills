@@ -45,6 +45,10 @@ qstock-scheduler index --codes 000300 --start 20200101 --end 20261218 --fallback
 `code=1003` 兜底（V7 只做过 1 只指数 2 次请求的单轮样本：越界报 1003、不是静默截断；
 窗口内 6 根 bar 与库内腾讯行 OHLC 0 差异；边界逐日行为仍**待验证**）。
 
+证据基：#302 字段级对拍报告 `docs/research/2026-12-20-fuyao-field-parity-302.md` §3（越界
+`1003` 不是截断、窗口内 6 根 bar 与库内 0 差异、`thscode` 必须带后缀）与
+`docs/research/2026-12-19-ths-fuyao-source-triage.md` §3.2。
+
 `thscode` 走**显式白名单**（`fuyao_adapter.INDEX_THSCODES`，7 大指数）：
 `000300` → `000300.SH`。白名单外代码（自定义指数等）**不降级、只报错**——
 `000001` 既是指数也是平安银行，不做前缀猜（#302 §4.3）。

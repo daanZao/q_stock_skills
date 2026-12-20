@@ -47,8 +47,10 @@ FUYAO_FALLBACK = "fuyao"
 #: 被 `code=1003` + `message="Parameter value out of range: start (recent five years only)"` 拒）。
 #:
 #: **本地判定、不靠上游兜底**：越界在发请求之前就拒（ADR 0026 §5.2 / #302 §4.3）。
-#: V7 只做过「1 只指数 + 2 请求」的单轮样本（越界报错、窗口内 6 根 bar 与库内 0 差异），
-#: 窗口内边界（正好落在下界当天）与逐日边界仍属**待验证**，不得写成已验证结论。
+#: 依据 #302 报告（`docs/research/2026-12-20-fuyao-field-parity-302.md` §3.2，V7 部分证实）：
+#: 越界是 `code=1003` + `data=null`，**不是静默截断**；但证据只有「1 只指数 + 2 请求」的
+#: 单轮样本（窗口内 6 根 bar 与库内腾讯行 OHLC 0 差异），**窗口内边界（正好落在下界当天）
+#: 与逐日边界仍属待验证**，不得写成已验证结论；本交付零真实上游请求。
 INDEX_DAILY_WINDOW_YEARS = 5
 
 #: `index_daily` 降级行上游**无源**的列（#302 §3.3：7 字段 bar 里没有这 4 个）→ 恒 NULL 并披露。
