@@ -15,7 +15,7 @@ from decimal import Decimal
 from psycopg2.extras import execute_values
 
 from .adapters._num import _decimal
-from qstock_core.domain.fields import BAR_FIELDS, BOARD_FIELDS, HOT_POOL_FIELDS, INDEX_FIELDS, LHB_BASIC_FIELDS, LHB_DETAIL_FIELDS, LHB_YYB_CAPITAL_FIELDS, LHB_YYB_MOST_FIELDS, SNAPSHOT_FIELDS, ZT_POOL_FIELDS
+from qstock_core.domain.fields import BAR_FIELDS, BOARD_FIELDS, HOT_POOL_FIELDS, IPO_CALENDAR_FIELDS, INDEX_FIELDS, LHB_BASIC_FIELDS, LHB_DETAIL_FIELDS, LHB_YYB_CAPITAL_FIELDS, LHB_YYB_MOST_FIELDS, SNAPSHOT_FIELDS, ZT_POOL_FIELDS
 from qstock_core.domain.fields import STRONG_FIELDS
 from qstock_core.utils.dates import add_days
 
@@ -542,6 +542,74 @@ def replace_hot_pool_day(
                 execute_values(
                     cur,
                     f"INSERT INTO hot_pool ({', '.join(cols)}) VALUES %s",
+                    list(deduped.values()),
+                    template="(" + ", ".join(["%s"] * len(cols)) + ")",
+                )
+                written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written
+
+
+def upsert_ipo_calendar(
+    conn,
+    market: str,
+    status: str,
+    rows: list[dict] | None,
+    *,
+    source: str = "fuyao",
+) -> int:
+    """ipo_calendar 幂等 upsert（issue #332，Spec #309 D7）：按业务键 upsert 一组行。
+
+    业务键 `(market, thscode, subscription_date)`（`CONSTRAINT ipo_calendar_key`）。
+    **同一只票在 `upcoming`/`subscribable`/`awaiting_listing` 三个阶段查询里会重复
+    返回** → 一律 `ON CONFLICT DO UPDATE`：重复跑一轮不产生重复行，后采覆盖前采。
+
+    - `rows is None` = 本次未取得上游响应（失败/异常，未确认该组内容）→ **不写任何行**，
+      返回 0；空列表 `[]` = 上游确认该组当前无新股 → 同样不删不写、返回 0：本表是
+      「按天采即积累」的日历，`subscription_date` 是事实键，**不做整日删除**
+      （与 `replace_hot_pool_day` 的「整日整榜替换」不同，勿照抄删除语义）。
+    - 同组内业务键重复行 last-wins 去重（`ON CONFLICT DO UPDATE` 不能在同一语句里两次
+      命中同一行；上游脏数据防御）。
+    - 落库 `market`/`status` 一律取入参（整函数只写这一组查询的结果，行内不一致值不会
+      把别组的阶段写进本组）；`source` 取入参（缺省 `'fuyao'`）。
+    - 事实列（`ticker`/`name`/`subscription_code`/`listing_date`/`issue_price`）按
+      **最近一次观测到的上游原值**覆盖：`listing_date` 上游 `null`（未确定）→ 置 NULL
+      不保留旧值、不补造；`issue_price` 单位**元**、不换算。
+    - 单组单事务提交，异常 rollback；返回本次写入（含更新）的业务键行数。
+    """
+    if rows is None:
+        return 0
+    cols = list(IPO_CALENDAR_FIELDS) + ["source"]
+    deduped: dict[tuple[str, str], list] = {}
+    for row in rows:
+        key = (str(row.get("thscode") or ""), str(row.get("subscription_date") or ""))
+        deduped[key] = [
+            market if field == "market" else status if field == "status" else row.get(field)
+            for field in IPO_CALENDAR_FIELDS
+        ] + [source]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_ipo_calendar: %s/%s 丢弃 %d 行业务键重复行（last-wins）",
+            market, status, dropped,
+        )
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}"
+        for field in cols
+        if field not in ("market", "thscode", "subscription_date")
+    )
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            if deduped:
+                execute_values(
+                    cur,
+                    f"INSERT INTO ipo_calendar ({', '.join(cols)}) VALUES %s "
+                    f"ON CONFLICT (market, thscode, subscription_date) DO UPDATE SET "
+                    f"{updates}",
                     list(deduped.values()),
                     template="(" + ", ".join(["%s"] * len(cols)) + ")",
                 )

@@ -86,6 +86,18 @@
   ADR 0027 §2）。席位端点 `dragon-tiger-stock-institution` 只给
   `{name, department_id}` 索引 + `org_*` 机构聚合金额、**无逐席金额**，且
   `department_id` 不是交易所 `seat_code` → **不承载 `lhb_stock_detail`**（ADR 0027）。
+
+- **打新日历（issue #332，Spec #309 D7 拍板）**：`GET /api/a-share/ipo/calendar-list`
+  两个**必填** query —— `market` ∈ `sh_sz`/`bj`、`status` ∈ `upcoming`/`subscribable`/
+  `awaiting_listing` → 每轮 2 × 3 = **6 请求**（每日一次、串行）；`data = {market,
+  status, item[]}`（无分页；`market`/`status` 回显查询参数，与请求不符即拒收）；
+  `item[]` 字段逐字 `thscode/ticker/name/subscription_code/subscription_date/
+  listing_date/issue_price`（2026-12-20 单样本实测）。落库映射 `map_ipo_calendar_rows`
+  （`IPO_CALENDAR_FIELDS` 9 列：入参 `market`/`status` + 7 个上游字段）：
+  `subscription_date` 与 `listing_date` 由 `yyyy-MM-dd` 规范化为 `yyyymmdd`，
+  `listing_date` 上游 `null`（未确定）→ NULL **不补造**；**`issue_price` 单位是元**
+  （价格不是金额，ADR 0006 万元约定不适用、不换算）；`thscode`/`subscription_date`
+  是业务键，缺/非法**整组拒绝**（不伪造键）。深度未写 → 按天采即积累、不可回补。
 **数据源纪律（ADR 0024 决策 7；官方只写机制、一个数值都不公布）**：#312 起串行节流、
 `(1,2,4)` 秒两份有界退避预算、`daily_limited`/`2003`/其余 `1xxx`/`2xxx` 立即致命不重试
 这些**未验证缺省**与「待验证」措辞随传输内核下沉 `qstock_core/runtime/fuyao.py` 模块头注，
@@ -183,6 +195,32 @@ LHB_FUYAO_SWITCH_DATE = "20261221"
 HOT_LIST_PERIOD = "day"
 HOT_LIST_LIMIT = 100  # 官方 `limit` 取值范围 1..100、默认 30，取上限一次取全
 
+
+# 打新日历端点（issue #332，Spec #309 簇 E / D7 拍板）：同花顺官方 fuyao
+# `GET /api/a-share/ipo/calendar-list`。**两个查询参数都必填**：`market` ∈
+# `sh_sz`（沪深）/ `bj`（北交所）、`status` ∈ `upcoming`（即将申购）/
+# `subscribable`（可申购）/ `awaiting_listing`（待上市）→ 每轮 2 × 3 = **6 请求**，
+# 每日一次、串行、相邻请求最短间隔 0.5 秒（继承 ADR 0024 的未验证缺省，待验证）。
+# 2026-12-20 13:36–13:40 CST 单样本实测（3 次请求：`sh_sz/upcoming`、`bj/upcoming`、
+# `sh_sz/awaiting_listing`，串行 1.5 s 间隔，HTTP 200 全部 `code=0`）：
+#   `data = {market, status, item[]}`（**无分页**、无 `date_ms`/排序参数；`market`/
+#   `status` 回显查询参数），`item[]` 字段逐字：
+#   `thscode`（如 `301698.SZ` / `920316.BJ`，样本恒有值，业务键）/
+#   `ticker`（6 位代码）/`name`（展示名原值）/`subscription_code`（申购代码，可与
+#   `ticker` 不同：`688815.SH` 实测为 `787815`）/`subscription_date`（`yyyy-MM-dd`）/
+#   `listing_date`（`yyyy-MM-dd` 或 `null` = 未确定）/`issue_price`（数值、单位**元**，
+#   实测 `28.08`/`88.7`，未定价为 `null`）。
+# 深度：官方文档未写历史深度 → **按天采即积累；过去的新股日历不可回补**（本票不做
+# 历史回补）。`issue_price` 是价格不是金额 → ADR 0006 的万元约定不适用、不 ÷10000。
+IPO_CALENDAR_PATH = "/api/a-share/ipo/calendar-list"
+IPO_MARKETS = ("sh_sz", "bj")
+IPO_STATUSES = ("upcoming", "subscribable", "awaiting_listing")
+_IPO_MARKET_LABELS = {"sh_sz": "沪深", "bj": "北交所"}
+_IPO_STATUS_LABELS = {
+    "upcoming": "即将申购",
+    "subscribable": "可申购",
+    "awaiting_listing": "待上市",
+}
 # 股票清单（issue #311，Spec #300 D2）：同花顺官方 `meta/tickers/list`。
 # 官方契约（2026-12-20 复核 + #302 实采样本，见
 # docs/research/2026-12-20-fuyao-field-parity-302.md §1/§4.1）：
@@ -584,6 +622,104 @@ def map_hot_list_rows(
                 "rank_change": _int(item.get("rank_change")),
                 "rank_trend": (item.get("rank_trend") or None),
                 "snap_ts": snap_ts,
+            }
+        )
+    return rows
+
+
+def _ipo_date(value, *, field: str, context: str) -> str | None:
+    """打新日历日期字段 → `yyyymmdd`（上游给 `yyyy-MM-dd`，也接受 `yyyymmdd`）。
+
+    空/None → None（不伪造）。**非空但形态不可解 → 抛 `FetchError`**：上游改了日期
+    形态属契约不符，不静默当缺失（否则会把未确定日期误当已确定 NULL）。
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    digits = text.replace("-", "")
+    if len(digits) == 8 and digits.isdigit():
+        try:
+            datetime.strptime(digits, "%Y%m%d")
+        except ValueError:
+            pass
+        else:
+            return digits
+    raise FetchError(
+        f"fuyao {context} {field}={value!r} 不是 yyyy-MM-dd/yyyymmdd 日期："
+        "上游字段形态与契约不符，不伪造日期"
+    )
+
+
+def map_ipo_calendar_rows(
+    items: list[dict], market: str = "sh_sz", status: str = "upcoming"
+) -> list[dict]:
+    """fuyao 打新日历 `item[]` → `ipo_calendar` 落库行（产出全部 9 列 `IPO_CALENDAR_FIELDS`）。
+
+    上游 `GET /api/a-share/ipo/calendar-list`（#332，Spec #309 D7；2026-12-20 单样本
+    实测字段形状）。字段映射（库列 ← 上游）：
+
+    | 库列 | 上游 | 说明 |
+    | --- | --- | --- |
+    | `market` | 入参 | `sh_sz`（沪深）/ `bj`（北交所） |
+    | `status` | 入参 | `upcoming` / `subscribable` / `awaiting_listing`（阶段查询原值） |
+    | `thscode` | `thscode` | 上游原值（`301698.SZ`）；**业务键**；缺/空白 → **整组拒绝**（不伪造键）|
+    | `ticker` | `ticker` | 6 位代码；缺/空白 → None |
+    | `name` | `name` | 上游展示名原值（不过滤 ST、不规范化） |
+    | `subscription_code` | `subscription_code` | 申购代码（可与 `ticker` 不同）；缺/空白 → None |
+    | `subscription_date` | `subscription_date` | `yyyy-MM-dd`→`yyyymmdd`；**业务键 + 日期主轴**；缺/非法 → **整组拒绝** |
+    | `listing_date` | `listing_date` | `yyyy-MM-dd`→`yyyymmdd`；上游 `null`（未确定）→ None，**不补造**；非法形态 → 报错 |
+    | `issue_price` | `issue_price` | 发行价，**单位「元」**（价格不是金额：ADR 0006 的万元约定不适用，**不 ÷10000**）；`null` → None |
+
+    - 同一只票在 `upcoming`/`subscribable`/`awaiting_listing` 三个查询里会重复返回 →
+      落库一律幂等 upsert（业务键 `(market, thscode, subscription_date)`；
+      `status` 只作列，见 `repository.upsert_ipo_calendar`）。同组内业务键重复由
+      写库层 last-wins 去重。
+    - 上游不给的字段（中签率 / 上市涨幅等）**不落列也不伪造**。
+    """
+    if market not in IPO_MARKETS:
+        raise ValueError(
+            f"未知 market: {market!r}（可选: {', '.join(IPO_MARKETS)}）"
+        )
+    if status not in IPO_STATUSES:
+        raise ValueError(
+            f"未知 status: {status!r}（可选: {', '.join(IPO_STATUSES)}）"
+        )
+    context = f"打新日历（{market}/{status}）"
+    rows: list[dict] = []
+    for index, item in enumerate(items):
+        thscode = str(item.get("thscode") or "").strip()
+        if not thscode:
+            raise FetchError(
+                f"fuyao {context}第 {index} 行缺 thscode：业务键不可伪造，整组拒绝落库"
+            )
+        raw_subscription_date = item.get("subscription_date")
+        subscription_date = _ipo_date(
+            raw_subscription_date, field="subscription_date", context=context
+        )
+        if subscription_date is None:
+            raise FetchError(
+                f"fuyao {context}第 {index} 行（{thscode}）缺 subscription_date="
+                f"{raw_subscription_date!r}：申购日是日期主轴与业务键，不伪造"
+            )
+        ticker = str(item.get("ticker") or "").strip() or None
+        subscription_code = str(item.get("subscription_code") or "").strip() or None
+        rows.append(
+            {
+                "market": market,
+                "thscode": thscode,
+                "ticker": ticker,
+                "name": item.get("name"),
+                "subscription_code": subscription_code,
+                "subscription_date": subscription_date,
+                "listing_date": _ipo_date(
+                    item.get("listing_date"), field="listing_date", context=context
+                ),
+                # 发行价单位为元（价格不是金额）：ADR 0006 万元约定不适用，
+                # 此处原样落数值、**绝不 ÷10000**。
+                "issue_price": _num(item.get("issue_price")),
+                "status": status,
             }
         )
     return rows
@@ -1040,6 +1176,65 @@ class FuyaoAdapter(FuyaoRestClient):
             )
         items = [r for r in raw_items if isinstance(r, dict)]
         return map_hot_list_rows(items, list_type, _int(data.get("timestamp")))
+
+    # ------------------------------------------------------------ 打新日历（#332，D7）
+    def fetch_ipo_calendar(
+        self, market: str = "sh_sz", status: str = "upcoming"
+    ) -> list[dict]:
+        """打新日历单组（`market` × `status`）→ `ipo_calendar` 落库行（9 列）。
+
+        `GET /api/a-share/ipo/calendar-list?market=<sh_sz|bj>&status=<upcoming|
+        subscribable|awaiting_listing>`：两个参数**都必填**，单组单次请求即全量
+        （**无分页**、无 `date_ms`/排序参数）。缺 Key 在发任何请求之前解析（配置错误
+        `FetchError`）；节流与失败分派复用本类 `_request`（串行 0.5 秒、限流/网络
+        各一份有界退避预算，ADR 0024 未验证缺省，待验证）——同一适配器实例连发 6 组
+        时相邻请求之间同样守最短间隔。
+
+        响应 `data = {market, status, item[]}`：缺 `data` 或缺 `data.item` → `FetchError`，
+        不静默当空组；`item` 为空列表 → 空行（上游确认该组当前无新股，正常语义）；
+        `data.market`/`data.status` 有回显但与请求不符 → 拒收（响应与请求契约不符）。
+        业务键 `thscode`/`subscription_date` 缺失或非法 → 整组拒绝（不伪造键）。
+        `issue_price` 单位是**元**（价格不是金额，不 ÷10000）；`listing_date` 上游
+        `null`（未确定）→ NULL 不补造。
+        """
+        if market not in IPO_MARKETS:
+            raise FetchError(
+                f"fuyao 未知打新日历 market：{market!r}（可选: {', '.join(IPO_MARKETS)}）"
+            )
+        if status not in IPO_STATUSES:
+            raise FetchError(
+                f"fuyao 未知打新日历 status：{status!r}（可选: {', '.join(IPO_STATUSES)}）"
+            )
+        api_key = resolve_api_key(self._api_key)
+        context = (
+            f"ipo_calendar market={market}（{_IPO_MARKET_LABELS[market]}）"
+            f" status={status}（{_IPO_STATUS_LABELS[status]}）"
+        )
+        params = urllib.parse.urlencode({"market": market, "status": status})
+        url = f"{BASE_URL}{IPO_CALENDAR_PATH}?{params}"
+        payload = self._request(api_key, url, context=context)
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise FetchError(
+                f"fuyao {context} 响应缺 data：无法确认日历内容，不静默当空组"
+            )
+        raw_items = data.get("item")
+        if not isinstance(raw_items, list):
+            raise FetchError(
+                f"fuyao {context} 响应缺 data.item：无法确认日历内容，不静默当空组"
+            )
+        echo_market = str(data.get("market") or "").strip()
+        if echo_market and echo_market != market:
+            raise FetchError(
+                f"fuyao 打新日历响应 market={echo_market} != 请求 market={market}：拒收"
+            )
+        echo_status = str(data.get("status") or "").strip()
+        if echo_status and echo_status != status:
+            raise FetchError(
+                f"fuyao 打新日历响应 status={echo_status} != 请求 status={status}：拒收"
+            )
+        items = [r for r in raw_items if isinstance(r, dict)]
+        return map_ipo_calendar_rows(items, market, status)
 
     # ------------------------------------------------------------ 股票清单（issue #311 / Spec #300 D2）
     def fetch_stock_list_result(self) -> dict:

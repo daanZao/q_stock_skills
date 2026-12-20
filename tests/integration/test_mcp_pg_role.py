@@ -39,6 +39,7 @@ READ_ONLY_TABLES = (
     "sw_board_valuation",
     "zt_pool",
     "hot_pool",
+    "ipo_calendar",
     "strong_stocks",
     "lhb_basic",
     "lhb_stock_detail",

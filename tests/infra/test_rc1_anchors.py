@@ -9,6 +9,7 @@ EXPECTED_KEYS = {
     "conclusions": ["subject_type", "subject_code", "trade_date", "conclusion_type"],
     "hot_pool": ["snap_date", "list_type", "stock_code"],
     "index_daily": ["index_code", "trade_date"],
+    "ipo_calendar": ["market", "thscode", "subscription_date"],
     "lhb_basic": ["trade_date", "stock_code", "lhb_reason"],
     "lhb_stock_detail": ["id"],
     "lhb_stock_statistic": ["trade_date", "stock_code"],

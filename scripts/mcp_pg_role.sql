@@ -20,6 +20,7 @@ DECLARE
         'sw_board_valuation',
         'zt_pool',
         'hot_pool',
+        'ipo_calendar',
         'strong_stocks',
         'lhb_basic',
         'lhb_stock_detail',
@@ -235,7 +236,7 @@ END $$;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM qstock_mcp;
 GRANT USAGE ON SCHEMA public TO qstock_mcp;
 
--- 显式白名单：18 张只读表仅 SELECT。
+-- 显式白名单：19 张只读表仅 SELECT。
 GRANT SELECT ON TABLE
     public.stock_daily_qfq,
     public.qfq_backfill_commit,
@@ -246,6 +247,7 @@ GRANT SELECT ON TABLE
     public.sw_board_valuation,
     public.zt_pool,
     public.hot_pool,
+    public.ipo_calendar,
     public.strong_stocks,
     public.lhb_basic,
     public.lhb_stock_detail,
@@ -310,7 +312,8 @@ BEGIN
         FROM unnest(ARRAY[
             'stock_daily_qfq', 'qfq_backfill_commit', 'index_daily',
             'market_snapshot', 'market_indices', 'market_boards',
-            'sw_board_valuation', 'zt_pool', 'hot_pool', 'strong_stocks', 'lhb_basic',
+            'sw_board_valuation', 'zt_pool', 'hot_pool', 'ipo_calendar', 'strong_stocks',
+            'lhb_basic',
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
             'collection_log', 'news_items', 'conclusions'
@@ -391,7 +394,8 @@ BEGIN
         FROM unnest(ARRAY[
             'stock_daily_qfq', 'qfq_backfill_commit', 'index_daily',
             'market_snapshot', 'market_indices', 'market_boards',
-            'sw_board_valuation', 'zt_pool', 'hot_pool', 'strong_stocks', 'lhb_basic',
+            'sw_board_valuation', 'zt_pool', 'hot_pool', 'ipo_calendar', 'strong_stocks',
+            'lhb_basic',
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
             'collection_log', 'news_items', 'conclusions'
