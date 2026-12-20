@@ -237,6 +237,14 @@ _Avoid_: 用前复权价校验涨停池、把池内价格当 qfq、拿池内价�
 `zt_pool` 三池（涨停/跌停/炸板）由同花顺官方数据服务（fuyao REST，`X-api-key: HITHINK_FINANCE_API_KEY`）单源采集，交易日收盘后一次定为当日事实（ADR 0024）；旧 dataapi 薄封装保留代码但不自动调用、不回退。单日重采按 `(trade_date, pool_type)` 整日整池原子替换。三池各自独立成败（单池失败不拖累已成功的池）；官方池**含 ST**（旧 dataapi 源不含），涨跌停家数与炸板率按官方口径解释。
 _Avoid_: 两源混采同日、盘中写 zt_pool、逐只 upsert 留幽灵行、缺 key 时静默跳过、按名称猜 ST 过滤、因一池失败丢弃他池
 
+**三池（zt / dt / zb）**:
+`zt_pool` 一张表承载三类池：业务键 `(trade_date, pool_type, stock_code)`，`pool_type` 取 `zt`（涨停）/ `dt`（跌停）/ `zb`（炸板，盘中触板后打开）。查询工具按 `trade_date` 返回当日全部三池行、无 `pool_type` 过滤参数，取回后本地分池；三池各自独立成败，部分失败时 section 仍 ok、失败只写在采集台账 `detail` 的 `partial_error=` 段。列填充按池不同：zt 有 `consecutive_boards`/`reason_type`/`sealed_amount`，dt 只有 `limit_up_time`+`limit_up_type`，zb 只有 `limit_up_time`+`zb_info`。某日某池行数 0 按台账判「未采集 / 采集失败 / 上游确认无数据」，未采集不得补 0，家数与次数是可得日下界（#291）。
+_Avoid_: 把三池当三张表、用单池行数判核心缺失、把缺池日当正常空池、给 dt 行套连板数或题材、用池名全文匹配台账 detail
+
+**炸板率（换源口径）**:
+炸板率 = 炸板家数 ÷（涨停家数 + 炸板家数）× 100，全报告唯一数值出处在每日复盘第三节。三池自 20261218 起由同花顺官方 REST（fuyao）单源采集，官方池含 ST（旧 dataapi 源不含），因此涨跌停家数与炸板率按官方口径解释、换源日前后不作同口径跨日比较（#271 / #291，ADR 0024）。
+_Avoid_: 跨换源日比炸板率趋势、把官方含 ST 口径与旧源不含 ST 口径混算、在多节各写一个炸板率
+
 **热榜快照（`hot_pool`）**:
 同花顺官方 fuyao 当前榜两端点（`hot-stock-list` 热股榜 / `skyrocket-list` 飙升榜，`period=day`、`limit=100`，无分页）按 CLI **执行时刻**落 `hot_pool` 当日快照（ADR 0025，issue #292）：业务键 `(snap_date, list_type, stock_code)`，`snap_date` 是执行时刻的上海自然日（非交易日也落，**不是**交易日），`snap_ts` 记响应 `data.timestamp` 原值仅审计；`heat` 按上游原串 text 落库不转数值。按 `(snap_date, list_type)` 整日整榜原子替换，同日重跑覆盖当日快照、跨日互不覆盖；两榜各自独立成败（失败入 `partial_error`，全败 error）。`hot-stock-list-history` 日榜、`hot-stock-rank-trend`、`period=hour` 榜不落库。
 _Avoid_: 把 `snap_date` 当交易日、把当前榜当 history 当日日榜、把 `heat` 当数值聚合、自称每日一次守卫（快照语义下同日重跑就是要覆盖）、用 `hot_pool` 当逐交易日必备面
@@ -371,6 +379,14 @@ _Avoid_: 策略 skill、分析框架
 **每日复盘**:
 收盘后（午市或全天）基于当日盘面数据做的市场级总结，结论经结论存储持久化。技能不内置调度，由用户手动触发 agent 执行；附调度配置说明（launchd/cron），供用户自行安装收盘后定时任务。核心数据抓取故障（三态契约的 upstream_unreachable / fetch_failed）即中止复盘、落**异常报告**（`files/daily_review_<date>_anomaly.md`），不落库结论；降级规则仅适用正常空数据（no_data_for_date / empty_ok）。
 _Avoid_: 大盘复盘
+
+**板块轮动**:
+每日领涨 / 领跌榜的换手与名次迁移——每日复盘第二节的主读数是"换没换"（每日涨跌幅前 10 排名矩阵：一级/二级 × 涨幅/跌幅 × 最近 10 个交易日，逐日 change_percent 原值，不剔负值行，缺日整列「—」；#289）。
+_Avoid_: 把 5/10 日累计涨跌叫板块轮动、用其他口径表格的排名当本项目的板块轮动
+
+**板块趋势**:
+同一板块跨日累计方向与延续性——每日复盘第二节的 5 日 / 10 日累计列与极值表（走 `chg` 管道末点，与每日排名矩阵不同源，报告中各自注明口径）。
+_Avoid_: 把单日名次变化叫板块趋势、把两块口径混成一套数字
 
 **涨停/连板分析**:
 收盘后基于当日涨停池与强势股池做的市场级涨停结构分析：连板梯队与晋级率（经工具函数 skill 的 promote 指标管道计算，不手算）、涨停归因、龙头点评，结论以 `limit_up.close` 类型经结论存储落库。可单独触发，也由每日复盘（close 模式）编排调用，其摘要编进复盘结论。
