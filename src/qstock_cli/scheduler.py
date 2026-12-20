@@ -67,13 +67,17 @@
                              staging 优先复用库内数据（ADR 0016）。
   coverage [--start D --end D | --trading-days N] [--adj qfq|none]
                              历史分析窗口覆盖核验，纯读不触发抓取；缺省 qfq，none=raw。
-  limitpool [--date D] [--probe]
+  limitpool [--date D | --start D1 --end D2] [--probe]
                              涨停池固定入口（issue #120/#269）：zt_pool 涨停池
                              经同花顺官方 fuyao REST 抓取落库（串行节流、rate_limited
-                             有界退避、整日整池替换；当日已采集即跳过），
+                             有界退避、整日整池替换；当日某池已有行即跳过、只补缺的），
                              strong_stocks 库内自算（60日新高 ∪ 近10日多次
                              涨停）。--probe 探测 fuyao 接口与 Key（单次最小请求
-                             page=1&size=1），不落库不触库。
+                             page=1&size=1），不落库不触库。--start/--end 三池
+                             区间历史回补（issue #290）：逐交易日串行、只补缺的、
+                             连续 3 个交易日连接级失败即熔断停轮、可断点续跑
+                             （重跑同命令即从缺口继续）；手册见
+                             docs/limitpool-cli.md。
  hotpool [--list hot,skyrocket]
                             热榜快照固定入口（issue #292，ADR 0025）：同花顺官方
                             fuyao 当前榜（hot-stock-list 热股榜 /
@@ -965,16 +969,46 @@ def cmd_snapshot(
     return 0 if result.get("status") == "ok" else 1
 
 
-def cmd_limitpool(date_arg: str | None, probe: bool = False) -> int:
+def cmd_limitpool(
+    date_arg: str | None,
+    probe: bool = False,
+    start_arg: str | None = None,
+    end_arg: str | None = None,
+) -> int:
     """涨停池固定入口（issue #120/#269）：zt_pool 涨停池经同花顺官方 fuyao REST
     抓取 + strong_stocks 库内自算；--probe 探测 fuyao 接口与 Key（不落库、不触库）。
 
     生产路径（不传适配器）走 tools_board 的 fuyao 抓取与自算段（ADR 0024；旧 dataapi
-    ThsAdapter 保留代码但不再被自动采集调用）；抓取前的"每日一次"守卫在 tools_board
-    内（读采集台账）。--probe 只打一次最小请求（page=1&size=1），输出形状与退出码
+    ThsAdapter 保留代码但不再被自动采集调用）；抓取前的「只补缺的」守卫在
+    tools_board 内（判据 = 当日该池在 zt_pool 是否已有行，issue #290）。
+    --probe 只打一次最小请求（page=1&size=1），输出形状与退出码
     语义沿用 `{"reachable","banned","detail"}`（fuyao 无封禁语义，banned 恒 False）。
+
+    `--start/--end`（issue #290）：区间历史回补三池（只补缺的、逐交易日串行、
+    连续 3 个交易日连接级失败即熔断停轮、可断点续跑），实现见
+    `tools_ztpool_backfill.backfill_zt_pool`；与 `--date`/`--probe` 互斥。
     """
     tool = "limitpool"
+    if probe and (start_arg or end_arg):
+        _emit({"status": "error", "job": tool,
+               "error": "--probe 与 --start/--end 互斥"})
+        return 1
+    if start_arg or end_arg:
+        if date_arg:
+            _emit({"status": "error", "job": tool,
+                   "error": "--date 与 --start/--end 互斥（单日与区间二选一）"})
+            return 1
+        if not (start_arg and end_arg):
+            _emit({"status": "error", "job": tool,
+                   "error": "区间回补需要成对的 --start 与 --end（yyyymmdd）"})
+            return 1
+        if not _ensure_schema_for_write(tool):
+            return 1
+        from .tools_ztpool_backfill import backfill_zt_pool
+
+        result = backfill_zt_pool(start_arg, end_arg)
+        _emit({"job": tool, **result})
+        return 0 if result.get("status") == "ok" else 1
     if probe:
         from .adapters.fuyao_adapter import probe as fuyao_probe
 
@@ -1467,6 +1501,11 @@ def _main(argv: list[str] | None = None,
                         help="交易日 yyyymmdd，缺省当日")
     p_pool.add_argument("--probe", action="store_true",
                         help="探测 fuyao 接口与 Key（单次最小请求 page=1&size=1），不落库")
+    p_pool.add_argument("--start", default=None,
+                        help="三池区间历史回补起始交易日 yyyymmdd（issue #290，"
+                             "与 --end 成对；与 --date/--probe 互斥）")
+    p_pool.add_argument("--end", default=None,
+                        help="三池区间历史回补截止交易日 yyyymmdd（含当日）")
     p_hot = sub.add_parser(
         "hotpool",
         help="热榜快照：按执行时刻保存当日同花顺热榜（热股榜/飙升榜，period=day、limit=100）")
@@ -1653,7 +1692,8 @@ def _main(argv: list[str] | None = None,
                 sections=args.sections,
             )
         if args.command == "limitpool":
-            return cmd_limitpool(args.date, probe=args.probe)
+            return cmd_limitpool(args.date, probe=args.probe,
+                                 start_arg=args.start, end_arg=args.end)
         if args.command == "hotpool":
             return cmd_hotpool(args.list)
         if args.command == "parity":
