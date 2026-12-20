@@ -1209,6 +1209,7 @@ MCP_SERVER = Path(sys.executable).with_name("qstock-mcp")
 EXPECTED_MCP_TOOLS = {
     "baostock_lock",
     "query_daily_qfq",
+    "query_amount_rank",
     "query_sw_board_daily",
     "query_index_daily",
     "query_snapshot",
@@ -1269,7 +1270,7 @@ def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
         client.handshake()
         tools = client._request("tools/list", {})["tools"]
         tool_names = [tool["name"] for tool in tools]
-        assert len(tool_names) == 13
+        assert len(tool_names) == 14
         assert set(tool_names) == EXPECTED_MCP_TOOLS
 
         def call(tool: str, params: dict) -> dict:
@@ -1278,6 +1279,8 @@ def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
 
         daily = call("query_daily_qfq", {"stock_code": "600519", "days": 1})
         assert daily["status"] == "ok" and daily["count"] == 0
+        amount_rank = call("query_amount_rank", {"trade_date": "20261218"})
+        assert amount_rank["status"] == "ok" and amount_rank["count"] == 0
         sw_board = call("query_sw_board_daily", {"level": 1})
         assert sw_board["status"] == "ok" and sw_board["count"] == 0
         index_daily = call("query_index_daily", {"index_code": "000001", "limit": 10})
@@ -1345,7 +1348,7 @@ def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
         assert lock_status["action"] == "status"
         assert lock_status["leased"] is False
 
-    assert len(set(called)) == 13
+    assert len(set(called)) == 14
     assert set(called) == set(tool_names)
 
 

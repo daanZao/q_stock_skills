@@ -24,6 +24,7 @@ MCP_DEFAULT_OWNER = "qstock-mcp"
 
 
 from qstock_core.runtime import fundamentals as _fundamentals
+from qstock_core.read_model.amount_rank import query_amount_rank as _read_amount_rank
 from qstock_core.read_model.board import query_board_data as _read_board_data
 from qstock_core.read_model.daily import query_daily_qfq as _read_daily_qfq
 from qstock_core.read_model.indices import query_index_daily as _read_index_daily
@@ -120,6 +121,24 @@ def query_daily_qfq(
         lambda: _read_daily_qfq(
             stock_code, days=days, start=start, end=end
         ),
+    )
+
+
+@mcp.tool()
+def query_amount_rank(trade_date: str, limit: int = 75) -> dict:
+    """全市场按日成交额排行（纯读 stock_daily_qfq，不触发上游、不需要 baostock 租约）。
+
+    trade_date 为单个交易日（yyyymmdd 或 yyyy-mm-dd），取该日 stock_daily_qfq 全市场
+    截面的 amount 降序前 limit 行（limit 缺省 75、上限 500）；amount 为 NULL 的
+    停牌/缺额行整行剔除，同额按 stock_code 升序决胜，使同日重排结果确定。
+    每行返回 rank（1 起连续名次）/ stock_code / amount（万元，ADR 0006），
+    响应回显 amount_unit、trade_date 与 count。并列名次不展开：第 limit 名并列时
+    按 limit 截断（需要展开并列由调用方放大 limit 完成）。空结果 count:0 非错误。
+    """
+    return _run_db_tool(
+        "query_amount_rank",
+        {"trade_date": trade_date, "limit": limit},
+        lambda: _read_amount_rank(trade_date, limit),
     )
 
 
