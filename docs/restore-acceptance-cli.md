@@ -29,7 +29,7 @@ export PG_DSN=postgresql://localhost/qstock_prod
 
 - `backup.dump`：PostgreSQL custom-format 完整数据库备份，包括源库内历史对象。
 - `backup.log`：`pg_dump` 输出与退出码。
-- `backup-manifest.json`：源库名和身份哈希、备份字节数与 SHA256、抽样种子、23 张现役表的列/类型/默认值/约束/索引、行数、抽样键和整行 SHA256。
+- `backup-manifest.json`：源库名和身份哈希、备份字节数与 SHA256、抽样种子、24 张现役表的列/类型/默认值/约束/索引、行数、抽样键和整行 SHA256。
 
 抽样按业务键排序，以 `SHA256(seed + 表名 + 行数)` 初始化固定随机序列，在全表排序位置中不重复抽取最多 `--sample-size` 行，避免大表样本集中在一个连续业务键区块；表内不足该数量时全取。清单保存全部抽样位置。`collection_log` 和没有业务唯一键的 `lhb_stock_detail` 使用备份保留的主键 `id`，其余表使用数据库字典中的业务键。恢复后按清单中的相同键逐行重新取值，不重新随机抽样。
 
@@ -55,7 +55,7 @@ MCP_PG_DSN=postgresql://localhost/qstock_test_restore_221 \
 1. 复核备份文件 SHA256，并用 `pg_restore --list` 验证备份可读。
 2. 拒绝源库与目标相同、非空目标或未授权的非测试库目标。
 3. 在单事务中恢复完整备份。
-4. 比较 23 张现役表的列、类型、约束和索引定义。
+4. 比较 24 张现役表的列、类型、约束和索引定义。
 5. 比较各表行数，并按备份清单的抽样键复核整行哈希；空表显式记录为 0 行、空抽样。
 6. 启动一个真实 stdio MCP 会话，依次调用 `query_daily_qfq`、`query_index_daily`、`query_sw_board_daily`、`query_snapshot`、`query_board_data`、`query_collection_log`、`query_news`、`query_conclusions`（当前 13 工具 MCP 保留的数据库查询接口；四写工具已退出，此处不调用任何写工具或 DDL）。`query_board_data` 按 `market_indices → market_boards → zt_pool → strong_stocks → lhb_basic` 选择首个有数据的表，全空时使用 `market_indices`。契约允许的空结果属于正常响应。
 

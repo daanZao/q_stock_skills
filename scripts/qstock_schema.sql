@@ -6,6 +6,26 @@
 BEGIN;
 SET LOCAL search_path = public;
 
+CREATE TABLE public.auction_snapshot (
+    trade_date text NOT NULL,
+    thscode text NOT NULL,
+    ticker text,
+    name text,
+    auction_price real,
+    auction_pct real,
+    auction_volume bigint,
+    auction_amount double precision,
+    auction_unmatched double precision,
+    auction_turnover_pct real,
+    auction_yesterday_ratio_pct real,
+    auction_volume_ratio real,
+    pre_close_price real,
+    open_price real,
+    last_price real,
+    float_market_cap double precision,
+    source text DEFAULT 'fuyao'::text NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE public.collection_log (
     id bigint NOT NULL,
     trade_date character(8) NOT NULL,
@@ -477,6 +497,8 @@ ALTER TABLE ONLY public.market_snapshot ALTER COLUMN id SET DEFAULT nextval('pub
 ALTER TABLE ONLY public.news_items ALTER COLUMN id SET DEFAULT nextval('public.news_items_id_seq'::regclass);
 ALTER TABLE ONLY public.strong_stocks ALTER COLUMN id SET DEFAULT nextval('public.strong_stocks_id_seq'::regclass);
 ALTER TABLE ONLY public.zt_pool ALTER COLUMN id SET DEFAULT nextval('public.zt_pool_id_seq'::regclass);
+ALTER TABLE ONLY public.auction_snapshot
+    ADD CONSTRAINT auction_snapshot_pkey PRIMARY KEY (trade_date, thscode);
 ALTER TABLE ONLY public.collection_log
     ADD CONSTRAINT collection_log_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.conclusions
@@ -549,6 +571,7 @@ ALTER TABLE ONLY public.zt_pool
     ADD CONSTRAINT zt_pool_date_type_code_key UNIQUE (trade_date, pool_type, stock_code);
 ALTER TABLE ONLY public.zt_pool
     ADD CONSTRAINT zt_pool_pkey PRIMARY KEY (id);
+CREATE INDEX idx_auction_snapshot_ticker ON public.auction_snapshot USING btree (ticker);
 CREATE INDEX idx_collection_log_date ON public.collection_log USING btree (trade_date);
 CREATE INDEX idx_collection_log_section ON public.collection_log USING btree (section, trade_date);
 CREATE INDEX idx_collection_log_status ON public.collection_log USING btree (status);

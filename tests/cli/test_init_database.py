@@ -21,6 +21,7 @@ LEGACY_TABLES = {
 }
 
 EXPECTED_TABLES = {
+    "auction_snapshot",
     "stock_daily_raw",
     "stock_daily_qfq",
     "stock_qfq_event",

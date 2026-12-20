@@ -5,6 +5,7 @@ from tests.support.fixtures import REPO_ROOT
 ROOT = REPO_ROOT
 ANCHOR = ROOT / "docs" / "contracts" / "qstock-rc1-database-anchor.json"
 EXPECTED_KEYS = {
+    "auction_snapshot": ["trade_date", "thscode"],
     "collection_log": ["id"],
     "conclusions": ["subject_type", "subject_code", "trade_date", "conclusion_type"],
     "hot_pool": ["snap_date", "list_type", "stock_code"],

@@ -124,6 +124,29 @@ HOT_POOL_FIELDS = (
     "snap_ts",
 )
 
+# 集合竞价快照（issue #328，Spec #309 簇 B 行 B1）：`auction_snapshot` 行 dict 键集
+# （日期列 `trade_date` 除外，由 repository.upsert_auction_snapshot 传入）。15 列逐字
+# 取官方 fuyao `a-share/auction/snapshot` 的 `item[]` 字段名——**只落 `stage=final`**：
+# 单位换算全在适配器映射层（ADR 0006/0008）——`auction_volume` 上游是**手** → ×100 落
+# 股；`auction_amount`/`float_market_cap` 元 → 万元；`*_pct` 是**百分数值**原值直传；
+# `auction_unmatched` 上游原值不换算（可负、单位待验证）。缺失字段一律 NULL 不补造。
+AUCTION_SNAPSHOT_FIELDS = (
+    "thscode",
+    "ticker",
+    "name",
+    "auction_price",
+    "auction_pct",
+    "auction_volume",
+    "auction_amount",
+    "auction_unmatched",
+    "auction_turnover_pct",
+    "auction_yesterday_ratio_pct",
+    "auction_volume_ratio",
+    "pre_close_price",
+    "open_price",
+    "last_price",
+    "float_market_cap",
+)
 STRONG_FIELDS = (
     "stock_code",
     "stock_name",

@@ -1,7 +1,8 @@
 {
   "cli": {
-    "command_count": 29,
+    "command_count": 30,
     "commands": [
+      "auction-snapshot",
       "backfill",
       "baostock-lock",
       "close",

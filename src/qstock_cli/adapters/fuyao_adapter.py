@@ -86,6 +86,18 @@
   ADR 0027 §2）。席位端点 `dragon-tiger-stock-institution` 只给
   `{name, department_id}` 索引 + `org_*` 机构聚合金额、**无逐席金额**，且
   `department_id` 不是交易所 `seat_code` → **不承载 `lhb_stock_detail`**（ADR 0027）。
+- **集合竞价快照（issue #328，Spec #309 簇 B 行 B1 / §5.2）**：
+  `GET /api/a-share/auction/snapshot?stage=final&thscodes=a,b,c`，`thscodes` ≤100 个
+  token（**去重前校验**）→ 全市场 5,500+ 代码 = ≥55 请求/轮；`stage=live` 一律不发
+  请求（只落 `final`）。响应 `data = {timestamp, auction_phase, data_status, total,
+  item[]}`，`timestamp` 是**响应组装时刻**不是行情时间、响应里**没有任何日期字段**
+  （实测 2026-12-20 周日 14:00 CST 仍返回 `code=0` + `data_status=final` + 上一交易日
+  的 2 行 → 日期轴必须由**本地交易日历**判定，门在 `tools_auction`，不在这里）。
+  `item[]` 15 字段逐字映射（`map_auction_snapshot_rows`）：`auction_volume` 上游是
+  带小数的**手** → round(×100) 落股（自相矛盾行置 NULL 并计数）、`auction_amount`/`float_market_cap` 元 → 万元、`*_pct` 是
+  **百分数值**原值直传、`auction_unmatched` 原值不换算（单位待验证）。
+  契约与实测样本条件见常量 `AUCTION_SNAPSHOT_PATH` 上方注释；手册
+  `docs/auction-snapshot-cli.md`。
 **数据源纪律（ADR 0024 决策 7；官方只写机制、一个数值都不公布）**：#312 起串行节流、
 `(1,2,4)` 秒两份有界退避预算、`daily_limited`/`2003`/其余 `1xxx`/`2xxx` 立即致命不重试
 这些**未验证缺省**与「待验证」措辞随传输内核下沉 `qstock_core/runtime/fuyao.py` 模块头注，
@@ -120,7 +132,8 @@ import re
 import urllib.parse
 import urllib.request  # 既有测试经本模块 patch urlopen（monkeypatch urllib.request）
 from datetime import datetime, timedelta, timezone
-from ._num import _first, _int, _num, _wan
+from typing import Sequence
+from ._num import _first, _gu, _int, _num, _wan
 from qstock_core.domain.errors import FetchError
 # 传输内核再导出（#312 下沉 core）：常量与入口保持原有引用点可用，行为零漂移。
 from qstock_core.runtime.fuyao import (
@@ -182,6 +195,43 @@ LHB_FUYAO_SWITCH_DATE = "20261221"
 
 HOT_LIST_PERIOD = "day"
 HOT_LIST_LIMIT = 100  # 官方 `limit` 取值范围 1..100、默认 30，取上限一次取全
+
+# 集合竞价快照端点（issue #328，Spec #309 簇 B 行 B1 / §5.2，D2 拍板「做，数据可以全面
+# 一点」）：`GET /api/a-share/auction/snapshot?stage=final|live&thscodes=a,b,c`。
+# - `thscodes` ≤ **100 个 token（去重前校验）**：超 100 直接 4xx/参数错，故全市场
+#   5,500+ 代码 = **≥55 请求/轮**（`AUCTION_BATCH_MAX = 100`，`tools_auction` 分批）。
+# - `stage`：`live`（未定盘）| `final`（定盘后）。**只落 `final`**——`live` 不落库，
+#   否则同日多行/半截数据覆盖真值；本适配器在发请求前就拒绝 `live`。
+# - 响应 `data = {timestamp, auction_phase, data_status, total, item[]}`：`timestamp` 是
+#   **响应组装时刻**（实测 2026-12-20 14:00 CST = 1797746302857，与请求时刻同刻），
+#   **不是行情时间**；`auction_phase`（实测 `closed`）与 `data_status`（实测 `final`）
+#   只透传披露、不参与日期判定、不落列。响应**没有任何日期字段** → 日期轴 `trade_date`
+#   一律取**本地交易日历判定**（`qstock_core.utils.dates.is_trading_day`，门在
+#   `tools_auction.fetch_auction_snapshot`）。实测定性**待验证**：2026-12-20（周日）
+#   14:00 CST 上游仍返回 `code=0` + `data_status=final` + `auction_phase=closed` + 2 行
+#   （上一交易日快照）→ 非交易日/未定盘时点若不设门就会把旧竞价盖到新 `trade_date`。
+# - `item[]` 15 字段逐字：`thscode`/`ticker`/`name`/`auction_price`/`auction_pct`/
+#   `auction_volume`/`auction_amount`/`auction_unmatched`/`auction_turnover_pct`/
+#   `auction_yesterday_ratio_pct`/`auction_volume_ratio`/`pre_close_price`/`open_price`/
+#   `last_price`/`float_market_cap`（2026-12-20 单次真实样本 2/2 行全部出现，无一缺失）。
+# - 单位（换算只在 `map_auction_snapshot_rows`，ADR 0006/0008）：
+#   `auction_volume` **上游是手、且可带小数** → `round(手 × 100)` 落**股**（2026-12-20
+#   共 11 行 / 9 只证券的样本：沪深 4 只与北交所 4 只的
+#   `auction_amount/auction_price/auction_volume` 全部 == 100，且「手×100 ÷
+#   (float_market_cap/last_price) ×100」与 `auction_turnover_pct` 自洽；北交所最小
+#   申报 1 股 → 出现 58.79 / 156.75 这种两位小数手，故**不能 `_int` 截断**）；
+#   **异常行**：同批 1/11 行（`920097.BJ` N泓毅，新股上市首日）的额与「量已是股」
+#   自洽（额/价 = 958,000 = 原量）→ 上游自相矛盾 → 映射层把 `auction_volume` 置 NULL
+#   并计数披露 `volume_unit_anomalies`（不写一个可能错 100 倍的值）。
+#   `auction_amount`/`float_market_cap` 元 → **万元**（÷10000）；
+#   `auction_pct` 是**百分数值**（(auction_price - pre_close_price)/pre_close_price*100
+#   = 0.2422 / -0.2547 与响应逐字相等）→ 原值直传；`auction_unmatched` 可负（实测
+#   -1978.0），**上游原值不换算、单位未证实（待验证）**。
+# - 不可回补（ADR 0025 同族）：竞价只在时点可读，错过就是没有；没跑过的交易日没有行。
+AUCTION_SNAPSHOT_PATH = "/api/a-share/auction/snapshot"
+AUCTION_STAGE_FINAL = "final"
+AUCTION_STAGES = ("live", "final")
+AUCTION_BATCH_MAX = 100  # 官方 `thscodes` ≤100 个 token（去重前校验）
 
 # 股票清单（issue #311，Spec #300 D2）：同花顺官方 `meta/tickers/list`。
 # 官方契约（2026-12-20 复核 + #302 实采样本，见
@@ -588,6 +638,117 @@ def map_hot_list_rows(
         )
     return rows
 
+
+_AUCTION_THSCODE_RE = re.compile(r"^\d{6}\.(SH|SZ|BJ)$")
+
+
+def normalize_auction_thscode(value: object) -> str | None:
+    """竞价快照 `thscode`（`600519.SH`）→ 规范形；非法 → None（不伪造）。
+
+    规则与 `thscode_to_stock_code` 同口径：`<6 位数字>.<SH|SZ|BJ>`，大小写不敏感、
+    容忍首尾空白；规范形一律大写。业务键列 `NOT NULL`，映射层缺/非法整批拒绝。
+    """
+    if not isinstance(value, str):
+        return None
+    token = value.strip().upper()
+    return token if _AUCTION_THSCODE_RE.match(token) else None
+
+
+def _auction_volume_shares(item: dict) -> tuple[int | None, bool]:
+    """竞价量 → **股**：`(股数或 None, 单位自洽异常标记)`。
+
+    上游 `auction_volume` 单位**实测为手且可带小数**（2026-12-20 11 行样本 / 9 只
+    证券：沪深 5 只与北交所 4 只的 `auction_amount / auction_price / auction_volume`
+    全部 == 100，且「×100 ÷（`float_market_cap`/`last_price`）×100」与
+    `auction_turnover_pct` 自洽；北交所新规最小申报 1 股 → 出现 58.79 / 156.75 这种
+    两位小数手）→ `round(手 × 100)` 落股（ADR 0008）。**不能用 `_gu`**（`_int` 会截掉
+    小数手：58.79 手应 = 5,879 股，不是 5,800）。
+
+    自洽检查（不猜、不补造）：若 `auction_amount`、`auction_price`、`auction_volume`
+    齐全，用 `额 / 价` 反推股数并与「按手 ×100」/「按股 ×1」两种读法比相对误差；
+    **按手差 >5% 且按股差 <1%** → 该行上游自相矛盾（实测 1/11 行：`920097.BJ`
+    新股首日 N泓毅，额的量级只与「量已是股」自洽）→ `auction_volume` 置 **None**
+    并置异常标记（调用方计数披露，不写一个可能错 100 倍的值）。
+    """
+    raw = _num(item.get("auction_volume"))
+    if raw is None:
+        return None, False
+    price = _num(item.get("auction_price"))
+    amount = _num(item.get("auction_amount"))
+    if price and amount and raw:
+        implied = amount / price
+        if implied > 0:
+            err_lots = abs(implied - raw * 100) / implied
+            err_bare = abs(implied - raw) / implied
+            if err_lots > 0.05 and err_bare < 0.01:
+                return None, True
+    return int(round(raw * 100)), False
+
+
+def map_auction_snapshot_rows(items: list[dict]) -> list[dict]:
+    """fuyao 集合竞价快照 `item[]` → `auction_snapshot` 落库行（15 列 `AUCTION_SNAPSHOT_FIELDS`）。
+
+    字段逐字取官方 `a-share/auction/snapshot` 的 `item[]`（2026-12-20 真实样本 2/2 行
+    全部出现；未见证字段走宽容解析 → None 不补造）。单位换算**只在本函数**（ADR 0006/0008）：
+
+    | 库列 | 上游字段 | 换算 |
+    | --- | --- | --- |
+    | `thscode` | `thscode` | 原值（规范大写）；缺/非法 → **整批拒绝**抛 `FetchError`（业务键不可伪造） |
+    | `ticker` | `ticker` | 原值（6 位纯代码；缺失 → NULL） |
+    | `name` | `name` | 上游展位名原值（XD/ST 前缀不剥离） |
+    | `auction_price` | `auction_price` | 元，原值 |
+    | `auction_pct` | `auction_pct` | **百分数值原值直传**（(auction_price-pre_close_price)/pre_close_price*100 实测相等） |
+    | `auction_volume` | `auction_volume` | **上游手（可带小数）→ round(×100) 落股**（ADR 0008）；单位自相矛盾的行置 NULL + 计数（`_auction_volume_shares`） |
+    | `auction_amount` | `auction_amount` | 元 ÷10000 → **万元** |
+    | `auction_unmatched` | `auction_unmatched` | **原值不换算**（可负；单位未证实 → 待验证） |
+    | `auction_turnover_pct` | 同名 | 百分数值原值 |
+    | `auction_yesterday_ratio_pct` | 同名 | 百分数值原值 |
+    | `auction_volume_ratio` | 同名 | 原值 |
+    | `pre_close_price` / `open_price` / `last_price` | 同名 | 元，原值 |
+    | `float_market_cap` | `float_market_cap` | 元 ÷10000 → **万元** |
+    """
+    rows: list[dict] = []
+    for index, item in enumerate(items):
+        thscode = normalize_auction_thscode(item.get("thscode"))
+        if thscode is None:
+            raise FetchError(
+                f"fuyao 集合竞价快照第 {index} 行缺/非法 thscode"
+                f"（{item.get('thscode')!r}）：业务键不可伪造，整批拒绝落库"
+            )
+        rows.append(
+            {
+                "thscode": thscode,
+                "ticker": item.get("ticker"),
+                "name": item.get("name"),
+                "auction_price": _num(item.get("auction_price")),
+                "auction_pct": _num(item.get("auction_pct")),
+                "auction_volume": _auction_volume_shares(item)[0],
+                "auction_amount": _wan(item.get("auction_amount")),
+                "auction_unmatched": _num(item.get("auction_unmatched")),
+                "auction_turnover_pct": _num(item.get("auction_turnover_pct")),
+                "auction_yesterday_ratio_pct": _num(
+                    item.get("auction_yesterday_ratio_pct")
+                ),
+                "auction_volume_ratio": _num(item.get("auction_volume_ratio")),
+                "pre_close_price": _num(item.get("pre_close_price")),
+                "open_price": _num(item.get("open_price")),
+                "last_price": _num(item.get("last_price")),
+                "float_market_cap": _wan(item.get("float_market_cap")),
+            }
+        )
+    return rows
+
+
+def map_auction_snapshot_result(items: list[dict]) -> dict:
+    """`map_auction_snapshot_rows` + 单位自洽计数（供适配器披露用，不落列）。
+
+    返回 `{"rows": [...], "volume_unit_anomalies": int}`：`volume_unit_anomalies` 是
+    「上游量与额/价自相矛盾、`auction_volume` 已置 NULL 不猜」的行数（见
+    `_auction_volume_shares`）。0 出现在正常轮次；>0 时调用方应在响应/台账披露。
+    """
+    rows = map_auction_snapshot_rows(items)
+    anomalies = sum(1 for item in items if _auction_volume_shares(item)[1])
+    return {"rows": rows, "volume_unit_anomalies": anomalies}
 
 _TICKER_RE = re.compile(r"^\d{6}$")
 
@@ -1040,6 +1201,102 @@ class FuyaoAdapter(FuyaoRestClient):
             )
         items = [r for r in raw_items if isinstance(r, dict)]
         return map_hot_list_rows(items, list_type, _int(data.get("timestamp")))
+
+    # ------------------------------------------------------------ 集合竞价快照（issue #328）
+    def _validate_auction_tokens(self, thscodes) -> list[str]:
+        """`thscodes` 入参校验（发请求之前）：非空、≤100 token（**去重前**）、形态合法、
+        无重复。任一不满足 → `FetchError`（不发请求、不写行）。"""
+        tokens = list(thscodes or [])
+        if not tokens:
+            raise FetchError(
+                "fuyao 集合竞价快照 thscodes 为空：至少 1 个 token（官方上限 "
+                f"{AUCTION_BATCH_MAX} 个/请求）"
+            )
+        if len(tokens) > AUCTION_BATCH_MAX:
+            raise FetchError(
+                f"fuyao 集合竞价快照 thscodes={len(tokens)} 超过官方上限 "
+                f"{AUCTION_BATCH_MAX} 个 token/请求（**去重前校验**）：请分批，"
+                "不发请求、不静默截断"
+            )
+        normalised: list[str] = []
+        seen: set[str] = set()
+        for token in tokens:
+            norm = normalize_auction_thscode(token)
+            if norm is None:
+                raise FetchError(
+                    f"fuyao 集合竞价快照 thscode 非法：{token!r}"
+                    "（需 `<6 位数字>.<SH|SZ|BJ>`，如 600519.SH）：不发请求"
+                )
+            if norm in seen:
+                raise FetchError(
+                    f"fuyao 集合竞价快照 thscodes 重复 token：{norm!r}"
+                    "（去重前校验：重复 token 白占名额）：不发请求"
+                )
+            seen.add(norm)
+            normalised.append(norm)
+        return normalised
+
+    def fetch_auction_snapshot(
+        self,
+        thscodes: Sequence[str],
+        stage: str = AUCTION_STAGE_FINAL,
+    ) -> dict:
+        """集合竞价快照单批（`thscodes` ≤100 → `a-share/auction/snapshot`）。
+
+        **只落 `stage=final`**：`stage != "final"` 在发任何请求之前抛 `FetchError`
+        （`live` 未定盘，不落库、也不发请求——省额度）。`thscodes` 走
+        `_validate_auction_tokens`（非空 / ≤`AUCTION_BATCH_MAX` 个 token / 形态合法 /
+        无重复），校验不过不发请求。
+
+        返回 `{"rows": [...], "meta": {...}, "tokens": int}`：
+        - `rows` ← `map_auction_snapshot_rows`（15 列 + 单位换算）；
+        - `meta` = 响应 `data` 的四个披露值 `auction_phase` / `data_status` / `total` /
+          `timestamp`（**全部只披露不落列**：`timestamp` 是响应组装时刻，不是行情时间，
+          不参与日期判定）；`timestamp`/`total` 非数字 → None（不伪造）。
+
+        成功但 `item: []` → 空 rows（上游确认该批无数据，正常语义）；响应缺 `data` 或
+        `data.item` → `FetchError`（不静默当空）。缺 Key 在发请求前解析（配置错误）。
+        节流（串行、相邻批 ≥0.5 秒）与失败分派（限流/网络两份有界退避预算、
+        `daily_limited`/`2003`/`1xxx`/`2xxx` 立即致命不重试）复用 core `_request`。
+        """
+        if stage != AUCTION_STAGE_FINAL:
+            raise FetchError(
+                f"fuyao 集合竞价快照只落 stage=final（收到 stage={stage!r}）："
+                "live 未定盘不落库、不发请求"
+            )
+        tokens = self._validate_auction_tokens(thscodes)
+        api_key = resolve_api_key(self._api_key)
+        params = urllib.parse.urlencode(
+            {"stage": stage, "thscodes": ",".join(tokens)}
+        )
+        url = f"{BASE_URL}{AUCTION_SNAPSHOT_PATH}?{params}"
+        payload = self._request(
+            api_key, url, context=f"stage={stage} tokens={len(tokens)}"
+        )
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise FetchError(
+                f"fuyao 集合竞价快照响应缺 data（stage={stage}）：无法确认内容，不静默当空"
+            )
+        raw_items = data.get("item")
+        if not isinstance(raw_items, list):
+            raise FetchError(
+                f"fuyao 集合竞价快照响应缺 data.item（stage={stage}）："
+                "无法确认内容，不静默当空"
+            )
+        items = [r for r in raw_items if isinstance(r, dict)]
+        mapped = map_auction_snapshot_result(items)
+        return {
+            "rows": mapped["rows"],
+            "tokens": len(tokens),
+            "meta": {
+                "auction_phase": data.get("auction_phase"),
+                "data_status": data.get("data_status"),
+                "total": _int(data.get("total")),
+                "timestamp": _int(data.get("timestamp")),
+                "volume_unit_anomalies": mapped["volume_unit_anomalies"],
+            },
+        }
 
     # ------------------------------------------------------------ 股票清单（issue #311 / Spec #300 D2）
     def fetch_stock_list_result(self) -> dict:

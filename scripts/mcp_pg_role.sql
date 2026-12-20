@@ -11,6 +11,7 @@ DECLARE
     target_role text := 'qstock_mcp';
     target_oid oid;
     required_tables text[] := ARRAY[
+        'auction_snapshot',
         'stock_daily_qfq',
         'qfq_backfill_commit',
         'index_daily',
@@ -235,8 +236,9 @@ END $$;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM qstock_mcp;
 GRANT USAGE ON SCHEMA public TO qstock_mcp;
 
--- 显式白名单：18 张只读表仅 SELECT。
+-- 显式白名单：19 张只读表仅 SELECT（#328 起含 auction_snapshot）。
 GRANT SELECT ON TABLE
+    public.auction_snapshot,
     public.stock_daily_qfq,
     public.qfq_backfill_commit,
     public.index_daily,
@@ -311,6 +313,7 @@ BEGIN
             'stock_daily_qfq', 'qfq_backfill_commit', 'index_daily',
             'market_snapshot', 'market_indices', 'market_boards',
             'sw_board_valuation', 'zt_pool', 'hot_pool', 'strong_stocks', 'lhb_basic',
+            'auction_snapshot',
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
             'collection_log', 'news_items', 'conclusions'
@@ -392,6 +395,7 @@ BEGIN
             'stock_daily_qfq', 'qfq_backfill_commit', 'index_daily',
             'market_snapshot', 'market_indices', 'market_boards',
             'sw_board_valuation', 'zt_pool', 'hot_pool', 'strong_stocks', 'lhb_basic',
+            'auction_snapshot',
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
             'collection_log', 'news_items', 'conclusions'
