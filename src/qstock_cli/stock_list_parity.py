@@ -1,16 +1,17 @@
 """股票清单多源互证（issue #122，spec #111 长尾验收）：逐源直取、不落库。
 
-与 fallback 不同，清单链每个源（akshare 交易所官网 →
-baostock，efinance 已随 issue #121 退役）都被独立调用：失败只记入该源，
-不中断其他源。用途是迁移期的清单链质量验证
-——akshare 交易所官网源含北交所腿（bse.cn
-WAF 拦截见 issue #108）、baostock 兜底（#100 调研：清单链实际已降级为
-baostock 单源在跑）都如实呈现（退役前链首腿 efinance 恒失败的逐源记录为
-迁移期留证）。固定 CLI 入口
-`qstock-scheduler stock-list --check`（手册 `docs/stock-list-cli.md`）。
+与 fallback 不同，清单链每个源（issue #311 起为 **fuyao 官方 `meta/tickers/list`
+主源 → akshare 交易所官网 → baostock 显式 fallback**，efinance 已随 issue #121
+退役）都被独立调用：失败只记入该源，不中断其他源。用途是迁移期与换源后的清单链
+质量验证——fuyao 主源（#302 单次快照 5,587 条、含北交所 920xxx 361 只）、
+akshare 交易所官网源含北交所腿（bse.cn WAF 拦截见 issue #108）、baostock 兜底
+（#100 调研；无 920xxx）都如实呈现（退役前链首腿 efinance 恒失败的逐源记录为
+迁移期留证）。固定 CLI 入口 `qstock-scheduler stock-list --check`（手册
+`docs/stock-list-cli.md`）。
 
-比对口径：行数、代码集合双向差集（A 股代码为稳定标识，名称不作为差异——
-各源名称清洗口径不同）。差异为对拍产出非失败信号；全部源失败才 error。
+比对口径：行数、代码集合双向差集（A 股代码为稳定标识，名称不作为差异——各源
+名称清洗口径不同，且同花顺 `name` 是展示名）。差异为对拍产出非失败信号；全部源
+失败才 error。参考源 = 有数据的最高优先级源（#311 起为 fuyao）。
 """
 
 from typing import Sequence
@@ -104,7 +105,8 @@ def compare_stock_list_sources(
     if diff_total:
         out["note"] = (
             "代码集合差异为对拍产出非失败信号：各源清单口径不同"
-            "（交易所官网含北交所腿、bse.cn WAF 拦截致 akshare 整函数失败、"
-            "baostock 仅沪深主板+创业板+科创板等），详见 comparisons"
+            "（fuyao 主源官方 meta/tickers/list 含北交所 920xxx 腿；"
+            "akshare 交易所官网源含北交所腿、bse.cn WAF 拦截可致整函数失败；"
+            "baostock 仅沪深主板+创业板+科创板等、无 920xxx），详见 comparisons"
         )
     return out

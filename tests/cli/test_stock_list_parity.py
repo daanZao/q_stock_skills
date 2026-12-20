@@ -91,3 +91,34 @@ def test_empty_source_is_no_data_not_failure():
     ])
     assert out["status"] == "ok"
     assert out["sources"]["baostock"]["status"] == "no_data"
+
+
+def test_fuyao_reference_chain_order_and_bse_coverage():
+    """#311 后链序 fuyao → akshare → baostock：有数据的最高优先级源是 fuyao 参考源。"""
+    out = compare_stock_list_sources(adapters=[
+        _Fake("fuyao", _rows("600519", "920097", "920113", "688165")),  # 含北交所 2 只
+        _Fake("akshare", _rows("600519", "920097")),  # 交易所官网腿
+        _Fake("baostock", _rows("600519")),  # 无 920xxx
+    ])
+    assert out["status"] == "mismatch"
+    assert out["reference_source"] == "fuyao"
+    assert out["bse_coverage"] == {"fuyao": 2, "akshare": 1, "baostock": 0}
+    assert set(out["comparisons"]) == {"akshare", "baostock"}
+    assert out["comparisons"]["baostock"]["reference_only_count"] == 3
+    assert out["comparisons"]["baostock"]["reference_only_sample"] == [
+        "688165", "920097", "920113",
+    ]
+    assert out["comparisons"]["akshare"]["reference_only_sample"] == [
+        "688165", "920113",
+    ]
+    assert out["comparisons"]["akshare"]["other_only_count"] == 0
+    assert "fuyao" in out["note"] and "口径" in out["note"]
+
+
+def test_fuyao_single_source_ok_without_comparisons():
+    out = compare_stock_list_sources(adapters=[_Fake("fuyao", _rows("600519", "920097"))])
+    assert out["status"] == "ok"
+    assert out["reference_source"] == "fuyao"
+    assert out["diff_total"] == 0
+    assert out["bse_coverage"] == {"fuyao": 1}
+    assert "note" not in out
