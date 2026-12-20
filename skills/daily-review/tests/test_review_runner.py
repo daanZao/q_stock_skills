@@ -322,3 +322,171 @@ def test_tool_iserror_with_timeout_text_is_not_classified_as_hang(
     summary = _summary(out_dir)
     assert summary["status"] == "transport_error"  # 不是 timeout
     assert any("调用失败" in gap for gap in summary["data_gaps"])
+
+
+@pytest.mark.parametrize(
+    "close,ma5,ma20,expected",
+    [
+        (10.0, 9.5, 9.0, "收>MA5>MA20"),
+        (10.0, 9.0, 9.5, "收>MA20>MA5"),
+        (9.5, 10.0, 9.0, "MA5>收>MA20"),
+        (9.0, 10.0, 9.5, "MA5>MA20>收"),
+        (9.5, 9.0, 10.0, "MA20>收>MA5"),
+        (9.0, 9.5, 10.0, "MA20>MA5>收"),
+        (10.0, 10.0, 9.0, None),  # 收=MA5 平局：不可判定，不套符号串
+        (10.0, 9.0, None, None),  # 任一值缺失
+    ],
+)
+def test_ma_order_symbol_six_permutations(close, ma5, ma20, expected):
+    assert review_runner._ma_order_symbol(close, ma5, ma20) == expected
+
+
+def test_index_trading_dates_uses_union_calendar():
+    """最近 5 个交易日 = 九条 index_daily 日期并集（缺日指数不把更早交易日挤进 5 列）。"""
+    rows = {
+        "000001": [{"trade_date": d} for d in ("20261215", "20261216", "20261217")],
+        "000688": [
+            {"trade_date": d}
+            for d in ("20261211", "20261214", "20261215", "20261216", "20261217")
+        ],
+    }
+    assert review_runner._index_trading_dates(rows) == LAST5_DATES
+
+
+def test_last5_sequence_aligns_hole_to_calendar():
+    """序列内缺交易日：该日值 null 并进缺日列表，不用更早日补位。"""
+    rows = [
+        {"trade_date": "20261214", "change_percent": 1.234},
+        {"trade_date": "20261215", "change_percent": -0.555},
+        {"trade_date": "20261217", "change_percent": 0.004},
+    ]
+    sequence, missing = review_runner._last5_sequence(rows, LAST5_DATES)
+    assert [p["trade_date"] for p in sequence] == LAST5_DATES
+    assert [p["change_percent"] for p in sequence] == [None, 1.23, -0.56, None, 0.0]
+    assert missing == ["20261211", "20261216"]
+
+
+# ---------------------------------------------------------------- 指数三表字段（#288 票 2）
+
+LAST5_DATES = ["20261211", "20261214", "20261215", "20261216", "20261217"]
+
+
+def _expected_index_ma(code: str) -> dict:
+    """独立数据真值：fake server 的 60 根 index_daily 序列公式（seed + i*0.1 递增）。"""
+    seed = 3000.0 + int(code) % 100
+    closes = [round(seed + i * 0.1, 4) for i in range(60)]
+    amounts = [100000.0 + i * 1000.0 for i in range(60)]
+    ma5 = round(sum(closes[-5:]) / 5, 4)
+    ma20 = round(sum(closes[-20:]) / 20, 4)
+    close = closes[-1]
+    last5 = []
+    for i in (55, 56, 57, 58, 59):
+        raw = seed + i * 0.1  # fake 用未舍入 close 计算 change_percent
+        cp = round((raw / (raw - 0.1) - 1) * 100, 4)
+        last5.append({"trade_date": LAST5_DATES[i - 55], "change_percent": round(cp, 2)})
+    return {
+        "close": close,
+        "amount": amounts[-1],
+        "amplitude": 1.5,  # fake 固定振幅
+        "ma5": ma5,
+        "ma20": ma20,
+        "ma20_amount": round(sum(amounts[-20:]) / 20, 4),
+        "spread": round((close - ma20) / ma20 * 100, 4),
+        "last5": last5,
+        "change_percent": round(
+            ((seed + 59 * 0.1) / (seed + 59 * 0.1 - 0.1) - 1) * 100, 4
+        ),
+    }
+
+
+def test_index_three_table_fields_from_existing_history(monkeypatch, capsys, tmp_path):
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    entries = {item["index_code"]: item for item in summary["indices"]}
+    assert list(entries) == list(review_runner.MAJOR_INDICES)
+    for code in ("000001", "000852", "000680"):
+        item = entries[code]
+        exp = _expected_index_ma(code)
+        assert item["ma5"] == pytest.approx(exp["ma5"], abs=1e-3)
+        assert item["ma20"] == pytest.approx(exp["ma20"], abs=1e-3)
+        assert item["ma20_amount"] == pytest.approx(exp["ma20_amount"], abs=1e-3)
+        assert item["ma_order"] == "收>MA5>MA20"
+        assert item["ma20_spread_pct"] == pytest.approx(exp["spread"], abs=1e-3)
+        assert item["last5_change_pct"] == exp["last5"]  # 5 个交易日 + 2 位舍入
+        # D9：close 模式表 1 的当日行取 index_daily，量比仍取 market_indices 快照
+        daily = item["daily"]
+        assert set(daily) == {"trade_date", "close", "change_percent", "amplitude", "amount"}
+        assert daily["trade_date"] == TRADE_DATE
+        assert daily["close"] == pytest.approx(exp["close"], abs=1e-3)
+        assert daily["change_percent"] == pytest.approx(exp["change_percent"], abs=1e-3)
+        assert daily["amplitude"] == exp["amplitude"]
+        assert daily["amount"] == exp["amount"]
+        assert item["market"]["latest_price"] == 3000.0
+        assert item["market"]["volume_ratio"] == 1.1
+
+
+def test_render_index_three_tables_in_close_mode(monkeypatch, capsys, tmp_path):
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "### 表 1 · 行情与量能" in render
+    assert "### 表 2 · 均线关系" in render
+    assert "### 表 3 · 近 5 日涨跌幅%" in render
+    assert (
+        "| 指数 | 收盘 | 涨跌幅% | 振幅% | 量比 | 成交额(亿元) | 20日均额(亿元) "
+        "| 20日涨跌% | 20日区间位置% | 20日区间(低~高) |"
+    ) in render
+    assert "| 指数 | MA5 | MA20 | 序关系 | 距MA20% |" in render
+    assert "| 指数 | " + " | ".join(LAST5_DATES) + " |" in render
+    # 成交额/20 日均额亿元展示（万元 ÷1e4）；序关系串来自 runner；九指数三表齐备
+    assert render.count("| 15.90 | 14.95 |") == 9
+    assert render.count("| 收>MA5>MA20 |") == 9
+    assert render.count("指数000852") == 3
+    assert "历史根数" not in render  # close 模式不再出旧单表
+
+
+def test_midday_mode_keeps_single_index_table(monkeypatch, capsys, tmp_path):
+    """D12：午市不承诺三张新表——新字段 null，render 维持现行单表。"""
+    rc, _, out_dir = _run(capsys, tmp_path, "--mode", "midday")
+    assert rc == 0
+    summary = _summary(out_dir)
+    assert summary["mode"] == "midday"
+    for item in summary["indices"]:
+        assert item["daily"] is None
+        assert item["ma5"] is None and item["ma20"] is None
+        assert item["ma20_amount"] is None
+        assert item["ma_order"] is None
+        assert item["ma20_spread_pct"] is None
+        assert item["last5_change_pct"] is None
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "表 2 · 均线关系" not in render
+    assert "| 指数 | 收盘 | 涨跌幅% |" in render
+    assert not any("index_daily 末日" in gap for gap in summary["data_gaps"])
+
+
+def test_stale_index_daily_row_marks_gaps_not_yesterdays_numbers(
+    monkeypatch, capsys, tmp_path
+):
+    """末日早于复盘日：新字段留 null + data_gaps，不以前一日行冒充当日（D9）。"""
+    monkeypatch.setenv("FAKE_MCP_INDEX_END", "20261215")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    gaps = [g for g in summary["data_gaps"] if "index_daily 末日" in g]
+    assert len(gaps) == 9
+    assert all("20261215" in g for g in gaps)
+    for item in summary["indices"]:
+        assert item["daily"] is None
+        assert item["ma5"] is None and item["ma20"] is None
+        assert item["ma20_amount"] is None
+        assert item["ma_order"] is None
+        assert item["ma20_spread_pct"] is None
+        assert item["last5_change_pct"] is None
+        # 以当日为主的历史列同样留 null（不以前一日序列结果冒充当日）
+        for key in ("chg20", "rolling_min20", "rolling_max20", "range_position_pct"):
+            assert item["history"][key] is None
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    # 表 1 收盘/涨跌幅/振幅/成交额/20 日均额/20 日涨跌/区间位置/区间全「—」，量比仍取 market_indices
+    assert "| 指数000001 | — | — | — | 1.10 | — | — | — | — | — |" in render
+

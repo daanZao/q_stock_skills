@@ -69,6 +69,15 @@ PREV_DAY_MAX_LOOKBACK = 5
 CORR_SHORT = 20
 CORR_LONG = 60
 ABNORMAL_AMOUNT_CHG_PCT = 100.0
+# 指数表现三表（#288 票 2，close 模式）：窗口类列统一含当日（D3）——MA5/MA20 与
+# 20 日均额都取 ma 管道末点；近 5 日涨跌序列取最近 5 个交易日（含当日，D7）。
+MA_WINDOWS = (5, 20)
+AMOUNT_MA_WINDOW = 20
+LAST5_TRADING_DAYS = 5
+# 三表里「以当日为主」的 history 列：index_daily 当日行缺失时不以前一日序列结果冒充当日
+_TODAY_AS_OF_HISTORY_KEYS = (
+    "chg20", "rolling_min20", "rolling_max20", "range_position_pct",
+)
 # 超时缺省为保守初值（待验证）：唯一观测证据是 issue #255 引用的 20261217 单次
 # 复盘命令段合计 70–80 秒（不含 agent 回合与挂起事故），据此给单步 60s（与 server
 # 侧 socket 60s 超时同量级）与整轮 900s；未做过跨日/跨市场长期样本验证，调整需
@@ -259,6 +268,7 @@ class ReviewRunner:
         self._failed_step: str | None = None
         self._pipeline_failed = False
         self.index_metrics: dict[str, dict] = {}
+        self.index_tables: dict[str, dict] = {}
         self.index_corr: dict[str, dict] = {}
         self.market_vol_price: dict | None = None
         self.top_metrics: dict[str, dict] = {}
@@ -354,6 +364,19 @@ class ReviewRunner:
             )
             return None
         return out
+
+    def _indicator_last_point(
+        self, argv: list[str], payload: dict, label: str, gap_prefix: str
+    ) -> dict | None:
+        """跑一个 `--tail 1` 指标取末点；insufficient_data 记缺口并返回 None。"""
+        out = self._indicator(argv, payload, label)
+        if out is None:
+            return None
+        if out.get("status") == "insufficient_data":
+            self.gap(f"{gap_prefix} 数据不足（{out.get('message')}）")
+            return None
+        series = out.get("series") or []
+        return series[-1] if series else {}
 
     def run_step(self, name: str, fn: Callable[[], None]) -> None:
         step = Step(name)
@@ -667,6 +690,73 @@ class ReviewRunner:
                     (float(close) - float(low)) / (float(high) - float(low)) * 100, 4
                 )
             self.index_metrics[code] = metrics
+            if self.mode == "close":
+                table = self._index_table_metrics(code, rows, payload, self._index_last_dates())
+                if table["daily"] is None:
+                    # 当日行缺失（末日早于复盘日）：20 日涨跌/区间位置/区间同为「以当日
+                    # 为主」的列，一并置 null，不以前一日序列的结果冒充当日（D9）
+                    for key in _TODAY_AS_OF_HISTORY_KEYS:
+                        metrics[key] = None
+                self.index_tables[code] = table
+
+    def _index_last_dates(self) -> list[str]:
+        """九条 index_daily 序列日期的并集 = 最近 5 个交易日（指数共用交易日历，D7）。"""
+        dates = _index_trading_dates(self.index_rows)
+        if dates and len(dates) < LAST5_TRADING_DAYS:
+            self.gap(
+                f"指数近 5 日交易日不足 {LAST5_TRADING_DAYS} 个（仅 {len(dates)} 个），"
+                "last5_change_pct 按可得交易日给出"
+            )
+        return dates
+
+    def _index_table_metrics(
+        self, code: str, rows: list[dict], payload: dict, last_dates: list[str]
+    ) -> dict:
+        """指数表现三表字段（#288 D3–D9/D11）：复用已取的 `index_daily` 60 根序列，零新增查询。
+
+        close 模式专用（D12：午市不承诺三张新表）；历史末日早于复盘日 / 行数不足
+        → 对应字段留 null 并记 `data_gaps`，不以前一日行冒充当日。
+        """
+        table = _empty_index_table()
+        table["daily"] = _index_daily_row(rows, self.trade_date)
+        if table["daily"] is None:
+            self.gap(
+                f"指数 {code} index_daily 末日 {rows[-1].get('trade_date')} 早于复盘日 "
+                f"{self.trade_date}：当日行缺失，收盘/涨跌幅/振幅/成交额、20 日涨跌/区间"
+                "位置/区间与 MA5/MA20/20日均额/序关系/距MA20%/近5日序列均不计算"
+            )
+            return table
+        point = self._indicator_last_point(
+            ["ma", "--periods", ",".join(str(w) for w in MA_WINDOWS), "--tail", "1"],
+            payload,
+            f"index:{code}:ma",
+            f"指数 {code} MA5/MA20",
+        )
+        if point is not None:
+            table["ma5"] = _as_float(point.get("ma5"))
+            table["ma20"] = _as_float(point.get("ma20"))
+        amount_point = self._indicator_last_point(
+            ["ma", "--periods", str(AMOUNT_MA_WINDOW), "--on", "amount", "--tail", "1"],
+            payload,
+            f"index:{code}:ma_amount",
+            f"指数 {code} 20 日均额",
+        )
+        if amount_point is not None:
+            table["ma20_amount"] = _as_float(
+                amount_point.get(f"ma{AMOUNT_MA_WINDOW}_amount")
+            )
+        close = _as_float(table["daily"].get("close"))
+        ma20 = table["ma20"]
+        # 序关系由 runner 排（D4/D11），agent 照抄不自排；距 MA20% 按公式算（D5）
+        table["ma_order"] = _ma_order_symbol(close, table["ma5"], ma20)
+        if close is not None and ma20 is not None and ma20 != 0:
+            table["ma20_spread_pct"] = round((close - ma20) / ma20 * 100, 4)
+        table["last5_change_pct"], missing = _last5_sequence(rows, last_dates)
+        if missing:
+            self.gap(
+                f"指数 {code} 近 5 日涨跌序列缺交易日：{', '.join(missing)}，对应列标「—」"
+            )
+        return table
 
     def _index_corr(self) -> None:
         for window, name in ((CORR_SHORT, "window_20"), (CORR_LONG, "window_60")):
@@ -930,6 +1020,9 @@ class ReviewRunner:
                     "index_name": self.index_names.get(code)
                     or (self.market_indices.get(code) or {}).get("index_name"),
                     "market": _market_row(self.market_indices.get(code)),
+                    # 三表字段（D11）：daily / ma5 / ma20 / ma20_amount / ma_order /
+                    # ma20_spread_pct / last5_change_pct，close 模式外键恒在、值 null
+                    **(self.index_tables.get(code) or _empty_index_table()),
                     "history": self.index_metrics.get(code, {}),
                 }
                 for code in MAJOR_INDICES
@@ -1010,6 +1103,75 @@ def _ledger_summary(row: dict | None) -> dict | None:
     return out
 
 
+_INDEX_DAILY_ROW_KEYS = ("trade_date", "close", "change_percent", "amplitude", "amount")
+
+
+def _empty_index_table() -> dict:
+    """指数表现三表默认字段（#288 D11）：未计算/缺失一律 null，键恒在，agent 照抄。"""
+    return {
+        "daily": None,
+        "ma5": None,
+        "ma20": None,
+        "ma20_amount": None,
+        "ma_order": None,
+        "ma20_spread_pct": None,
+        "last5_change_pct": None,
+    }
+
+
+def _index_daily_row(rows: list[dict] | None, trade_date: str) -> dict | None:
+    """`index_daily` 复盘日当日行（D9 close 模式表 1 取数源）；末日早于复盘日 → None。"""
+    if not rows:
+        return None
+    last = rows[-1]
+    if str(last.get("trade_date")) != trade_date:
+        return None
+    return {key: last.get(key) for key in _INDEX_DAILY_ROW_KEYS}
+
+
+def _index_trading_dates(
+    index_rows: dict[str, list[dict]], n: int = LAST5_TRADING_DAYS
+) -> list[str]:
+    """最近 n 个交易日：九条 `index_daily` 序列日期的并集（指数共用交易日历），升序。
+
+    近 5 日涨跌序列表头按此对齐（#288 D7）——某指数缺日时该日值记 null、不把更早
+    的交易日挤进 5 列（否则 5 列实际跨 6 个交易日）。
+    """
+    dates = sorted(
+        {
+            str(row.get("trade_date"))
+            for rows in index_rows.values()
+            for row in rows
+            if row.get("trade_date")
+        }
+    )
+    return dates[-n:]
+
+
+def _last5_sequence(
+    rows: list[dict], dates: list[str]
+) -> tuple[list[dict], list[str]]:
+    """按交易日历日期对齐近 5 日 `{trade_date, change_percent}`（舍入 2 位，D7）。
+
+    返回 (序列, 缺日列表)；缺日对应 change_percent 为 null。
+    """
+    by_date = {
+        str(row.get("trade_date")): _as_float(row.get("change_percent"))
+        for row in rows
+    }
+    missing = [day for day in dates if day not in by_date]
+    sequence = []
+    for day in dates:
+        value = by_date.get(day)
+        sequence.append(
+            {
+                "trade_date": day,
+                "change_percent": None if value is None else round(value, 2),
+            }
+        )
+    return sequence, missing
+
+
 def _market_row(row: dict | None) -> dict | None:
     if not row:
         return None
@@ -1027,6 +1189,23 @@ def _market_row(row: dict | None) -> dict | None:
             "pre_close",
         )
     }
+
+
+def _ma_order_symbol(close: Any, ma5: Any, ma20: Any) -> str | None:
+    """均线序关系符号串（#288 D4）：(收, MA5, MA20) 的六种严格序穷举。
+    按管道输出的 4 位小数比较；任两项相等（平局）或任一值缺失 → None，
+    不套符号串、不出中文档位词，由报告标「—」。
+    """
+    values: list[tuple[str, float]] = []
+    for name, value in (("收", close), ("MA5", ma5), ("MA20", ma20)):
+        number = _as_float(value)
+        if number is None:
+            return None
+        values.append((name, round(number, 4)))
+    ordered = sorted(values, key=lambda kv: kv[1], reverse=True)
+    if len({value for _name, value in ordered}) != 3:
+        return None
+    return ">".join(name for name, _value in ordered)
 
 
 def _amount_chg_pct(today: dict | None, prev: dict | None) -> float | None:
@@ -1085,6 +1264,76 @@ def _industry_label(row: dict) -> str:
     return "归属未确认"
 
 
+def _fmt_wan_to_yi(value: Any) -> str:
+    """万元 → 亿元展示（按万元起算 ÷1e4，SKILL 报告展示换算 / ADR 0006 后果条款）；缺值 → 「—」。"""
+    number = _as_float(value)
+    return "—" if number is None else f"{number / 10000.0:.2f}"
+
+
+def _render_index_tables(summary: dict) -> list[str]:
+    """指数表现三张表（#288 D8）：行情与量能 / 均线关系 / 近 5 日涨跌幅%。"""
+    lines: list[str] = []
+    items = summary.get("indices") or []
+    lines.append("### 表 1 · 行情与量能")
+    lines.append("")
+    lines.append(
+        "| 指数 | 收盘 | 涨跌幅% | 振幅% | 量比 | 成交额(亿元) | 20日均额(亿元) "
+        "| 20日涨跌% | 20日区间位置% | 20日区间(低~高) |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|---|")
+    for item in items:
+        daily = item.get("daily") or {}
+        market = item.get("market") or {}
+        history = item.get("history") or {}
+        low, high = history.get("rolling_min20"), history.get("rolling_max20")
+        span = "—" if low is None or high is None else f"{_fmt(low)}~{_fmt(high)}"
+        lines.append(
+            f"| {item.get('index_name') or item['index_code']} "
+            f"| {_fmt(_as_float(daily.get('close')))} "
+            f"| {_fmt(_as_float(daily.get('change_percent')))} "
+            f"| {_fmt(_as_float(daily.get('amplitude')))} "
+            f"| {_fmt(_as_float(market.get('volume_ratio')))} "
+            f"| {_fmt_wan_to_yi(daily.get('amount'))} "
+            f"| {_fmt_wan_to_yi(item.get('ma20_amount'))} "
+            f"| {_fmt(history.get('chg20'))} "
+            f"| {_fmt(history.get('range_position_pct'))} "
+            f"| {span} |"
+        )
+    lines.append("")
+    lines.append("### 表 2 · 均线关系")
+    lines.append("")
+    lines.append("| 指数 | MA5 | MA20 | 序关系 | 距MA20% |")
+    lines.append("|---|---|---|---|---|")
+    for item in items:
+        lines.append(
+            f"| {item.get('index_name') or item['index_code']} "
+            f"| {_fmt(item.get('ma5'))} | {_fmt(item.get('ma20'))} "
+            f"| {_fmt(item.get('ma_order'))} | {_fmt(item.get('ma20_spread_pct'))} |"
+        )
+    lines.append("")
+    lines.append("### 表 3 · 近 5 日涨跌幅%")
+    lines.append("")
+    dates: list[str] = []
+    for item in items:
+        for point in item.get("last5_change_pct") or []:
+            day = str(point.get("trade_date") or "")
+            if day and day not in dates:
+                dates.append(day)
+    dates.sort()
+    header_dates = dates or ["—"]
+    lines.append("| 指数 | " + " | ".join(header_dates) + " |")
+    lines.append("|---|" + "---|" * len(header_dates))
+    for item in items:
+        by_date = {
+            str(point.get("trade_date")): point.get("change_percent")
+            for point in item.get("last5_change_pct") or []
+        }
+        cells = " | ".join(_fmt(by_date.get(day)) for day in dates) if dates else "—"
+        lines.append(f"| {item.get('index_name') or item['index_code']} | {cells} |")
+    lines.append("")
+    return lines
+
+
 def render_markdown(summary: dict) -> str:
     lines: list[str] = []
     day = summary["trade_date"]
@@ -1116,18 +1365,22 @@ def render_markdown(summary: dict) -> str:
 
     lines.append("## 一、指数表现")
     lines.append("")
-    lines.append("| 指数 | 收盘 | 涨跌幅% | 振幅% | 量比 | 成交额(万元) | 20日涨跌% | 20日区间位置% | 历史根数 |")
-    lines.append("|---|---|---|---|---|---|---|---|---|")
-    for item in summary["indices"]:
-        market = item.get("market") or {}
-        history = item.get("history") or {}
-        lines.append(
-            f"| {item.get('index_name') or item['index_code']} | {_fmt(market.get('latest_price'))} "
-            f"| {_fmt(_as_float(market.get('change_percent')))} | {_fmt(_as_float(market.get('amplitude')))} "
-            f"| {_fmt(_as_float(market.get('volume_ratio')))} | {_fmt(_as_float(market.get('amount')))} "
-            f"| {_fmt(history.get('chg20'))} | {_fmt(history.get('range_position_pct'))} "
-            f"| {history.get('history_rows', 0)} |"
-        )
+    if summary.get("mode") == "close":
+        lines.extend(_render_index_tables(summary))
+    else:
+        # 午市维持现行单表（#288 D12：午市不承诺三张新表）
+        lines.append("| 指数 | 收盘 | 涨跌幅% | 振幅% | 量比 | 成交额(万元) | 20日涨跌% | 20日区间位置% | 历史根数 |")
+        lines.append("|---|---|---|---|---|---|---|---|---|")
+        for item in summary["indices"]:
+            market = item.get("market") or {}
+            history = item.get("history") or {}
+            lines.append(
+                f"| {item.get('index_name') or item['index_code']} | {_fmt(market.get('latest_price'))} "
+                f"| {_fmt(_as_float(market.get('change_percent')))} | {_fmt(_as_float(market.get('amplitude')))} "
+                f"| {_fmt(_as_float(market.get('volume_ratio')))} | {_fmt(_as_float(market.get('amount')))} "
+                f"| {_fmt(history.get('chg20'))} | {_fmt(history.get('range_position_pct'))} "
+                f"| {history.get('history_rows', 0)} |"
+            )
     snapshot = summary["snapshot"]
     breadth = ((snapshot.get("aggregates") or {}).get("breadth") or {}).get("total") or {}
     lines.append("")
