@@ -210,6 +210,35 @@ LHB_STATISTIC_FIELDS = (
     "sell_seat_count",
 )
 
+# 个股公告列表（issue #329，Spec #309 簇 D D1'/§5.3）：`stock_notice` 行 dict 键集（10 列）。
+# 上游 `GET /api/news/notice/list` 的 item 8 字段里 7 个逐字入列（`seq`/`guid`/`thscode`/
+# `title`/`pc_url`/`type`/`note_type`），`date` → `notice_date`、`time` → `publish_time`
+# （Spec §5.3 的日期轴命名）。`thscode` 是**查询入参**（响应 item 不含该字段，2026-12-20 探针），
+# `publish_time` 由上游 `time`（epoch 秒，科学计数法字符串）换算，`publish_ts` 记同值 epoch
+# 秒原值（浮点，审计 + 游标水位比较）。`source`/`created_at` 由库列给出，不在行键集内。
+STOCK_NOTICE_FIELDS = (
+    "thscode",
+    "seq",
+    "guid",
+    "title",
+    "notice_date",
+    "publish_time",
+    "publish_ts",
+    "pc_url",
+    "type",
+    "note_type",
+)
+
+# 重点池快照（issue #329）：`stock_notice_pool` 行 dict 键集（`pool_date` 由
+# repository.replace_stock_notice_pool_day 传入）。`sources` 是池来源标签（逗号分隔）：
+# 当日 `zt_pool` 三池 ∪ `hot_pool` 当日快照 ∪ `lhb_basic` 当日 ∪ 当日成交额前 75。
+STOCK_NOTICE_POOL_FIELDS = (
+    "stock_code",
+    "thscode",
+    "sources",
+    "amount_rank",
+)
+
 LHB_YYB_CAPITAL_FIELDS = (
     "fetch_date",
     "rank",

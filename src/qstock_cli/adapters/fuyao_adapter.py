@@ -137,9 +137,16 @@ adjustment-factors`，**只读事后旁证**，不写 `stock_qfq_event`、不参
 与 `docs/research/2026-12-18-fuyao-hithink-finance-api.md`；
 本交付零真实上游请求，指数快照的逐字段名与复权事件端点路径前缀仍属**待验证**。
 
+**个股公告列表（issue #329，Spec #309 簇 D D1'/§5.3，拍板 D3）**：`GET /api/news/notice/list`
+按票（`thscode` 必填）、`ctime` 向下翻页、`limit` 1..100。只落**列表元数据 + 原文链接**；
+`notice/detail` 的 `summary.items[]` 与 `monthly_report_interpretation...` 是上游生成解读
+（O4）→ 不请求、不落库（D5）。游标、池快照与覆盖边界见 `sql/032_stock_notice.sql`、
+`tools_notice.py` 与 `docs/stock-notice-cli.md`。
+
 """
 
 import logging
+import math
 import re
 import urllib.parse
 import urllib.request  # 既有测试经本模块 patch urlopen（monkeypatch urllib.request）
@@ -251,6 +258,33 @@ ABNORMAL_MONITOR_STATES = ("current", "history")
 ABNORMAL_MONITOR_PAGE_SIZE = 30  # 官方 `size` 取值范围 1..30，取上限减少请求数
 # 防御：60×30=1800 行 > 实测 history 757 行（2026-12-20 单轮样本）；超限报错不静默截断
 ABNORMAL_MONITOR_MAX_PAGES = 60
+
+# 个股公告列表（issue #329，Spec #309 簇 D D1'/§5.3 拍板 D3）：同花顺官方
+# `GET /api/news/notice/list`——只落公告**列表元数据 + 原文链接**，`notice/detail` 的
+# `summary.items[]`/`monthly_report_interpretation...` 是上游生成解读（O4）→
+# **不请求、不落库**（D5 已拍）。
+# 上游形状（2026-12-20 探针实测：`600519.SH` 两次串行请求——`limit=5` 不带 ctime、
+# 再带上一响应的 `next_ctime`，单轮样本，不外推深度/限流）：
+# - `thscode` **必填**（如 `600519.SH`）→ 全市场 5,500 只 = 5,500 请求/日不可行，
+#   只按重点池逐票查（池外公司的公告本库没有）；
+# - `ctime` 是**向下翻更早一页**的分页入参（实测传上一响应 `next_ctime` 返回更早
+#   日期的公告），不是「从某时刻起的新增」游标；
+# - `limit` 1..100（官方默认 20）；本适配器缺省取上限 100 减少请求数；
+# - `data = {is_classify, items[], next_ctime, total, types[]}`；`items[]` 8 字段
+#   `seq/guid/title/time/date/type/pc_url/note_type`——**item 内没有 `thscode`
+#   （thscode 是查询入参），也没有逐条 `ctime`**（增量水位取该票已见最新公告的 `time`，
+#   设计见 `src/qstock_cli/sql/032_stock_notice.sql` 的 `stock_notice_cursor`）；
+# - `time` 与 `next_ctime` 都是**科学计数法 epoch 秒字符串**（如 `1.795795606696029E9`
+#   → 2026-11-27T16:06:46Z；`date` 是上海自然日 `yyyy-mm-dd`）；**实测 `time` 的整数部分
+#   是日期级 epoch（东八区零点附近）、小数部分与 `seq` 末 6 位一致**（`seq=60715751` →
+#   `.715751`）→ 它只是可排序的时点键，不保证是精确到分秒的发布时间（待验证；本适配器
+#   原样换算 `publish_time`、原值存 `publish_ts`，不解读语义）；
+# - `total` 是参考值：同一票 `limit=5` 不传 ctime 得 919、传 ctime 得 914 → **随游标
+#   变化，不可当精确计数、不许用来算页数或家数**（本适配器不返回它）。
+NOTICE_LIST_PATH = "/api/news/notice/list"
+NOTICE_PAGE_LIMIT = 100  # 官方 `limit` 1..100（默认 20），取上限减少请求数
+NOTICE_LIMIT_MIN = 1
+_NOTICE_THSCODE_RE = re.compile(r"^[0-9]{6}\.(?:SH|SZ|BJ)$")
 
 # 股票清单（issue #311，Spec #300 D2）：同花顺官方 `meta/tickers/list`。
 # 官方契约（2026-12-20 复核 + #302 实采样本，见
@@ -812,6 +846,103 @@ def map_abnormal_monitor_rows(items: list[dict]) -> list[dict]:
     return rows
 
 
+def parse_epoch_seconds(value) -> float | None:
+    """上游 `time`/`next_ctime` → epoch 秒浮点（**原值，不取整**）。
+
+    2026-12-20 探针实测两处都是**科学计数法字符串**（`1.795795606696029E9` =
+    1795795606.696029 秒）；也容忍数字与十进制字符串。缺失/空白/非数值/非有限/非正数
+    → None（不伪造 0）。不取整是有意的：水位比较要能区分同一秒内的先后公告。
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        seconds = float(value)
+    else:
+        try:
+            seconds = float(str(value).strip())
+        except (TypeError, ValueError):
+            return None
+    if not math.isfinite(seconds) or seconds <= 0:
+        return None
+    return seconds
+
+
+def require_notice_thscode(thscode) -> str:
+    """公告列表 `thscode` 必填且形如 `600519.SH`（上游按票查询）→ 规范化值。
+
+    非字符串 / 空 / 缺交易所后缀 / 未知交易所 → `FetchError`（不发请求、不落库）。
+    """
+    if isinstance(thscode, str):
+        value = thscode.strip().upper()
+        if _NOTICE_THSCODE_RE.match(value):
+            return value
+    raise FetchError(
+        f"fuyao 公告列表 thscode 必填且形如 600519.SH（上游按票查询），得到 {thscode!r}"
+    )
+
+
+def map_notice_list_items(items: list[dict], thscode: str) -> list[dict]:
+    """fuyao 公告列表 `data.items[]` → `stock_notice` 落库行（产出全部 10 列
+    `STOCK_NOTICE_FIELDS`）。上游形状见模块头注「个股公告列表」（2026-12-20 探针）。
+
+    字段映射（库列 ← 上游）：
+
+    | 库列 | 上游 | 说明 |
+    | --- | --- | --- |
+    | `thscode` | 入参（响应 item 无该字段） | `600519.SH`；必填、非入参形态整页拒绝 |
+    | `seq` | `seq` | **原串**（不转整数）；缺/空白 → 整页拒绝（业务键不可伪造） |
+    | `guid` | `guid` | 辅助唯一键原值；空/缺失 → None |
+    | `title` | `title` | 上游原值 |
+    | `notice_date` | `date` | 上游原值 `yyyy-mm-dd`（上海自然日，不改写） |
+    | `publish_time` | `time` | epoch 秒（科学计数法字符串）→ UTC `timestamptz` |
+    | `publish_ts` | `time` | 同值 epoch 秒原值浮点（游标水位比较 + 审计，不取整） |
+    | `pc_url` | `pc_url` | 原文链接（只存链接，不抓正文） |
+    | `type` | `type` | 上游原值（实测 `null`）；空串 → None |
+    | `note_type` | `note_type` | 上游公告类型编码原值；空串 → None |
+
+    **上游不给的字段一律 NULL 不伪造**；`time` 缺失/不可解析 → `publish_time` 与
+    `publish_ts` 皆 None。只落列表元数据：`summary`/`monthly_report_interpretation`
+    属 `notice/detail`（O4 上游生成解读）→ 不请求、不落库。
+    """
+    thscode_value = require_notice_thscode(thscode)
+    rows: list[dict] = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise FetchError(
+                f"fuyao 公告列表第 {index} 行不是对象（thscode={thscode_value}）：整页拒绝落库"
+            )
+        seq = str(item.get("seq") or "").strip()
+        if not seq:
+            raise FetchError(
+                f"fuyao 公告列表第 {index} 行缺 seq（thscode={thscode_value}）："
+                "业务键不可伪造，整页拒绝落库"
+            )
+        seconds = parse_epoch_seconds(item.get("time"))
+        guid = item.get("guid")
+        guid_text = str(guid).strip() if guid not in (None, "") else None
+        type_value = item.get("type")
+        note_type = item.get("note_type")
+        rows.append(
+            {
+                "thscode": thscode_value,
+                "seq": seq,
+                "guid": guid_text or None,
+                "title": item.get("title"),
+                "notice_date": item.get("date"),
+                "publish_time": (
+                    datetime.fromtimestamp(seconds, tz=timezone.utc)
+                    if seconds is not None
+                    else None
+                ),
+                "publish_ts": seconds,
+                "pc_url": item.get("pc_url"),
+                "type": None if type_value in (None, "") else str(type_value),
+                "note_type": None if note_type in (None, "") else str(note_type),
+            }
+        )
+    return rows
+
+
 _TICKER_RE = re.compile(r"^\d{6}$")
 
 
@@ -1223,6 +1354,61 @@ class FuyaoAdapter(FuyaoRestClient):
     def fetch_zb_pool(self, trade_date: str) -> list[dict]:
         """炸板池（`pool_type='zb'`）：`fetch_pool(trade_date, "zb")` 薄包装。"""
         return self.fetch_pool(trade_date, "zb")
+
+    # ------------------------------------------------------------ 个股公告列表（#329）
+    def fetch_notice_list(
+        self,
+        thscode: str,
+        ctime: str | None = None,
+        limit: int = NOTICE_PAGE_LIMIT,
+    ) -> dict:
+        """同花顺公告列表（**单票**）→ `{"thscode", "items", "next_ctime"}`。
+
+        语义与边界见模块头注「个股公告列表」（2026-12-20 探针）：
+        - `thscode` 必填（`600519.SH`），格式非法 → `FetchError` 不发请求；
+        - `ctime` 仅在给定时入参（首页不带；下游传上一响应的 `next_ctime` 翻更早一页）；
+        - `limit` 只接受 1..100 的整数（越界/非整数/`bool` → `FetchError` 不发请求），
+          缺省取上限 100 减少请求数；
+        - 成功但 `items: []` → 空行（上游确认该票本页无公告，正常语义）；响应缺 `data`
+          或 `data.items` → `FetchError`，**不静默当空公告列表**；
+        - `total` 是参考值（实测同票随 `ctime` 变 919→914）：不返回、不参与计数或分页；
+        - 只请求列表端点，**不请求 `news/notice/detail`**（上游生成解读 O4 不落库）；
+        - 节流与失败分派复用本类 `_request`（同「数据源纪律」：串行 0.5 秒加两份有界
+          退避预算，`daily_limited`/`2003`/其余 `1xxx`/`2xxx` 立即致命不重试）。
+        """
+        thscode_value = require_notice_thscode(thscode)
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not (NOTICE_LIMIT_MIN <= limit <= NOTICE_PAGE_LIMIT)
+        ):
+            raise FetchError(
+                f"fuyao 公告列表 limit 必须为 {NOTICE_LIMIT_MIN}..{NOTICE_PAGE_LIMIT} "
+                f"的整数：{limit!r}"
+            )
+        api_key = resolve_api_key(self._api_key)
+        query = {"thscode": thscode_value, "limit": limit}
+        if ctime is not None and str(ctime).strip():
+            query["ctime"] = str(ctime).strip()
+        url = f"{BASE_URL}{NOTICE_LIST_PATH}?{urllib.parse.urlencode(query)}"
+        payload = self._request(api_key, url, context=f"thscode={thscode_value}")
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise FetchError(
+                f"fuyao 公告列表响应缺 data（thscode={thscode_value}）：无法确认该票公告"
+            )
+        raw_items = data.get("items")
+        if not isinstance(raw_items, list):
+            raise FetchError(
+                f"fuyao 公告列表响应缺 data.items（thscode={thscode_value}）："
+                "无法确认该票公告，不静默当空列表"
+            )
+        next_ctime = data.get("next_ctime")
+        return {
+            "thscode": thscode_value,
+            "items": map_notice_list_items(raw_items, thscode_value),
+            "next_ctime": None if next_ctime in (None, "") else str(next_ctime),
+        }
 
     # ------------------------------------------------------------ 热榜当前榜（ADR 0025）
     def fetch_hot_list(

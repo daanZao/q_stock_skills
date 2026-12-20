@@ -38,7 +38,10 @@ DECLARE
         'stock_daily_raw',
         'stock_qfq_event',
         'stock_list',
-        'abnormal_monitor'
+        'abnormal_monitor',
+        'stock_notice',
+        'stock_notice_cursor',
+        'stock_notice_pool'
     ];
     required_sequences text[] := ARRAY[
         'news_items_id_seq',
@@ -240,7 +243,7 @@ END $$;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM qstock_mcp;
 GRANT USAGE ON SCHEMA public TO qstock_mcp;
 
--- 显式白名单：23 张只读表仅 SELECT。
+-- 显式白名单：26 张只读表仅 SELECT。
 GRANT SELECT ON TABLE
     public.stock_daily_qfq,
     public.qfq_backfill_commit,
@@ -264,7 +267,10 @@ GRANT SELECT ON TABLE
     public.sw_industry_class,
     public.sw_industry_meta,
     public.collection_log,
-    public.abnormal_monitor
+    public.abnormal_monitor,
+    public.stock_notice,
+    public.stock_notice_cursor,
+    public.stock_notice_pool
 TO qstock_mcp;
 
 -- 仅 news_items/conclusions 允许 SELECT/INSERT/UPDATE；不授予 DELETE/TRUNCATE/REFERENCES/TRIGGER。
@@ -324,7 +330,8 @@ BEGIN
             'lhb_basic', 'income_statement', 'balance_sheet', 'cash_flow_statement',
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
-            'collection_log', 'news_items', 'conclusions', 'abnormal_monitor'
+            'collection_log', 'news_items', 'conclusions', 'abnormal_monitor',
+            'stock_notice', 'stock_notice_cursor', 'stock_notice_pool'
         ]) AS t
         UNION ALL
         SELECT t, p
@@ -406,7 +413,8 @@ BEGIN
             'lhb_basic', 'income_statement', 'balance_sheet', 'cash_flow_statement',
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
-            'collection_log', 'news_items', 'conclusions', 'abnormal_monitor'
+            'collection_log', 'news_items', 'conclusions', 'abnormal_monitor',
+            'stock_notice', 'stock_notice_cursor', 'stock_notice_pool'
         ]) AS t
         UNION ALL
         SELECT t, p

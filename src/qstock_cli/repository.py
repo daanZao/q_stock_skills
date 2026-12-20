@@ -28,6 +28,8 @@ from qstock_core.domain.fields import (
     LHB_YYB_CAPITAL_FIELDS,
     LHB_YYB_MOST_FIELDS,
     SNAPSHOT_FIELDS,
+    STOCK_NOTICE_FIELDS,
+    STOCK_NOTICE_POOL_FIELDS,
     ZT_POOL_FIELDS,
 )
 from qstock_core.domain.fields import STRONG_FIELDS
@@ -1120,6 +1122,169 @@ def upsert_sw_industry_meta(conn, rows: list[dict]) -> int:
         )
     conn.commit()
     return len(values)
+
+
+# ---------------------------------------------------------------- 个股公告（#329）
+
+def upsert_stock_notice_rows(
+    conn, rows: list[dict], *, source: str = "fuyao"
+) -> int:
+    """`stock_notice` 幂等 upsert，返回**本次新插入**行数（已存在行只更新不计数）。
+
+    业务键 `(thscode, seq)`：`ON CONFLICT (thscode, seq) DO UPDATE` 刷新元数据并靠
+    `RETURNING (xmax = 0)` 区分「新插入 / 已存在更新」——「同一票连续两轮第二轮只增量、
+    不重复行」的准确数字由它给出。批内 `(thscode, seq)` 重复 last-wins 去重（同一条
+    语句不能两次更新同一行）；批内 `guid` 撞键也 last-wins 去重（`guid` 是辅助唯一键
+    `stock_notice_guid_key`，缺 `guid` 时 NULL 不撞）。`source` 唯一承载源 `fuyao`。
+    异常 rollback。
+    """
+    if not rows:
+        return 0
+    deduped: dict[tuple[str, str], list] = {}
+    by_guid: dict[str, tuple[str, str]] = {}
+    dropped = 0
+    for row in rows:
+        key = (str(row.get("thscode") or ""), str(row.get("seq") or ""))
+        guid = row.get("guid")
+        if guid:
+            previous = by_guid.get(str(guid))
+            if previous is not None and previous != key and previous in deduped:
+                deduped.pop(previous, None)
+                dropped += 1
+            by_guid[str(guid)] = key
+        deduped[key] = [row.get(field) for field in STOCK_NOTICE_FIELDS] + [source]
+    if dropped:
+        log.warning(
+            "upsert_stock_notice_rows: 丢弃 %d 行 guid 撞键（last-wins）", dropped
+        )
+    cols = list(STOCK_NOTICE_FIELDS) + ["source"]
+    updates = [
+        field for field in STOCK_NOTICE_FIELDS if field not in ("thscode", "seq")
+    ]
+    try:
+        with conn.cursor() as cur:
+            returned = execute_values(
+                cur,
+                f"INSERT INTO stock_notice ({', '.join(cols)}) VALUES %s"
+                " ON CONFLICT (thscode, seq) DO UPDATE SET "
+                + ", ".join(f"{field} = EXCLUDED.{field}" for field in updates)
+                + ", source = EXCLUDED.source RETURNING (xmax = 0)",
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+                fetch=True,
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return sum(1 for (inserted,) in returned if inserted)
+
+
+def replace_stock_notice_pool_day(
+    conn, pool_date: str, rows: list[dict] | None
+) -> int:
+    """`stock_notice_pool` 按 `pool_date` 整日原子替换（复用 hot_pool 的整日替换范式）。
+
+    重点池每次运行落一份**完整定义**的 code 列表（`--limit` 只截断实际请求的票、
+    不改池定义）：先 `DELETE FROM stock_notice_pool WHERE pool_date = %s` 再整批
+    INSERT，跨日互不覆盖。`rows is None`（本次未算出池，防御）→ 不删不写保留旧行
+    返回 0；空列表 → 删空该日。同 `stock_code` last-wins 去重。`sources` 接受
+    list/tuple（逗号连接）或字符串。
+    """
+    if rows is None:
+        return 0
+    cols = ("pool_date",) + STOCK_NOTICE_POOL_FIELDS
+    deduped: dict[str, list] = {}
+    for row in rows:
+        sources = row.get("sources")
+        if isinstance(sources, (list, tuple)):
+            sources = ",".join(str(part) for part in sources)
+        deduped[str(row.get("stock_code") or "")] = [
+            pool_date,
+            row.get("stock_code"),
+            row.get("thscode"),
+            sources,
+            row.get("amount_rank"),
+        ]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "replace_stock_notice_pool_day: %s 丢弃 %d 行重复 code（last-wins）",
+            pool_date, dropped,
+        )
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM stock_notice_pool WHERE pool_date = %s", (pool_date,)
+            )
+            if deduped:
+                execute_values(
+                    cur,
+                    f"INSERT INTO stock_notice_pool ({', '.join(cols)}) VALUES %s",
+                    list(deduped.values()),
+                    template="(" + ", ".join(["%s"] * len(cols)) + ")",
+                )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return len(deduped)
+
+
+def load_stock_notice_cursors(conn, thscodes: list[str]) -> dict[str, dict]:
+    """按 thscode 批量取每票游标（只读；CLI 写路径内部状态，不叫 `select_*`——共享
+    SELECT 只在 `qstock_core.read_model.repository`，门禁
+    `tests/infra/test_core_import_boundaries.py`）；无游标的票不出现在返回 dict 里。
+
+    返回 `{thscode: {thscode, watermark_ts, last_ctime, last_status, last_rows,
+    last_fetched_at}}`。`watermark_ts` 为 NULL 即「从未成功采过」→ 调用方只取最新一页。
+    """
+    codes = [code for code in thscodes if code]
+    if not codes:
+        return {}
+    cols = (
+        "thscode", "watermark_ts", "last_ctime", "last_status", "last_rows",
+        "last_fetched_at",
+    )
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT {', '.join(cols)} FROM stock_notice_cursor"
+            " WHERE thscode = ANY(%s) ORDER BY thscode",
+            (codes,),
+        )
+        return {row[0]: dict(zip(cols, row)) for row in cur.fetchall()}
+
+
+def upsert_stock_notice_cursor(
+    conn,
+    thscode: str,
+    *,
+    watermark_ts: float | None = None,
+    last_ctime: str | None = None,
+    last_status: str | None = None,
+    last_rows: int | None = None,
+) -> None:
+    """按票 upsert 游标（每票一行）：水位取 `GREATEST(旧, 新)`（不回退，NULL 忽略），
+    其余列取本次值。失败票不调用本函数（水位原样保留）。异常 rollback。"""
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO stock_notice_cursor (thscode, watermark_ts, last_ctime,"
+                " last_status, last_rows, last_fetched_at)"
+                " VALUES (%s, %s, %s, %s, %s, now())"
+                " ON CONFLICT (thscode) DO UPDATE SET"
+                " watermark_ts = GREATEST("
+                "stock_notice_cursor.watermark_ts, EXCLUDED.watermark_ts),"
+                " last_ctime = EXCLUDED.last_ctime,"
+                " last_status = EXCLUDED.last_status,"
+                " last_rows = EXCLUDED.last_rows,"
+                " last_fetched_at = now()",
+                (thscode, watermark_ts, last_ctime, last_status, last_rows),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
 
 
 # ---------------------------------------------------------------- 申万成分字典

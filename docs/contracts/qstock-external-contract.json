@@ -1,6 +1,6 @@
 {
   "cli": {
-    "command_count": 32,
+    "command_count": 33,
     "commands": [
       "abnormal-monitor",
       "backfill",
@@ -31,6 +31,7 @@
       "restore-verify",
       "snapshot",
       "stock-list",
+      "stock-notice",
       "sw-boards",
       "sw-dict",
       "sw-meta"

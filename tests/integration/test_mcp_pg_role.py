@@ -53,6 +53,9 @@ READ_ONLY_TABLES = (
     "sw_industry_class",
     "sw_industry_meta",
     "collection_log",
+    "stock_notice",
+    "stock_notice_cursor",
+    "stock_notice_pool",
 )
 WRITE_TABLES = ("news_items", "conclusions")
 DENIED_TABLES = ("stock_daily_raw", "stock_qfq_event", "stock_list")
