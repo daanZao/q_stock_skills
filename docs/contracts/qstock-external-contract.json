@@ -40,7 +40,7 @@
   ],
   "issue": 238,
   "mcp": {
-    "tool_count": 13,
+    "tool_count": 14,
     "tools": [
       {
         "inputSchema": {
@@ -142,6 +142,27 @@
           "type": "object"
         },
         "name": "mx_search"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "limit": {
+              "default": 75,
+              "title": "Limit",
+              "type": "integer"
+            },
+            "trade_date": {
+              "title": "Trade Date",
+              "type": "string"
+            }
+          },
+          "required": [
+            "trade_date"
+          ],
+          "title": "query_amount_rankArguments",
+          "type": "object"
+        },
+        "name": "query_amount_rank"
       },
       {
         "inputSchema": {

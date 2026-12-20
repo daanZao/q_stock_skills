@@ -140,6 +140,26 @@ def select_daily_qfq(
         rows.append(row)
     return rows
 
+_AMOUNT_RANK_COLS = ("stock_code", "amount")
+
+def select_amount_rank(conn, trade_date: str, limit: int) -> list[dict]:
+    """按日全市场成交额降序前 N（issue #294 票 A）：纯读 `stock_daily_qfq` 单日截面。
+
+    `amount` 为 NULL 的行（停牌/缺额）整行剔除；同额按 `stock_code` 升序决胜，
+    使同日重排结果确定、可跨日复算（30 日上榜次数依赖同一排序）。只发 SELECT，
+    名次由调用方按返回行序编号，`amount` 单位万元（ADR 0006）。
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT {', '.join(_AMOUNT_RANK_COLS)} FROM stock_daily_qfq"
+            " WHERE trade_date=%s AND amount IS NOT NULL"
+            " ORDER BY amount DESC, stock_code ASC LIMIT %s",
+            (trade_date, limit),
+        )
+        return [
+            dict(zip(_AMOUNT_RANK_COLS, row)) for row in cur.fetchall()
+        ]
+
 def select_qfq_pending_rows(conn, stock_code: str) -> list[dict]:
     with conn.cursor() as cur:
         cur.execute(
