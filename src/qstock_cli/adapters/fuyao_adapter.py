@@ -83,7 +83,10 @@
   越界不发请求）。席位端点 `dragon-tiger-stock-institution` 只给
   `{name, department_id}` 索引 + `org_*` 机构聚合金额、**无逐席金额**，且
   `department_id` 不是交易所 `seat_code` → **不承载 `lhb_stock_detail`**（ADR 0027）。
-**数据源纪律（ADR 0024 决策 7 与 Consequences；官方只写机制、一个数值都不公布）**：
+**数据源纪律（ADR 0024 决策 7；官方只写机制、一个数值都不公布）**：#312 起串行节流、
+`(1,2,4)` 秒两份有界退避预算、`daily_limited`/`2003`/其余 `1xxx`/`2xxx` 立即致命不重试
+这些**未验证缺省**与「待验证」措辞随传输内核下沉 `qstock_core/runtime/fuyao.py` 模块头注，
+本模块只引用不复述（`_request` 的行为由该内核提供）。
 
 **传输内核（`BASE_URL`/`TIMEOUT_SEC`/`API_KEY_ENV`/`resolve_api_key`/串行节流与
 限流·网络两份有界退避预算/错误码分派）已下沉 `qstock_core.runtime.fuyao`（issue
