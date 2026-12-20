@@ -30,6 +30,7 @@ MANUAL = ROOT / "docs" / "mcp-pg-role.md"
 ROLE = "qstock_mcp"
 
 READ_ONLY_TABLES = (
+    "abnormal_monitor",
     "stock_daily_qfq",
     "qfq_backfill_commit",
     "index_daily",

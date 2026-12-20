@@ -24,6 +24,7 @@ from .qfq_backfill import _is_test_database, _write_json, database_name, db_iden
 from qstock_core.runtime.runtime_policy import is_production_enabled
 
 RESTORE_TABLE_KEYS: dict[str, tuple[tuple[str, ...], str]] = {
+    "abnormal_monitor": (("thscode", "monitor_start_date", "monitor_type"), "business_key"),
     "collection_log": (("id",), "primary_key"),
     "conclusions": (("subject_type", "subject_code", "trade_date", "conclusion_type"), "business_key"),
     "hot_pool": (("snap_date", "list_type", "stock_code"), "business_key"),

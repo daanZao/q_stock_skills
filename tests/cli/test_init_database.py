@@ -21,6 +21,7 @@ LEGACY_TABLES = {
 }
 
 EXPECTED_TABLES = {
+    "abnormal_monitor",
     "stock_daily_raw",
     "stock_daily_qfq",
     "stock_qfq_event",

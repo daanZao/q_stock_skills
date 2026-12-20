@@ -83,6 +83,131 @@
   "source_database": "qstock_prod",
   "source_db_identity": "a0e804d577a6c5b1ad103ac19c52158d0b0630ce4310d2214860a7f603f4af20",
   "tables": {
+    "abnormal_monitor": {
+      "key_columns": [
+        "thscode",
+        "monitor_start_date",
+        "monitor_type"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('abnormal_monitor_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "monitor_start_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "end_date",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "monitor_type",
+            "not_null": true,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "monitor_label",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "'fuyao'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL id",
+            "name": "abnormal_monitor_id_not_null"
+          },
+          {
+            "definition": "UNIQUE (thscode, monitor_start_date, monitor_type)",
+            "name": "abnormal_monitor_key"
+          },
+          {
+            "definition": "NOT NULL monitor_start_date",
+            "name": "abnormal_monitor_monitor_start_date_not_null"
+          },
+          {
+            "definition": "NOT NULL monitor_type",
+            "name": "abnormal_monitor_monitor_type_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "abnormal_monitor_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "abnormal_monitor_source_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX abnormal_monitor_key ON public.abnormal_monitor USING btree (thscode, monitor_start_date, monitor_type)",
+            "name": "abnormal_monitor_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX abnormal_monitor_pkey ON public.abnormal_monitor USING btree (id)",
+            "name": "abnormal_monitor_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_abnormal_monitor_end ON public.abnormal_monitor USING btree (end_date)",
+            "name": "idx_abnormal_monitor_end"
+          },
+          {
+            "definition": "CREATE INDEX idx_abnormal_monitor_start ON public.abnormal_monitor USING btree (monitor_start_date)",
+            "name": "idx_abnormal_monitor_start"
+          },
+          {
+            "definition": "CREATE INDEX idx_abnormal_monitor_thscode ON public.abnormal_monitor USING btree (thscode)",
+            "name": "idx_abnormal_monitor_thscode"
+          }
+        ]
+      }
+    },
     "collection_log": {
       "key_columns": [
         "id"

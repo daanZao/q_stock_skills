@@ -34,7 +34,8 @@ DECLARE
         'conclusions',
         'stock_daily_raw',
         'stock_qfq_event',
-        'stock_list'
+        'stock_list',
+        'abnormal_monitor'
     ];
     required_sequences text[] := ARRAY[
         'news_items_id_seq',
@@ -236,7 +237,7 @@ END $$;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM qstock_mcp;
 GRANT USAGE ON SCHEMA public TO qstock_mcp;
 
--- 显式白名单：19 张只读表仅 SELECT。
+-- 显式白名单：20 张只读表仅 SELECT。
 GRANT SELECT ON TABLE
     public.stock_daily_qfq,
     public.qfq_backfill_commit,
@@ -256,7 +257,8 @@ GRANT SELECT ON TABLE
     public.lhb_yyb_most,
     public.sw_industry_class,
     public.sw_industry_meta,
-    public.collection_log
+    public.collection_log,
+    public.abnormal_monitor
 TO qstock_mcp;
 
 -- 仅 news_items/conclusions 允许 SELECT/INSERT/UPDATE；不授予 DELETE/TRUNCATE/REFERENCES/TRIGGER。
@@ -316,7 +318,7 @@ BEGIN
             'lhb_basic',
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
-            'collection_log', 'news_items', 'conclusions'
+            'collection_log', 'news_items', 'conclusions', 'abnormal_monitor'
         ]) AS t
         UNION ALL
         SELECT t, p
@@ -398,7 +400,7 @@ BEGIN
             'lhb_basic',
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
-            'collection_log', 'news_items', 'conclusions'
+            'collection_log', 'news_items', 'conclusions', 'abnormal_monitor'
         ]) AS t
         UNION ALL
         SELECT t, p

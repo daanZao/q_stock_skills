@@ -82,7 +82,7 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
         "job": "restore-backup",
         "report_dir": str(report_dir),
         "source_database": "qstock_test",
-        "tables": 23,
+        "tables": 25,
         "upstream_requests": 0,
     }
     dump = report_dir / "backup.dump"
@@ -97,7 +97,7 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
     assert manifest["sample_size"] == 20
     assert manifest["upstream_requests"] == 0
     assert manifest["backup"]["sha256"] == hashlib.sha256(dump.read_bytes()).hexdigest()
-    assert len(manifest["tables"]) == 23
+    assert len(manifest["tables"]) == 25
     conn = psycopg2.connect(pg_test)
     assert set(manifest["tables"]) == set(list_tables(conn))
     conn.close()
@@ -209,10 +209,10 @@ def test_restore_verify_restores_schema_and_sample_hashes(
         (report_dir / "backup-manifest.json").read_bytes()
     ).hexdigest()
     assert report["schema_check"]["status"] == "ok"
-    assert report["schema_check"]["tables"] == 23
+    assert report["schema_check"]["tables"] == 25
     assert report["schema_check"]["mismatches"] == []
     assert report["sample_check"]["status"] == "ok"
-    assert report["sample_check"]["tables"] == 23
+    assert report["sample_check"]["tables"] == 25
     assert report["sample_check"]["sampled_rows"] == 1
     assert report["sample_check"]["mismatches"] == []
     assert report["mcp_check"] == {

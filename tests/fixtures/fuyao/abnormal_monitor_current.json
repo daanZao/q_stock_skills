@@ -1,0 +1,15 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "item": [
+      {"thscode": "603778.SH", "name": "ST国晟", "start_date_ms": 1797782400000, "end_date_ms": 1798992000000, "monitor_type": 1, "monitor_label": "严重异动"},
+      {"thscode": "600537.SH", "name": "*ST亿晶", "start_date_ms": 1797523200000, "end_date_ms": 1798646400000, "monitor_type": 2, "monitor_label": "严重异动"},
+      {"thscode": "920023.BJ", "name": "*ST田野", "start_date_ms": 1797350400000, "end_date_ms": 1798473600000, "monitor_type": 1, "monitor_label": "严重异动"},
+      {"thscode": "123270.SZ", "name": "盛德转债", "start_date_ms": 1796918400000, "end_date_ms": 1798041600000, "monitor_type": 1, "monitor_label": "严重异动"},
+      {"thscode": "300338.SZ", "name": "*ST开元", "start_date_ms": 1796745600000, "end_date_ms": 1797868800000, "monitor_type": 1, "monitor_label": "严重异动"}
+    ],
+    "pagination": {"page": 1, "size": 30, "total": 5, "has_next": false}
+  },
+  "request_id": "fixture-current"
+}
