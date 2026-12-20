@@ -29,7 +29,10 @@ def _rows() -> list[dict]:
 def test_parse_fields_and_unit_trap():
     """沪深成交量口径不一致（实测陷阱）：沪手×100、深股透传；额元→万元。"""
     rows = _rows()
-    assert [r["index_code"] for r in rows] == [c for c, _ in MAJOR_INDICES]
+    # fixture 录制于白名单 7 只时期（000852/000680 扩容前）→ 与录制码表逐一对照
+    assert [r["index_code"] for r in rows] == [
+        "000001", "399001", "399006", "000300", "000016", "000905", "000688",
+    ]
     by_code = {r["index_code"]: r for r in rows}
     sh = by_code["000001"]
     assert sh["index_name"] == "上证指数"

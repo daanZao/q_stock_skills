@@ -5,7 +5,7 @@
 文件的补漏分支测试沿用注入 fake 复现该结构：主源
 akshare「沪深重要指数」含 000688 但主源成功时轮不到。定点补漏：indices 段抓取
 后对照 tools_init.MAJOR_INDICES 白名单（单一事实来源，不复制清单）检查覆盖，
-缺谁按单 code 补抓补落库，保证 7 大指数每日齐整。
+缺谁按单 code 补抓补落库，保证 9 大指数每日齐整。
 
 补漏失败语义（与 #47 fail-fast 兼容）：不静默（进 patch failed 明细 + 三态分类）
 也不把整个 indices 段拖进 upstream_unreachable——补漏源与主源不同，section

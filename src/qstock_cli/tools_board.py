@@ -18,7 +18,7 @@ lhb 子项或席位详情部分失败落已得数据并报 partial_error；历�
 保留旧日，详情部分失败保存有效 basic 与其他父记录详情。
 
 indices 段白名单定点补漏（issue #49）：生产链腾讯批量报价口径已全量覆盖
-7 大指数白名单（含科创50 000688），全命中时零补抓请求；补漏机制为口径性
+9 大指数白名单（含科创50 000688），全命中时零补抓请求；补漏机制为口径性
 缺失的兜底保留。indices 段抓取后对照 MAJOR_INDICES 白名单（复用 tools_init
 清单，单一事实来源）检查覆盖，缺谁按单 code 补抓补落库
 （fetch_index_spot_with_fallback）。补漏失败不静默也不触发核心 section
@@ -29,7 +29,7 @@ ADR 0007 命名：upstream_unreachable 带 retry_advice / fetch_failed /
 承载源（issue #117/#121，spec #111）：indices section 由腾讯批量报价承载
 （唯一覆盖量比字段、含 000688），fallback 链 腾讯 → 新浪
 （default_index_spot_adapters）；东财口径已随 #121 摘除，白名单补漏机制保留
-（腾讯 7 指数全命中时零补抓请求）。注入适配器时（测试）全 section 沿用注入。
+（腾讯 9 指数全命中时零补抓请求）。注入适配器时（测试）全 section 沿用注入。
 
 服务端防线（issue #78，ADR 0007 补记）：boards/indices 为实时语义 section
 （REALTIME_SECTIONS），对历史日期调用返回 section 级 unsupported

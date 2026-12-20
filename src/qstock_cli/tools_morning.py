@@ -87,7 +87,7 @@ def _stock_qfq_parts(conn, adapter, target: str) -> tuple[dict, dict]:
 
 
 def _index_daily_part(conn, adapters: Sequence[IndexDailyAdapter], target: str) -> dict:
-    """7 大指数尾行缺失即补：缺者按尾行次日~目标日补抓，全量缺者从全历史起点补。"""
+    """9 大指数尾行缺失即补：缺者按尾行次日~目标日补抓，全量缺者从全历史起点补。"""
     from .tools_init import FULL_HISTORY_START
 
     started = datetime.now(timezone.utc)

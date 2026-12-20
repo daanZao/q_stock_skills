@@ -198,7 +198,7 @@ _Avoid_: 抓取日即交易日、历史营业部榜回补
 _Avoid_: 定时任务（不加限定时）
 
 **次晨批**:
-`qstock-scheduler morning` 执行的开盘前采集（目标日恒为前一交易日）：baostock 一把抓全市场内部 raw（含 tradestatus 权威停牌列、turn 换手率，volume 股 / amount 万元口径），为已初始化股票追加 qfq 并处理前向事件，新增上市股票走显式初始化；另补 7 大指数与申万估值，逐部分独立成败并落采集台账。close 保持盘面任务与只读 pending 披露。baostock 当日 bar 晚间才就绪，次晨批不用于当日。
+`qstock-scheduler morning` 执行的开盘前采集（目标日恒为前一交易日）：baostock 一把抓全市场内部 raw（含 tradestatus 权威停牌列、turn 换手率，volume 股 / amount 万元口径），为已初始化股票追加 qfq 并处理前向事件，新增上市股票走显式初始化；另补 9 大指数与申万估值，逐部分独立成败并落采集台账。close 保持盘面任务与只读 pending 披露。baostock 当日 bar 晚间才就绪，次晨批不用于当日。
 _Avoid_: 早盘补抓
 
 **板块回补**:
@@ -209,7 +209,7 @@ _Avoid_: 早盘补抓
 _Avoid_: 日线写库入口、全市场对拍、区间对拍
 
 **指数日线入口**:
-`qstock-scheduler index` 执行的指数日线固定入口：默认经腾讯 → baostock 的 fallback 链抓取区间并按业务键幂等写入 `index_daily`，逐指数独立成败；用于断档回填（如科创50 自 2026-10-13 起缺口，腾讯 K 线为首个覆盖 000688 的日线源）与收盘后当晚 T+0 当日行补采；`--verify` 纯读覆盖核验（对照交易日历列缺口），不写库。缺省代码 = 7 大指数白名单。盘中（交易时段）当日行 defer 不落库（issue #78）。手册见 `docs/index-source-cli.md`。
+`qstock-scheduler index` 执行的指数日线固定入口：默认经腾讯 → baostock 的 fallback 链抓取区间并按业务键幂等写入 `index_daily`，逐指数独立成败；用于断档回填（如科创50 自 2026-10-13 起缺口，腾讯 K 线为首个覆盖 000688 的日线源）与收盘后当晚 T+0 当日行补采；`--verify` 纯读覆盖核验（对照交易日历列缺口），不写库。缺省代码 = 9 大指数白名单。盘中（交易时段）当日行 defer 不落库（issue #78）。手册见 `docs/index-source-cli.md`。
 _Avoid_: 指数脚本、回填脚本
 
 **对拍**:

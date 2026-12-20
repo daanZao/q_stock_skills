@@ -10,7 +10,7 @@
 - 新浪 hq.sinajs.cn：volume_ratio（无量比字段，issue #117）。
 
 容差沿用 daily_parity 口径：价格/涨跌额绝对差、量/幅/量比绝对差、
-成交额相对差。参考源 = 链首腾讯（issue #117 指数快照主承载）。
+成交额相对差。参考源 = 链首腾讯（issue #119 指数快照主承载）。
 """
 
 from typing import Sequence
@@ -56,7 +56,7 @@ def compare_index_spot_sources(
     """两源直取主要指数快照并做字段级对拍（不落库）。
 
     逐源独立逐 code 调用 fetch_index_spot（失败只记该源，不中断对拍）；
-    codes 缺省 = MAJOR_INDICES 7 大指数白名单（单一事实来源）。按代码交集
+    codes 缺省 = MAJOR_INDICES 9 大指数白名单（单一事实来源）。按代码交集
     与参考源（有数据的最高优先级源）逐字段比对，结构性缺项跳过；差异超容差
     输出样本（上限 _DIFF_SAMPLE_LIMIT）与逐字段差异计数。全部源失败返回
     error。行级 trade_date（腾讯取行情时间戳）分源报告，供"同一交易日"

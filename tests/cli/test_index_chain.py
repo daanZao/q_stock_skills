@@ -193,14 +193,15 @@ def test_backfill_intraday_defers_today_row(pg_test):
 
 
 def test_backfill_default_codes_are_major_indices(pg_test):
-    """缺省代码 = 7 大指数白名单（复盘清单逐一对照的载体）。"""
+    """缺省代码 = 9 大指数白名单（复盘清单逐一对照的载体）。"""
     conn = _conn(pg_test)
     conn.close()
     rows_by_code = {
         c: [dict(r, trade_date="20261021") for r in KC50_ROWS[:1]]
         for c, _ in (
             ("000001", ""), ("399001", ""), ("399006", ""), ("000300", ""),
-            ("000016", ""), ("000905", ""), ("000688", ""),
+            ("000016", ""), ("000905", ""), ("000688", ""), ("000852", ""),
+            ("000680", ""),
         )
     }
     out = fetch_index_backfill(
@@ -211,6 +212,7 @@ def test_backfill_default_codes_are_major_indices(pg_test):
     assert out["status"] == "ok"
     assert [i["index_code"] for i in out["indices"]] == [
         "000001", "399001", "399006", "000300", "000016", "000905", "000688",
+        "000852", "000680",
     ]
 
 

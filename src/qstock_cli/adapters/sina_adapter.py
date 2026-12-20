@@ -223,7 +223,7 @@ class SinaAdapter:
     # ---------------------------------------------------------------- 指数面（issue #117）
 
     def fetch_indices(self, trade_date: str) -> list[dict]:
-        """7 大指数批量快照：hq.sinajs.cn 定点批量（沪 sh/深 sz 各指数同源族），
+        """9 大指数批量快照：hq.sinajs.cn 定点批量（沪 sh/深 sz 各指数同源族），
         行级 trade_date 取自响应日期字段，供工具层日期相符校验（issue #78）。"""
         from .tencent_adapter import MAJOR_INDEX_TX_CODES
 

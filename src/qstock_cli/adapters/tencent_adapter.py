@@ -76,6 +76,7 @@ from time import sleep
 from typing import Sequence
 
 from qstock_core.domain.codes import to_market_code
+from qstock_core.domain.indices import MAJOR_INDICES
 from ._daily_common import adjust_param, derive_change_fields
 from ._num import _int, _num
 from qstock_core.domain.errors import FetchError
@@ -97,16 +98,15 @@ RANK_URL = "https://proxy.finance.qq.com/cgi/cgi-bin/rank/hs/getBoardRankList"
 RANK_PAGE_SIZE = 200  # 榜单分页上限；全市场约 28 页/轮
 RANK_PAGE_PAUSE_S = 0.3  # 与 K 线同域（proxy.finance.qq.com），沿用实测限速
 
-# 指数快照批量请求的 7 大指数（腾讯代码形态；与 tools_init.MAJOR_INDICES 同一
-# 清单，tests 有等价性守护）。适配器只取复盘白名单，不捞全量指数口径。
-MAJOR_INDEX_TX_CODES = (
-    "sh000001",
-    "sz399001",
-    "sz399006",
-    "sh000300",
-    "sh000016",
-    "sh000905",
-    "sh000688",
+# 指数快照批量请求的主要指数（腾讯代码形态；由 core.MAJOR_INDICES 派生，单一
+# 事实来源，tests 有等价性守护）。适配器只取复盘白名单，不捞全量指数口径。
+def _tx_index_code_for(code: str) -> str:
+    """指数代码 → 腾讯代码（399xxx 深系 sz，其余沪系 sh）。"""
+    return f"sz{code}" if code.startswith("399") else f"sh{code}"
+
+
+MAJOR_INDEX_TX_CODES = tuple(
+    _tx_index_code_for(code) for code, _name in MAJOR_INDICES
 )
 
 
@@ -393,7 +393,7 @@ class TencentAdapter:
     # ---------------------------------------------------------------- 指数面（issue #117）
 
     def fetch_indices(self, trade_date: str) -> list[dict]:
-        """7 大指数批量快照：单请求一次取齐（MAJOR_INDEX_TX_CODES），
+        """主要指数批量快照：单请求一次取齐（MAJOR_INDEX_TX_CODES），
         行级 trade_date 取自行情时间戳，供工具层日期相符校验（issue #78）。"""
         rows = parse_tx_index_quotes(fetch_tx_index_quotes(MAJOR_INDEX_TX_CODES))
         if not rows:
