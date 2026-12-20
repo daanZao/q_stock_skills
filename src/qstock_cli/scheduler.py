@@ -840,11 +840,13 @@ def cmd_fundamentals(
                 k for k in data if k != "errors" and isinstance(data[k], (dict, list))
             )
             entry["planned_absent"] = raw.get("planned_absent") or {}
+            entry["section_notes"] = raw.get("section_notes") or {}
             if data.get("errors"):
                 entry["section_errors"] = data["errors"]
         else:
             entry["error"] = raw.get("error")
             entry["planned_absent"] = raw.get("planned_absent") or {}
+            entry["section_notes"] = raw.get("section_notes") or {}
             for key in BAOSTOCK_ERROR_FIELDS:
                 if key in raw:
                     entry[key] = raw[key]
