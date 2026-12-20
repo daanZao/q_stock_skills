@@ -11,7 +11,7 @@
 - `pg_dump`、`pg_restore` 与目标 PostgreSQL 大版本一致。工具从 `PATH` 或 Postgres.app 的 PostgreSQL 18 路径定位。
 - 备份连接使用 `REPEATABLE READ` 只读事务和 `pg_export_snapshot()`；`pg_dump --snapshot` 与表定义、抽样查询读取同一数据库版本。备份期间仍应避免源库写入，以便把报告水位与业务停服窗口对应。
 - CLI 的 DSN 只从 `PG_DSN` 读取；报告记录库名、库身份哈希和备份哈希，不记录 DSN 或用户名。
-- `restore-verify` 不自动派生 DSN：操作者须分别显式提供 `PG_DSN` 给 CLI（连接恢复目标库）与 `MCP_PG_DSN` 给其拉起的子 stdio MCP（子进程继承环境变量）。MCP 固定 13 工具，其中 10 个 DB 工具只读 `MCP_PG_DSN`（缺失返回统一配置错误，不回退到 `PG_DSN`），`mx_search` 在 MX 上游前预检；stdio 启动不依赖 PG。本验收不创建或授权生产角色，生产角色授权未执行；受限角色 SQL、回滚与验证见 [MCP 受限角色授权](mcp-pg-role.md)。
+- `restore-verify` 不自动派生 DSN：操作者须分别显式提供 `PG_DSN` 给 CLI（连接恢复目标库）与 `MCP_PG_DSN` 给其拉起的子 stdio MCP（子进程继承环境变量）。MCP 固定 14 工具，其中 11 个 DB 工具只读 `MCP_PG_DSN`（缺失返回统一配置错误，不回退到 `PG_DSN`），`mx_search` 在 MX 上游前预检；stdio 启动不依赖 PG。本验收不创建或授权生产角色，生产角色授权未执行；受限角色 SQL、回滚与验证见 [MCP 受限角色授权](mcp-pg-role.md)。
 - `pg_restore` 使用 `--single-transaction --exit-on-error --no-owner --no-privileges`。失败时目标恢复整体回滚；重试须换一个新的空库。
 
 ## 2. 备份源库
@@ -57,7 +57,7 @@ MCP_PG_DSN=postgresql://localhost/qstock_test_restore_221 \
 3. 在单事务中恢复完整备份。
 4. 比较 32 张现役表的列、类型、约束和索引定义。
 5. 比较各表行数，并按备份清单的抽样键复核整行哈希；空表显式记录为 0 行、空抽样。
-6. 启动一个真实 stdio MCP 会话，依次调用 `query_daily_qfq`、`query_index_daily`、`query_sw_board_daily`、`query_snapshot`、`query_board_data`、`query_collection_log`、`query_news`、`query_conclusions`（当前 13 工具 MCP 保留的数据库查询接口；四写工具已退出，此处不调用任何写工具或 DDL）。`query_board_data` 按 `market_indices → market_boards → zt_pool → strong_stocks → lhb_basic` 选择首个有数据的表，全空时使用 `market_indices`。契约允许的空结果属于正常响应。
+6. 启动一个真实 stdio MCP 会话，依次调用 `query_daily_qfq`、`query_index_daily`、`query_sw_board_daily`、`query_snapshot`、`query_board_data`、`query_collection_log`、`query_news`、`query_conclusions`（当前 14 工具 MCP 保留的数据库查询接口；四写工具已退出，此处不调用任何写工具或 DDL）。`query_board_data` 按 `market_indices → market_boards → zt_pool → strong_stocks → lhb_basic` 选择首个有数据的表，全空时使用 `market_indices`。契约允许的空结果属于正常响应。
 
 新增或更新工件：
 

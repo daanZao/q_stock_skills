@@ -5,7 +5,7 @@ strong_stocks 的固定采集入口（spec #111 交付形态：一次开发、�
 可挂定时任务）。承载决策：历史承载见 `docs/adr/0012`，三池换源同花顺官方
 数据服务（fuyao REST）与池内价格口径见 `docs/adr/0024`。
 
-> 职责时点（2026-12-16 #238）：CLI 是市场数据与 schema 的固定写入口；MCP 已固定 13 工具、只做查询（ADR 0022），原 MCP 写工具 `fetch_board_snapshot` 已退出。
+> 职责时点（2026-12-16 #238）：CLI 是市场数据与 schema 的固定写入口；MCP 已固定 14 工具、只做查询（ADR 0022），原 MCP 写工具 `fetch_board_snapshot` 已退出。
 
 ## 适用场景
 

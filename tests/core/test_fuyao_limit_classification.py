@@ -59,7 +59,10 @@ class _ScriptedHttp:
         outcome = self._outcomes.pop(0)
         if isinstance(outcome, BaseException):
             raise outcome
-        return outcome
+        if len(outcome) == 3:  # (status, payload, response_headers)
+            return outcome
+        status, payload = outcome
+        return status, payload, {}
 
 
 def _client(sleeps: list[float], **kwargs) -> "fuyao.FuyaoRestClient":

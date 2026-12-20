@@ -66,7 +66,12 @@ class _ScriptedHttp:
         if not self._outcomes:
             raise AssertionError("请求次数超出脚本预期")
         outcome = self._outcomes.pop(0)
-        return outcome
+        if isinstance(outcome, BaseException):
+            raise outcome
+        if len(outcome) == 3:  # (status, payload, response_headers)
+            return outcome
+        status, payload = outcome
+        return status, payload, {}
 
 
 def _install(monkeypatch, outcomes) -> _ScriptedHttp:

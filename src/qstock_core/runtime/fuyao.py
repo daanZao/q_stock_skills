@@ -77,6 +77,7 @@
 
 import json
 import logging
+import math
 import os
 import re
 import urllib.error
@@ -104,9 +105,13 @@ MIN_INTERVAL_S = 0.5
 RATE_LIMIT_BACKOFF_S = (1.0, 2.0, 4.0)  # 4001 限流（rate_limited 与缺失/未知 message）
 NETWORK_BACKOFF_S = (1.0, 2.0, 4.0)  # 网络错误与 5xxx：与限流分开的一份独立预算
 # `Retry-After` 等待上限（#309 D10 保守节奏模板「有 Retry-After 按其等待但上限 30s」）。
-# **截至 2026-12-20 未接线**：上游至今从未返回过该头（2026-12-19 复核无 `Retry-After`、
-# 无 `X-RateLimit-*`；2026-12-20 观测 6 次请求无任何限流头），故内核不读响应头；
-# 接上时按 `min(Retry-After, RETRY_AFTER_CAP_S)` 等待——待验证项。
+# **已接线（#309 收口）**：`FuyaoRestClient._request` 在 `code=4001` 且 message 属限流
+# （`rate_limited` / 缺失/未知；`daily_limited` 仍立即致命、不等待）时，若响应头带
+# `Retry-After`（数字秒，非法/负值忽略）则等 `min(值, RETRY_AFTER_CAP_S)` 后走**同一份**
+# 限流重试预算；无该头时等待序列与旧行为逐位相同（`(1,2,4)` 秒）。
+# **待验证**：上游至今从未返回过该头（2026-12-19 复核无 `Retry-After`、无 `X-RateLimit-*`；
+# 2026-12-20 观测 9 次请求无任何限流头，`docs/research/2026-12-20-fuyao-rate-limit-probe.md`
+# V1-d），故「按头等待」只是照 Spec 决策接线的**未验证缺省**，不是已验证结论。
 RETRY_AFTER_CAP_S = 30.0
 
 
@@ -118,6 +123,19 @@ class FuyaoRateLimit:
     各有一套，互不共享预算——本对象不读也不写别源的任何状态，退避预算挂在
     `FuyaoRestClient` 实例上（不是模块/全局）。客户端构造可注入自定义配置（测试接缝）；
     缺省值见模块头注「数据源纪律」，整组是**未验证缺省**（待验证）。
+
+    `max_requests_per_round`（#309 收口补齐的单轮请求上限）：缺省 `None` = 不设内核级
+    硬上限，由**各采集面自带的页数/批数上限**约束——`zt_pool` 三池每池每日
+    `MAX_PAGES=50` 页（区间回补 × 日期数 × 3 池）、`hot_pool` 所选榜数（1–2 次）、
+    `abnormal_monitor` 每状态 `ABNORMAL_MONITOR_MAX_PAGES=60` 页（`current`/`history`
+    各一轮）、`ipo_calendar` 每轮 6 次（2 `market` × 3 `status`，无分页）、
+    `financials-store` 每批 `MAX_BATCH_CODES=10` 只 × 报表数 × 期间数、`auction_snapshot`
+    每批 ≤100 只（全市场 ≥55 次/轮）、`stock_notice` 每票 ≤
+    `NOTICE_MAX_PAGES_PER_CODE=3` 页 × 池大小、`stock-list` 清单 ≤
+    `TICKER_LIST_MAX_PAGES=10` 页。传入正整数时由 `FuyaoRestClient` 对**每次 HTTP
+    请求尝试**（含重试）在**实例内**计数，超过即抛不可重试的
+    `FuyaoRoundRequestCapError`（`no_retry = True`）。该上限是 Spec #309 保守节奏模板
+    的**未验证缺省**（待验证），不是实测容量结论。
     """
 
     source: str = "fuyao"
@@ -125,6 +143,7 @@ class FuyaoRateLimit:
     rate_limit_backoff_s: tuple[float, ...] = RATE_LIMIT_BACKOFF_S
     network_backoff_s: tuple[float, ...] = NETWORK_BACKOFF_S
     retry_after_cap_s: float = RETRY_AFTER_CAP_S
+    max_requests_per_round: int | None = None
 
     @property
     def worst_case_attempts_per_request(self) -> int:
@@ -169,6 +188,16 @@ class FuyaoDailyLimitError(FetchError):
     **立即停本步**（不再发后续请求，issue #312），市场采集面按既有段级 error
     上报（`FetchError` 子类，行为不变）。`no_retry = True` 让
     `with_retry_fallback` 单次即弃、直接转下一个承载（不再打第二遍同一源）。
+    """
+
+    no_retry = True
+
+class FuyaoRoundRequestCapError(FetchError):
+    """fuyao 单轮请求上限已用尽（`FuyaoRateLimit.max_requests_per_round`，Spec #309
+    保守节奏模板，未验证缺省）。
+
+    对**每次 HTTP 请求尝试**（含重试）在客户端实例内计数，达到上限后不再发请求；
+    `no_retry = True` 让 `with_retry_fallback` 单次即弃、不再对同一源重打。
     """
 
     no_retry = True
@@ -223,20 +252,74 @@ def try_json_object(text: str) -> dict | None:
     return payload if isinstance(payload, dict) else None
 
 
-def http_get_json(url: str, headers: dict, timeout: float) -> tuple[int, dict]:
-    """单次 GET → (HTTP 状态码, 响应信封 dict)。传输错误/非 JSON 信封抛 FetchError。
+def _extract_response_headers(source) -> dict[str, str]:
+    """从 urlopen 响应 / HTTPError 取响应头 → `{小写名: 值}`。
 
-    HTTP 错误若响应体是合法信封（如 HTTP 429 + code=4001）则照常返回状态码与信封，
-    由调用方按 `code` 分派；否则视为传输级失败。
+    测试 fake 响应未必带 `headers` 属性 → 返回 `{}`（不视为错误）；大小写不敏感
+    归一，调用方可直接按小写名读取（如 `retry-after`）。
+    """
+    headers = getattr(source, "headers", None)
+    if headers is None:
+        info = getattr(source, "info", None)
+        if callable(info):
+            try:
+                headers = info()
+            except Exception:  # noqa: BLE001 - 取头失败按无头处理，不掩盖原响应
+                headers = None
+    if headers is None:
+        return {}
+    try:
+        items = headers.items()
+    except (AttributeError, TypeError):
+        return {}
+    try:
+        return {str(name).lower(): str(value) for name, value in items}
+    except (TypeError, ValueError):
+        return {}
+
+
+def parse_retry_after_seconds(response_headers: dict | None) -> float | None:
+    """从响应头读 `Retry-After`（**数字秒**）→ 非负浮点秒；不可用 → None。
+
+    缺失、空串、非数字（`Retry-After` 的 HTTP-date 形态不解析）、负数、NaN/Inf
+    一律返回 None（调用方按「无该头」处理，退回限流退避序列），不猜测。
+    """
+    if not response_headers:
+        return None
+    raw = None
+    for name, value in response_headers.items():
+        if str(name).lower() == "retry-after":
+            raw = value
+            break
+    if raw is None:
+        return None
+    try:
+        seconds = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return seconds
+
+
+def http_get_json(url: str, headers: dict, timeout: float) -> tuple[int, dict, dict]:
+    """单次 GET → (HTTP 状态码, 响应信封 dict, 响应头 `{小写名: 值}`)。
+
+    传输错误/非 JSON 信封抛 FetchError。HTTP 错误若响应体是合法信封（如 HTTP 429 +
+    code=4001）则照常返回状态码、信封与该错误响应的头，由调用方按 `code` 分派；
+    否则视为传输级失败。第三项供 `FuyaoRestClient._request` 读 `Retry-After`
+    （#309 保守节奏模板）；无该头的响应与旧行为逐位相同。
     """
     req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             status = int(getattr(resp, "status", None) or 200)
             body = resp.read().decode("utf-8", errors="replace")
+            response_headers = _extract_response_headers(resp)
     except urllib.error.HTTPError as e:
         status = int(e.code)
         body = ""
+        response_headers = _extract_response_headers(e)
         try:
             body = e.read().decode("utf-8", errors="replace")
         except Exception:  # noqa: BLE001 - 错误页读取失败不掩盖原始 HTTP 错误
@@ -246,13 +329,13 @@ def http_get_json(url: str, headers: dict, timeout: float) -> tuple[int, dict]:
             raise RetryableNetworkFailure(
                 f"fuyao HTTP 错误：status={e.code}（响应体非 JSON 信封）", cause=e
             ) from e
-        return status, payload
+        return status, payload, response_headers
     except Exception as e:  # noqa: BLE001 - URLError/超时/TLS 断连等传输错误
         raise RetryableNetworkFailure(f"fuyao 传输错误：{e}", cause=e) from e
     payload = try_json_object(body)
     if payload is None:
         raise RetryableNetworkFailure(f"fuyao 返回非法 JSON 信封：status={status}")
-    return status, payload
+    return status, payload, response_headers
 
 
 class FuyaoRestClient:
@@ -262,6 +345,8 @@ class FuyaoRestClient:
     负责拼 URL、解析 `data` 与映射。`sleep` 可注入（测试断言间隔用，不真睡）。
     节流/退避参数来自 `rate_limit`（`FuyaoRateLimit`，缺省 `DEFAULT_RATE_LIMIT`）：
     这套参数**只属于 fuyao**，预算状态挂在实例上（不跨实例、不跨源共享，#327）。
+    单轮请求尝试计数（`max_requests_per_round`）同样按**实例**累计（含重试），
+    超限即抛 `FuyaoRoundRequestCapError`（`no_retry = True`）。
     """
 
     def __init__(
@@ -280,6 +365,8 @@ class FuyaoRestClient:
         self._rate_limit = DEFAULT_RATE_LIMIT if rate_limit is None else rate_limit
         # 已发过请求且此后未等待 → 下一请求前补足最短间隔（串行节流状态，按实例）
         self._requested = False
+        # 本实例已发起的 HTTP 请求尝试次数（含重试；单轮请求上限按实例计数，按实例）
+        self._request_attempts = 0
 
     # ------------------------------------------------------------ 节流（串行）
     def _wait(self, seconds: float) -> None:
@@ -292,17 +379,34 @@ class FuyaoRestClient:
             self._wait(self._rate_limit.min_interval_s)
         self._requested = True
 
+    def _charge_request_attempt(self, context: str) -> None:
+        """每次 HTTP 请求尝试（含重试）先计数再发；超过单轮上限即拒发、不重试。
+
+        `max_requests_per_round is None` = 不设内核硬上限（由各采集面自带的页数/批数
+        上限约束）；设正整数时达到上限后抛 `FuyaoRoundRequestCapError`（`no_retry`）。
+        """
+        cap = self._rate_limit.max_requests_per_round
+        if cap is not None and self._request_attempts >= cap:
+            raise FuyaoRoundRequestCapError(
+                f"fuyao 单轮请求上限已用尽（max_requests_per_round={cap}，"
+                f"{context}）：不再发请求、不重试，下一轮采集重跑"
+            )
+        self._request_attempts += 1
+
     # ------------------------------------------------------------ 单次请求（含退避预算）
     def _request(self, api_key: str, url: str, *, context: str) -> dict:
-        """单次 GET 请求（含两份有界退避预算）→ 成功信封 dict。
+        """单次 GET 请求（含两份有界退避预算 + 可选单轮请求上限）→ 成功信封 dict。
 
         `context` 只进日志/错误文案（如 `page=1` / `list_type=hot` / `statement=income`）。
         成功判定 = HTTP 200 且 `code == 0`（官方契约）。其余按官方错误处理逻辑：
-        限流预算内重试 `code=4001`（`rate_limited`，及缺失/未知 message）；网络预算内
+        限流预算内重试 `code=4001`（`rate_limited`，及缺失/未知 message；响应头带
+        数字秒 `Retry-After` 时等 `min(值, retry_after_cap_s)` 后走同一份限流预算，
+        无该头时等待序列与旧行为逐位相同）；网络预算内
         重试网络错误（传输层、非 JSON 信封的 HTTP 错误、HTTP 200 非 JSON 响应体）与
         `5000..5999`；`daily_limited`（裸词与「前缀 + `;`/end」两种形态，判据见
         `limit_message_kind`）、`2003` 与其余 `1xxx`/`2xxx` 立即致命不重试。
-        预算耗尽一律 FetchError（`2003` 是 `FuyaoConfigError`）。
+        预算耗尽一律 FetchError（`2003` 是 `FuyaoConfigError`）；`FuyaoRateLimit.
+        max_requests_per_round` 用尽 → `FuyaoRoundRequestCapError`（`no_retry = True`）。
         """
         rate_backoff = self._rate_limit.rate_limit_backoff_s
         net_backoff = self._rate_limit.network_backoff_s
@@ -310,9 +414,12 @@ class FuyaoRestClient:
         rate_retries = 0
         net_retries = 0
         while True:
+            self._charge_request_attempt(context)
             self._before_request()
             try:
-                status, payload = http_get_json(url, headers, self._timeout)
+                status, payload, response_headers = http_get_json(
+                    url, headers, self._timeout
+                )
             except RetryableNetworkFailure as exc:
                 if net_retries >= len(net_backoff):
                     raise FetchError(
@@ -341,12 +448,24 @@ class FuyaoRestClient:
                 # rate_limited 与缺失/未知 message 同一份限流预算（官方：请求过快请
                 # 降频退避；遇到其他限流提示请降低并发量并稍后重试）。
                 if rate_retries < len(rate_backoff):
-                    wait = rate_backoff[rate_retries]
                     rate_retries += 1
-                    log.warning(
-                        "fuyao 限流 4001（kind=%s，message=%r，HTTP %s，%s）：%.1fs 后第 %d 次重试",
-                        kind, message, status, context, wait, rate_retries,
-                    )
+                    retry_after = parse_retry_after_seconds(response_headers)
+                    if retry_after is not None:
+                        # Spec #309 D10 保守节奏模板：有 Retry-After 按其等待但上限
+                        # retry_after_cap_s（未验证缺省：上游从未返回过该头，待验证）。
+                        wait = min(retry_after, self._rate_limit.retry_after_cap_s)
+                        log.warning(
+                            "fuyao 限流 4001（kind=%s，message=%r，HTTP %s，%s）："
+                            "响应头 Retry-After=%.3gs → 等待 %.1fs 后第 %d 次重试",
+                            kind, message, status, context, retry_after, wait,
+                            rate_retries,
+                        )
+                    else:
+                        wait = rate_backoff[rate_retries - 1]
+                        log.warning(
+                            "fuyao 限流 4001（kind=%s，message=%r，HTTP %s，%s）：%.1fs 后第 %d 次重试",
+                            kind, message, status, context, wait, rate_retries,
+                        )
                     self._wait(wait)
                     continue
                 raise FetchError(
@@ -394,9 +513,11 @@ __all__ = [
     "limit_message_kind",
     "FuyaoConfigError",
     "FuyaoDailyLimitError",
+    "FuyaoRoundRequestCapError",
     "RetryableNetworkFailure",
     "FuyaoRestClient",
     "resolve_api_key",
     "try_json_object",
+    "parse_retry_after_seconds",
     "http_get_json",
 ]

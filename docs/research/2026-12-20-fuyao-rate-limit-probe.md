@@ -117,8 +117,12 @@ Spec [#309](https://github.com/daanZao/q_stock_skills/issues/309) §8 D10，拍�
 - **V1-c 429 的 `message` 真实形状**：本轮未触发，`User quota exceeded: …` 前缀形态仍只有
   官方 SDK/CLI 源码依据（`docs/research/2026-12-19-ths-hot-list-fuyao-api.md` §8 + §6 疑点 13），
   线上响应未实测 → **待验证**（判据修复按「两种形态都命中」实现，见 §5）。
-- **V1-d `Retry-After` 上限 30 s 的接线**：上游从未返回该头 → 内核**不读响应头**，
-  `RETRY_AFTER_CAP_S` 只作已记录的参数声明（待验证）。
+- **V1-d `Retry-After` 上限 30 s 的接线**：上游从未返回该头 → **接线行为本身也未经真实响应验证**。
+  #309 收口后内核已读响应头：`code=4001` 且 message 属限流（`rate_limited`/缺失/未知；
+  `daily_limited` 仍立即致命、不等待）时，若头里是**数字秒**（缺失/非数字/负值忽略）就等
+  `min(值, RETRY_AFTER_CAP_S=30s)` 后走同一份限流重试预算；**无该头时等待序列与旧行为逐位
+  相同**（`(1,2,4)` 秒）。上游至今没给过该头，故「按头等待」只是照决策接线的**未验证缺省 /**
+  **待验证**，不是「已确认真实限流响应会带该头」的结论（回归 `tests/core/test_fuyao_round_controls.py`）。
 - **V1-e 并发上限**：不做并发（ADR 0012）→ 永不实测，按「未采用任何并发」处理。
 - **V1-f 退避序列长度与真实限流窗口是否匹配**：本轮未触发限流 → 未验证。
 - **V1-g TLS EOF 的自动重试恢复率**：本轮探针**不重试**（停整轮），生产内核的
@@ -149,13 +153,20 @@ Spec [#309](https://github.com/daanZao/q_stock_skills/issues/309) §8 D10，拍�
 | --- | --- | --- | --- |
 | **baostock** | `baostock_throttle.ThrottlePolicy`（区间节流）、`baostock_api.DEFAULT_RETRY_BACKOFF_S = 1.5` / `DEFAULT_TIMEOUT_S = 60.0`、`baostock_lease.WARN_AT/STOP_AT = 45,000/50,000`（本地自然日协议动作预算）、`baostock_breaker.ConnectionFailureBreaker(threshold=3)` | 50–888 ms 区间节流；异常重试固定 1.5 s | 长期安全性与 TPS **待验证**（ADR 0019 / #225），**本票不动** |
 | **妙想 MX** | `mx_quota.MxQuota`（`MX_DAILY_LIMIT` / `MX_DAILY_LIMIT_<SKILL>`，文件 `MX_QUOTA_FILE`） | 缺省 20 次/日/skill | 保守缺省（issue #23/T1），**本票不动** |
-| **fuyao** | `qstock_core.runtime.fuyao.FuyaoRateLimit`（`DEFAULT_RATE_LIMIT`）：`min_interval_s` / `rate_limit_backoff_s` / `network_backoff_s` / `retry_after_cap_s` + 派生 `worst_case_attempts_per_request` | 0.5 s 串行；限流 `(1,2,4)` s×3；网络 `(1,2,4)` s×3；单请求最坏 7 次；`Retry-After` 上限 30 s（**未接线**） | **未验证缺省**（用户 2026-12-19 决策，ADR 0024），待验证 |
+| **fuyao** | `qstock_core.runtime.fuyao.FuyaoRateLimit`（`DEFAULT_RATE_LIMIT`）：`min_interval_s` / `rate_limit_backoff_s` / `network_backoff_s` / `retry_after_cap_s` / `max_requests_per_round` + 派生 `worst_case_attempts_per_request` | 0.5 s 串行；限流 `(1,2,4)` s×3；网络 `(1,2,4)` s×3；单请求最坏 7 次；`Retry-After` 上限 30 s（已接线、无该头与旧行为逐位相同）；单轮请求上限 `max_requests_per_round` 缺省 `None` = 由各采集面自带页数/批数上限约束 | **未验证缺省**（用户 2026-12-19 决策，ADR 0024；#309 收口接线，ADR 0028），待验证 |
 
 - 三个源**互不共享预算**：fuyao 的秒间隔/退避只在 `FuyaoRateLimit` 一处，baostock 与妙想不读它；
   反向也不读。`fallback.RETRY_BACKOFF_S`（跨源 fallback 的同源重试序列 `(0.5,1,2)`，±25% 抖动）
   **不是**任何源的节奏参数，fuyao 内核也不读它（`_request` 只读自己注入的 `FuyaoRateLimit`）。
 - fuyao 的退避预算挂在 **`FuyaoRestClient` 实例**上（不是模块/全局）：实例 A 烧完 3 档限流预算后，
   实例 B 仍是完整预算。
+- **#309 收口接线（未验证缺省，待验证）**：`Retry-After` 上限 30 s（`code=4001` 且 message 属
+  限流、响应头带数字秒时等 `min(值, 30s)` 后走同一限流预算；`daily_limited` 仍立即致命不等待；
+  无该头时等待序列与旧行为逐位相同）与 `FuyaoRateLimit.max_requests_per_round` 单轮请求上限
+  （缺省 `None` = 由各采集面自带页数/批数上限约束；设正整数时按**每次 HTTP 请求尝试**含重试在
+  客户端实例内计数，超限抛不可重试的 `FuyaoRoundRequestCapError`）已接线，回归
+  `tests/core/test_fuyao_round_controls.py`。上游至今从未返回 `Retry-After`、单轮上限也无实测
+  容量依据 → 两者都**保持「未验证缺省 / 待验证」措辞**，不得写成已验证结论。
 - 隔离测试：`tests/core/test_source_rate_limits.py`（钉三源各自的参数归属、「fuyao 撞限退避期间
   baostock 节流序列与预算计数一字不动」、「fuyao 活动不消耗 baostock 日预算/熔断计数/妙想日配额」
   及反向）。

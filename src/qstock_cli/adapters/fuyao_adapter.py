@@ -164,7 +164,7 @@ import urllib.parse
 import urllib.request  # 既有测试经本模块 patch urlopen（monkeypatch urllib.request）
 from datetime import datetime, timedelta, timezone
 from typing import Sequence
-from ._num import _first, _gu, _int, _num, _wan
+from ._num import _first, _int, _num, _wan
 from qstock_core.domain.errors import FetchError
 # 传输内核再导出（#312 下沉 core）：常量与入口保持原有引用点可用，行为零漂移。
 from qstock_core.runtime.fuyao import (
@@ -2150,7 +2150,7 @@ def probe(timeout: float | None = None) -> dict:
     url = f"{BASE_URL}{LIMIT_UP_POOL_PATH}?{params}"
     headers = {"X-api-key": api_key, "Accept": "application/json"}
     try:
-        status, payload = _http_get_json(url, headers, adapter._timeout)
+        status, payload, _response_headers = _http_get_json(url, headers, adapter._timeout)
     except (_RetryableNetworkFailure, FetchError) as e:
         return {"reachable": False, "banned": False, "detail": str(e)}
     code = payload.get("code")

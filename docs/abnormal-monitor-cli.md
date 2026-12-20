@@ -5,7 +5,7 @@
 `monitor_label` 逐字保留、不二次分类。票面与拍板见 [#330](https://github.com/daanZao/q_stock_skills/issues/330)
 （Spec #309 簇 C 的 C1、D4 拍板：#310）。
 
-> 职责时点（#238/#330）：CLI 是市场数据与 schema 的固定写入口；MCP 固定 13 工具、只做查询，
+> 职责时点（#238/#330）：CLI 是市场数据与 schema 的固定写入口；MCP 固定 14 工具、只做查询，
 > `abnormal_monitor` **暂无 MCP 查询面**（消费方另立票）。
 
 ## 适用场景
@@ -160,7 +160,7 @@ abnormal-monitor` 与 `--state history` 两次执行，打真实上游
 
 ## 数据库变更脚本与回滚（AGENTS.md 数据库纪律）
 
-- 新库：`scripts/qstock_schema.sql`（已按 24 表重生成）或 `qstock-scheduler init`。
+- 新库：`scripts/qstock_schema.sql`（已按 32 表重生成）或 `qstock-scheduler init`。
 - 存量库迁移（幂等，`CREATE TABLE/INDEX IF NOT EXISTS`）：
 
 ```bash

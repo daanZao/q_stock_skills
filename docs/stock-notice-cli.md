@@ -188,7 +188,7 @@ qstock-scheduler stock-notice --limit 2
 
 ## 数据库变更脚本与回滚（AGENTS.md 数据库纪律）
 
-- 新库：`scripts/qstock_schema.sql`（已按 26 表重生成）或 `qstock-scheduler init`。
+- 新库：`scripts/qstock_schema.sql`（已按 32 表重生成）或 `qstock-scheduler init`。
 - 存量库迁移（幂等，`CREATE TABLE/INDEX IF NOT EXISTS`）：
 
 ```bash

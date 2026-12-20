@@ -131,8 +131,8 @@ psql "$ADMIN_DSN"
 
 **现役契约（#239）**：
 
-- CLI 数据命令与核心默认使用写账号 `PG_DSN`；CLI 的 32 个命令不变。
-- MCP 使用显式受限账号 `MCP_PG_DSN`，不回退到 `PG_DSN`。缺失时 10 个 DB 工具返回明确配置错误；连接失败沿用统一错误契约；stdio server 启动本身不依赖数据库可达。
+- CLI 数据命令与核心默认使用写账号 `PG_DSN`；CLI 的 34 个命令不变。
+- MCP 使用显式受限账号 `MCP_PG_DSN`，不回退到 `PG_DSN`。缺失时 11 个 DB 工具返回明确配置错误；连接失败沿用统一错误契约；stdio server 启动本身不依赖数据库可达。
 - DSN 形态为 `postgresql://qstock_mcp@host:5432/目标库`，密码经 `.pgpass`/service/密钥管理提供，不写入仓库或命令行；示例中不得出现明文密码。
 - 运行时接入由 `tests/mcp/test_mcp_dsn.py` 与 `tests/integration/test_mcp_stdio_dsn.py` 覆盖，授权/回滚矩阵由 `tests/integration/test_mcp_pg_role.py` 在隔离库覆盖；隔离测试均不能替代生产授权与生产只读验证。
 
@@ -249,7 +249,7 @@ PGOPTIONS="-c qstock.expected_database=$EXPECTED_DB" \
 
 ### 运行时回滚（#239）
 
-- 当前版本不支持从 `MCP_PG_DSN` 回退到 `PG_DSN`：删除或未配置 `MCP_PG_DSN` 时，MCP 的 10 个 DB 工具会明确返回 `MCP_PG_DSN` 配置错误（`mx_search` 在上游调用前返回），不会改用 `PG_DSN`。
+- 当前版本不支持从 `MCP_PG_DSN` 回退到 `PG_DSN`：删除或未配置 `MCP_PG_DSN` 时，MCP 的 11 个 DB 工具会明确返回 `MCP_PG_DSN` 配置错误（`mx_search` 在上游调用前返回），不会改用 `PG_DSN`。
 - 需要退回旧的单 `PG_DSN` 行为时，必须部署旧版本代码并按旧版本配置 `PG_DSN`；仅修改环境变量无法让当前版本回退。
 - 临时停用 MCP 数据库访问可先执行回滚 SQL（`NOLOGIN` 并清空目标库权限）；此时 MCP 以受限角色连接会失败并返回错误。恢复时先按本节重新授权，再恢复 `MCP_PG_DSN` 配置并重启 stdio client。
 - 运行时回滚与 SQL 回滚互不替代；回滚/重授权不改写环境变量，操作者须同步更新 MCP client 配置。

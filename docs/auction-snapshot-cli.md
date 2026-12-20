@@ -5,7 +5,7 @@
 行 B1 与 §5.2；拍板 #310 D2「做，数据可以全面一点」；实施票
 [#328](https://github.com/daanZao/q_stock_skills/issues/328)。
 
-> 职责时点（#238/#328）：CLI 是市场数据与 schema 的固定写入口；MCP 固定 13 工具、
+> 职责时点（#238/#328）：CLI 是市场数据与 schema 的固定写入口；MCP 固定 14 工具、
 > 只做查询，`auction_snapshot` **本轮没有 MCP 查询面**（新增读面要改 ADR 0022 的工具数，
 > 另立票）。本轮读面只 CLI。
 
@@ -200,7 +200,7 @@ qstock-scheduler auction-snapshot --all-market
 
 ## 数据库变更脚本与回滚（AGENTS.md 数据库纪律）
 
-- 新库：`scripts/qstock_schema.sql`（已按 24 表重生成）或 `qstock-scheduler init`。
+- 新库：`scripts/qstock_schema.sql`（已按 32 表重生成）或 `qstock-scheduler init`。
 - 存量库迁移（幂等，`CREATE TABLE/INDEX IF NOT EXISTS`）：
 
 ```bash

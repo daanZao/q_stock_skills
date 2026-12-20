@@ -11,7 +11,9 @@ fuyao REST `GET /api/news/notice/list`（`X-api-key: HITHINK_FINANCE_API_KEY`；
 重点池（写死并披露，Spec #309 D3 拍板）：当日 `zt_pool`（三池 zt/dt/zb）∪ 当日
 `hot_pool` 快照 ∪ 当日 `lhb_basic` ∪ **当日成交额前 75**（`stock_daily_qfq` 单日
 `amount` 降序，沿用 daily-review #294「成交额前 75」口径，走共享只读
-`select_amount_rank`）。**池外公司的公告本表没有**——`thscode` 是必填入参，按票查询，
+`select_amount_rank`；**`stock_daily_raw` 未参与**——票面写的「`stock_daily_qfq` /
+`stock_daily_raw` 当日 `amount` 降序」按「与 daily-review #294 同一口径」收敛为只读
+`stock_daily_qfq` 一张表，raw 是内部事实、不形成公共排行口径）。**池外公司的公告本表没有**——`thscode` 是必填入参，按票查询，
 全市场 5,500 只 = 5,500 请求/日不可行，所以不做全市场公告。每次运行按 `pool_date`
 整日替换 `stock_notice_pool` 快照落**完整定义**的 code 列表（`sources` 标签 + 成交额
 名次），让「为什么只采这些」可复算可查；`--limit` 只截断本轮**实际请求**的票数（按
@@ -108,7 +110,8 @@ def compute_notice_pool(conn, pool_date: str) -> dict:
     "disclosure"}`；`codes` 按 `stock_code` 升序（确定性顺序 → `--limit` 截断可复现）。
     无法映射 `thscode` 的 code 跳过并列进 `unmapped`（不伪造）。四源口径见
     `_SOURCE_NOTES`；`amount_top75` 走共享只读 `select_amount_rank`（daily-review #294
-    同一排序：`amount` 降序、同额 `stock_code` 升序决胜、`amount IS NULL` 剔除）。
+    同一排序：`stock_daily_qfq` 当日 `amount` 降序、同额 `stock_code` 升序决胜、
+    `amount IS NULL` 剔除；**`stock_daily_raw` 未参与**）。
     """
     sources_by_code: dict[str, list[str]] = {}
     composition: dict[str, int] = {}

@@ -7,11 +7,11 @@
 ### 项目定位
 
 **MCP 数据服务**:
-本项目的核心交付物：一个 MCP server，作为旧 B/S 分析系统 Server 端的替代品，直接向 AI agent 提供市场数据查询、透传、资讯与分析结论持久化能力。市场数据与存量库 schema 迁移的生产写方统一为 CLI；空库 schema 初始化由独立 SQL 快照承担，MCP 不执行市场数据写入或 DDL；资讯与业务产物是指定的可写例外。2026-12-16 #238 起当前 MCP 恰好为 ADR 0022 的 13 工具（市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传）；四个旧市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）已退出 MCP 工具面，核心逻辑保留供 CLI 调用。
+本项目的核心交付物：一个 MCP server，作为旧 B/S 分析系统 Server 端的替代品，直接向 AI agent 提供市场数据查询、透传、资讯与分析结论持久化能力。市场数据与存量库 schema 迁移的生产写方统一为 CLI；空库 schema 初始化由独立 SQL 快照承担，MCP 不执行市场数据写入或 DDL；资讯与业务产物是指定的可写例外。2026-12-16 #238 起当前 MCP 恰好为 ADR 0022 的 14 工具（#294 票 A 新增 `query_amount_rank`；市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传）；四个旧市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）已退出 MCP 工具面，核心逻辑保留供 CLI 调用。
 _Avoid_: 后端、B/S 服务
 
 **CLI 写库 / MCP 消费**:
-市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、三大报表、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。市场采集与派生只经 CLI（当前 34 个命令，含 `sw-dict --file PATH`/在线 `sw-dict`、`sw-meta`、热榜快照 `hotpool`、qfq 事件旁证 `qfq-event-witness`（#314，只读）与三大报表落库 `financials-store`（#331），相关写路径显式执行 `ensure_schema`）。空库 schema 初始化由现役 DDL 生成的独立 SQL 快照承担；CLI 继续提供幂等建表、轻量数据初始化和存量库 schema 迁移，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。配置契约（#239 已实现）：MCP 的 10 个 DB 工具只读独立受限 `MCP_PG_DSN`（缺失返回统一配置错误，不回退到 `PG_DSN`），CLI/核心默认使用 `PG_DSN`；生产授权未执行。两端入口与测试各自独立，共同能力只经显式共享核心复用，表结构是两端共同契约。
+市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、三大报表、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。市场采集与派生只经 CLI（当前 34 个命令，含 `sw-dict --file PATH`/在线 `sw-dict`、`sw-meta`、热榜快照 `hotpool`、qfq 事件旁证 `qfq-event-witness`（#314，只读）与三大报表落库 `financials-store`（#331），相关写路径显式执行 `ensure_schema`）。空库 schema 初始化由现役 DDL 生成的独立 SQL 快照承担；CLI 继续提供幂等建表、轻量数据初始化和存量库 schema 迁移，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。配置契约（#239 已实现）：MCP 的 11 个 DB 工具只读独立受限 `MCP_PG_DSN`（缺失返回统一配置错误，不回退到 `PG_DSN`），CLI/核心默认使用 `PG_DSN`；生产授权未执行。两端入口与测试各自独立，共同能力只经显式共享核心复用，表结构是两端共同契约。
 _Avoid_: MCP 市场数据写入、MCP 初始化、MCP DDL、MCP 与 CLI 共用写账号、CLI/MCP 互相依赖、独立 SQL 承担旧库迁移
 
 **生产库**:
@@ -248,6 +248,21 @@ _Avoid_: 跨换源日比炸板率趋势、把官方含 ST 口径与旧源不含 
 **热榜快照（`hot_pool`）**:
 同花顺官方 fuyao 当前榜两端点（`hot-stock-list` 热股榜 / `skyrocket-list` 飙升榜，`period=day`、`limit=100`，无分页）按 CLI **执行时刻**落 `hot_pool` 当日快照（ADR 0025，issue #292）：业务键 `(snap_date, list_type, stock_code)`，`snap_date` 是执行时刻的上海自然日（非交易日也落，**不是**交易日），`snap_ts` 记响应 `data.timestamp` 原值仅审计；`heat` 按上游原串 text 落库不转数值。按 `(snap_date, list_type)` 整日整榜原子替换，同日重跑覆盖当日快照、跨日互不覆盖；两榜各自独立成败（失败入 `partial_error`，全败 error）。`hot-stock-list-history` 日榜、`hot-stock-rank-trend`、`period=hour` 榜不落库。
 _Avoid_: 把 `snap_date` 当交易日、把当前榜当 history 当日日榜、把 `heat` 当数值聚合、自称每日一次守卫（快照语义下同日重跑就是要覆盖）、用 `hot_pool` 当逐交易日必备面
+
+**打新日历（`ipo_calendar`）**:
+同花顺官方 fuyao `a-share/ipo/calendar-list` 的 A 股打新日历事实表（Spec #309 D7，issue #332，CLI `ipo-calendar`）：业务键 `(market, thscode, subscription_date)`，`market` ∈ `sh_sz`/`bj` 与每组查询 `status` ∈ `upcoming`/`subscribable`/`awaiting_listing`（2 × 3 = 每轮 6 请求，无分页）；`issue_price` 单位是**元**（价格不是金额，ADR 0006 万元约定不适用、不 ÷10000），`subscription_date`/`listing_date` 落库为 `yyyymmdd`、`listing_date` 上游 `null` 表示未确定 → NULL 不补造；各组按业务键 upsert、不做整日删除。**按天采即积累、过去的新股日历不可回补**。
+
+**异动监控（`abnormal_monitor`）**:
+同花顺官方 fuyao `a-share/special-data/abnormal-monitor-list` 的在监记录表（Spec #309 D4，issue #330，CLI `abnormal-monitor`）：业务键 `(thscode, monitor_start_date, monitor_type)`。语义是**交易所认定 + 平台归类 = O1/O3 混合**——`monitor_type`/`monitor_label` 逐字原样落库、不二次分类，读方不得把类型码当交易所结论；`monitor_start_date`/`end_date` 由毫秒戳按 Asia/Shanghai 折算 `yyyymmdd`。`pagination.total` 可为 `null`、不当完整集合，落库内容是「当时能取到的记录」而非完整历史全集；按业务键 upsert、不删上游撤下的旧行。
+
+**三大报表落库（三张财务事实表）**:
+同花顺官方 fuyao 的利润表／资产负债表／现金流量表分别落 `income_statement`／`balance_sheet`／`cash_flow_statement` 三张自有事实表（Spec #309 D8，issue #331，CLI `financials-store`）：业务键 `(thscode, report_period, report_type)`，科目名逐字照上游落列、金额原币元 ÷10000 落万元（ADR 0006，`basic_eps` 元/股不套万元），换算只在适配器映射层；`report_period` 由 `period_end_ms` 按 Asia/Shanghai 折算，上游 `null` 保持 NULL 不补零。**`financials/indicators` 不落库**（加权/扣非/同比基期公式未给，继续只走透传）。
+
+**集合竞价快照（`auction_snapshot`）**:
+同花顺官方 fuyao `a-share/auction/snapshot` 的集合竞价快照事实表（Spec #309 §5.2，issue #328，CLI `auction-snapshot`）：业务键 `(trade_date, thscode)`，**只落 `stage=final`**（`live` 不请求也不落库）。响应无日期字段、`data.timestamp` 是响应组装时刻 → `trade_date` 取本地交易日历判定且门设在发请求之前；非交易日或交易日 09:25 前只落 `planned_absent` 占位台账（零请求、零业务行、不算失败）。`auction_volume` 上游是手且可带小数 → ×100 落股；`auction_amount`/`float_market_cap` 元 → 万元；按 `(trade_date, thscode)` upsert 覆盖同码行、绝不删行；**错过竞价时点不可回补**，不做历史回填。
+
+**个股公告列表（`stock_notice`）与重点池（`stock_notice_pool` / `stock_notice_cursor`）**:
+同花顺官方 fuyao `news/notice/list` 的个股公告列表元数据表（Spec #309 簇 D，issue #329，CLI `stock-notice`）：业务键 `(thscode, seq)`，只落列表元数据 + 原文链接，**不请求 `notice/detail`、不落上游生成解读**（O4）；每票增量水位落游标表 `stock_notice_cursor`（无游标不许全量重翻历史，有游标遇旧即停）。**重点池** = 当日 `zt_pool` 三池 ∪ 当日 `hot_pool` 快照 ∪ 当日 `lhb_basic` ∪ 当日成交额前 75（取 `stock_daily_qfq` 当日 `amount` 降序，沿用 daily-review #294 口径，`stock_daily_raw` 未参与），每次运行按 `pool_date` 整日替换落完整定义快照 `stock_notice_pool`，`--limit` 只截断本轮实发请求票数并披露 `partial_run`。**池外公司的公告本表没有**——`thscode` 必填，不做全市场公告。
 
 **池历史滚动窗口**:
 官方涨跌停池接口只提供「今日 −1 年」滚动窗口（实测 2025-12-18 可取、2025-12-01 返回 `1002`）；窗口之外的池历史只能来自既有库内数据，不能重采或补采。
