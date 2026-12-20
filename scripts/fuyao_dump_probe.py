@@ -308,9 +308,10 @@ def estimate_size(download_url: str, pacer: Pacer, timeout: float) -> dict:
 def download_full(download_url: str, out_path: Path, pacer: Pacer, timeout: float) -> dict:
     """把预签名链接流式落盘到仓库外路径；只记录尺寸、耗时与安全响应头（不记录 URL）。
 
-    2026-12-20 第 1 天实测：`daily-k`（183.9 MB）在 352 秒后被对端提前断流，只落 59.1 MiB；
-    故记录 `complete`（bytes_written == content-length）与 `parquet_magic`（首 4 字节，
-    判断是否是可解析的 Parquet 头；断流文件读不到 footer）。
+    2026-12-20 第 1 天实测：`daily-k`（183.9 MB）352 秒后只落 59.1 MiB（未下完）；当时脚本是草稿版没记
+    `complete`/`error`，故「对端 EOF 还是我方读超时/中断」未定，本函数现记录 `complete`
+    （bytes_written == content-length）、`error`（提前断流 / 异常类型）与 `parquet_magic`（首 4 字节，
+    断流文件读不到 footer）以便下一次直接区分。
     """
     pacer.wait()
     observed_at = now_cst()
