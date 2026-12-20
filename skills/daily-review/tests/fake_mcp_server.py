@@ -19,6 +19,10 @@
   - query_daily_qfq：stock_code → 以 end 为末日的 60 个工作日行；北交所代码返回
     empty_kind=outside_qfq_universe；FAILING_CODE 返回 status=error（降级测试用）；
   - query_collection_log：固定台账行（boards / zt_pool / ...）。
+  zt_pool（三池，#291）：ZT_ANCHOR 当日返回 zt 3 / dt 1 / zb 2 行；回溯窗口 T-10..T-1
+  逐日确定性产出（含缺池日与只出现在窗口内的 600099）、台账行带 partial_error 段。
+  环境变量 FAKE_MCP_ZT_LEDGER_OFF=1 → 不返回窗口台账行（验证「台账无行按未采集同等」）。
+  环境变量 FAKE_MCP_BOARDS_HOLE=<yyyymmdd> → 该交易日 market_boards 无行（排名矩阵缺日列）。
 
 成交额前 N 的代码表以 _TOP_CODES 为准（含北交所代码，验证 Universe 外降级）。
 """
@@ -65,6 +69,27 @@ BOARDS = (
     ("industry_l1", "110000", "农林牧渔"),
     ("industry_l2", "480100", "银行Ⅱ"),
 )
+
+# 三池（#291）：锚定 ZT_ANCHOR（与 test_review_runner.TRADE_DATE 一致）。
+ZT_ANCHOR = "20261217"
+# 今日三池行：zt 3 / dt 1 / zb 2。600002/600005 在回溯窗口内无记录（验证 L3 只列有历史的）
+ZT_TODAY_POOLS: dict[str, list[tuple[str, int | None]]] = {
+    "zt": [("600001", 3), ("600002", 1), ("600003", 5)],
+    "dt": [("600004", None)],
+    "zb": [("600005", None), ("600006", None)],
+}
+# 回溯窗口 T-10..T-1（下标 = _weekdays(ZT_ANCHOR, 11)[:-1] 升序下标）每日缺池
+ZT_WINDOW_MISSING: dict[int, tuple[str, ...]] = {
+    1: ("dt", "zb"),
+    4: ("zt",),
+    7: ("zt", "dt", "zb"),
+}
+# 三池个股的申万一级归属（其余代码一律银行，保持既有归属测试不变）
+POOL_INDUSTRY_BY_CODE = {
+    "600004": ("490000", "非银金融", "490100", "证券Ⅱ"),
+    "600005": ("430000", "房地产", "430100", "房地产开发"),
+    "600006": ("430000", "房地产", "430100", "房地产开发"),
+}
 
 
 def _weekdays(end: str, count: int) -> list[str]:
@@ -122,6 +147,8 @@ def _board_rows(trade_date: str) -> list[dict]:
         return []
     if day.weekday() >= 5:
         return []
+    if trade_date == os.environ.get("FAKE_MCP_BOARDS_HOLE"):
+        return []  # 模拟当日 trend 缺日（验证排名矩阵缺日整列「—」，R3）
     base = (day.toordinal() % 17) * 0.1
     rows = []
     for i, (board_type, code, name) in enumerate(BOARDS):
@@ -192,6 +219,113 @@ def _aggregate_payload(trade_date: str, up: int) -> dict:
     }
 
 
+def _zt_window_days() -> list[str]:
+    """回溯窗口 T-10..T-1（不含当日）：与 runner 同源的九指数日历工作日近似。"""
+    return _weekdays(ZT_ANCHOR, 11)[:-1]
+
+
+def _zt_window_pools(index: int) -> dict[str, list[tuple[str, int | None]]]:
+    """窗口第 index 个交易日的三池行（缺池日对应池为空）。"""
+    missing = set(ZT_WINDOW_MISSING.get(index, ()))
+    pools: dict[str, list[tuple[str, int | None]]] = {"zt": [], "dt": [], "zb": []}
+    if "zt" not in missing:
+        pools["zt"].append(("600001", (index % 5) + 1))
+        if index in (2, 8):
+            pools["zt"].append(("600003", 3 if index == 2 else 5))
+        if index % 2 == 0:  # 600099 只出现在窗口、不在今日三池 → 验证 L3 排除
+            pools["zt"].append(("600099", 1))
+    if "dt" not in missing:
+        if index % 2 == 0:
+            pools["dt"].append(("600004", None))
+        if index == 3:
+            pools["dt"].append(("600001", None))  # 涨停股在窗口内的跌停轨迹
+    if "zb" not in missing and index % 3 == 0:
+        pools["zb"].append(("600006", None))
+    return pools
+
+
+def _zt_pool_rows(trade_date: str) -> list[dict]:
+    """三池行：今日（ZT_ANCHOR）与回溯窗口 T-10..T-1 各自确定性产出，其余日期无行。"""
+    if trade_date == ZT_ANCHOR:
+        pools = ZT_TODAY_POOLS
+    else:
+        window = _zt_window_days()
+        if trade_date not in window:
+            return []
+        pools = _zt_window_pools(window.index(trade_date))
+    rows: list[dict] = []
+    for pool, entries in pools.items():
+        for code, boards in entries:
+            row = {
+                "trade_date": trade_date,
+                "stock_code": code,
+                "stock_name": f"股票{code}",
+                "pool_type": pool,
+                "consecutive_boards": boards,
+            }
+            if trade_date == ZT_ANCHOR:
+                # 池内列填充（L12 口径）：zt 有题材/封单额/封板时间，dt 只有时间+板型，
+                # zb 只有时间 + zb_info；其余列为 null
+                row.update(
+                    {
+                        "zt": {
+                            "limit_up_time": "09:31",
+                            "limit_up_type": "连板" if (boards or 0) > 1 else "首板",
+                            "reason_type": "题材A",
+                            "sealed_amount": 12000.0,
+                            "change_percent": 10.0,
+                        },
+                        "dt": {
+                            "limit_up_time": "10:15",
+                            "limit_up_type": "首封",
+                            "change_percent": -10.0,
+                        },
+                        "zb": {
+                            "limit_up_time": "13:20",
+                            "zb_info": "2",
+                            "change_percent": 3.2,
+                        },
+                    }[pool]
+                )
+            rows.append(row)
+    return rows
+
+
+def _zt_window_ledger_rows() -> list[dict]:
+    """回溯窗口逐日的 zt_pool 台账行（缺池日带 partial_error 段，L7 判定输入）。"""
+    rows: list[dict] = []
+    for index, day in enumerate(_zt_window_days()):
+        pools = _zt_window_pools(index)
+        counts = {pool: len(entries) for pool, entries in pools.items()}
+        total = sum(counts.values())
+        missing = ZT_WINDOW_MISSING.get(index, ())
+        if len(missing) == 3:  # 三池全失败 → 段 error（error_kind 聚合）
+            status, error_kind = "error", "upstream_unreachable"
+        elif total:
+            status, error_kind = "ok", None
+        else:
+            status, error_kind = "empty", "no_data_for_date"
+        # detail 与行数自洽：成功池写 `rows=N`，失败池只在 partial_error 段点名
+        parts = [f"{pool}: rows={counts[pool]}" for pool in ("zt", "dt", "zb")]
+        if missing:
+            parts.append(
+                "partial_error=" + "; ".join(f"{pool}: 上游失败" for pool in missing)
+            )
+        detail = "; ".join(parts)
+        rows.append(
+            {
+                "trade_date": day,
+                "section": "zt_pool",
+                "status": status,
+                "source": "fuyao",
+                "rows": total,
+                "error_kind": error_kind,
+                "detail": detail,
+            }
+        )
+    return rows
+
+
 def _ledger_rows() -> list[dict]:
     sections = [
         ("market_snapshot", "ok"),
@@ -212,8 +346,7 @@ def _ledger_rows() -> list[dict]:
             "detail": None,
         }
         for section, status in sections
-    ]
-
+    ] + ([] if os.environ.get("FAKE_MCP_ZT_LEDGER_OFF") else _zt_window_ledger_rows())
 
 def _dispatch(tool: str, args: dict) -> dict:
     trade_date = args.get("trade_date")
@@ -294,18 +427,14 @@ def _dispatch(tool: str, args: dict) -> dict:
                 "rows": rows,
             }
         if table == "zt_pool":
+            rows = _zt_pool_rows(str(trade_date))
             return {
                 "status": "ok",
                 "tool": tool,
                 "table": table,
                 "trade_date": trade_date,
-                "count": 2,
-                "rows": [
-                    {"trade_date": trade_date, "stock_code": "600001",
-                     "pool_type": "zt", "consecutive_boards": 2},
-                    {"trade_date": trade_date, "stock_code": "600002",
-                     "pool_type": "zt", "consecutive_boards": 1},
-                ],
+                "count": len(rows),
+                "rows": rows,
             }
         if table == "strong_stocks":
             return {
@@ -368,6 +497,9 @@ def _dispatch(tool: str, args: dict) -> dict:
                     "count": 0,
                     "rows": [],
                 }
+            level1_code, level1_name, level2_code, level2_name = POOL_INDUSTRY_BY_CODE.get(
+                code, ("480000", "银行", "480100", "银行Ⅱ")
+            )
             return {
                 "status": "ok",
                 "tool": tool,
@@ -378,12 +510,12 @@ def _dispatch(tool: str, args: dict) -> dict:
                 "rows": [
                     {
                         "stock_code": code,
-                        "board_code": "480100",
+                        "board_code": level2_code,
                         "effective_date": "20240101",
-                        "level1_code": "480000",
-                        "level1_name": "银行",
-                        "level2_code": "480100",
-                        "level2_name": "银行Ⅱ",
+                        "level1_code": level1_code,
+                        "level1_name": level1_name,
+                        "level2_code": level2_code,
+                        "level2_name": level2_name,
                     }
                 ],
             }

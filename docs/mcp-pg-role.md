@@ -125,7 +125,7 @@ psql "$ADMIN_DSN"
 
 ## 5. `MCP_PG_DSN` 配置契约（现役，#239）
 
-**当前状态**：MCP 固定 13 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI）。#239 已接入运行时双 DSN：MCP 的 10 个 DB 工具（`query_daily_qfq`、`query_sw_board_daily`、`query_index_daily`、`query_snapshot`、`query_board_data`、`query_collection_log`、`mx_search`、`query_news`、`save_conclusion`、`query_conclusions`）只在 `MCP_PG_DSN` 作用域内解析连接串，缺失时返回统一配置错误（`status:"error"` + tool/params/error），不回退到 `PG_DSN`；`mx_search` 在调用 MX 上游前先完成该预检。stdio server 启动本身不依赖 PostgreSQL 可达。生产角色授权与生产 `MCP_PG_DSN` 切换由操作者独立执行，未执行前不表示生产已使用受限账号。
+**当前状态**：MCP 固定 14 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI；#294 票 A 新增本表只读 `query_amount_rank`）。#239 已接入运行时双 DSN：MCP 的 11 个 DB 工具（`query_daily_qfq`、`query_amount_rank`、`query_sw_board_daily`、`query_index_daily`、`query_snapshot`、`query_board_data`、`query_collection_log`、`mx_search`、`query_news`、`save_conclusion`、`query_conclusions`）只在 `MCP_PG_DSN` 作用域内解析连接串，缺失时返回统一配置错误（`status:"error"` + tool/params/error），不回退到 `PG_DSN`；`mx_search` 在调用 MX 上游前先完成该预检。stdio server 启动本身不依赖 PostgreSQL 可达。生产角色授权与生产 `MCP_PG_DSN` 切换由操作者独立执行，未执行前不表示生产已使用受限账号。
 
 **现役契约（#239）**：
 
@@ -162,7 +162,7 @@ psql "$ADMIN_DSN"
 
 - 继续使用项目既有环境变量约定：`QSTOCK_TEST_MAINT_DSN`（维护库）与 `QSTOCK_TEST_PG_DSN`（连接模板）；测试按维护库约定创建并销毁随机 `qstock_test_mcp_role_*` 隔离库。
 - 测试先执行 active schema 初始化，再执行授权 SQL 两次验证收敛；以 `qstock_mcp` 真实连接验证允许的只读查询、`news_items`/`conclusions` 的 INSERT/UPDATE/upsert 与拒绝 DELETE/TRUNCATE/DDL/deny 表/其他写；验证额外授权重跑收回（含非 `public` schema 的表/序列/列级授权）、回滚幂等与 NOLOGIN、回滚后重新授权，以及目标库 guard 和对象/所有权/成员关系预检。
-- `test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface` 先经 CLI `sw-meta` 以 `PG_DSN` 写入，再以受限 `MCP_PG_DSN` 启动真实 stdio MCP，调用全部 13 工具并读回 CLI 台账；数据库空结果按正常契约验收，MX 与基本面只验证预期配置/租约门禁，不访问真实上游。完整证据见 `docs/research/2026-12-16-mcp-restricted-account-239.md`。
+- `test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface` 先经 CLI `sw-meta` 以 `PG_DSN` 写入，再以受限 `MCP_PG_DSN` 启动真实 stdio MCP，调用全部 14 工具并读回 CLI 台账；数据库空结果按正常契约验收，MX 与基本面只验证预期配置/租约门禁，不访问真实上游。完整证据见 `docs/research/2026-12-16-mcp-restricted-account-239.md`。
 - 测试覆盖 PUBLIC 共享 ACL 暴露（表/序列/列/额外权限/schema `CREATE`/数据库 `CREATE`/非 `public` schema 访问）的原子拒绝、apply/rollback 不修改 PUBLIC ACL、默认权限向 PUBLIC/`qstock_mcp` 授权时拒绝且不产生部分角色创建或授权变更、`pg_shdepend` 发现函数归 `qstock_mcp` 所有时拒绝。
 - 固定 cluster 角色 `qstock_mcp` 若在测试执行前已存在，测试直接 skip 并说明原因，避免修改既有角色；仅当原本不存在时由测试创建并在 finally 清理。
 - 测试不连接、不写入 `qstock_prod` 或 `qstock_test_qfq`。PostgreSQL 不可达或当前 PG 角色权限不足（非超级用户/无法建库或建角色）时按项目规则清晰 skip，不伪造通过。

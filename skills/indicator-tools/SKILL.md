@@ -1,6 +1,6 @@
 ---
 name: indicator-tools
-description: 证券指标计算与序列数学工具（MA/MACD/BOLL/RSI/窗口极值/最大回撤/N 日涨跌幅/一阶二阶导数/相关性矩阵/量价判定/晋级率/偏离值累计）。管道版：stdin 吃 MCP query_daily_qfq 工具的 JSON 输出（corr/promote/deviation 为各自专用输入），stdout 吐指标 JSON；纯标准库，不访问数据库，现算现用不物化。
+description: 证券指标计算与序列数学工具（MA/MACD/BOLL/RSI/窗口极值/窗口中位数/排名百分位/最小二乘斜率/最大回撤/N 日涨跌幅/一阶二阶导数/相关性矩阵/量价判定/晋级率/偏离值累计）。管道版：stdin 吃 MCP query_daily_qfq 工具的 JSON 输出（corr/promote/deviation 为各自专用输入），stdout 吐指标 JSON；纯标准库，不访问数据库，现算现用不物化。
 ---
 
 # indicator-tools
@@ -59,11 +59,11 @@ description: 证券指标计算与序列数学工具（MA/MACD/BOLL/RSI/窗口�
 
 **输出契约**：`status=ok` 时含 `stock_code`、`indicator`、`params`（参数回显）、`data_range`、`required_length`/`available_length`、`boundary_rule`、`series`（每点含 `trade_date`，数值保留 4 位小数，头部按边界规则为 null）。`status=insufficient_data` 时明确给出 `required_length` 与 `available_length`，exit 0。
 
-**前置**：调用 `query_daily_qfq` 时取够长度（MACD 至少 35 根，EMA 收敛建议 ≥200 根；rolling/maxdd/chg 默认窗口 250）。数据不足时本脚本只报 `insufficient_data`，需要 agent 用更大的 `days`/`start` 重新查询。
+**前置**：调用 `query_daily_qfq` 时取够长度（MACD 至少 35 根，EMA 收敛建议 ≥200 根；rolling/maxdd/chg/window_median/pct_rank/slope 默认窗口 250，52 周≈242 根取 250 根保险）。数据不足时本脚本只报 `insufficient_data`，需要 agent 用更大的 `days`/`start` 重新查询。
 
 ## 指标目录
 
-口径基线：旧系统 `data_provider/base.py` 的 `calculate_indicators`。边界规则（null 头部）：diff1 首点 null、diff2 前两点 null；MA/BOLL/rolling/maxdd 前 `窗口-1` 点 null；RSI 前 `周期-1` 点 null；MACD 的 DIF 前 `slow-1` 点、DEA/BAR 前 `slow+signal-2` 点 null；chg 前 `窗口` 点 null；vol_price 首点 null（环比需前一交易日）。每次输出的 `boundary_rule` 字段会回显本指标的具体规则。
+口径基线：旧系统 `data_provider/base.py` 的 `calculate_indicators`。边界规则（null 头部）：diff1 首点 null、diff2 前两点 null；MA/BOLL/rolling/maxdd/window_median/pct_rank/slope 前 `窗口-1` 点 null（`slope` 另需 `--window >= 2`，窗口 1 无斜率定义）；RSI 前 `周期-1` 点 null；MACD 的 DIF 前 `slow-1` 点、DEA/BAR 前 `slow+signal-2` 点 null；chg 前 `窗口` 点 null；vol_price 首点 null（环比需前一交易日）。每次输出的 `boundary_rule` 字段会回显本指标的具体规则。
 
 ### MA — 简单移动平均线
 
@@ -104,6 +104,23 @@ description: 证券指标计算与序列数学工具（MA/MACD/BOLL/RSI/窗口�
 
 - **计算方法**：`(x / x[N 日前] - 1) * 100`，仅在序列末尾有判断意义。
 - **使用方法**：`--indicator chg --window 250`。个股/指数区间收益对比（RS 相对强度近似：个股 250 日 chg vs 沪深300 同期 chg）。
+
+### window_median — 滚动窗口中位数
+
+- **计算方法**：对基础序列取最近 `window` 个点的中位数（奇数个取中位值，偶数个取中间两值均值，同 `statistics.median`），逐点滚动输出；`min_periods=窗口`，前 `窗口-1` 点为 null。口径来源 #294 M2（52 周中位数 = 该窗口内收盘价的中位数）。
+- **使用方法**：`--indicator window_median --window 250 [--on close]`。输出列 `window_median<窗口>_<列>`（如 `window_median250_close`、`--on amount` 为 `window_median250_amount`，与 rolling/maxdd/chg 的 key 规则一致）。用于「与中位数的绝对差」（#294 M4：`收盘 − 中位数`）这类相对中枢的稳健位置判断；中位数对极端值不敏感，与 MA 均值可互为对照。窗口不足 → `insufficient_data`（exit 0）。
+
+### pct_rank — 滚动排名百分位
+
+- **计算方法**（#294 M3）：对每个点 t，取最近 `window` 个可用点（含 t），`pct_rank = （窗口内 <= 当前值的点数） / 窗口内可用点数 × 100`。输出 0~100 的逐点序列，最高值 = 100、窗口内最低值 = `1/窗口×100`（非 0），并列按 `<=` 全部计入；`min_periods=窗口`，前 `窗口-1` 点为 null。
+- **使用方法**：`--indicator pct_rank --window 250 [--on close]`。输出列 `pct_rank<窗口>_<列>`。口径是「当前值在**它自己序列窗口里的排名百分位**」，与既有「20 日区间位置」`(c−low)/(high−low)` **不是同一口径，名字不得混用/互换**（#294 非目标）。
+- **边界**：窗口内可用点不足 `window` → 该点 null；整段序列不足 `window` → `insufficient_data`（exit 0，给出 `required_length`/`available_length`）。
+
+### slope — 滚动最小二乘线性斜率
+
+- **计算方法**（#317 V8）：对最近 `window` 个点做一元 OLS（x = 0..w-1，y = 窗口内序列值），`slope = Σ(x−x̄)(y−ȳ) / Σ(x−x̄)²`，单位 = **序列单位/交易日**（`--on close` 为 元/交易日、`--on amount` 为 万元/交易日，对百分数序列则为 %/交易日）。`min_periods=窗口`，前 `窗口-1` 点为 null；`--window` 须 ≥ 2（窗口 1 时分母为 0，参数错误 exit 2）。`window=2` 退化为相邻差分。
+- **使用方法**：`--indicator slope --window 20 [--on close]`。输出列 `slope<窗口>_<列>`（如 `slope20_close`）。典型用途：对 RS 差值序列的 20 个点取斜率（#317 V4/V7）。
+- **探索类（exploratory）声明**（#317 V10）：`slope` 的 RS 用法口径**未经验证、不参与结论强度**，只作文字概括的辅助描述，须在报告中标注「探索类指标，口径未经验证」；窗口不足 → `insufficient_data`（exit 0）。
 
 ### corr — 多标的相关性矩阵
 

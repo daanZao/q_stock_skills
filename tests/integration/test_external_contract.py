@@ -25,6 +25,7 @@ CLI = str(REPO_ROOT / ".venv" / "bin" / "qstock-scheduler")
 
 EXPECTED_TOOL_NAMES = sorted(
     [
+        "query_amount_rank",
         "query_daily_qfq",
         "query_index_daily",
         "query_sw_board_daily",
@@ -143,11 +144,11 @@ def test_baseline_snapshot_is_self_consistent_and_canonical():
 
     mcp = contract["mcp"]
     assert set(mcp) == {"tool_count", "tools"}
-    assert mcp["tool_count"] == len(mcp["tools"]) == 13
+    assert mcp["tool_count"] == len(mcp["tools"]) == 14
     names = [tool["name"] for tool in mcp["tools"]]
     assert names == EXPECTED_TOOL_NAMES
     assert names == sorted(set(names))
-    assert mcp["tool_count"] == 13
+    assert mcp["tool_count"] == 14
     for tool in mcp["tools"]:
         assert set(tool) == {"name", "inputSchema"}
         assert isinstance(tool["inputSchema"], dict)

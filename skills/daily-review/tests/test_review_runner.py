@@ -70,6 +70,7 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
         "market_indices",
         "snapshot",
         "boards_history",
+        "zt_pool",
         "lhb",
         "top_daily",
         "top_industry",
@@ -83,6 +84,8 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
     assert by_step["market_indices"]["requests"] == 9
     assert by_step["top_daily"]["requests"] == 75
     assert by_step["top_industry"]["requests"] == 75
+    # 三池（#291）：当日三池行复用就绪探测（0 次）+ 1 次窗口台账 + 10 日回溯 + 6 只当日归属
+    assert by_step["zt_pool"]["requests"] == 17
     assert by_step["indicators"]["pipeline_calls"] > 0
     assert summary["totals"]["pipeline_calls"] >= 75
     # 调用顺序：就绪探测在前、行业归属在个股日线之后
@@ -95,14 +98,24 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
     ]
     assert index_history_positions == list(range(7, 16))  # 就绪 7 次之后 9 次连续调用
     daily_positions = [i for i, e in enumerate(calls) if e["tool"] == "query_daily_qfq"]
+    # 前 75 归属在个股日线之后；三池（#291）当日个股归属另有 6 次（zt_pool 步内，更早）
     industry_positions = [
         i
         for i, e in enumerate(calls)
         if e["tool"] == "query_board_data"
         and e["arguments"].get("table") == "sw_industry_class"
+        and i > max(daily_positions)
+    ]
+    pool_industry_positions = [
+        i
+        for i, e in enumerate(calls)
+        if e["tool"] == "query_board_data"
+        and e["arguments"].get("table") == "sw_industry_class"
+        and i < min(daily_positions)
     ]
     assert len(daily_positions) == 75 and len(industry_positions) == 75
     assert max(daily_positions) < min(industry_positions)
+    assert len(pool_industry_positions) == 6  # 当日三池 6 只（真实日 79 次量级）
     # stdout 只打印小摘要（不落大 JSON）
     printed = json.loads(captured.out)
     assert printed["status"] == "ok"
@@ -120,6 +133,9 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
     assert len(summary["top75"]) == 75
     assert summary["boards"]["count"] == 3
     assert all(row["chg5"] is not None for row in summary["boards"]["rows"])
+    # 板块排名矩阵（#289，零新增查询）与三池小节（#291）
+    assert summary["board_rotation"]["industry_l1"]["gain"]
+    assert summary["zt_pool"]["overview"]["counts"] == {"zt": 3, "dt": 1, "zb": 2}
     assert "data_gaps" in summary and "failures" in summary
 
 
@@ -490,3 +506,277 @@ def test_stale_index_daily_row_marks_gaps_not_yesterdays_numbers(
     # 表 1 收盘/涨跌幅/振幅/成交额/20 日均额/20 日涨跌/区间位置/区间全「—」，量比仍取 market_indices
     assert "| 指数000001 | — | — | — | 1.10 | — | — | — | — | — |" in render
 
+
+
+# ---------------------------------------------------------------- 板块排名矩阵（#289）
+
+
+def test_rank_board_rows_orders_ties_by_board_code_and_keeps_negatives():
+    """R4/R6：涨/跌幅榜排序、同值按 board_code 升序、不剔负值行、原值不重算。"""
+    rows = [
+        {"board_code": "480000", "board_name": "银行", "change_percent": 1.0},
+        {"board_code": "110000", "board_name": "农林牧渔", "change_percent": 1.0},
+        {"board_code": "430000", "board_name": "房地产", "change_percent": -2.5},
+        {"board_code": "490000", "board_name": "非银金融", "change_percent": None},
+    ]
+    gain = review_runner._rank_board_rows(rows, descending=True)
+    assert [r["board_code"] for r in gain] == ["110000", "480000", "430000", "490000"]
+    assert [r["rank"] for r in gain] == [1, 2, 3, 4]
+    assert gain[2]["change_percent"] == -2.5  # 不剔负值行
+    loss = review_runner._rank_board_rows(rows, descending=False)
+    assert [r["board_code"] for r in loss] == ["430000", "110000", "480000", "490000"]
+    assert loss[0]["change_percent"] == -2.5  # 跌幅榜第 1 名 = 跌最多
+
+
+def test_rank_board_rows_truncates_to_ten_rows():
+    rows = [
+        {
+            "board_code": f"{100000 + i}",
+            "board_name": f"板块{i}",
+            "change_percent": round(i * 0.1, 4),
+        }
+        for i in range(14)
+    ]
+    ranked = review_runner._rank_board_rows(rows, descending=True)
+    assert review_runner.BOARD_ROTATION_TOP_N == 10
+    assert len(ranked) == 10
+    assert [r["rank"] for r in ranked] == list(range(1, 11))
+    assert ranked[0]["board_code"] == "100013"
+    assert ranked[-1]["board_code"] == "100004"
+
+
+def test_board_rotation_matrix_payload(monkeypatch, capsys, tmp_path):
+    """R1–R6：一级/二级 × 涨幅/跌幅，按日期新→旧、每日 10 行、原值 change_percent。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    rotation = summary["board_rotation"]
+    assert rotation["top_n"] == 10
+    window = rotation["window_days"]
+    assert len(window) == 10 and window[-1] == TRADE_DATE  # R3 含当日
+    assert window == sorted(window)
+    for board_type in ("industry_l1", "industry_l2"):
+        for side in ("gain", "loss"):
+            block = rotation[board_type][side]
+            # R1：列 = 交易日（新→旧，最左 = 当日）
+            assert [day["trade_date"] for day in block] == list(reversed(window))
+            for day in block:
+                rows = day["rows"]
+                percents = [row["change_percent"] for row in rows]
+                assert percents == sorted(percents, reverse=(side == "gain"))
+                assert [row["rank"] for row in rows] == list(range(1, len(rows) + 1))
+                assert all(
+                    set(row) == {"rank", "board_code", "board_name", "change_percent"}
+                    for row in rows
+                )
+    today_gain = rotation["industry_l1"]["gain"][0]
+    assert today_gain["trade_date"] == TRADE_DATE
+    assert [row["board_name"] for row in today_gain["rows"]] == ["农林牧渔", "银行"]
+    assert [row["change_percent"] for row in today_gain["rows"]] == [0.6, 0.5]
+    assert len(rotation["industry_l2"]["gain"][0]["rows"]) == 1
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    for title in ("表 A · 一级行业每日涨幅前 10", "表 B · 一级行业每日跌幅前 10",
+                  "表 C · 二级行业每日涨幅前 10", "表 D · 二级行业每日跌幅前 10"):
+        assert f"### {title}" in render
+    assert "| 排名 | " + " | ".join(reversed(window)) + " |" in render
+    assert "农林牧渔 +0.60" in render  # 2 位小数带符号（R6）
+
+
+def test_board_rotation_missing_day_is_empty_column(monkeypatch, capsys, tmp_path):
+    """R3：窗口内缺日 → 该日 rows 空、整列「—」并进 data_gaps，不跳过凑窗。"""
+    monkeypatch.setenv("FAKE_MCP_BOARDS_HOLE", "20261215")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    rotation = summary["board_rotation"]
+    assert "20261215" in rotation["window_days"]  # 不跳过缺日凑窗
+    assert len(rotation["window_days"]) == 10
+    for board_type in ("industry_l1", "industry_l2"):
+        for side in ("gain", "loss"):
+            hole = next(
+                day for day in rotation[board_type][side]
+                if day["trade_date"] == "20261215"
+            )
+            assert hole["rows"] == []
+    assert any(
+        "板块轮动排名矩阵缺交易日" in gap and "20261215" in gap
+        for gap in summary["data_gaps"]
+    )
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "20261215" in render
+    # 缺日列整列「—」（20261215 为窗口第 3 列）
+    assert "| 1 | 农林牧渔 +0.60 | 农林牧渔 +0.60 | — |" in render
+
+
+# ---------------------------------------------------------------- 三池（#291）
+
+
+def test_zb_rate_pct_and_consecutive_distribution():
+    assert review_runner._zb_rate_pct(50, 17) == pytest.approx(25.37)
+    assert review_runner._zb_rate_pct(0, 0) is None
+    distribution, missing = review_runner._consecutive_distribution(
+        [
+            {"consecutive_boards": 1},
+            {"consecutive_boards": 3},
+            {"consecutive_boards": 3},
+            {"consecutive_boards": None},
+        ]
+    )
+    assert distribution == [
+        {"consecutive_boards": 3, "count": 2},
+        {"consecutive_boards": 1, "count": 1},
+    ]
+    assert missing == 1  # L4 原值：null 不补 1
+
+
+@pytest.mark.parametrize(
+    "count,day_total,ledger,expected",
+    [
+        (2, 3, None, "就绪"),
+        (0, 3, {"status": "ok", "detail": "zt: rows=3; partial_error=dt: 上游失败"}, "未采集"),
+        (0, 3, {"status": "ok", "detail": "zt: rows=3; dt: rows=0"}, "上游确认无数据"),
+        (0, 0, None, "未采集"),
+        (0, 0, {"status": "error", "error_kind": "upstream_unreachable"}, "采集失败"),
+        (0, 0, {"status": "empty", "error_kind": "no_data_for_date"}, "上游确认无数据"),
+    ],
+)
+def test_pool_day_verdict_rules(count, day_total, ledger, expected):
+    """L7：失败文本只认 detail 的 partial_error 段；台账无行按未采集同等。"""
+    assert review_runner._pool_day_verdict(count, day_total, "dt", ledger) == expected
+
+
+def test_zt_pool_overview_and_today_industry(monkeypatch, capsys, tmp_path):
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    pool = summary["zt_pool"]
+    overview = pool["overview"]
+    assert overview["counts"] == {"zt": 3, "dt": 1, "zb": 2}
+    assert overview["total"] == 6 and overview["unique_stocks"] == 6
+    # 炸板率 = 炸板 ÷（涨停 + 炸板）= 2/5
+    assert overview["zb_rate_pct"] == pytest.approx(40.0)
+    assert overview["consecutive_boards_distribution"][0] == {
+        "consecutive_boards": 5,
+        "count": 1,
+    }
+    assert overview["max_consecutive_boards"] == 5
+    assert overview["missing_consecutive_boards_rows"] == 0
+    # L5：只做当日三池个股的申万一级聚合，只列有家数的行业
+    industry = pool["industry"]
+    assert [b["level1_name"] for b in industry["level1"]] == ["银行", "房地产", "非银金融"]
+    assert industry["level1"][0] == {
+        "level1_code": "480000",
+        "level1_name": "银行",
+        "zt": 3,
+        "dt": 0,
+        "zb": 0,
+        "total": 3,
+    }
+    assert industry["level1"][1]["zb"] == 2
+    assert industry["level1"][2]["dt"] == 1
+    assert [b["level1_name"] for b in industry["top_gainers"]] == ["银行"]
+    assert industry["unattributed"]["total"] == 0
+    assert industry["query_failed"] == []
+
+
+def test_zt_pool_lookback_window_excludes_today_and_history_only(
+    monkeypatch, capsys, tmp_path
+):
+    """L2 窗口不含当日、L3 只列窗口内有轨迹的今日三池个股、L4 原值。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    lookback = summary["zt_pool"]["lookback"]
+    window = lookback["window"]
+    assert len(window) == 10 and max(window) < TRADE_DATE  # T-10..T-1
+    assert window == sorted(window)
+    assert lookback["window_start"] == window[0]
+    assert lookback["window_end"] == window[-1]
+    rows = {row["stock_code"]: row for row in lookback["rows"]}
+    assert [row["stock_code"] for row in lookback["rows"]] == [
+        "600001", "600003", "600004", "600006",
+    ]
+    # 600099 只出现在窗口、不在今日三池 → 不进表；600002/600005 无窗口历史 → 不进表
+    assert "600099" not in rows
+    assert "600002" not in rows and "600005" not in rows
+    assert lookback["total_today_stocks"] == 6
+    assert lookback["omitted_count"] == 2
+    assert rows["600001"]["today_pools"] == ["zt"]
+    assert rows["600001"]["today_consecutive_boards"] == 3
+    assert rows["600001"]["zt_count"] == 8 and rows["600001"]["dt_count"] == 1
+    assert rows["600001"]["max_consecutive_boards"] == 5
+    assert rows["600001"]["zt_dates"] == sorted(rows["600001"]["zt_dates"])
+    assert TRADE_DATE not in rows["600001"]["zt_dates"]
+    # 跌停/炸板行没有连板计数 → 「—」（null）
+    assert rows["600004"]["max_consecutive_boards"] is None
+    assert rows["600004"]["today_consecutive_boards"] is None
+    assert rows["600004"]["dt_count"] == 5
+    assert rows["600006"]["zb_count"] == 4
+
+
+def test_zt_pool_missing_pool_days_use_ledger_detail(monkeypatch, capsys, tmp_path):
+    """L7：行数 0 + 台账 partial_error 点名该池 → 未采集；台账 error → 采集失败。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    lookback = summary["zt_pool"]["lookback"]
+    missing = {item["trade_date"]: item for item in lookback["missing_days"]}
+    assert sorted(missing) == ["20261204", "20261209", "20261214"]
+    assert missing["20261204"]["pools"] == ["dt", "zb"]
+    assert missing["20261204"]["verdicts"]["dt"] == "未采集"
+    assert missing["20261209"]["pools"] == ["zt"]
+    assert missing["20261214"]["pools"] == ["zt", "dt", "zb"]
+    assert missing["20261214"]["verdicts"]["zt"] == "采集失败"
+    days = {day["trade_date"]: day for day in lookback["days"]}
+    assert days["20261214"]["counts"] == {"zt": 0, "dt": 0, "zb": 0}  # 不补 0
+    assert any(
+        "缺跌停/炸板池" in gap and "20261204" in gap for gap in summary["data_gaps"]
+    )
+    assert any("可得日下界" in gap for gap in summary["data_gaps"])
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "### ① 三池概览" in render
+    assert "### ③ 当日板块分布（申万一级，只列有家数的行业）" in render
+    assert "### ④ 10 日回溯（今日三池个股的窗口轨迹）" in render
+    assert "| 20261214 | 涨停/跌停/炸板 |" in render
+    assert "## 三附、龙虎榜" in render  # L10：龙虎榜独立成块
+
+
+def test_zt_pool_ledger_without_rows_is_not_normal_empty(monkeypatch, capsys, tmp_path):
+    """台账无行（启用前/未落）按「未采集」同等，不得当正常空数据。"""
+    monkeypatch.setenv("FAKE_MCP_ZT_LEDGER_OFF", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    lookback = summary["zt_pool"]["lookback"]
+    day = next(d for d in lookback["days"] if d["trade_date"] == "20261214")
+    assert day["ledger"] is None
+    assert day["verdicts"] == {"zt": "未采集", "dt": "未采集", "zb": "未采集"}
+    missing_dates = {item["trade_date"] for item in lookback["missing_days"]}
+    assert {"20261204", "20261209", "20261214"} <= missing_dates
+
+
+def test_zt_pool_today_detail_feeds_l12_blocks(monkeypatch, capsys, tmp_path):
+    """L12：跌停只给家数 + 明细（时间 / 板型），炸板给 zb_info 原值，zt 保留旧块输入。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    today = summary["zt_pool"]["today"]
+    # zt 明细按连板降序（旧块 题材聚类 / 封单额 / 连板 的输入）
+    assert [r["stock_code"] for r in today["zt"]] == ["600003", "600001", "600002"]
+    assert today["zt"][0]["consecutive_boards"] == 5
+    assert today["zt"][0]["reason_type"] == "题材A"
+    assert today["zt"][0]["limit_up_type"] == "连板"
+    assert today["zt"][0]["sealed_amount"] == 12000.0
+    # dt 行只有 limit_up_time + limit_up_type，没有连板计数与题材
+    assert [r["stock_code"] for r in today["dt"]] == ["600004"]
+    assert today["dt"][0]["limit_up_time"] == "10:15"
+    assert today["dt"][0]["limit_up_type"] == "首封"
+    assert today["dt"][0]["consecutive_boards"] is None
+    assert today["dt"][0]["reason_type"] is None
+    # zb 行只有 limit_up_time + zb_info 原值
+    assert [r["stock_code"] for r in today["zb"]] == ["600005", "600006"]
+    assert today["zb"][0]["zb_info"] == "2"
+    assert today["zb"][0]["limit_up_time"] == "13:20"
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "### ①附 · 当日跌停 / 炸板明细（L12）" in render
+    assert "| 600004 | 股票600004 | -10.00 | 10:15 | 首封 |" in render

@@ -12,12 +12,17 @@ strong_stocks 的固定采集入口（spec #111 交付形态：一次开发、�
 - 每日盘后采集三池 + 自算强势股（收盘后批 `close` 已内联同一逻辑；本命令
   只跑这两个 section，适合单独补跑/巡检）。
 - `--probe` 探测同花顺官方数据服务可达性与凭证（单次最小请求，不落库不触库）。
-- **不适用于**：盘中刷新（当日台账已有 ok/empty 行即跳过上游）；历史回补超出官方
-  「今日 −1 年」滚动窗口的日期（ADR 0024）。
+- `--start D1 --end D2` 三池**区间历史回补**（issue #290）：逐交易日串行、只补缺的、
+  可断点续跑，见下文同名小节。
+- **不适用于**：盘中刷新（当日该池已有行即跳过上游）；回补超出官方「今日 −1 年」
+  滚动窗口的日期（ADR 0024）——窗口外上游无源，请求失败照实记 error 台账。
 - **三池均已接线上线**（#269 涨停 / #271 跌停与炸板）：zt/dt/zb 各走自己的官方端点、**各自独立
-  成败**——成功的池照常整日整池替换，失败的池报进 `partial_error`；只有三池**全部**失败时
-  `zt_pool` 段才按 error 上报（连接级全败 → `upstream_unreachable` 触发核心 section 中止线）。
-  每日一次守卫仍是 section 级：当日已有 ok/empty 台账行即整体跳过。
+  成败**——成功的池照常整日整池替换，失败的池报进 `partial_error`；只有本次需抓的池
+  **全部**失败时 `zt_pool` 段才按 error 上报（连接级全败 → `upstream_unreachable` 触发
+  核心 section 中止线）。
+- **「每日一次」守卫已细化到池级**（issue #290）：判据是**当日该池在 `zt_pool` 是否已有行**，
+  不再看台账 ok/empty 行——某池已有行即跳过上游、**不覆盖既有行**；三池均有行 = 整日跳过；
+  当日已有 ok 台账行但个别池无行时，只对**缺失池**重抓（洞不再被守卫拦死）。
 
 ## 执行命令
 
@@ -39,6 +44,67 @@ qstock-scheduler limitpool --probe
   no_data_for_date 跳过（非故障），补齐固定口径输入后重跑即可。
 - 退出码：0 = 全部成功（含 empty 无数据）；1 = 任一段失败（含配置错误与限流致命，
   如缺 `HITHINK_FINANCE_API_KEY`、上游 `2003`、`daily_limited`）；2 = 参数错误。
+
+## 区间历史回补 `--start/--end`（issue #290）
+
+**适用场景**：`zt_pool` 三池历史出现缺口时成批补齐（源只有官方「今日 −1 年」滚动
+窗口，ADR 0024）。与 `--date`（单日采集，含 strong_stocks 自算）和 `--probe`（探活）
+**互斥**；单次只跑 `zt_pool` 段，**不写 `strong_stocks`**（历史强势股重放走
+`derived-replay` 固定入口）。
+
+```bash
+export PG_DSN=postgresql://localhost/qstock
+export HITHINK_FINANCE_API_KEY=...
+
+# 先确认服务与 Key 可达（单次最小请求 page=1&size=1，不落库）
+qstock-scheduler limitpool --probe
+
+# 闭区间回补：逐交易日串行；断点续跑 = 重跑同一条命令
+qstock-scheduler limitpool --start 20251219 --end 20261218
+```
+
+- **只补缺的**：逐交易日逐池判断——某池当日已有行即跳过上游、**不覆盖既有行**；
+  三池均有行 = 整日跳过（零上游请求）；当日已有 ok 台账行但个别池无行时只补缺失池。
+  **断点续跑不需要额外状态**：失败日/缺池日没有行，重跑同一条命令即从缺口继续。
+  已知边界：上游确认「当日该池 0 家」的池落不出行，与「未采集」在行数上不可区分，
+  下次运行仍会重抓该池（不伪造空标记）。
+- **请求节奏**：全程串行（一日跑完才进下一日）、无并发；相邻请求最短间隔沿用适配器
+  现值 **0.5 秒**（未验证缺省，待验证）；预计请求数上限 ≈ 缺失交易日数 × 3 池 + 重试；
+  本入口不叠加同源重试（限流/网络两份退避预算在适配器内，见上一节）。
+- **熔断**：**连续 3 个交易日**都因连接级失败（`error_kind=upstream_unreachable`，即
+  请求未获得任何 HTTP 响应）→ 停止本轮、不再打余下交易日，输出 `aborted`
+  （`reason=consecutive_connection_failures`、`last_trade_date`、`remaining_days`）。
+  收到响应（成功 / 部分成功 / 非连接级失败）即重置计数；整日跳过既不计入也不重置。
+- **失败日**写原因台账（`collection_log` error 行：`section='zt_pool'`、`error_kind`、
+  `detail` 逐源摘要）并在逐日结果里带 `error`/`error_kind`，不静默丢日。
+- **注意：非连接级失败不熔断**。`daily_limited`（今日额度已上限）、`2003`、缺 Key
+  这类「收到响应」的失败按日各发请求、各记 error 台账，不会触发 3 日熔断。真跑前先
+  `--probe`；见到这类失败应停手（收窄 `--end` 或修好配置/次日再跑），不要连续空跑整窗。
+- **输出**（单个 JSON，`job=limitpool`、`mode=backfill`）：`status`、`start`、`end`、
+  `trading_days`（窗口内交易日数）、`visited_days`、`attempted_days`（发过上游请求的
+  日数）、`skipped_days`（整日跳过日数）、`failed_days`、`rows_written`、
+  `consecutive_failure_limit`、`days`（逐日：`trade_date`、`status`
+  `ok|skipped|error`、`rows`（当日三池总行数）、`written_rows`、`requested_pools`、
+  `fetched_pools`、`skipped_pools` + 失败原因），熔断时另有 `aborted`。
+- **退出码**：0 = 窗口内每个交易日都走完且无失败日；1 = 有失败日或被熔断中止（含区间
+  非法、区间内无交易日、参数冲突）。
+- **重跑（断点续跑/续跑补缺口）**：重复执行同一条命令，已落库的日与池自动跳过、零覆盖。
+- **回滚**：以执行前的库备份恢复为准（`docs/restore-acceptance-cli.md` 的
+  `restore-backup` / `restore-verify` 固定入口）。若只需撤销本次回补**新增**的日期，
+  按执行前记录的既有日期清单把它们排除后逐日删除（业务库动手前先备份，勿徒手改库）：
+
+```sql
+-- 仅删本次回补窗口内「原本无行」的日期；既有日期按执行前清单核对后排除
+DELETE FROM zt_pool
+ WHERE trade_date BETWEEN '20251219' AND '20261218'
+   AND trade_date NOT IN ('...既有日期...');
+-- collection_log 是 append-only 审计表（ADR 0007）：不删行，按 trade_date/section 查询即可还原经过
+```
+
+- 本入口**不提供按日强制重抓**：已有行的池按设计不覆盖（要统一口径另开票）。
+- **生产执行纪律**（AGENTS.md）：运行前记录目标库、窗口、当前最大交易日、预计请求数、
+  写入表（`zt_pool` + `collection_log`）与备份/恢复方式；执行留 stdout 与工件；完工后
+  逐日对账（三池行数 vs 台账）并确认既有日期不回归。
 
 ## 凭证与 `.env`（issue #269）
 
@@ -73,8 +139,9 @@ qstock-scheduler limitpool --probe
 - 这条口径是**实测逼出来的修订**：2026-12-19 在 `qstock_test` 真采上一周涨停池时撞到
   一次传输层 TLS EOF（`[SSL: UNEXPECTED_EOF_WHILE_READING]`），当时按「网络错误不重试」直接失败、
   单日采集要人工重跑；随后改为照官方逻辑给网络/5xxx 一份有界预算。
-- 每日一次守卫：当日台账已有 ok/empty 行即跳过上游请求；失败（error）不在守卫之列，
-  允许修复后当日重跑。
+- 「每日一次」守卫（#290 起判据 = 当日该池在 `zt_pool` 是否已有行）：已有行的池跳过上游
+  请求、不覆盖既有行；当日已有 ok 台账行但个别池无行时只补缺失池；三池均有行 = 整日跳过。
+  失败（error）不在守卫之列，失败的池本来没有行，下次运行自然仍在缺失池里。
 - `--probe` 只打**一次**最小请求（`page=1&size=1`，不带 `date_ms`，由服务端回退当前
   自然日；**不参与**上面两套重试），
   返回 `reachable`/`banned`/`detail`；fuyao 无 IP 封禁语义，`banned` 恒 false，缺 key、
@@ -86,7 +153,9 @@ qstock-scheduler limitpool --probe
 
 - 按 `(trade_date, pool_type)` **整日整池原子替换**（事务内 `DELETE` + `INSERT`，
   `repository.replace_zt_pool_day`），取代按键 upsert：换源前后少几只票不会留下幽灵行。
+  本轮只对**无行**的池执行这一步（#290 行级守卫）：已有行的池不进上游、不被替换/覆盖。
 - 边界：`rows is None`（本次该池未取到/上游异常）**保留旧行**；确认的空池 → 删空该日该池。
+- 当日落库总行数记在台账 `rows`（含既有行）；`--date` 与 `--start/--end` 走同一写入路径。
 - 只在交易日收盘后采集一次定为当日事实；盘中不写 `zt_pool`。
 - 池内价格是**交易日当日未复权原始价**（ADR 0024）：与 `stock_daily_raw` 同口径、
   可与之对账；**不得与 `stock_daily_qfq`（前复权读模型）比较或据其派生**。
