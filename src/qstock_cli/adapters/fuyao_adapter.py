@@ -78,9 +78,12 @@
   `lhb_reason` 不由本适配器填（上游无上榜原因 → 组合适配器 `lhb_fuyao_adapter`
   引用交易所官方披露）；`close_price`/`change_percent`/`turnover_rate` 无源 → NULL。
   fuyao 独有 UD 字段（`net_rate`/`hot_rank`/`concept_list`/`org_net_value`/
+  fuyao 独有 UD 字段（`net_rate`/`hot_rank`/`concept_list`/`org_net_value`/
   `hot_money_net_value`）**本票不加列、不落库**——新增事实面需另立票。窗口判定
   在 `lhb_window_start`/`lhb_date_in_window`（按查询基准日向前滚动 1 个自然年，
-  越界不发请求）。席位端点 `dragon-tiger-stock-institution` 只给
+  越界不发请求）；**切换日分流护栏**在 `LHB_FUYAO_SWITCH_DATE` / `lhb_fuyao_carried`
+  （`trade_date >= 切换日` 且窗口内才走 fuyao，切换日前一律交易所官方——存量不覆盖，
+  ADR 0027 §2）。席位端点 `dragon-tiger-stock-institution` 只给
   `{name, department_id}` 索引 + `org_*` 机构聚合金额、**无逐席金额**，且
   `department_id` 不是交易所 `seat_code` → **不承载 `lhb_stock_detail`**（ADR 0027）。
 **数据源纪律（ADR 0024 决策 7；官方只写机制、一个数值都不公布）**：#312 起串行节流、
@@ -171,6 +174,11 @@ DRAGON_TIGER_LIST_PATH = "/api/a-share/special-data/dragon-tiger-list"
 LHB_BOARD_TYPE = "all"
 LHB_RANGE_DAYS_SINGLE = 1
 LHB_WINDOW_YEARS = 1  # 官方文档：`date` 仅一年内
+# 口径切换日（ADR 0027 §2）：上线后首个交易日。**分流护栏（硬边界，不是披露数字）**：
+# `trade_date >= 本常量` 且在一年窗口内才由 fuyao 承载 `lhb_basic`；切换日之前（哪怕
+# 仍在一年窗口内）一律走交易所官方——存量行是交易所官方口径的真实历史，不回填、
+# 不覆盖、不重采（ADR 0027 §2「存量治理」）。若实际上线日晚于此日，须同步本常量与 ADR。
+LHB_FUYAO_SWITCH_DATE = "20261221"
 
 HOT_LIST_PERIOD = "day"
 HOT_LIST_LIMIT = 100  # 官方 `limit` 取值范围 1..100、默认 30，取上限一次取全
@@ -275,13 +283,11 @@ def _require_price_fields(row: dict, *, context: str) -> None:
             "报错不写空壳行（不伪造）"
         )
 
-# 凭证环境变量（仓库根 .env 或进程环境；环境变量优先，见 env_file）
-API_KEY_ENV = "HITHINK_FINANCE_API_KEY"
-
-# 见模块头注「数据源纪律」：以下三个常量是用户 2026-12-19 决策的未验证缺省，待验证。
-MIN_INTERVAL_S = 0.5
-RATE_LIMIT_BACKOFF_S = (1.0, 2.0, 4.0)  # 4001 限流（rate_limited 与缺失/未知 message）
-NETWORK_BACKOFF_S = (1.0, 2.0, 4.0)  # 网络错误与 5xxx：与限流分开的一份独立预算
+# 凭证环境变量与节流/退避常量（`API_KEY_ENV` / `MIN_INTERVAL_S` /
+# `RATE_LIMIT_BACKOFF_S` / `NETWORK_BACKOFF_S`）**不在本模块重复定义**：唯一来源是
+# `qstock_core.runtime.fuyao`（#312 下沉），本模块只 import 后原样再导出（见文件头
+# import 段）。改 core 的值即全局生效；就地再赋值一份会让 CLI 侧引用点继续读到旧值
+# （评审 R2），故本模块不许再写一份定义。
 PAGE_SIZE = 200  # 官方 `size` 取值范围 1..200，取上限减少请求数
 MAX_PAGES = 50  # 防御：pages 超上限报错而非静默截断（50×200=10000 行 > 全市场）
 
@@ -320,9 +326,26 @@ def lhb_date_in_window(trade_date: str, reference_date: str) -> bool:
     """目标交易日是否落在 fuyao 一年窗口内（`[下界, 基准日]` 两端含）。
 
     窗口外一律**不发请求**（`FuyaoAdapter.fetch_lhb` 直接抛错），由组合适配器
-    `lhb_fuyao_adapter.FuyaoLhbAdapter` 改走交易所官方。
+    `lhb_fuyao_adapter.FuyaoLhbAdapter` 改走交易所官方。切换日之前（但仍在窗口内）
+    的分流由 `lhb_fuyao_carried` 判，不由本函数判。
     """
     return lhb_window_start(reference_date) <= trade_date <= reference_date
+
+
+def lhb_fuyao_carried(trade_date: str, reference_date: str) -> bool:
+    """该交易日的 `lhb_basic` 是否由 fuyao 承载（ADR 0027 §1/§2 的**分流护栏**）。
+
+    两道闸门都过才走 fuyao：① `trade_date >= LHB_FUYAO_SWITCH_DATE`（切换日前的存量行是
+    交易所官方口径的真实历史，不回填、不覆盖）；② 落在 fuyao 一年 `date` 窗口内
+    （`[基准日-1 年, 基准日]`，越界不发请求）。任一不满足 → 整日交回交易所官方。
+
+    工具层重试判定也读这个判据（fuyao 承载的日期在 `_request` 内已有 3 次限流 + 3 次
+    网络退避预算 → 链上不叠同源重试，ADR 0027 §11）。
+    """
+    return (
+        trade_date >= LHB_FUYAO_SWITCH_DATE
+        and lhb_date_in_window(trade_date, reference_date)
+    )
 
 
 def normalize_limit_time(value) -> str | None:
@@ -1227,8 +1250,9 @@ class FuyaoAdapter(FuyaoRestClient):
 
         缺 Key 在发任何请求之前解析（配置错误 FetchError）。**窗口外不发请求**：
         官方 `date` 仅一年内，越界由调用方（`FuyaoLhbAdapter`）改走交易所官方；
-        这里直接抛错是第二道防线。`code=1003` 等 `1xxx` 由 `_request` 致命分派，
-        不重试、不静默吞成空结果。
+        这里直接抛错是第二道防线。**切换日之前**（但仍在一年窗口内）的分流在组合
+        适配器 `lhb_fuyao_carried` 判（本适配器不承载存量日期，ADR 0027 §2）。
+        `code=1003` 等 `1xxx` 由 `_request` 致命分派，不重试、不静默吞成空结果。
         """
         api_key = resolve_api_key(self._api_key)
         reference = self._today()

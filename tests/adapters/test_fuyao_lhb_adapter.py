@@ -18,6 +18,7 @@ from qstock_cli.adapters.fuyao_adapter import (
     DRAGON_TIGER_LIST_PATH,
     FuyaoAdapter,
     lhb_date_in_window,
+    lhb_fuyao_carried,
     lhb_window_start,
     map_lhb_basic_rows,
 )
@@ -32,7 +33,9 @@ from tests.support.fixtures import fixtures
 
 FIXTURES = fixtures("fuyao")
 API_KEY = "test-api-key"
-REFERENCE = "20261220"  # 查询基准日（固定常量，不读时钟）
+REFERENCE = "20270301"  # 查询基准日（固定常量，不读时钟；一年窗口 = 20260301~20270301）
+SWITCHED_DAY = "20270222"  # 切换日（20261221）之后且在一年窗口内 → fuyao 承载
+PRE_SWITCH_DAY = "20261218"  # 一年窗口内、切换日之前 → 交易所官方（存量不覆盖）
 
 
 def _payload(name: str) -> dict:
@@ -426,8 +429,8 @@ def _composite(fuyao=None, exchange=None, detail_exchange=None, today=REFERENCE)
 
 def test_composite_in_window_uses_fuyao_basic_and_exchange_details() -> None:
     fuyao, exchange = FakeFuyaoAdapter(), FakeExchangeAdapter()
-    out = _composite(fuyao, exchange).fetch_lhb("20261218")
-    assert fuyao.calls == ["20261218"] and exchange.calls == ["20261218"]
+    out = _composite(fuyao, exchange).fetch_lhb(SWITCHED_DAY)
+    assert fuyao.calls == [SWITCHED_DAY] and exchange.calls == [SWITCHED_DAY]
     rows = out["lhb_basic"]
     # 600719 有 2 条官方单日上榜原因 → 2 行（多原因拆行语义保持）；
     # 688130/113712/000721 无官方单日原因 → 空串 lhb_reason 各 1 行
@@ -464,7 +467,7 @@ def test_composite_in_window_reports_official_rows_fuyao_does_not_cover() -> Non
         "lhb_basic": [_exchange_basic(REASON_1, code="000530")],
         "lhb_stock_detail": [_exchange_detail(REASON_1, code="000530")],
     })
-    out = _composite(FakeFuyaoAdapter(), exchange).fetch_lhb("20261218")
+    out = _composite(FakeFuyaoAdapter(), exchange).fetch_lhb(SWITCHED_DAY)
     assert out["lhb_disclosure"]["official_uncovered"] == ["000530"]
     assert out["lhb_stock_detail"] == []  # 无父记录 → 不落，且计数披露
     assert out["lhb_disclosure"]["detail_rows_unparented"] == 1
@@ -498,19 +501,64 @@ def test_composite_out_of_window_keeps_szse_primary_attribution() -> None:
     assert out["lhb_basic_source"] == "exchange"
 
 
+def test_composite_pre_switch_date_in_window_goes_to_exchange_only() -> None:
+    """**切换日护栏（评审 R4）**：窗口内但切换日之前的日期一律走交易所官方。
+
+    存量行是交易所官方口径的真实历史，不得被 fuyao 口径的 upsert 覆盖；因此这种日期
+    连 fuyao 请求都不发（`fuyao.calls == []`），与窗口外同一路径。
+    """
+    fuyao, exchange = FakeFuyaoAdapter(), FakeExchangeAdapter()
+    out = _composite(fuyao, exchange).fetch_lhb(PRE_SWITCH_DAY)
+    assert fuyao.calls == []
+    assert exchange.calls == [PRE_SWITCH_DAY]
+    assert out["lhb_basic_source"] == "exchange"
+    assert out["lhb_source"] == "exchange"
+    # 交易所官方口径原样落（含 total_amount = buy + sell）
+    assert out["lhb_basic"][0]["total_amount"] == pytest.approx(3601.5 + 5168.97)
+
+
+def test_lhb_fuyao_carried_is_the_two_gate_guard() -> None:
+    """两道闸门都过才由 fuyao 承载：`trade_date >= 切换日` 且落在一年窗口内。"""
+    assert lhb_fuyao_carried("20261221", "20270301") is True  # 切换日含
+    assert lhb_fuyao_carried("20261220", "20270301") is False  # 切换日前一天
+    assert lhb_fuyao_carried("20260228", "20270301") is False  # 窗口外（下界 20260301）
+    assert lhb_fuyao_carried("20270302", "20270301") is False  # 晚于基准日
+    assert LHB_FUYAO_SWITCH_DATE == "20261221"
+
+
+def test_composite_carries_fuyao_lhb_matches_the_routing_guard() -> None:
+    """工具层按 `carries_fuyao_lhb` 判重试：切换日前/窗口外为 False（保留链级重试）。"""
+    composite = _composite(FakeFuyaoAdapter(), FakeExchangeAdapter())
+    assert composite.carries_fuyao_lhb(SWITCHED_DAY) is True
+    assert composite.carries_fuyao_lhb(PRE_SWITCH_DAY) is False
+    assert composite.carries_fuyao_lhb("20251219") is False
+
+
 def test_composite_in_window_fuyao_failure_is_not_silently_downgraded() -> None:
     fuyao = FakeFuyaoAdapter(exc=FetchError("fuyao 限流 4001"))
     exchange = FakeExchangeAdapter()
     with pytest.raises(FetchError, match="限流"):
-        _composite(fuyao, exchange).fetch_lhb("20261218")
+        _composite(fuyao, exchange).fetch_lhb(SWITCHED_DAY)
 
 
-def test_composite_in_window_exchange_detail_failure_keeps_basic_and_reports() -> None:
+def test_composite_in_window_exchange_disclosure_failure_writes_no_rows() -> None:
+    """交易所官方（上榜原因/席位明细承载方）**整轮失败** → 当日不出行（评审 R3）。
+
+    ADR 0027 §4：`lhb_reason` 只能引用「同日交易所官方披露的上榜原因」。拿不到就必须
+    报错而不是把 fuyao 行写成空原因——`tools_board` 的 `upsert_lhb_day` 不是整日替换，
+    后续成功重跑会追加带真原因的行，空原因行会留下来并把
+    `lhb_stock_statistic.appear` 虚增。
+    """
     exchange = FakeExchangeAdapter(exc=FetchError("交易所龙虎榜抓取失败"))
-    out = _composite(FakeFuyaoAdapter(), exchange).fetch_lhb("20261218")
-    assert len(out["lhb_basic"]) == 4  # basic 仍落（拿到什么落什么）
-    assert out["lhb_stock_detail"] == []
-    assert any("lhb_stock_detail" in e for e in out["errors"])
+    with pytest.raises(FetchError, match="上榜原因"):
+        _composite(FakeFuyaoAdapter(), exchange).fetch_lhb(SWITCHED_DAY)
+
+
+def test_composite_in_window_exchange_unexpected_error_also_blocks_the_day() -> None:
+    """非 FetchError 的意外异常同样按「承载方整体失败」处理，不落空原因行。"""
+    exchange = FakeExchangeAdapter(exc=RuntimeError("解析炸了"))
+    with pytest.raises(FetchError, match="上榜原因"):
+        _composite(FakeFuyaoAdapter(), exchange).fetch_lhb(SWITCHED_DAY)
 
 
 def test_composite_in_window_uses_official_detail_exchange_when_given() -> None:
@@ -521,18 +569,18 @@ def test_composite_in_window_uses_official_detail_exchange_when_given() -> None:
     detail_exchange = FakeExchangeAdapter()
     out = _composite(
         FakeFuyaoAdapter(), chain_exchange, detail_exchange
-    ).fetch_lhb("20261218")
-    assert chain_exchange.calls == [] and detail_exchange.calls == ["20261218"]
+    ).fetch_lhb(SWITCHED_DAY)
+    assert chain_exchange.calls == [] and detail_exchange.calls == [SWITCHED_DAY]
     assert "szse_primary" not in out
     assert out["lhb_detail_source"] == "exchange"
 
 
 def test_composite_in_window_keeps_yyb_rows_from_exchange() -> None:
     exchange = FakeExchangeAdapter(payload={
-        "lhb_yyb_capital": [{"trade_date": "20261218", "seat_name": "某营业部"}],
-        "lhb_yyb_most": [{"trade_date": "20261218", "seat_name": "某营业部"}],
+        "lhb_yyb_capital": [{"trade_date": SWITCHED_DAY, "seat_name": "某营业部"}],
+        "lhb_yyb_most": [{"trade_date": SWITCHED_DAY, "seat_name": "某营业部"}],
     })
-    out = _composite(FakeFuyaoAdapter(), exchange).fetch_lhb("20261218")
+    out = _composite(FakeFuyaoAdapter(), exchange).fetch_lhb(SWITCHED_DAY)
     assert [r["seat_name"] for r in out["lhb_yyb_capital"]] == ["某营业部"]
     assert [r["seat_name"] for r in out["lhb_yyb_most"]] == ["某营业部"]
 

@@ -117,7 +117,7 @@
 
 非表数据面：`get_fundamentals` 的**财务 sections** 为 A（D3 拍板以同花顺为主，#312，须以新 section 名共存，透传契约见 ADR 0005/0022 §5）；**估值日序列**为 C（fuyao 只有 `valuations/snapshot` 最新）；**交易日历**为 C（深度）/ B（近一年校验）；**端内专用 13 端点不可用**——`capital-flow/*`、`high-frequency/*`、`chip-shape-*`、`turnover-prediction-snapshot`、`a-share-index/capital-flow/intraday`、`baseinfo/new-concepts`、`fund/etf-flow/*`、`futures/fundamentals/*`、`news/events/search`：官方文档有字段说明页，但 API Key 不赋予端内专用能力调用权限，分钟 K / tick / Level-2 / 港美股 / 研报原文不在公开范围。「文档里有端点」不等于「能接」。
 
-未验证项（V1–V10，**一律保持「待验证」，不得写成已验证结论**）：限流秒限额/日额度/并发（V1）、dump 更新时点（V2）、`daily-k` 全量行数与 10 年起点（V3）、清单集合差（V4）、`index_id` ↔ sections 映射（V5）、龙虎榜同日口径（V6）、指数 5 年窗口下界行为（V7）、复权因子公式（V8）、数据授权条款（V9）、错误码文档自相矛盾（V10）。
+未验证项（V1–V10；**单样本不外推、长期稳定性仍待验证，不得写成已验证结论**；证据 `docs/research/2026-12-20-fuyao-field-parity-302.md` §5）：**仍待验证**——限流秒限额/日额度/并发（V1）、dump 更新时点（V2）、`daily-k` 全量行数与 10 年起点（V3）、龙虎榜同日口径（V6）、复权因子公式（V8）、数据授权条款（V9）、错误码文档自相矛盾（V10）；**已证实（限单次样本）**——清单集合差（V4：2026-12-20 10:27 CST 一次 `limit=10000` 请求得 5,587 条、1 请求取尽，与库内 5,583 交集 5,580、仅同花顺 7、仅库内 3；集合随新股上市与 ST 变动逐日可能变化，长期稳定性与刷新时点仍待验证）、指数 5 年窗口下界行为（V7：2026-12-20 000300.SH 两次请求样本，越界 `start=2020-01-01` 返回 `code=1003` + `data=null`，**不是静默截断**；精确到日/秒的下界边界与其他 6 只/其他 `thscode` 形态待验证）；**部分证实（静态对照、零上游请求）**——`index_id` ↔ sections 映射（V5：24 个 `index_id` 分 5 能力块、块级与语义映射已定，三报表字段面严格超出 `profit`/`growth`；新浪摘要 80 指标的逐 `index_id` 覆盖率仍未验证）。
 
 ### 3.2 已落库数据中任何上游都重建不了的清单
 

@@ -108,6 +108,7 @@ from .adapters.lhb_fuyao_adapter import (
 from qstock_core.utils.dates import add_days, last_closed_trading_day, normalize_date, today_str
 from qstock_core.runtime.db import connect
 from qstock_core.runtime.fallback import (
+    DEFAULT_MAX_RETRIES,
     UPSTREAM_RETRY_ADVICE,
     AllSourcesFailed,
     aggregate_error_kind,
@@ -174,16 +175,38 @@ _LHB_EMPTY_NOTE = "当日无龙虎榜数据（龙虎榜盘后发布）"
 # （ADR 0026 §5.5 既定限制）→ 当日实际承载源只能靠 `collection_log.detail` 归因，
 # 响应 note 同步披露（"三处披露" = 台账 detail + 响应 note + 文档/ADR 0027）。
 _LHB_FUYAO_NOTE = (
-    "lhb_basic 主源=同花顺官方 fuyao REST（ADR 0027，切换日 {switch}）："
+    "lhb_basic 主源=同花顺官方 fuyao REST（ADR 0027，切换日 {switch} 起；"
+    "切换日之前与一年窗口外一律走交易所官方）："
     "buy/sell/net 为同花顺聚合口径、total_amount 置 NULL（上游无对应字段）、"
     "只落 range_days=1 当日榜（3 日/10 日区间榜不落库）、lhb_reason 取同日交易所"
-    "官方披露的上榜原因；存量行是交易所官方口径的真实历史，不回填不覆盖"
+    "官方披露的上榜原因（官方披露整轮失败则当日不出行）；"
+    "存量行是交易所官方口径的真实历史，不回填不覆盖"
 )
 _LHB_MIXED_STAT_NOTE = (
     "lhb_stock_statistic 窗口 {start}~{end} 跨口径切换日 {switch}："
     "该快照是「前段交易所官方口径 + 后段同花顺聚合口径」的混合窗口，"
     "统计公式未改，按原样披露"
 )
+
+
+def lhb_section_max_retries(chain: Sequence[Any], trade_date: str) -> int:
+    """lhb section 的工具层链级重试次数（ADR 0027 §11，评审 R1）。
+
+    **按实际链成员判定**，不一刀切：链上有适配器声明「该交易日由 fuyao 承载」
+    （`carries_fuyao_lhb(trade_date)`，即 `FuyaoLhbAdapter` 且过了切换日 + 一年窗口
+    两道闸门）→ 返回 0；否则返回 `DEFAULT_MAX_RETRIES`（既有语义）。
+
+    fuyao 承载时工具层**不叠同源重试**：`FuyaoRestClient._request` 内已有 3 次限流 +
+    3 次网络退避预算（ADR 0024/0027 §11「龙虎榜每日 1 次请求」），外层再叠
+    `max_retries=2` 会把单日最坏请求数放大到 12 次（同 zt_pool 的 `max_retries=0`
+    先例）。切换日之前 / 一年窗口外由交易所官方承载的日期不走 fuyao，**保留**链级
+    既有重试语义。
+    """
+    for adapter in chain:
+        probe = getattr(adapter, "carries_fuyao_lhb", None)
+        if callable(probe) and probe(trade_date):
+            return 0
+    return DEFAULT_MAX_RETRIES
 
 
 def _lhb_statistic_window(trade_date: str) -> dict:
@@ -867,7 +890,14 @@ def fetch_board_snapshot(
             else:
                 chain = default_adapters()
             try:
-                r = fetch_section_with_fallback(chain, name, effective)
+                max_retries = (
+                    lhb_section_max_retries(chain, effective)
+                    if name == "lhb"
+                    else DEFAULT_MAX_RETRIES
+                )
+                r = fetch_section_with_fallback(
+                    chain, name, effective, max_retries=max_retries
+                )
             except AllSourcesFailed as e:
                 if name == "indices" and fallback is not None:
                     # 显式降级（ADR 0026 §5.2/§5.4）：仅 indices section、仅主源链

@@ -87,13 +87,15 @@ def with_retry_fallback(
 ) -> dict:
     """按顺序尝试各数据源，成功返回 {result, source, attempted_sources}。
 
-    同源重试间按 RETRY_BACKOFF_S 退避（±25% 抖动）；failure_kind=unsupported
-    缺省 None → 行为与既有一致（只有 BaostockError 走这条直抛路径）；抛出的异常若带
-    `no_retry = True` 属性则该源**单次即弃**（不重试、直接转下一个源；issue #312
-    fuyao `daily_limited`：官方「停止自动重试」，不该再打第二遍）。
-    `fatal(异常) is True` 的失败**不重试、也不落到下一个源**：直接上抛由调用方
-    定性（issue #312：fuyao 缺 Key/`2003` 是配置错误，不能静默回退成「无数据」）。
-    缺省 None → 行为与既有一致（只有 BaostockError 走这条直抛路径）。
+    每源最多 `max_retries + 1` 次尝试，循环语义：
+    - 同源重试间按 RETRY_BACKOFF_S 退避（±25% 抖动）；
+    - `failure_kind=unsupported`（by-design 不支持）或异常链含 `BaostockError`
+      （租约/会话故障切链不重试）→ 该源**单次即弃**，直接转下一个源；
+    - 抛出的异常若带 `no_retry = True` 属性 → 该源**单次即弃**（不重试、直接转下一个
+      源；issue #312 fuyao `daily_limited`：官方「停止自动重试」，不该再打第二遍）；
+    - `fatal(异常) is True` 的失败**不重试、也不落到下一个源**：直接上抛由调用方定性
+      （issue #312：fuyao 缺 Key/`2003` 是配置错误，不能静默回退成「无数据」）；
+      `fatal=None` 时不启用这条直抛路径（行为与既有一致）。
     """
     attempted: list[dict] = []
     for adapter in adapters:

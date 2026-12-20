@@ -39,6 +39,7 @@ from .tools_board import (
     _lhb_detail_key_sets,
     _merge_lhb_basic_fallback,
     fetch_board_snapshot,
+    lhb_section_max_retries,
 )
 
 PROGRESS_LOG_EVERY = 20  # staging/正式回溯每 N 日报告一次进度
@@ -211,7 +212,11 @@ def _lhb_staging_rows(
                 progress.update(i, date=d, reused=1)
                 continue
             try:
-                result = fetch_section_with_fallback(adapters, "lhb", d)
+                # 同 tools_board：fuyao 承载的日期不叠同源重试（ADR 0027 §11，评审 R1）
+                result = fetch_section_with_fallback(
+                    adapters, "lhb", d,
+                    max_retries=lhb_section_max_retries(adapters, d),
+                )
             except AllSourcesFailed as e:
                 if lhb_fallback is not None:
                     result = _lhb_all_markets_failure_result(e)
