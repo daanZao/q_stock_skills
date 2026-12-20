@@ -10,6 +10,9 @@ min_periods=窗口、MACD EMA(12/26,9) adjust=False、RSI Wilder 平滑、BOLL(2
     <query_daily_qfq JSON> | python indicators.py --indicator diff1 --on close
     <corr JSON>      | python indicators.py --indicator corr [--on change_percent]
     <promote JSON>   | python indicators.py --indicator promote
+    <query_daily_qfq JSON> | python indicators.py --indicator window_median --window 250
+    <query_daily_qfq JSON> | python indicators.py --indicator pct_rank --window 250
+    <query_daily_qfq JSON> | python indicators.py --indicator slope --window 20
 
 corr 输入为多标的：{"status":"ok","series":{代码: query_daily_qfq 输出}}；
 --on 可用 change_percent（涨跌幅序列，仅 corr 支持，null 点从对齐交集中剔除）。
@@ -53,7 +56,8 @@ def required_length(indicator: str, params: dict) -> int:
         return max(params["periods"]) + 1  # 需先有一阶差分
     if indicator in ("diff1", "diff2"):
         return int(indicator[-1]) + 1
-    if indicator in ("rolling_max", "rolling_min", "maxdd"):
+    if indicator in ("rolling_max", "rolling_min", "maxdd",
+                     "window_median", "pct_rank", "slope"):
         return params["window"]
     if indicator == "chg":
         return params["window"] + 1
@@ -112,6 +116,54 @@ def rolling_std(xs: Series, window: int) -> Series:
 
 def rolling_extreme(xs: Series, window: int, fn: Callable[[list], float]) -> Series:
     return _rolling(xs, window, fn, window)
+
+
+def _median(chunk: list) -> float:
+    """中位数：奇数个取中位值，偶数个取中间两值均值（同 statistics.median）。"""
+    ordered = sorted(chunk)
+    n = len(ordered)
+    mid = n // 2
+    if n % 2:
+        return float(ordered[mid])
+    return (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def rolling_median(xs: Series, window: int) -> Series:
+    """滚动中位数（min_periods=窗口，头部 窗口-1 点为 null，issue #294 M2）。"""
+    return _rolling(xs, window, _median, window)
+
+
+def rolling_pct_rank(xs: Series, window: int) -> Series:
+    """滚动排名百分位（issue #294 M3）：窗口（最近 window 个可用点，含当日）内
+    `<= 当日值` 的点数 ÷ 窗口内可用点数 × 100（最高值 = 100，并列按 <= 计入），
+    min_periods=窗口，头部 窗口-1 点为 null。"""
+    out: Series = [None] * len(xs)
+    for i, cur in enumerate(xs):
+        if cur is None:
+            continue
+        chunk = [x for x in xs[max(0, i - window + 1): i + 1] if x is not None]
+        if len(chunk) < window:
+            continue
+        out[i] = sum(1 for x in chunk if x <= cur) / len(chunk) * 100
+    return out
+
+
+def _ols_slope(chunk: list) -> float:
+    """一元最小二乘线性斜率（x=0..w-1，y=窗口值）：Σ(x-x̄)(y-ȳ) / Σ(x-x̄)²。"""
+    n = len(chunk)
+    mx = (n - 1) / 2
+    my = sum(chunk) / n
+    num = sum((i - mx) * (y - my) for i, y in enumerate(chunk))
+    den = sum((i - mx) ** 2 for i in range(n))
+    return num / den
+
+
+def rolling_slope(xs: Series, window: int) -> Series:
+    """滚动最小二乘斜率（单位 = 序列单位/交易日，issue #317 V8），
+    min_periods=窗口，头部 窗口-1 点为 null；window 须 >= 2。"""
+    if window < 2:
+        raise ValueError(f"slope 的 --window 须 >= 2，got {window}")
+    return _rolling(xs, window, _ols_slope, window)
 
 
 def derivative(xs: Series, order: int) -> Series:
@@ -302,6 +354,13 @@ def build_series(cols: dict, indicator: str, params: dict) -> dict:
             None if b is None or a in (None, 0) else (b / a - 1) * 100
             for a, b in zip(base, base[w:])
         ]}
+    if indicator in ("window_median", "pct_rank", "slope"):
+        # 窗口统计量（#294 M2/M3、#317 V8）：--on 任意白名单列，key 带窗口与列后缀
+        base = resolve_base_series(cols, params["on"])
+        w = params["window"]
+        fn = {"window_median": rolling_median, "pct_rank": rolling_pct_rank,
+              "slope": rolling_slope}[indicator]
+        return {f"{indicator}{w}_{params['on']}": fn(base, w)}
     if indicator == "vol_price":
         return calc_vol_price(cols["close"], cols["amount"], params["threshold"])
     raise ValueError(f"未知指标: {indicator}")
@@ -688,6 +747,7 @@ def main() -> int:
     ap.add_argument("--indicator", required=True,
                     choices=["ma", "macd", "boll", "rsi", "diff1", "diff2",
                              "rolling_max", "rolling_min", "maxdd", "chg",
+                             "window_median", "pct_rank", "slope",
                              "corr", "vol_price", "promote", "deviation"])
     ap.add_argument("--periods", default=None, help="ma/rsi 周期列表，逗号分隔")
     ap.add_argument("--period", type=int, default=20, help="boll 周期")
@@ -696,10 +756,12 @@ def main() -> int:
     ap.add_argument("--slow", type=int, default=26)
     ap.add_argument("--signal", type=int, default=9)
     ap.add_argument("--window", type=int, default=250,
-                    help="rolling_max/rolling_min/maxdd/chg 窗口（默认 250≈52 周）")
+                    help="rolling_max/rolling_min/maxdd/chg/window_median/"
+                         "pct_rank/slope 窗口（默认 250≈52 周）")
     ap.add_argument("--on", default="close",
                     help="基础序列：open/high/low/close/volume/amount/maN"
-                         "（ma/diff*/rolling_*/maxdd/chg/corr 可用）；"
+                         "（ma/diff*/rolling_*/maxdd/chg/window_median/"
+                         "pct_rank/slope/corr 可用）；"
                          "corr 另支持 change_percent（涨跌幅序列）")
     ap.add_argument("--threshold", type=float, default=0.2,
                     help="vol_price 放量/缩量阈值（小数，默认 0.2=20%）")
@@ -736,6 +798,15 @@ def main() -> int:
     if args.indicator == "vol_price" and not 0 <= args.threshold < 10:
         emit({"status": "error",
               "error": f"--threshold 须在 [0, 10) 区间: {args.threshold!r}"})
+        return 2
+    if args.indicator in ("window_median", "pct_rank") and args.window < 1:
+        emit({"status": "error",
+              "error": f"--window 须为正整数: {args.window!r}"})
+        return 2
+    if args.indicator == "slope" and args.window < 2:
+        # OLS 斜率分母 Σ(x-x̄)² 在 window<2 时为 0，无定义
+        emit({"status": "error",
+              "error": f"slope 的 --window 须 >= 2: {args.window!r}"})
         return 2
     if args.indicator == "deviation":
         try:
