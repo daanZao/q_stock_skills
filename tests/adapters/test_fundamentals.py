@@ -162,11 +162,15 @@ def test_planned_absent_declared_even_when_all_sources_fail():
 
 
 def test_default_chain_finalized():
-    """基本面链定稿（issue #115/#121）：akshare → baostock，efinance 已退役摘除。"""
+    """基本面链定稿（issue #115/#121/#312）：fuyao → akshare → baostock。
+
+    Spec #300 D3 拍板财务主源换同花顺官方（fuyao 链首位），旧承载保留作显式
+    fallback；efinance 已退役摘除。
+    """
     from qstock_core.runtime.fundamentals import default_fundamentals_adapters
 
     names = [a.name for a in default_fundamentals_adapters()]
-    assert names == ["akshare", "baostock"]
+    assert names == ["fuyao", "akshare", "baostock"]
 
 
 def test_akshare_eastmoney_fundamentals_retired_stubs():
