@@ -2,6 +2,7 @@
 超时/挂起检测、分步耗时记录。全部走 fake MCP stdio server，不依赖真实 PG/网络。"""
 
 import json
+import statistics
 import sys
 from pathlib import Path
 
@@ -74,6 +75,7 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
         "lhb",
         "top_daily",
         "top_industry",
+        "amount_rank",
         "indicators",
     ]
     for step in summary["steps"]:
@@ -84,6 +86,8 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
     assert by_step["market_indices"]["requests"] == 9
     assert by_step["top_daily"]["requests"] == 75
     assert by_step["top_industry"]["requests"] == 75
+    # 30 日上榜次数（#294 M7/M8）：T-30..T-1 逐日 query_amount_rank 共 30 次
+    assert by_step["amount_rank"]["requests"] == 30
     # 三池（#291）：当日三池行复用就绪探测（0 次）+ 1 次窗口台账 + 10 日回溯 + 6 只当日归属
     assert by_step["zt_pool"]["requests"] == 17
     assert by_step["indicators"]["pipeline_calls"] > 0
@@ -131,11 +135,15 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
     assert summary["market_vol_price"]["vol_price"]
     assert summary["snapshot"]["amount_chg_pct"] is not None
     assert len(summary["top75"]) == 75
-    assert summary["boards"]["count"] == 3
+    assert summary["boards"]["count"] == 12  # 2 个申万一级 + 10 个申万二级（#317 V6 样本）
     assert all(row["chg5"] is not None for row in summary["boards"]["rows"])
     # 板块排名矩阵（#289，零新增查询）与三池小节（#291）
     assert summary["board_rotation"]["industry_l1"]["gain"]
     assert summary["zt_pool"]["overview"]["counts"] == {"zt": 3, "dt": 1, "zb": 2}
+    # §四 52 周中位/分位 + 30 日上榜（#294 票 B）与 §五 相对强弱曲线（#317）
+    assert summary["top75_52w"] and summary["top75_30d_rank"]
+    assert summary["top75_rankings"]["a1_diff_max"]
+    assert summary["board_rs"]["series"]
     assert "data_gaps" in summary and "failures" in summary
 
 
@@ -458,7 +466,8 @@ def test_render_index_three_tables_in_close_mode(monkeypatch, capsys, tmp_path):
     # 成交额/20 日均额亿元展示（万元 ÷1e4）；序关系串来自 runner；九指数三表齐备
     assert render.count("| 15.90 | 14.95 |") == 9
     assert render.count("| 收>MA5>MA20 |") == 9
-    assert render.count("指数000852") == 3
+    # 中文指数名在三表之外还出现在 corr 矩阵与 RS 附录（#317 V1）
+    assert render.count("指数000852") >= 3
     assert "历史根数" not in render  # close 模式不再出旧单表
 
 
@@ -573,7 +582,7 @@ def test_board_rotation_matrix_payload(monkeypatch, capsys, tmp_path):
     assert today_gain["trade_date"] == TRADE_DATE
     assert [row["board_name"] for row in today_gain["rows"]] == ["农林牧渔", "银行"]
     assert [row["change_percent"] for row in today_gain["rows"]] == [0.6, 0.5]
-    assert len(rotation["industry_l2"]["gain"][0]["rows"]) == 1
+    assert len(rotation["industry_l2"]["gain"][0]["rows"]) == 10  # 10 个申万二级行
     render = (out_dir / "render.md").read_text(encoding="utf-8")
     for title in ("表 A · 一级行业每日涨幅前 10", "表 B · 一级行业每日跌幅前 10",
                   "表 C · 二级行业每日涨幅前 10", "表 D · 二级行业每日跌幅前 10"):
@@ -780,3 +789,283 @@ def test_zt_pool_today_detail_feeds_l12_blocks(monkeypatch, capsys, tmp_path):
     render = (out_dir / "render.md").read_text(encoding="utf-8")
     assert "### ①附 · 当日跌停 / 炸板明细（L12）" in render
     assert "| 600004 | 股票600004 | -10.00 | 10:15 | 首封 |" in render
+
+
+# ---------------------------------------------------------------- §四 52 周 / 30 日（#294 票 B）
+
+
+SHORT_HISTORY_CODE = "600567"  # fake 日线只 10 根（M6 样本不足）
+
+
+def _fake_stock_closes(code: str) -> list[float]:
+    """独立真值：fake server `_stock_bars` 的收盘序列（60 根，600567 只 10 根）。"""
+    count = 10 if code == SHORT_HISTORY_CODE else 60
+    num = int(code)
+    seed = 20.0 + (num % 3)
+    step = 0.05 + (num % 5) * 0.02
+    if num % 2 == 0:
+        step = -step
+    return [round(seed + i * step, 4) for i in range(count)]
+
+
+def test_top75_52w_median_diff_pct_rank_from_pipeline(monkeypatch, capsys, tmp_path):
+    """M1–M4：52 周中位数/分位取管道输出；差值 = 收盘 − 中位（元，绝对差）。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    entries = {entry["code"]: entry for entry in summary["top75_52w"]}
+    assert len(entries) == 75
+    for code in ("600500", "600501", "000002", "300001"):
+        entry = entries[code]
+        closes = _fake_stock_closes(code)
+        expected_median = statistics.median(closes)
+        expected_rank = round(
+            sum(1 for value in closes if value <= closes[-1]) / len(closes) * 100, 4
+        )
+        assert entry["status"] == "ok"
+        assert entry["rows"] == 60  # 样本根数（窗口内交易日）
+        assert entry["close"] == pytest.approx(closes[-1], abs=1e-3)
+        assert entry["median"] == pytest.approx(expected_median, abs=1e-3)
+        assert entry["diff"] == pytest.approx(closes[-1] - expected_median, abs=1e-3)
+        assert entry["pct_rank"] == pytest.approx(expected_rank, abs=1e-3)
+    # 分位是「在自身窗口序列里的排名百分位」：单调上行 100、单调下行 1/60×100
+    assert entries["600501"]["pct_rank"] == pytest.approx(100.0)
+    assert entries["600500"]["pct_rank"] == pytest.approx(100 / 60, abs=1e-3)
+    assert entries["600501"]["diff"] > 0 and entries["600500"]["diff"] < 0
+    # 输出顺序 = 分位降序（样本不足/缺失者列末）
+    ranks = [
+        entry["pct_rank"] for entry in summary["top75_52w"] if entry["status"] == "ok"
+    ]
+    assert ranks == sorted(ranks, reverse=True)
+    assert summary["top75_rankings"]["window_52w"] == {
+        "calendar_days": 365,
+        "start": "20251217",
+        "end": TRADE_DATE,
+        "min_rows": 20,
+        "insufficient_note": "上市交易日未满 20 日，不计算",
+    }
+
+
+def test_top75_52w_insufficient_and_missing_series_excluded(monkeypatch, capsys, tmp_path):
+    """M6：窗口内交易日 < 20 → 写「未满20日」、不计算、不参与排序；序列缺失同样剔除。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    entries = {entry["code"]: entry for entry in summary["top75_52w"]}
+    short = entries[SHORT_HISTORY_CODE]
+    assert short["status"] == "未满20日"
+    assert short["note"] == "上市交易日未满 20 日，不计算"
+    assert short["rows"] == 10
+    assert short["median"] is None and short["diff"] is None and short["pct_rank"] is None
+    assert short["close"] is None
+    for code in ("600569", "430047", "830799"):
+        assert entries[code]["status"] == "序列缺失"
+        assert entries[code]["median"] is None and entries[code]["pct_rank"] is None
+    rankings = summary["top75_rankings"]
+    excluded = {SHORT_HISTORY_CODE, "600569", "430047", "830799"}
+    for key in ("a1_diff_max", "a2_diff_min", "a3_pct_rank_max", "a4_pct_rank_min"):
+        assert not {row["code"] for row in rankings[key]} & excluded
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "上市交易日未满 20 日，不计算" in render
+    # 表 A 四格均写同一文案（M6 §二 表样）
+    assert (
+        f"| {SHORT_HISTORY_CODE} | 股票{SHORT_HISTORY_CODE} | "
+        + " | ".join(["上市交易日未满 20 日，不计算"] * 4)
+        + " |"
+    ) in render
+
+
+def test_top_with_ties_expands_ties_at_tenth():
+    """M10：第 10 名并列时向后全取；不足 10 行时全列。"""
+    many = [
+        {"code": f"{i:06d}", "stock_name": f"股{i}", "value": 10 if i < 12 else 5}
+        for i in range(20)
+    ]
+    top = review_runner._top_with_ties(many, descending=True, limit=10)
+    assert len(top) == 12 and {row["value"] for row in top} == {10}
+    upward = [
+        {"code": f"{i:06d}", "value": i} for i in range(15)
+    ]
+    assert len(review_runner._top_with_ties(upward, descending=True)) == 10
+    low = [
+        {"code": f"{i:06d}", "value": 1 if i < 11 else 2} for i in range(15)
+    ]
+    assert len(review_runner._top_with_ties(low, descending=False, limit=10)) == 11
+    few = [{"code": c, "value": 1} for c in ("a", "b", "c")]
+    assert len(review_runner._top_with_ties(few, descending=True)) == 3
+
+
+def test_top75_rankings_and_30d_rank_from_amount_rank(monkeypatch, capsys, tmp_path):
+    """M5/M7/M10：30 日窗口 T-30..T-1（不含当日）、30 次查询、六榜并列全列。"""
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "calls.jsonl"))
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    calls = _call_log(tmp_path)
+    rank_calls = [
+        e["arguments"]
+        for e in calls
+        if e["event"] == "tools/call" and e["tool"] == "query_amount_rank"
+    ]
+    assert len(rank_calls) == 30
+    assert all(arg["limit"] == 75 for arg in rank_calls)
+    queried = [arg["trade_date"] for arg in rank_calls]
+    rankings = summary["top75_rankings"]
+    window = rankings["window_30d"]["window"]
+    assert queried == window
+    assert len(window) == 30 and window == sorted(window)
+    assert TRADE_DATE not in window  # M7 不含当日
+    assert rankings["window_30d"]["excludes_trade_date"] is True
+    assert rankings["window_30d"]["window_start"] == window[0]
+    assert rankings["window_30d"]["window_end"] == window[-1]
+    entries = summary["top75_30d_rank"]
+    assert len(entries) == 75
+    days = [entry["days"] for entry in entries]
+    assert days == sorted(days, reverse=True)
+    assert all(0 <= value <= 30 for value in days)
+    # 独立复算：fake 按 (下标 + 日期序数) % 4 剔除，前 75 只逐日重算上榜天数
+    ordinal_by_day = {
+        day: review_runner.parse_date(day).toordinal() for day in window
+    }
+    expected = {}
+    for index in range(75):
+        expected[index] = sum(
+            1 for day in window if (index + ordinal_by_day[day]) % 4 != 0
+        )
+    top_index = {f"6005{i:02d}": i for i in range(70)}
+    top_index.update({"000001": 70, "000002": 71, "300001": 72, "430047": 73, "830799": 74})
+    for entry in entries:
+        assert entry["days"] == expected[top_index[entry["code"]]]
+    # 榜 B1/B2 并列全列（同值且可 > 10 行）
+    b1 = rankings["b1_days_max"]
+    assert len(b1) >= 10 and len({row["value"] for row in b1}) == 1
+    assert b1[0]["value"] == max(days)
+    b2 = rankings["b2_days_min"]
+    assert len({row["value"] for row in b2}) == 1
+    assert b2[0]["value"] == min(days)
+    # 榜 A3 分位并列全列（> 10 行）
+    a3 = rankings["a3_pct_rank_max"]
+    assert len(a3) > 10 and all(row["value"] == 100.0 for row in a3)
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    for title in (
+        "表 A · 52 周位置（今日前 75，按分位降序）",
+        "榜 A1 · 差值最大前 10",
+        "榜 A2 · 差值最小前 10",
+        "榜 A3 · 分位最高前 10",
+        "榜 A4 · 分位最低前 10",
+        "表 B · 30 日上榜次数（今日前 75）",
+        "榜 B1 · 次数最多前 10",
+        "榜 B2 · 次数最少前 10",
+    ):
+        assert f"### {title}" in render
+    assert "| 代码 | 名称 | 收盘 | 52 周中位数 | 差值(元) | 分位% |" in render
+    assert "| 代码 | 名称 | 上榜次数 |" in render
+    assert "（T-30..T-1，不含当日）" in render
+    assert "不是同一口径" in render  # 分位 ≠ 20 日区间位置
+
+
+# ---------------------------------------------------------------- §五 中文矩阵 / RS（#317）
+
+
+def test_corr_matrix_and_benchmark_use_chinese_index_names(monkeypatch, capsys, tmp_path):
+    """V1：corr 矩阵行列头与附录前 75「所属指数」列用中文指数名，不裸代码。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    names = {item["index_code"]: item["index_name"] for item in summary["indices"]}
+    symbols = summary["index_corr"]["window_20"]["symbols"]
+    assert len(symbols) == 9  # 上限 9×9
+    header = "| | " + " | ".join(names[code] for code in symbols) + " |"
+    assert header in render
+    assert "| " + names["000001"] + " |" in render
+    corr_block = render.split("### 指数相关性 window_20")[1].split("\n\n")[0]
+    for code in symbols:
+        assert f"| {code} |" not in corr_block  # 行头不裸代码
+    # summary 保留代码键（render 才转中文）
+    assert summary["index_corr"]["window_20"]["matrix"]
+    # 附录前 75「所属指数」列为中文名（北交所无所属指数 → 「—」）
+    top_block = render.split("## 四、成交额前 75")[1].split("### 表 A")[0]
+    assert "| 指数000001 |" in top_block
+    assert "| — |" in top_block
+
+
+def _ols_slope(values: list[float]) -> float:
+    n = len(values)
+    mean_x = (n - 1) / 2
+    mean_y = sum(values) / n
+    denom = sum((x - mean_x) ** 2 for x in range(n))
+    numer = sum((x - mean_x) * (y - mean_y) for x, y in enumerate(values))
+    return numer / denom
+
+
+def test_board_rs_sample_curves_and_slope(monkeypatch, capsys, tmp_path):
+    """V4–V8/V12：90 条 RS 曲线（10 板块 × 9 指数 × 20 点）+ 斜率 + 5 采样点。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    rs = summary["board_rs"]
+    assert rs["exploratory"] is True
+    assert rs["label"] == "探索类指标，口径未经验证"
+    assert rs["rs_window"] == 20
+    assert rs["board_days"] == 40  # board_days 11 → 40（V7）
+    # V6：申万二级按 5 日累计涨跌幅 top5 + bottom5（并列 board_code 升序）
+    level2 = [
+        row for row in summary["boards"]["rows"] if row["board_type"] == "industry_l2"
+    ]
+    assert len(level2) == 10
+    top5 = sorted(level2, key=lambda r: (-r["chg5"], r["board_code"]))[:5]
+    bottom5 = sorted(level2, key=lambda r: (r["chg5"], r["board_code"]))[:5]
+    assert [b["board_code"] for b in rs["boards"][:5]] == [r["board_code"] for r in top5]
+    assert [b["board_code"] for b in rs["boards"][5:]] == [
+        r["board_code"] for r in bottom5
+    ]
+    assert [b["sample_side"] for b in rs["boards"]] == ["top5"] * 5 + ["bottom5"] * 5
+    # V5/V7：9 指数 × 10 板块 = 90 条曲线，每条 20 点
+    assert [idx["index_code"] for idx in rs["indices"]] == list(
+        review_runner.MAJOR_INDICES
+    )
+    assert len(rs["series"]) == 90
+    dates = rs["sample_dates"]
+    assert len(dates) == 20 and dates[-1] == TRADE_DATE and dates == sorted(dates)
+    assert rs["sample_point_dates"] == [
+        dates[0], dates[5], dates[10], dates[15], dates[19]
+    ]
+    for curve in rs["series"]:
+        points = curve["points"]
+        assert [point["trade_date"] for point in points] == dates
+        values = [point["rs"] for point in points]
+        assert all(value is not None for value in values)
+        assert [p["trade_date"] for p in curve["samples"]] == rs["sample_point_dates"]
+        # V8：斜率 = 20 点最小二乘（slope 管道输出，4 位小数）
+        assert curve["slope"] == pytest.approx(_ols_slope(values), abs=1e-4)
+        assert curve["index_name"]  # 中文指数名随曲线携带
+    assert len({curve["slope"] for curve in rs["series"]}) > 1
+
+
+def test_render_rs_one_line_summary_and_appendix(monkeypatch, capsys, tmp_path):
+    """V9/V10：正文只一句概括，90 条曲线明细进附录，标注探索类。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert render.count("- 相对强弱（RS") == 1  # 正文只有一句概括
+    assert "探索类指标，口径未经验证" in render
+    appendix = render.split("## 附录 · 相对强弱（RS）曲线（探索类指标，口径未经验证）")
+    assert len(appendix) == 2  # 附录存在且只出现一次
+    body, tail = appendix[0], appendix[1]
+    assert "RS 曲线" not in body.split("## 五、相关性与量价")[1].split("- 相对强弱")[0]
+    sample_dates = summary["board_rs"]["sample_point_dates"]
+    header = (
+        "| 板块 | 指数 | 斜率(%/交易日) | " + " | ".join(sample_dates) + " |"
+    )
+    assert header in tail
+    curve = summary["board_rs"]["series"][0]
+    row_cells = " | ".join(
+        f"{point['rs']:+.2f}" for point in curve["points"]
+        if point["trade_date"] in sample_dates
+    )
+    assert f"| {curve['board_name']} | {curve['index_name']} |" in tail
+    assert row_cells in tail
+    assert "20 点完整序列与斜率见" in tail
+

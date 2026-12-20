@@ -16,9 +16,13 @@
   - query_index_daily：index_code → 以 end（缺省 20261014）为末日的 60 个工作日行；
   - query_board_data：market_indices / market_boards / zt_pool / strong_stocks /
     lhb_stock_statistic / lhb_yyb_capital / lhb_yyb_most / sw_industry_class；
-  - query_daily_qfq：stock_code → 以 end 为末日的 60 个工作日行；北交所代码返回
-    empty_kind=outside_qfq_universe；FAILING_CODE 返回 status=error（降级测试用）；
+  - query_daily_qfq：stock_code → 以 end 为末日的 60 个工作日行（代码派生步长/方向，
+    SHORT_HISTORY_CODE 只给 10 根）；北交所代码返回 empty_kind=outside_qfq_universe；
+    FAILING_CODE 返回 status=error（降级测试用）；
+  - query_amount_rank：trade_date → 全市场当日成交额前 limit 行（rank/stock_code/amount），
+    用于 30 日上榜次数（#294 M7/M8）；
   - query_collection_log：固定台账行（boards / zt_pool / ...）。
+  market_boards：2 个申万一级 + 10 个申万二级行（#317 V6 板块 RS 样本 top5+bottom5）。
   zt_pool（三池，#291）：ZT_ANCHOR 当日返回 zt 3 / dt 1 / zb 2 行；回溯窗口 T-10..T-1
   逐日确定性产出（含缺池日与只出现在窗口内的 600099）、台账行带 partial_error 段。
   环境变量 FAKE_MCP_ZT_LEDGER_OFF=1 → 不返回窗口台账行（验证「台账无行按未采集同等」）。
@@ -62,12 +66,26 @@ TOP_CODES = (
 )
 FAILING_CODE = "600569"  # query_daily_qfq 返回 error，验证单股失败降级
 FAILING_INDUSTRY_CODE = "600568"  # sw_industry_class 返回 error，验证归属查询失败可区分
+SHORT_HISTORY_CODE = "600567"  # 日线仅 10 根，验证 52 周窗口 <20 日不计算（#294 M6）
 BSE_PREFIXES = ("4", "8", "9")
 
 BOARDS = (
     ("industry_l1", "480000", "银行"),
     ("industry_l1", "110000", "农林牧渔"),
-    ("industry_l2", "480100", "银行Ⅱ"),
+) + tuple(
+    ("industry_l2", code, name)
+    for code, name in (
+        ("480100", "银行Ⅱ"),
+        ("110200", "种植业"),
+        ("430100", "房地产开发"),
+        ("490100", "证券Ⅱ"),
+        ("630100", "电池"),
+        ("710100", "计算机设备"),
+        ("730100", "半导体"),
+        ("340100", "白酒Ⅱ"),
+        ("370100", "化学制药"),
+        ("280100", "军工电子Ⅱ"),
+    )
 )
 
 # 三池（#291）：锚定 ZT_ANCHOR（与 test_review_runner.TRADE_DATE 一致）。
@@ -102,26 +120,39 @@ def _weekdays(end: str, count: int) -> list[str]:
     return list(reversed(out))
 
 
-def _bars(end: str, count: int = 60, seed: float = 10.0) -> list[dict]:
+def _bars(
+    end: str, count: int = 60, seed: float = 10.0, step: float = 0.1
+) -> list[dict]:
     rows = []
+    span = abs(step)
     for i, d in enumerate(_weekdays(end, count)):
-        close = seed + i * 0.1
+        close = seed + i * step
         rows.append(
             {
                 "trade_date": d,
-                "open": round(close - 0.05, 4),
-                "high": round(close + 0.1, 4),
-                "low": round(close - 0.1, 4),
+                "open": round(close - span / 2, 4),
+                "high": round(close + span, 4),
+                "low": round(close - span, 4),
                 "close": round(close, 4),
                 "volume": 1000 + i * 10,
                 "amount": 100000.0 + i * 1000.0,
                 "amplitude": 1.5,
-                "change_percent": round((close / (close - 0.1) - 1) * 100, 4) if i else 0.0,
-                "change_amount": 0.1,
+                "change_percent": round((close / (close - step) - 1) * 100, 4) if i else 0.0,
+                "change_amount": step,
                 "turnover_rate": 1.0,
             }
         )
     return rows
+
+
+def _stock_bars(end: str, code: str) -> list[dict]:
+    """个股日线（#294/#317 测试用）：按代码派生步长与方向，使 52 周中位/分位有区分度；
+    SHORT_HISTORY_CODE 只给 10 根（验证「未满20日」不计算、不排序）。"""
+    count = 10 if code == SHORT_HISTORY_CODE else 60
+    num = int(code) if code.isdigit() else 0
+    seed = 20.0 + (num % 3)
+    step = 0.05 + (num % 5) * 0.02
+    return _bars(end, count=count, seed=seed, step=-step if num % 2 == 0 else step)
 
 
 def _index_rows(end: str, index_code: str) -> list[dict]:
@@ -191,6 +222,34 @@ def _top_rows(limit: int) -> list[dict]:
                 "pre_close": 9.9,
                 "change_percent": round(1.0 + i * 0.01, 4),
                 "amount": round(100000000.0 - i * 1000.0, 2),
+            }
+        )
+    return rows
+
+
+def _amount_rank_rows(trade_date: str, limit: int) -> list[dict]:
+    """全市场按日成交额排行（#294 票 A 的工具 `query_amount_rank`，fake 版）。
+
+    以 TOP_CODES 前 limit 只为基础，按 (下标 + 日期序数) % 4 剔除一部分，使 30 日
+    窗口内各只上榜次数有区分度（便于验证并列全列与排序）。返回 rank/stock_code/amount。
+    """
+    try:
+        day = date(
+            int(trade_date[0:4]), int(trade_date[4:6]), int(trade_date[6:8])
+        )
+    except (ValueError, TypeError):
+        return []
+    ordinal = day.toordinal()
+    pool = TOP_CODES[:limit]
+    rows = []
+    for i, code in enumerate(pool):
+        if (i + ordinal) % 4 == 0:
+            continue
+        rows.append(
+            {
+                "rank": len(rows) + 1,
+                "stock_code": code,
+                "amount": round(1000000.0 - i * 100.0, 2),
             }
         )
     return rows
@@ -539,7 +598,7 @@ def _dispatch(tool: str, args: dict) -> dict:
                 "note": "北交所代码在默认 qfq Universe 之外",
             }
         rows = []
-        for row in _bars(end):
+        for row in _stock_bars(end, code):
             rows.append(
                 {
                     **row,
@@ -562,6 +621,18 @@ def _dispatch(tool: str, args: dict) -> dict:
             "rows": rows,
             "adjustment_pending": False,
             "pending_event_dates": [],
+        }
+    if tool == "query_amount_rank":
+        limit = int(args.get("limit") or 75)
+        rows = _amount_rank_rows(str(trade_date or ""), limit)
+        return {
+            "status": "ok",
+            "tool": tool,
+            "params": args,
+            "trade_date": trade_date,
+            "amount_unit": "万元",
+            "count": len(rows),
+            "rows": rows,
         }
     if tool == "query_collection_log":
         rows = _ledger_rows()
