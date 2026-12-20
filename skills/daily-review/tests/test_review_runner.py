@@ -338,7 +338,32 @@ def test_tool_iserror_with_timeout_text_is_not_classified_as_hang(
     ],
 )
 def test_ma_order_symbol_six_permutations(close, ma5, ma20, expected):
-    assert review_runner.ma_order_symbol(close, ma5, ma20) == expected
+    assert review_runner._ma_order_symbol(close, ma5, ma20) == expected
+
+
+def test_index_trading_dates_uses_union_calendar():
+    """最近 5 个交易日 = 九条 index_daily 日期并集（缺日指数不把更早交易日挤进 5 列）。"""
+    rows = {
+        "000001": [{"trade_date": d} for d in ("20261215", "20261216", "20261217")],
+        "000688": [
+            {"trade_date": d}
+            for d in ("20261211", "20261214", "20261215", "20261216", "20261217")
+        ],
+    }
+    assert review_runner._index_trading_dates(rows) == LAST5_DATES
+
+
+def test_last5_sequence_aligns_hole_to_calendar():
+    """序列内缺交易日：该日值 null 并进缺日列表，不用更早日补位。"""
+    rows = [
+        {"trade_date": "20261214", "change_percent": 1.234},
+        {"trade_date": "20261215", "change_percent": -0.555},
+        {"trade_date": "20261217", "change_percent": 0.004},
+    ]
+    sequence, missing = review_runner._last5_sequence(rows, LAST5_DATES)
+    assert [p["trade_date"] for p in sequence] == LAST5_DATES
+    assert [p["change_percent"] for p in sequence] == [None, 1.23, -0.56, None, 0.0]
+    assert missing == ["20261211", "20261216"]
 
 
 # ---------------------------------------------------------------- 指数三表字段（#288 票 2）
@@ -361,6 +386,8 @@ def _expected_index_ma(code: str) -> dict:
         last5.append({"trade_date": LAST5_DATES[i - 55], "change_percent": round(cp, 2)})
     return {
         "close": close,
+        "amount": amounts[-1],
+        "amplitude": 1.5,  # fake 固定振幅
         "ma5": ma5,
         "ma20": ma20,
         "ma20_amount": round(sum(amounts[-20:]) / 20, 4),
@@ -393,8 +420,8 @@ def test_index_three_table_fields_from_existing_history(monkeypatch, capsys, tmp
         assert daily["trade_date"] == TRADE_DATE
         assert daily["close"] == pytest.approx(exp["close"], abs=1e-3)
         assert daily["change_percent"] == pytest.approx(exp["change_percent"], abs=1e-3)
-        assert daily["amplitude"] == 1.5
-        assert daily["amount"] == 159000.0
+        assert daily["amplitude"] == exp["amplitude"]
+        assert daily["amount"] == exp["amount"]
         assert item["market"]["latest_price"] == 3000.0
         assert item["market"]["volume_ratio"] == 1.1
 
@@ -456,7 +483,10 @@ def test_stale_index_daily_row_marks_gaps_not_yesterdays_numbers(
         assert item["ma_order"] is None
         assert item["ma20_spread_pct"] is None
         assert item["last5_change_pct"] is None
+        # 以当日为主的历史列同样留 null（不以前一日序列结果冒充当日）
+        for key in ("chg20", "rolling_min20", "rolling_max20", "range_position_pct"):
+            assert item["history"][key] is None
     render = (out_dir / "render.md").read_text(encoding="utf-8")
-    # 表 1 收盘/涨跌幅/振幅/成交额/20 日均额全「—」，量比仍取 market_indices 快照
-    assert "| 指数000001 | — | — | — | 1.10 | — | — |" in render
+    # 表 1 收盘/涨跌幅/振幅/成交额/20 日均额/20 日涨跌/区间位置/区间全「—」，量比仍取 market_indices
+    assert "| 指数000001 | — | — | — | 1.10 | — | — | — | — | — |" in render
 

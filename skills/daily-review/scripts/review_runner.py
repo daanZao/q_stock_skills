@@ -74,6 +74,10 @@ ABNORMAL_AMOUNT_CHG_PCT = 100.0
 MA_WINDOWS = (5, 20)
 AMOUNT_MA_WINDOW = 20
 LAST5_TRADING_DAYS = 5
+# 三表里「以当日为主」的 history 列：index_daily 当日行缺失时不以前一日序列结果冒充当日
+_TODAY_AS_OF_HISTORY_KEYS = (
+    "chg20", "rolling_min20", "rolling_max20", "range_position_pct",
+)
 # 超时缺省为保守初值（待验证）：唯一观测证据是 issue #255 引用的 20261217 单次
 # 复盘命令段合计 70–80 秒（不含 agent 回合与挂起事故），据此给单步 60s（与 server
 # 侧 socket 60s 超时同量级）与整轮 900s；未做过跨日/跨市场长期样本验证，调整需
@@ -360,6 +364,19 @@ class ReviewRunner:
             )
             return None
         return out
+
+    def _indicator_last_point(
+        self, argv: list[str], payload: dict, label: str, gap_prefix: str
+    ) -> dict | None:
+        """跑一个 `--tail 1` 指标取末点；insufficient_data 记缺口并返回 None。"""
+        out = self._indicator(argv, payload, label)
+        if out is None:
+            return None
+        if out.get("status") == "insufficient_data":
+            self.gap(f"{gap_prefix} 数据不足（{out.get('message')}）")
+            return None
+        series = out.get("series") or []
+        return series[-1] if series else {}
 
     def run_step(self, name: str, fn: Callable[[], None]) -> None:
         step = Step(name)
@@ -674,10 +691,26 @@ class ReviewRunner:
                 )
             self.index_metrics[code] = metrics
             if self.mode == "close":
-                self.index_tables[code] = self._index_table_metrics(code, rows, payload)
+                table = self._index_table_metrics(code, rows, payload, self._index_last_dates())
+                if table["daily"] is None:
+                    # 当日行缺失（末日早于复盘日）：20 日涨跌/区间位置/区间同为「以当日
+                    # 为主」的列，一并置 null，不以前一日序列的结果冒充当日（D9）
+                    for key in _TODAY_AS_OF_HISTORY_KEYS:
+                        metrics[key] = None
+                self.index_tables[code] = table
+
+    def _index_last_dates(self) -> list[str]:
+        """九条 index_daily 序列日期的并集 = 最近 5 个交易日（指数共用交易日历，D7）。"""
+        dates = _index_trading_dates(self.index_rows)
+        if dates and len(dates) < LAST5_TRADING_DAYS:
+            self.gap(
+                f"指数近 5 日交易日不足 {LAST5_TRADING_DAYS} 个（仅 {len(dates)} 个），"
+                "last5_change_pct 按可得交易日给出"
+            )
+        return dates
 
     def _index_table_metrics(
-        self, code: str, rows: list[dict], payload: dict
+        self, code: str, rows: list[dict], payload: dict, last_dates: list[str]
     ) -> dict:
         """指数表现三表字段（#288 D3–D9/D11）：复用已取的 `index_daily` 60 根序列，零新增查询。
 
@@ -689,56 +722,39 @@ class ReviewRunner:
         if table["daily"] is None:
             self.gap(
                 f"指数 {code} index_daily 末日 {rows[-1].get('trade_date')} 早于复盘日 "
-                f"{self.trade_date}：当日行缺失，MA5/MA20/20日均额/序关系/距MA20%/近5日"
-                "序列不计算"
+                f"{self.trade_date}：当日行缺失，收盘/涨跌幅/振幅/成交额、20 日涨跌/区间"
+                "位置/区间与 MA5/MA20/20日均额/序关系/距MA20%/近5日序列均不计算"
             )
             return table
-        out = self._indicator(
+        point = self._indicator_last_point(
             ["ma", "--periods", ",".join(str(w) for w in MA_WINDOWS), "--tail", "1"],
             payload,
             f"index:{code}:ma",
+            f"指数 {code} MA5/MA20",
         )
-        if out is not None:
-            if out.get("status") == "insufficient_data":
-                self.gap(f"指数 {code} MA5/MA20 数据不足（{out.get('message')}）")
-            else:
-                point = (out.get("series") or [{}])[-1]
-                table["ma5"] = _as_float(point.get("ma5"))
-                table["ma20"] = _as_float(point.get("ma20"))
-        amount_out = self._indicator(
+        if point is not None:
+            table["ma5"] = _as_float(point.get("ma5"))
+            table["ma20"] = _as_float(point.get("ma20"))
+        amount_point = self._indicator_last_point(
             ["ma", "--periods", str(AMOUNT_MA_WINDOW), "--on", "amount", "--tail", "1"],
             payload,
             f"index:{code}:ma_amount",
+            f"指数 {code} 20 日均额",
         )
-        if amount_out is not None:
-            if amount_out.get("status") == "insufficient_data":
-                self.gap(f"指数 {code} 20 日均额数据不足（{amount_out.get('message')}）")
-            else:
-                point = (amount_out.get("series") or [{}])[-1]
-                table["ma20_amount"] = _as_float(
-                    point.get(f"ma{AMOUNT_MA_WINDOW}_amount")
-                )
-        close = _as_float(table["daily"].get("close"))
-        # 序关系由 runner 排（D4/D11），agent 照抄不自排；距 MA20% 按公式算（D5）
-        table["ma_order"] = ma_order_symbol(close, table["ma5"], table["ma20"])
-        if close is not None and table["ma20"]:
-            table["ma20_spread_pct"] = round(
-                (close - table["ma20"]) / table["ma20"] * 100, 4
+        if amount_point is not None:
+            table["ma20_amount"] = _as_float(
+                amount_point.get(f"ma{AMOUNT_MA_WINDOW}_amount")
             )
-        tail = rows[-LAST5_TRADING_DAYS:]
-        table["last5_change_pct"] = [
-            {
-                "trade_date": str(row.get("trade_date")),
-                "change_percent": _round_or_none(
-                    _as_float(row.get("change_percent")), 2
-                ),
-            }
-            for row in tail
-        ]
-        if len(tail) < LAST5_TRADING_DAYS:
+        close = _as_float(table["daily"].get("close"))
+        ma20 = table["ma20"]
+        # 序关系由 runner 排（D4/D11），agent 照抄不自排；距 MA20% 按公式算（D5）
+        table["ma_order"] = _ma_order_symbol(close, table["ma5"], ma20)
+        if close is not None and ma20 is not None and ma20 != 0:
+            table["ma20_spread_pct"] = round((close - ma20) / ma20 * 100, 4)
+        table["last5_change_pct"], missing = _last5_sequence(rows, last_dates)
+        if missing:
             self.gap(
-                f"指数 {code} 近 5 日涨跌序列不足 {LAST5_TRADING_DAYS} 个交易日"
-                f"（仅 {len(tail)} 日）"
+                f"指数 {code} 近 5 日涨跌序列缺交易日：{', '.join(missing)}，对应列标「—」"
             )
         return table
 
@@ -1113,8 +1129,47 @@ def _index_daily_row(rows: list[dict] | None, trade_date: str) -> dict | None:
     return {key: last.get(key) for key in _INDEX_DAILY_ROW_KEYS}
 
 
-def _round_or_none(value: float | None, digits: int) -> float | None:
-    return None if value is None else round(value, digits)
+def _index_trading_dates(
+    index_rows: dict[str, list[dict]], n: int = LAST5_TRADING_DAYS
+) -> list[str]:
+    """最近 n 个交易日：九条 `index_daily` 序列日期的并集（指数共用交易日历），升序。
+
+    近 5 日涨跌序列表头按此对齐（#288 D7）——某指数缺日时该日值记 null、不把更早
+    的交易日挤进 5 列（否则 5 列实际跨 6 个交易日）。
+    """
+    dates = sorted(
+        {
+            str(row.get("trade_date"))
+            for rows in index_rows.values()
+            for row in rows
+            if row.get("trade_date")
+        }
+    )
+    return dates[-n:]
+
+
+def _last5_sequence(
+    rows: list[dict], dates: list[str]
+) -> tuple[list[dict], list[str]]:
+    """按交易日历日期对齐近 5 日 `{trade_date, change_percent}`（舍入 2 位，D7）。
+
+    返回 (序列, 缺日列表)；缺日对应 change_percent 为 null。
+    """
+    by_date = {
+        str(row.get("trade_date")): _as_float(row.get("change_percent"))
+        for row in rows
+    }
+    missing = [day for day in dates if day not in by_date]
+    sequence = []
+    for day in dates:
+        value = by_date.get(day)
+        sequence.append(
+            {
+                "trade_date": day,
+                "change_percent": None if value is None else round(value, 2),
+            }
+        )
+    return sequence, missing
 
 
 def _market_row(row: dict | None) -> dict | None:
@@ -1136,9 +1191,8 @@ def _market_row(row: dict | None) -> dict | None:
     }
 
 
-def ma_order_symbol(close: Any, ma5: Any, ma20: Any) -> str | None:
+def _ma_order_symbol(close: Any, ma5: Any, ma20: Any) -> str | None:
     """均线序关系符号串（#288 D4）：(收, MA5, MA20) 的六种严格序穷举。
-
     按管道输出的 4 位小数比较；任两项相等（平局）或任一值缺失 → None，
     不套符号串、不出中文档位词，由报告标「—」。
     """
@@ -1210,10 +1264,10 @@ def _industry_label(row: dict) -> str:
     return "归属未确认"
 
 
-def _fmt_wan_to_yi(value: Any, digits: int = 2) -> str:
-    """万元 → 亿元展示（÷1e4，ADR 0006 报告展示换算口径）；缺值 → 「—」。"""
+def _fmt_wan_to_yi(value: Any) -> str:
+    """万元 → 亿元展示（按万元起算 ÷1e4，SKILL 报告展示换算 / ADR 0006 后果条款）；缺值 → 「—」。"""
     number = _as_float(value)
-    return "—" if number is None else f"{number / 10000.0:.{digits}f}"
+    return "—" if number is None else f"{number / 10000.0:.2f}"
 
 
 def _render_index_tables(summary: dict) -> list[str]:
