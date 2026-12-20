@@ -152,7 +152,7 @@
      「全量回补不能靠一次性预签名 GET」的一手证据。
   3. 下载完整后，`scripts/fuyao_dump_probe.py` 会自动用 `pyarrow` 读 `date_ms`/`thscode` 两列并输出
      `rows / distinct_thscode / distinct_dates / min_date / max_date / daily_counts / kv_metadata`
-     （`pyarrow` 不在仓库 `.venv`，见 §6 的 scratch venv 一次性准备）。
+     （`pyarrow` 不在仓库 `.venv`，见 §6 的探针专用 venv）。
   4. 抽 1 只票与 `stock_daily_raw` 重叠日的对拍：今日已用 `daily-k-10d` 完成（§4），全量下载后只需复核
      「10 年窗口的首末行」是否与库内 `stock_daily_raw`（首行 20261207，冻结边界）以内容层结构重叠。
 
@@ -160,37 +160,30 @@
 
 ## 6. 后 4 天怎么复跑（一条命令）
 
-**一次性准备（scratch venv 带 `pyarrow`；不动仓库 `.venv`、不改 `pyproject.toml`）**
+**探针与台账已迁出会话 scratch，长期位置：`~/qstock-probes/fuyao-dump-301/`**（会话 scratch 随会话删除，不能当跑 4 个交易日的落脚点）
+
+| 路径 | 内容 |
+| --- | --- |
+| `~/qstock-probes/fuyao-dump-301/run-daily.sh` | **每天要跑的那一条命令**（venv / env-file / 台账路径都已固化在脚本里） |
+| `~/qstock-probes/fuyao-dump-301/fuyao_dump_probe.py` | 只读探针（= 仓库 `scripts/fuyao_dump_probe.py` 的同版副本） |
+| `~/qstock-probes/fuyao-dump-301/observation-ledger.jsonl` | 观测台账（第 1 天 2 行已迁入；以后每天追加 1 行） |
+| `~/qstock-probes/fuyao-dump-301/day-<yyyymmdd>-run.json` | 每天一次的完整输出 |
+| `~/qstock-probes/fuyao-dump-301/venv/` | 探针专用 venv（Python 3.12 + `pyarrow 26.0.1`，只读 Parquet 用；**不动仓库 `.venv`、不改 `pyproject.toml`**） |
+| `~/qstock-probes/fuyao-dump-301/market-dump-daily-k-10d-<yyyymmdd>.parquet` | `daily-k-10d` 对象（1.0 MB）逐日落盘 |
+
+**每天 1 次（交易日：2026-12-21 至 12-25），在你做完每日复盘时执行**：
 
 ```bash
-PROBES=$PI_SCRATCH_DIR/probes/301
-/Users/noasasme/Documents/workspace/project_q_stock/q_stock_skills/.venv/bin/python -m venv $PROBES/venv
-$PROBES/venv/bin/pip install --quiet pyarrow    # 2026-12-20 实测可用（pyarrow 26.0.1）
+~/qstock-probes/fuyao-dump-301/run-daily.sh
 ```
 
-**每天 1 次（交易日，固定时刻；第 1 天在 10:27 CST，建议后 4 天也定在 10:30 CST 以保持同刻度可比）**
-
-```bash
-set -eu
-REPO_WT=$PI_SCRATCH_DIR/wt/301                     # 带 scripts/fuyao_dump_probe.py 的工作树
-PROBES=$PI_SCRATCH_DIR/probes/301
-DAY=$(TZ=Asia/Shanghai date +%Y%m%d)
-cd "$REPO_WT"
-$PROBES/venv/bin/python scripts/fuyao_dump_probe.py \
-  --env-file /Users/noasasme/Documents/workspace/project_q_stock/q_stock_skills/.env \
-  --kinds daily-k,daily-k-10d,adjustment-factors \
-  --min-interval 1.5 \
-  --estimate-size daily-k \
-  --download-kind daily-k-10d \
-  --download-out "$PROBES/market-dump-daily-k-10d-$DAY.parquet" \
-  --append-jsonl "$PROBES/observation-ledger.jsonl" \
-  > "$PROBES/day-$DAY-run.json"
-cat "$PROBES/day-$DAY-run.json"
-```
+- 同日重跑用 `FORCE=1 ~/qstock-probes/fuyao-dump-301/run-daily.sh`（追加 `--force-append`）。
+- 脚本不判断是否交易日：周末/节假日跑出的行自带 `observed_weekday`，统计样本时只取 2026-12-21–12-25 的交易日行。
+- **观测时刻不做硬性规定**（2026-12-20 用户决定：不装自动化，跟着「每日复盘」的实际时刻手动跑；仓库记载的最佳复盘窗口是 19:30 之后）。台账每行自带 `observed_at`，事后按实际时刻记录样本条件。第 1 天是周日（非交易日）的 10:27 CST，与后 4 天不同刻度，**不得混作同一时刻序列**。
 
 这条命令做 **3 次 API 签名请求**（每次间隔 ≥1.5 s，串行）+ **2 次 S3 GET**（`daily-k` 对象 `Range: bytes=0-0`
 拿响应头与体积；`daily-k-10d` 对象 1.0 MB 全量落盘后用 `pyarrow` 读 `max_date`/`rows`/`daily_counts`），
-并自动把当天一行 JSON 追加到 `$PROBES/observation-ledger.jsonl`（同日重复追加会被拒，需 `--force-append`）。
+并自动把当天一行 JSON 追加到 `~/qstock-probes/fuyao-dump-301/observation-ledger.jsonl`（同日重复追加会被拒，需 `--force-append`）；脚本最后打印摘要（`observed_date` / 每端点 `observed_at http code message duration_ms attempts request_id` / `size_estimate` / `download` / `parquet`）。
 把输出里的这几项抄进本文 §2 的表：`requests[*].observed_at / http_status / code / message / duration_ms /
 request_id`、`size_estimate.headers.last-modified` 与 `total_bytes`、`download.headers.last-modified`、
 `download.parquet.max_date / rows / distinct_thscode / daily_counts`。
