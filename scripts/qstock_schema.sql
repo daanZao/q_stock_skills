@@ -368,6 +368,52 @@ CREATE TABLE public.stock_list (
     source text,
     updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE public.stock_notice (
+    id bigint NOT NULL,
+    thscode text NOT NULL,
+    seq text NOT NULL,
+    guid text,
+    title text,
+    notice_date text,
+    publish_time timestamp with time zone,
+    publish_ts double precision,
+    pc_url text,
+    type text,
+    note_type text,
+    source text DEFAULT 'fuyao'::text NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE public.stock_notice_cursor (
+    thscode text NOT NULL,
+    watermark_ts double precision,
+    last_ctime text,
+    last_status text,
+    last_rows integer,
+    last_fetched_at timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE SEQUENCE public.stock_notice_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.stock_notice_id_seq OWNED BY public.stock_notice.id;
+CREATE TABLE public.stock_notice_pool (
+    id bigint NOT NULL,
+    pool_date text NOT NULL,
+    stock_code text NOT NULL,
+    thscode text NOT NULL,
+    sources text NOT NULL,
+    amount_rank integer,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.stock_notice_pool_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.stock_notice_pool_id_seq OWNED BY public.stock_notice_pool.id;
 CREATE TABLE public.stock_qfq_event (
     stock_code text NOT NULL,
     ex_date text NOT NULL,
@@ -475,6 +521,8 @@ ALTER TABLE ONLY public.market_boards ALTER COLUMN id SET DEFAULT nextval('publi
 ALTER TABLE ONLY public.market_indices ALTER COLUMN id SET DEFAULT nextval('public.market_indices_id_seq'::regclass);
 ALTER TABLE ONLY public.market_snapshot ALTER COLUMN id SET DEFAULT nextval('public.market_snapshot_id_seq'::regclass);
 ALTER TABLE ONLY public.news_items ALTER COLUMN id SET DEFAULT nextval('public.news_items_id_seq'::regclass);
+ALTER TABLE ONLY public.stock_notice ALTER COLUMN id SET DEFAULT nextval('public.stock_notice_id_seq'::regclass);
+ALTER TABLE ONLY public.stock_notice_pool ALTER COLUMN id SET DEFAULT nextval('public.stock_notice_pool_id_seq'::regclass);
 ALTER TABLE ONLY public.strong_stocks ALTER COLUMN id SET DEFAULT nextval('public.strong_stocks_id_seq'::regclass);
 ALTER TABLE ONLY public.zt_pool ALTER COLUMN id SET DEFAULT nextval('public.zt_pool_id_seq'::regclass);
 ALTER TABLE ONLY public.collection_log
@@ -533,6 +581,18 @@ ALTER TABLE ONLY public.stock_daily_raw
     ADD CONSTRAINT stock_daily_raw_pkey PRIMARY KEY (stock_code, trade_date);
 ALTER TABLE ONLY public.stock_list
     ADD CONSTRAINT stock_list_pkey PRIMARY KEY (stock_code);
+ALTER TABLE ONLY public.stock_notice
+    ADD CONSTRAINT stock_notice_business_key UNIQUE (thscode, seq);
+ALTER TABLE ONLY public.stock_notice_cursor
+    ADD CONSTRAINT stock_notice_cursor_pkey PRIMARY KEY (thscode);
+ALTER TABLE ONLY public.stock_notice
+    ADD CONSTRAINT stock_notice_guid_key UNIQUE (guid);
+ALTER TABLE ONLY public.stock_notice
+    ADD CONSTRAINT stock_notice_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.stock_notice_pool
+    ADD CONSTRAINT stock_notice_pool_date_code_key UNIQUE (pool_date, stock_code);
+ALTER TABLE ONLY public.stock_notice_pool
+    ADD CONSTRAINT stock_notice_pool_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.stock_qfq_event
     ADD CONSTRAINT stock_qfq_event_pkey PRIMARY KEY (stock_code, ex_date);
 ALTER TABLE ONLY public.strong_stocks
@@ -585,6 +645,11 @@ CREATE INDEX idx_news_items_subject ON public.news_items USING btree (subject_ty
 CREATE INDEX idx_qfq_backfill_commit_stock ON public.qfq_backfill_commit USING btree (stock_code);
 CREATE INDEX idx_stock_daily_qfq_date ON public.stock_daily_qfq USING btree (trade_date);
 CREATE INDEX idx_stock_daily_raw_date ON public.stock_daily_raw USING btree (trade_date);
+CREATE INDEX idx_stock_notice_date ON public.stock_notice USING btree (notice_date);
+CREATE INDEX idx_stock_notice_pool_code ON public.stock_notice_pool USING btree (stock_code);
+CREATE INDEX idx_stock_notice_pool_date ON public.stock_notice_pool USING btree (pool_date);
+CREATE INDEX idx_stock_notice_publish ON public.stock_notice USING btree (thscode, publish_ts DESC);
+CREATE INDEX idx_stock_notice_thscode ON public.stock_notice USING btree (thscode);
 CREATE INDEX idx_strong_stocks_code ON public.strong_stocks USING btree (stock_code);
 CREATE INDEX idx_strong_stocks_date ON public.strong_stocks USING btree (trade_date);
 CREATE INDEX idx_sw_board_valuation_code ON public.sw_board_valuation USING btree (board_code);

@@ -8,7 +8,7 @@
 
 ### 1.1 现役表与历史证据分开
 
-- 本字典只列 active schema 的现役表及其写方、读方和存储方式。#234 的新库不再创建已退出价格模型表；既有数据库中的历史对象由 #221 的备份/恢复边界处理，不列入现役表清单。`restore-backup` / `restore-verify` 对 23 张现役表只读生成表定义与抽样哈希，并在空目标库恢复后复核；完整备份同时保留历史对象，不把它们重新纳入现役读写路径。
+- 本字典只列 active schema 的现役表及其写方、读方和存储方式。#234 的新库不再创建已退出价格模型表；既有数据库中的历史对象由 #221 的备份/恢复边界处理，不列入现役表清单。`restore-backup` / `restore-verify` 对 26 张现役表只读生成表定义与抽样哈希，并在空目标库恢复后复核；完整备份同时保留历史对象，不把它们重新纳入现役读写路径。
 - 历史研究报告和 `files/` 工件可以记录旧对象与旧命令，但只作发生时点的证据，不构成当前读写路径。
 - 数据是否完整、某日是否可复盘，不在本字典中判断；完备等级和水位归 `data-status` 地图 #174。
 
@@ -85,6 +85,9 @@
 | `market_boards` | 原始事实（混合，含留档） | `trade_date` | trend 按日期重取；current 仅取当前 | 未专项验证 |
 | `zt_pool` | 原始事实（混合） | `trade_date` | 可按日期重取（限官方三池接口「今日 −1 年」滚动窗口，窗口外不能重采）；深史待验证 | 限定样本，见明细 |
 | `hot_pool` | 原始事实（混合） | `snap_date`（采集时刻的上海自然日，**不是交易日**） | 不可重取过去时点（当前榜无历史端点；执行过才有行，跨日不可回填） | 离线 fixture（手写自一手调研字段形状）+ 真实 PG 测试库；未做真实上游采集 |
+| `stock_notice` | 原始事实（O1 公告列表元数据 + 原文链接） | `notice_date`（上游 `date` 原值 `yyyy-mm-dd`）+ `publish_time`（上游 `time` 换算；`publish_ts` 为同值 epoch 秒原值） | 按票重取（`thscode` 必填 → **只有重点池内能取**；上游翻页深度未验证）；增量靠每票游标 `stock_notice_cursor` | 离线 fixture（按 2026-12-20 探针字段形状手写）+ 真实 PG 测试库；隔离库真实上游样本见明细 |
+| `stock_notice_cursor` | 系统记录（每票增量游标） | 无业务日期轴；按 `thscode` | 只能备份恢复；本地运行史，上游无端点 | 未专项验证 |
+| `stock_notice_pool` | 派生结果（每次运行的重点池快照） | `pool_date`（池计算目标交易日 `yyyymmdd`） | 本地四表并集重算（`--date` 可复算历史池） | 未专项验证 |
 | `strong_stocks` | 派生结果 | `trade_date` | 本地重算 | #215/#216 fake + 测试库；#224 测试库机检/抽样通过；#218 已在 qstock_prod 完成生产重放与机检/抽样；#219 已完成只读切读验收 |
 | `sw_board_valuation` | 原始事实（UD 为主） | `trade_date` | 按日期重取，T+1 修订口径 | 未专项验证 |
 | `sw_industry_meta` | 原始事实（参考种子） | 无业务日期轴 | 固定种子本地重放 | 未做生产重放 |
@@ -126,6 +129,7 @@
 - `collection_log`（append-only 运行史，故意非幂等）与 `qfq_backfill_commit`（run_id 绑定的提交台账）。
 - `conclusions`（agent 业务产物，证券上游不会回来）。
 - `hot_pool`（当前榜无历史端点，只有执行过的自然日有行，跨日不可回填）。
+- `stock_notice_cursor`（每票增量水位只代表本库执行史）与 `stock_notice_pool`（每次运行按 `pool_date` 整日替换的重点池快照）——本地运行史/派生，上游无对应端点。
 - `lhb_yyb_capital` / `lhb_yyb_most`（接口无日期参数、仅取当前累计榜，错过时点不可回补）。
 - `market_snapshot` 与 `market_indices` 只能取得执行时刻的当前截面（盘点时 `market_snapshot` 只有 3 个交易日、`market_indices` 14 行）。
 - `market_boards` 的 **current 行**（`source=NULL`，盘点时 20261218 的 155 行）：只代表采集时刻截面，与可按日期重取的 trend 行不同。
@@ -338,6 +342,33 @@
 - **字段来源**：内容和发布时间为 U，主体关联为调用方输入，fallback 键和时间解析含 L/M。
 - **获取边界**：搜索是问句驱动的当前结果，同问句不保证同集合。已存 raw 可再投影，不能恢复未曾搜到的资讯或历史排名。
 - **fuyao 分级**：**C（不同产品）**——妙想是问句驱动搜索 + 主体关联；fuyao 资讯域无 MCP，事件检索端点属端内专用、不可调（Spec #300）。
+
+#### `stock_notice`
+
+- **含义/键**：同花顺官方数据服务（fuyao）按票查到的**个股公告列表元数据 + 原文链接**（issue #329，Spec #309 簇 D D1'/§5.3，拍板 D3）。业务键 `(thscode, seq)`（`seq` 是上游公告序号原串，不转整数），辅助唯一键 `guid`（`stock_notice_guid_key`）；`source` 唯一承载源 `fuyao`。**只存列表元数据 + 原文链接**：不存公告正文、不存上游生成解读（`notice/detail` 的 `summary.items[]` 与 `monthly_report_interpretation...` 属 O4，D5 已拍不请求、不落库）。
+- **日期轴**：`notice_date`（= 上游 `date` 原值 `yyyy-mm-dd`，上海自然日）+ `publish_time`（= 上游 `time` 换算的绝对时刻 `timestamptz`；同值 epoch 秒原值另存 `publish_ts double precision`，只作游标水位比较与审计）。两者都不是交易日轴。
+- **何时写/来源**：CLI `qstock-scheduler stock-notice [--date D] [--limit N]` 经 `tools_notice.fetch_stock_notice` → `FuyaoAdapter.fetch_notice_list`（`GET /api/news/notice/list`；`thscode` 必填、`ctime` 向下翻页、`limit` 1..100 缺省取上限 100）→ `repository.upsert_stock_notice_rows`（`ON CONFLICT (thscode, seq) DO UPDATE`，`RETURNING (xmax = 0)` 区分新插入 / 已存在更新）。上游形状为 2026-12-20 探针实测（`600519.SH` 串行 2 次请求单轮样本，不外推）：`items[]` 8 字段 `seq/guid/title/time/date/type/pc_url/note_type`——**item 无 `thscode`（thscode 是查询入参）、无逐条 `ctime`**；`time` 与 `next_ctime` 都是**科学计数法 epoch 秒字符串**（`1.795795606696029E9` ≈ 1795795606.696 s）。**`total` 是参考值**（同一票 `limit=5` 不传 `ctime` 得 919、传 `ctime` 得 914 → 随游标变化）→ 不落库、适配器不返回、**不得用于算家数或页数**。写路径显式 `ensure_schema`。
+- **读方**：本轮**不加 MCP 工具**（ADR 0022 固定工具数）→ 只 CLI / 直接 SQL 可查；`scripts/mcp_pg_role.sql` 只读白名单 21 张含本表（MCP 查询面消费方另立票）。
+- **字段来源**：上游 8 字段里 7 个逐字入列（`seq`/`guid`/`title`/`pc_url`/`type`/`note_type` + 必填入参 `thscode`），`date` → `notice_date`、`time` → `publish_time`/`publish_ts`；`seq` 缺/空白 → 整页拒绝（业务键不可伪造，不伪造行）；`guid` 空 → NULL；`type` 实测 `null` → NULL；无源列一律 NULL。
+- **获取边界（硬）**：**池外公司的公告本表没有**——`thscode` 必填使全市场 5,500 只 = 5,500 请求/日不可行，只按重点池逐票查（池构成见 `stock_notice_pool`）；不做公告全文 NLP / 事件抽取 / 公告→事件库映射。**游标增量**：无游标（`stock_notice_cursor.watermark_ts IS NULL`）**不许全量重翻**——该票只取最新一页；有游标只写 `publish_ts > watermark` 的新公告，一页内出现 `publish_ts <= watermark` 即停（正常增量 1 请求/票），整页皆新才用响应的 `next_ctime` 翻下一页（上限 `NOTICE_MAX_PAGES_PER_CODE`=3，撞上限披露 `truncated`）。**上游翻页深度文档未写**（公告游标能翻多深保持待验证）。限流复用 fuyao 未验证缺省（串行 0.5 秒 + 限流/网络各 `(1,2,4)` 秒最多 3 次重试；`daily_limited`/`2003`/其余 `1xxx`/`2xxx` 立即致命；`FuyaoDailyLimitError`/`FuyaoConfigError` 立即停轮，连续 3 只票连接级失败熔断）——秒限额/日额度/并发上限仍**待验证**，不得写成已验证结论。手册 `docs/stock-notice-cli.md`。
+- **fuyao 分级**：**C（唯一源）**——本表唯一承载源就是 fuyao 官方 `news/notice/list`，没有「替换」问题；`thscode` 必填决定只能池内按票重取，全市场历史公告不可重建。
+- **`time` 语义实测（2026-12-20 样本，待验证）**：上游 `time` 的**整数部分是日期级 epoch**（东八区零点附近），**小数部分与 `seq` 末 6 位一致**（如 `seq=60715751` → `.715751`；`seq=54595865` → `.595865`）→ 它只是**可排序的时点键**，不保证是精确到分秒的发布时间；本表原样换算 `publish_time` / 存 `publish_ts` 原值，不解读语义。
+- **时点证据（2026-12-20 14:16–14:17 CST，隔离测试库 `qstock_test_309_329`，部分运行样本，单轮不外推）**：池由隔离库当日最小四源行按完整定义算出——`zt_pool=3`（`zt/dt/zb` 各 1）、`hot_pool=2`、`lhb_basic=1`、`amount_top75=2`（库里只有 2 只有 `amount`）→ 并集 6 只（`000001`/`000002`/`002594`/`300750`/`600036`/`600519`，快照 6 行与四表独立复算一致）；`--limit 2` 只请求按 `stock_code` 升序前 2 只（`000001.SZ`、`000002.SZ`），输出 `partial_run=true`。**第一轮**（14:16:12–14:16:25）：2 次请求（`limit=100`、不带 `ctime`）、落 200 行（每票 100 行、`stop_reason=first_capture_one_page`）、两票公告跨 2025-10-25–2026-12-08，台账 `id=1` / `section=stock_notice` / `status=ok` / `rows=200` / `detail` 含 `pool=6(zt_pool=3,hot_pool=2,lhb_basic=1,amount_top75=2); codes=2(limit=2 partial_run); requests=2; new_rows=200`。**第二轮**（14:16:58–14:17:14，同池同票）：2 次请求、`fetched=100`/票、`new_rows=0`、`stop_reason=reached_watermark`、表内仍 200 行**无重复**、游标 `watermark_ts` 不变、台账 `id=2` / `status=empty` / `error_kind=no_data_for_date`。样本行：`000001.SZ` `seq=60715751` `guid=e3b79535445c459d` `title=平安银行：投资者关系管理信息` `notice_date=2026-11-30` `publish_ts=1795968000.715751` `type=NULL` `note_type=001041002` `source=fuyao`。本轮真实上游请求共 6 次（`/api/news/notice/list` 探针 2 次 + 上述验收 4 次，串行、单次间隔 ≥0.5 s，全程 `code=0`、无 429/`4001`、无传输失败）；**只写隔离测试库，`qstock_prod` 未写入**；整池请求量按「池大小 × 1」线性估算，未验证。
+
+#### `stock_notice_cursor`
+
+- **含义/键**：每票一行增量游标，PRIMARY KEY `thscode`。`watermark_ts double precision` = 已见最新公告的 `time` epoch 秒**原值浮点（不取整**——取整会把同一秒内先后发布的新公告误判为已知）；`last_ctime` = 最近一次响应 `data.next_ctime` 原串，**仅审计**（它是「向下翻更早一页」的入参，不是增量水位；上游响应没有逐条 `ctime`，这是本表把增量水位定在「`time` 原值」、并另存 `last_ctime` 审计的取舍）；`last_status`/`last_rows`/`last_fetched_at` 记最近一次该票结果。
+- **何时写/读**：`repository.upsert_stock_notice_cursor`（`watermark_ts = GREATEST(旧, 新)` 不回退、NULL 忽略）；`repository.load_stock_notice_cursors` 每轮开跑前按池内票批量读（CLI 写路径内部状态，不叫 `select_*`）。**失败票不写游标**（水位原样保留，下轮幂等重取）；`watermark_ts IS NULL` 即「从未成功采过」→ 该票本轮只取最新一页。
+- **获取边界**：本地运行史，上游无对应端点、不可从上游重建；同数据第二轮 `new_rows=0`、1 请求/票（游标幂等由 `tests/cli/test_stock_notice_cli.py` 覆盖）。
+- **fuyao 分级**：**C（本地系统记录）**——增量水位是本地事实，非上游事实。
+
+#### `stock_notice_pool`
+
+- **含义/键**：重点池快照，业务键 `(pool_date, stock_code)`；`thscode` = 上游查询入参形态（`<6 位>.<SH|SZ|BJ>`，北交所旧码先归一 920 新码）；`sources` = 池来源标签（逗号分隔、固定顺序 `zt_pool`/`hot_pool`/`lhb_basic`/`amount_top75`）；`amount_rank` = 来自当日成交额前 75 时的名次（1..75），否则 NULL。
+- **四个来源口径（写死，可复算）**：`zt_pool` = `zt_pool.trade_date = pool_date` 且 `pool_type ∈ ('zt','dt','zb')` 的 code；`hot_pool` = `hot_pool.snap_date = pool_date`（采集时刻的上海自然日快照，与目标日同日才计入）；`lhb_basic` = `lhb_basic.trade_date = pool_date`；`amount_top75` = `stock_daily_qfq.trade_date = pool_date` 的 `amount` 降序前 75（复用共享只读 `select_amount_rank`：`amount IS NULL` 剔除、同额按 `stock_code` 升序决胜，沿用 daily-review #294「成交额前 75」口径）。
+- **何时写**：`tools_notice.fetch_stock_notice` 每轮先 `compute_notice_pool`（**纯读四源**）再 `repository.replace_stock_notice_pool_day` 按 `pool_date` **整日 DELETE + INSERT 原子替换**，落**完整定义**的 code 列表（`rows is None` 保留旧行、空列表删空该日；同 code last-wins 去重）；`--limit` 只截断本轮实际请求的票数（按 `stock_code` 升序取前 N）并在输出与台账披露 `partial_run`，**不改池定义**；无法映射 `thscode` 的 code（如 900xxx 沪 B）跳过并列进输出/台账 `unmapped`。
+- **用途与边界**：让「为什么只采这些公告」可复算可查（`sources` + `amount_rank` + 四张源表当日行即可复算并集）；本地派生快照，不是上游事实；跨日互不覆盖。
+- **fuyao 分级**：**C（本地派生）**——池是本地四表的并集，上游无对应端点。
 
 #### `conclusions`
 

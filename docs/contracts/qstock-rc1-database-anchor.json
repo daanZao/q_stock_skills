@@ -4517,6 +4517,350 @@
         ]
       }
     },
+    "stock_notice": {
+      "key_columns": [
+        "thscode",
+        "seq"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('stock_notice_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "seq",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "guid",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "title",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "notice_date",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "publish_time",
+            "not_null": false,
+            "type": "timestamp with time zone"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "publish_ts",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pc_url",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "type",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "note_type",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "'fuyao'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (thscode, seq)",
+            "name": "stock_notice_business_key"
+          },
+          {
+            "definition": "UNIQUE (guid)",
+            "name": "stock_notice_guid_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "stock_notice_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "stock_notice_pkey"
+          },
+          {
+            "definition": "NOT NULL seq",
+            "name": "stock_notice_seq_not_null"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "stock_notice_source_not_null"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "stock_notice_thscode_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_stock_notice_date ON public.stock_notice USING btree (notice_date)",
+            "name": "idx_stock_notice_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_stock_notice_publish ON public.stock_notice USING btree (thscode, publish_ts DESC)",
+            "name": "idx_stock_notice_publish"
+          },
+          {
+            "definition": "CREATE INDEX idx_stock_notice_thscode ON public.stock_notice USING btree (thscode)",
+            "name": "idx_stock_notice_thscode"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_notice_business_key ON public.stock_notice USING btree (thscode, seq)",
+            "name": "stock_notice_business_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_notice_guid_key ON public.stock_notice USING btree (guid)",
+            "name": "stock_notice_guid_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_notice_pkey ON public.stock_notice USING btree (id)",
+            "name": "stock_notice_pkey"
+          }
+        ]
+      }
+    },
+    "stock_notice_cursor": {
+      "key_columns": [
+        "thscode"
+      ],
+      "key_kind": "primary_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "watermark_ts",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "last_ctime",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "last_status",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "last_rows",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": "now()",
+            "identity": "",
+            "name": "last_fetched_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL last_fetched_at",
+            "name": "stock_notice_cursor_last_fetched_at_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (thscode)",
+            "name": "stock_notice_cursor_pkey"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "stock_notice_cursor_thscode_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX stock_notice_cursor_pkey ON public.stock_notice_cursor USING btree (thscode)",
+            "name": "stock_notice_cursor_pkey"
+          }
+        ]
+      }
+    },
+    "stock_notice_pool": {
+      "key_columns": [
+        "pool_date",
+        "stock_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('stock_notice_pool_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pool_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "sources",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount_rank",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (pool_date, stock_code)",
+            "name": "stock_notice_pool_date_code_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "stock_notice_pool_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "stock_notice_pool_pkey"
+          },
+          {
+            "definition": "NOT NULL pool_date",
+            "name": "stock_notice_pool_pool_date_not_null"
+          },
+          {
+            "definition": "NOT NULL sources",
+            "name": "stock_notice_pool_sources_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "stock_notice_pool_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "stock_notice_pool_thscode_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_stock_notice_pool_code ON public.stock_notice_pool USING btree (stock_code)",
+            "name": "idx_stock_notice_pool_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_stock_notice_pool_date ON public.stock_notice_pool USING btree (pool_date)",
+            "name": "idx_stock_notice_pool_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_notice_pool_date_code_key ON public.stock_notice_pool USING btree (pool_date, stock_code)",
+            "name": "stock_notice_pool_date_code_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_notice_pool_pkey ON public.stock_notice_pool USING btree (id)",
+            "name": "stock_notice_pool_pkey"
+          }
+        ]
+      }
+    },
     "stock_qfq_event": {
       "key_columns": [
         "stock_code",

@@ -107,6 +107,15 @@
                             两榜各自独立成败（失败榜入 partial_error，全败 error）；
                             不接 history 日榜、不采 hour 榜、不接 rank-trend；
                             手册见 docs/hot-pool-cli.md。
+ stock-notice [--date D] [--limit N]
+                            个股公告列表固定入口（issue #329，Spec #309 D3）：同花顺
+                            官方 fuyao GET /api/news/notice/list 按**重点池**逐票
+                            增量落 stock_notice（只落列表元数据 + 原文链接；解读
+                            不请求不落库）；重点池 = 当日 zt_pool 三池 ∪ 当日
+                            hot_pool 快照 ∪ 当日 lhb_basic ∪ 当日成交额前 75，
+                            **池外公司的公告本表没有**；每票游标持久化（无游标不
+                            深翻历史），--limit 只截断本轮实发票数并披露
+                            partial_run；手册见 docs/stock-notice-cli.md。
   parity [--date D] [--faces LIST] [--window N] [--limit N] [--no-probe]
                              迁移总验收对拍（issue #122，spec #111）：五核心面
                              （boards/snapshot/indices/lhb/zt_pool）逐面对拍 +
@@ -1120,6 +1129,30 @@ def cmd_hotpool(list_arg: str | None = None) -> int:
     return 0 if result.get("status") == "ok" else 1
 
 
+def cmd_stock_notice(
+    date_arg: str | None = None, limit: int | None = None
+) -> int:
+    """个股公告列表固定入口（issue #329，Spec #309 D3 / §5.3）：同花顺官方 fuyao
+    `GET /api/news/notice/list` 按**重点池**逐票增量落 `stock_notice`。
+
+    只落公告**列表元数据 + 原文链接**（`notice/detail` 的上游生成解读 O4 不请求、
+    不落库）；重点池写死并披露 = 当日 `zt_pool`（三池）∪ 当日 `hot_pool` 快照 ∪
+    当日 `lhb_basic` ∪ 当日成交额前 75（`stock_daily_qfq` `amount` 降序，沿用
+    daily-review #294）。`thscode` 必填 → **池外公司的公告本表没有**，不做全市场
+    公告。串行按池遍历、每票游标持久化（无游标不深翻历史）；`--limit N` 只截断
+    本轮**实际请求**的票数（池快照仍落完整定义，输出/台账披露 `partial_run`）。
+    写路径显式 `ensure_schema`（ADR 0022）；手册见 `docs/stock-notice-cli.md`。
+    """
+    tool = "stock-notice"
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_notice import fetch_stock_notice
+
+    result = fetch_stock_notice(pool_date=date_arg, limit=limit)
+    _emit({"job": tool, "mode": "incremental", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
 def cmd_parity(
     date_arg: str | None = None,
     faces_arg: str | None = None,
@@ -1565,6 +1598,17 @@ def _main(argv: list[str] | None = None,
     p_hot.add_argument(
         "--list", default=None,
         help="逗号分隔榜单：hot（A股热股榜单）/ skyrocket（飙升榜），缺省两者都取")
+    p_notice = sub.add_parser(
+        "stock-notice",
+        help="个股公告列表：当日重点池逐票增量落 stock_notice（只存元数据 + 原文链接）")
+    p_notice.add_argument(
+        "--date", default=None,
+        help="重点池计算目标交易日 yyyymmdd，缺省当日（四源池的日期轴；"
+             "不改公告本身的「最新」语义）")
+    p_notice.add_argument(
+        "--limit", type=int, default=None,
+        help="只请求池内按 code 升序前 N 只（显式截断、披露 partial_run；"
+             "池快照仍按完整定义落）")
     p_witness = sub.add_parser(
         "qfq-event-witness",
         help="stock_qfq_event 事后旁证（只读）：比对同期有无分红/送转事件以抓漏登记，"
@@ -1771,6 +1815,8 @@ def _main(argv: list[str] | None = None,
                                  start_arg=args.start, end_arg=args.end)
         if args.command == "hotpool":
             return cmd_hotpool(args.list)
+        if args.command == "stock-notice":
+            return cmd_stock_notice(args.date, args.limit)
         if args.command == "parity":
             return cmd_parity(
                 date_arg=args.date,
