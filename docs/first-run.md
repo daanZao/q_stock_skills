@@ -5,7 +5,7 @@
 - **第一章：快速引导**——从空库开始，初始化全市场 qfq，并准备最近 90 个交易日的其他历史分析数据。
 - **第二章：调度 CLI 命令手册**——按任务查找全部 `qstock-scheduler` 子命令。
 
-完成快速引导后，库内应有默认 2012 年以来的全市场 qfq，以及最近 90 个交易日的 7 大指数日线、申万一级/二级板块、龙虎榜 basic 与滚动统计。这里的目标是**历史分析就绪**，不表示过去 90 个交易日的每日复盘都能完整重做：全市场快照、实时板块快照和营业部累计榜等数据无法全部事后恢复。
+完成快速引导后，库内应有默认 2012 年以来的全市场 qfq，以及最近 90 个交易日的 9 大指数日线、申万一级/二级板块、龙虎榜 basic 与滚动统计。这里的目标是**历史分析就绪**，不表示过去 90 个交易日的每日复盘都能完整重做：全市场快照、实时板块快照和营业部累计榜等数据无法全部事后恢复。
 
 > 显式 `--force` 才要求整窗重抓并覆盖窗口内同业务键数据，窗口外业务数据不动。龙虎榜非强制模式保留已确认的完整官方日（含确认空日）；已有库执行强制刷新前请备份，各写库命令的还原方法见对应专项手册。
 
@@ -135,7 +135,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 依次执行：
 
 ```bash
-# 7 大指数日线
+# 9 大指数日线
 .venv/bin/qstock-scheduler index --trading-days 90
 
 # 申万一级/二级板块历史
@@ -255,7 +255,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
   .venv/bin/qstock-scheduler index --trading-days 90 --verify
   ```
 
-- **关键参数**：`--codes` 缺省为 7 大指数；可用 `--date`、`--start/--end` 或 `--trading-days` 选窗口；`--verify` 对照交易日历列缺口。
+- **关键参数**：`--codes` 缺省为 9 大指数；可用 `--date`、`--start/--end` 或 `--trading-days` 选窗口；`--verify` 对照交易日历列缺口。
 - **结果判断**：抓取模式为 `status="ok"`；核验模式逐项检查 `missing_days`，空列表才表示该指数窗口完整。
 - **详细手册**：[指数日线 CLI](index-source-cli.md)。
 
@@ -300,7 +300,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 
 - **关键参数**：使用 `--trading-days`，或成对使用 `--start/--end`；可用 `--end` 配合 `--trading-days` 指定截止日。`--adj qfq` 为缺省固定前复权核验，`--adj none` 独立核验 raw；两者不共用覆盖或 pending 结论。
 - **结果判断**：`status="ok"` 且 `summary.gaps=0` 才通过；`missing_days` 和 `status="gap"` 用于定位缺口。发现缺口时退出码 1。
-- **详细说明**：核验个股（qfq/raw）、7 大指数、库内申万 801 码双级板块、龙虎榜逐日，以及 `zt_pool`/`strong_stocks`/`sw_board_valuation` 三个逐日段（有行或台账 ok/empty 即就绪，issue #274）；实时快照与营业部榜不可回补，不入必备清单。快速引导第 8 步给出完整使用顺序。
+- **详细说明**：核验个股（qfq/raw）、9 大指数、库内申万 801 码双级板块、龙虎榜逐日，以及 `zt_pool`/`strong_stocks`/`sw_board_valuation` 三个逐日段（有行或台账 ok/empty 即就绪，issue #274）；实时快照与营业部榜不可回补，不入必备清单。快速引导第 8 步给出完整使用顺序。
 
 ### 日常采集
 

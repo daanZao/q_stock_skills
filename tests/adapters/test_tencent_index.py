@@ -1,7 +1,7 @@
 """腾讯指数面（issue #117 / spec #111）：批量快照解析 + 指数日线 K 线解析。
 
 fixture 为 2026-10-23 收盘后实抓响应（tests/fixtures/tencent/）：
-- index_batch_quote.txt：qt.gtimg.cn 7 大指数批量报价（GBK 原始字节）；
+- index_batch_quote.txt：qt.gtimg.cn 9 大指数批量报价（GBK 原始字节）；
 - sh000001/sh000688_index_kline.js：指数日线 K 线（含当日 T+0 行；科创50
   上游只回 `day` 键）。
 
@@ -45,7 +45,7 @@ def _quote_rows() -> list[dict]:
 
 
 def test_major_index_codes_match_tools_init_whitelist():
-    """腾讯批量请求的 7 指数与 MAJOR_INDICES 白名单逐一等价（防清单漂移）。"""
+    """腾讯批量请求的 9 指数与 MAJOR_INDICES 白名单逐一等价（防清单漂移）。"""
     assert tuple(c[2:] for c in MAJOR_INDEX_TX_CODES) == tuple(
         c for c, _ in MAJOR_INDICES
     )
@@ -67,7 +67,10 @@ def test_to_tx_index_code_routing():
 def test_parse_batch_quotes_fields_verified_against_close():
     """收盘实抓数据逐字段验算：量比 [49]、量手×100、额万元原生、日期取时间戳。"""
     rows = _quote_rows()
-    assert [r["index_code"] for r in rows] == [c for c, _ in MAJOR_INDICES]
+    # fixture 录制于白名单 7 只时期（000852/000680 扩容前）→ 与录制码表逐一对照
+    assert [r["index_code"] for r in rows] == [
+        "000001", "399001", "399006", "000300", "000016", "000905", "000688",
+    ]
     sh = rows[0]
     assert sh["index_name"] == "上证指数"
     assert sh["trade_date"] == "20261023"  # 行情时间戳 [30]

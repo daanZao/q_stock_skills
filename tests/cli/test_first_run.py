@@ -124,7 +124,7 @@ def test_first_run_90_trading_day_path(
     assert rc == 0 and init["status"] == "ok"
     assert init["parts"]["stock_list"]["rows"] == 2
     assert init["parts"]["market_snapshot"]["rows"] == 2
-    assert init["parts"]["index_daily"]["rows"] == 7 * 90
+    assert init["parts"]["index_daily"]["rows"] == 9 * 90
 
     rc, before = _run(capsys, ["coverage", *WINDOW])
     assert rc == 1
@@ -142,7 +142,7 @@ def test_first_run_90_trading_day_path(
     assert (report_dir / "summary.json").exists()
 
     rc, index = _run(capsys, ["index", *WINDOW], index_adapters=[IndexAdapter()])
-    assert rc == 0 and len(index["indices"]) == 7
+    assert rc == 0 and len(index["indices"]) == 9
 
     sw = SwAdapter()
     monkeypatch.setattr(
@@ -180,7 +180,7 @@ def test_first_run_90_trading_day_path(
             cur.execute("SELECT COUNT(*) FROM stock_qfq_event")
             assert cur.fetchone()[0] == 0
             cur.execute("SELECT COUNT(*) FROM index_daily")
-            assert cur.fetchone()[0] == 7 * 90
+            assert cur.fetchone()[0] == 9 * 90
             cur.execute("SELECT COUNT(*) FROM market_boards")
             assert cur.fetchone()[0] == len(SW_BOARD_LIST) * 90
             cur.execute("SELECT COUNT(*) FROM lhb_basic")

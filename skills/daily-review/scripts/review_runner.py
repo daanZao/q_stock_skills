@@ -55,8 +55,11 @@ INDICATORS_PATH = (
     REPO_ROOT / "skills" / "indicator-tools" / "scripts" / "indicators.py"
 )
 
-# 主要指数白名单与 daily-review SKILL.md 步骤 3 一致（7 大指数）。
-MAJOR_INDICES = ("000001", "399001", "399006", "000300", "000016", "000905", "000688")
+# 主要指数白名单与 daily-review SKILL.md 步骤 3 一致（9 大指数）。
+MAJOR_INDICES = (
+    "000001", "399001", "399006", "000300", "000016", "000905", "000688",
+    "000852", "000680",
+)
 INDEX_HISTORY_LIMIT = 60
 TOP_N = 75
 BOARD_HISTORY_TRADING_DAYS = 11

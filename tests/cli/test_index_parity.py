@@ -129,7 +129,7 @@ def test_codes_accept_csv_string_and_default_major_indices():
     out_default = compare_index_spot_sources(
         adapters=[_Fake("tencent", {rows[0]["index_code"]: rows}), _Fake("sina", {})]
     )
-    # 缺省 7 大指数：无行情代码只记 no_data，不影响整体
+    # 缺省 9 大指数：无行情代码只记 no_data，不影响整体
     assert out_default["status"] == "ok"
     assert out_default["sources"]["sina"]["status"] == "no_data"
 

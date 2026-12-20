@@ -154,7 +154,7 @@ def _index_row(index_code: str, index_name: str, close: float) -> dict:
     }
 
 
-# 默认指数清单覆盖 MAJOR_INDICES 白名单全 7 只（issue #49：全命中时零补抓）；
+# 默认指数清单覆盖 MAJOR_INDICES 白名单全 9 只（issue #49：全命中时零补抓）；
 # 模拟主源口径缺 000688 的场景用 [r for r in INDEX_ROWS if r["index_code"] != "000688"]
 INDEX_ROWS = [
     _index_row("000001", "上证指数", 3000.0),
@@ -164,6 +164,8 @@ INDEX_ROWS = [
     _index_row("000016", "上证50", 2400.0),
     _index_row("000905", "中证500", 5400.0),
     _index_row("000688", "科创50", 800.0),
+    _index_row("000852", "中证1000", 6000.0),
+    _index_row("000680", "科创综指", 1500.0),
 ]
 
 BOARD_ROWS = [

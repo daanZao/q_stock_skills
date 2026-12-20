@@ -79,8 +79,8 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
         assert step["elapsed_s"] >= 0
         assert "requests" in step and "failures" in step
     by_step = {s["step"]: s for s in summary["steps"]}
-    assert by_step["index_history"]["requests"] == 7
-    assert by_step["market_indices"]["requests"] == 7
+    assert by_step["index_history"]["requests"] == 9
+    assert by_step["market_indices"]["requests"] == 9
     assert by_step["top_daily"]["requests"] == 75
     assert by_step["top_industry"]["requests"] == 75
     assert by_step["indicators"]["pipeline_calls"] > 0
@@ -93,7 +93,7 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
     index_history_positions = [
         i for i, e in enumerate(calls) if e["tool"] == "query_index_daily"
     ]
-    assert index_history_positions == list(range(7, 14))  # 就绪 7 次之后 7 次连续调用
+    assert index_history_positions == list(range(7, 16))  # 就绪 7 次之后 9 次连续调用
     daily_positions = [i for i, e in enumerate(calls) if e["tool"] == "query_daily_qfq"]
     industry_positions = [
         i
@@ -112,7 +112,7 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
     # 就绪台账与指数/板块/前 75 数据齐备
     assert summary["readiness"]["market_snapshot"]["verdict"] == "就绪"
     assert summary["readiness"]["lhb_basic"]["rows"] == 2
-    assert len(summary["indices"]) == 7
+    assert len(summary["indices"]) == 9
     assert all(i["market"] for i in summary["indices"])
     assert summary["index_corr"]["window_20"]["symbols"]
     assert summary["market_vol_price"]["vol_price"]
