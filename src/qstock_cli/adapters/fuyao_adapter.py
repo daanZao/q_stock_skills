@@ -62,6 +62,27 @@
   失败分派复用 `_request`（同三池：`1xxx`/`2xxx` 不重试、`daily_limited` 立即致命、
   网络错误与 `5xxx` 有界退避）；请求数 = 所选榜单数（1 或 2，两榜间同样守 0.5 秒
   串行最短间隔）。
+- **龙虎榜当日榜（issue #313，D4，ADR 0027）**：`GET /api/a-share/special-data/dragon-tiger-list`
+  （`board_type=all`、`date=yyyy-MM-dd`；**`date` 仅一年内**，非交易日 `code=1002`、
+  超窗 `code=1003`）。`data = {timestamp, board_type, trade_date, count, stock_count,
+  stock_items[], hot_money_items[]}`，单次返回全量**不分页**；`board_type=all` 下
+  `hot_money_items` 实测为空数组（#303）。`stock_items[]` 实测字段面（#303 §3）：
+  `ticker`（6 位，235/235 有值）/`thscode`（**4/235 为 null** → 不作业务键）/
+  `name`/`range_days`（**实测取值 `1`/`3`/`10`**，`10` 官方文档未列）/`buy_value`/
+  `sell_value`（1/235 为 `null`）/`net_value`/`net_rate`/`change`/`limit_reason`
+  （仅 70/235 有值，语义是涨跌停原因/题材标签）/`hot_rank`/`concept_list`/
+  `org_net_value`/`hot_money_net_value`；**文档写的 `amount` 235/235 未返回**。
+  落库口径（`map_lhb_basic_rows`）：**只接受 `range_days == 1`**（3 日/10 日区间行
+  不落 `lhb_basic`，只计数披露）；金额**元 ÷10000 → 万元**（ADR 0006）；
+  `total_amount` **置 NULL 不伪造**（fuyao 无对应字段，`amount` 语义是成交额）；
+  `lhb_reason` 不由本适配器填（上游无上榜原因 → 组合适配器 `lhb_fuyao_adapter`
+  引用交易所官方披露）；`close_price`/`change_percent`/`turnover_rate` 无源 → NULL。
+  fuyao 独有 UD 字段（`net_rate`/`hot_rank`/`concept_list`/`org_net_value`/
+  `hot_money_net_value`）**本票不加列、不落库**——新增事实面需另立票。窗口判定
+  在 `lhb_window_start`/`lhb_date_in_window`（按查询基准日向前滚动 1 个自然年，
+  越界不发请求）。席位端点 `dragon-tiger-stock-institution` 只给
+  `{name, department_id}` 索引 + `org_*` 机构聚合金额、**无逐席金额**，且
+  `department_id` 不是交易所 `seat_code` → **不承载 `lhb_stock_detail`**（ADR 0027）。
 **数据源纪律（ADR 0024 决策 7 与 Consequences；官方只写机制、一个数值都不公布）**：
 
 - 官方文档仅写明「秒限额或日限额触发时 HTTP 429 + `code=4001`，`message` 分
@@ -112,6 +133,7 @@ from ._num import _int, _num, _wan
 from qstock_core.domain.errors import FetchError
 from qstock_core.runtime import fallback as _fallback
 from qstock_core.runtime.env_file import load_env_file
+from qstock_core.utils.dates import today_str
 
 log = logging.getLogger(__name__)
 
@@ -145,6 +167,14 @@ HOT_LIST_PATHS = {
     "skyrocket": SKYROCKET_LIST_PATH,
 }
 _HOT_LIST_LABELS = {"hot": "A股热股榜单", "skyrocket": "飙升榜"}
+# 龙虎榜当日榜端点（issue #313，D4，ADR 0027）：`board_type=all`、`date=yyyy-MM-dd`；
+# **`date` 仅一年内**（硬边界，非建议）——窗口外不发请求，由交易所官方适配器承载。
+# 单次返回全量、不分页；`range_days` 是当日榜/区间榜的识别标记（实测 `1`/`3`/`10`）。
+DRAGON_TIGER_LIST_PATH = "/api/a-share/special-data/dragon-tiger-list"
+LHB_BOARD_TYPE = "all"
+LHB_RANGE_DAYS_SINGLE = 1
+LHB_WINDOW_YEARS = 1  # 官方文档：`date` 仅一年内
+
 HOT_LIST_PERIOD = "day"
 HOT_LIST_LIMIT = 100  # 官方 `limit` 取值范围 1..100、默认 30，取上限一次取全
 
@@ -172,6 +202,30 @@ def date_ms(trade_date: str) -> int:
     """交易日 `yyyymmdd` → 官方 `date_ms`（上海时区零点 Unix 毫秒戳）。"""
     day = datetime.strptime(trade_date, "%Y%m%d").replace(tzinfo=_TZ8)
     return int(day.timestamp() * 1000)
+
+
+def lhb_window_start(reference_date: str) -> str:
+    """fuyao 龙虎榜 `date` 可查询下界（yyyymmdd）：按**查询基准日**向前滚动 1 个自然年。
+
+    窗口是相对查询时刻（不是相对目标交易日）的滚动边界：官方文档明写 `date` 仅一年内，
+    超窗 `code=1003`。闰日（2/29）前一年无 2/29 时取 2/28——保守，不把越界日算作窗口内。
+    """
+    ref = datetime.strptime(reference_date, "%Y%m%d")
+    year = ref.year - LHB_WINDOW_YEARS
+    try:
+        start = ref.replace(year=year)
+    except ValueError:
+        start = ref.replace(year=year, day=28)
+    return start.strftime("%Y%m%d")
+
+
+def lhb_date_in_window(trade_date: str, reference_date: str) -> bool:
+    """目标交易日是否落在 fuyao 一年窗口内（`[下界, 基准日]` 两端含）。
+
+    窗口外一律**不发请求**（`FuyaoAdapter.fetch_lhb` 直接抛错），由组合适配器
+    `lhb_fuyao_adapter.FuyaoLhbAdapter` 改走交易所官方。
+    """
+    return lhb_window_start(reference_date) <= trade_date <= reference_date
 
 
 def normalize_limit_time(value) -> str | None:
@@ -406,6 +460,71 @@ def map_hot_list_rows(
     return rows
 
 
+def map_lhb_basic_rows(
+    items: list[dict], trade_date: str
+) -> tuple[list[dict], dict]:
+    """fuyao 龙虎榜 `stock_items[]` → `lhb_basic` 落库行（ADR 0027）。
+
+    只接受 **`range_days == 1`** 的当日榜行；`3`（3 日榜）与 `10`（10 日严重异常
+    波动榜，官方文档未列）**不落 `lhb_basic`**（Q3：业务键 `(trade_date,
+    stock_code, lhb_reason)` 语义是「当日因某原因上榜」，区间累计是另一种事实），
+    只按取值计数进 `range_days_dropped` 供台账披露。`range_days` 缺失同样不落。
+
+    字段映射（库列 ← 上游）：
+
+    | 库列 | 上游 | 说明 |
+    | --- | --- | --- |
+    | `stock_code` | `ticker` | 6 位纯代码；缺/空白 → **整日拒绝抛 FetchError**（业务键不可伪造）|
+    | `stock_name` | `name` | 原值 |
+    | `buy_amount` | `buy_value` | 元 ÷10000 → 万元（ADR 0006）|
+    | `sell_amount` | `sell_value` | 同上；上游 `null`（1/235）→ NULL 不伪造 |
+    | `net_buy_amount` | `net_value` | 同上；上游原值，**不由 buy−sell 反推** |
+    | `total_amount` | — | **恒 NULL**：fuyao 无对应字段（文档的 `amount` 语义是「成交额」且实测 235/235 未返回）→ 不伪造（#303 §5.4）|
+    | `lhb_reason` | — | **恒空串**：上游无上榜原因（`limit_reason` 是涨跌停题材，**不得冒充**）；上榜原因由组合适配器引用交易所官方披露 |
+    | `close_price`/`change_percent`/`turnover_rate` | — | 无源 → NULL（`change` 是小数涨跌幅，×100 换算未拍板，本票不落）|
+
+    fuyao 独有字段 `net_rate`/`hot_rank`/`concept_list`/`org_net_value`/
+    `hot_money_net_value` 属上游已算 UD，**本票不加列、不落库**（新增事实面需另立票）。
+    同股当日多条 `range_days == 1` 行 → 业务键重复 → 抛 FetchError（整日拒绝）。
+    """
+    rows: list[dict] = []
+    dropped: dict[str, int] = {}
+    seen: set[str] = set()
+    for index, item in enumerate(items):
+        ticker = str(item.get("ticker") or "").strip()
+        if not ticker:
+            raise FetchError(
+                f"fuyao 龙虎榜第 {index} 行缺 ticker：业务键不可伪造，整日拒绝落库"
+            )
+        range_days = _int(item.get("range_days"))
+        if range_days != LHB_RANGE_DAYS_SINGLE:
+            key = "missing" if range_days is None else str(range_days)
+            dropped[key] = dropped.get(key, 0) + 1
+            continue
+        code = ticker.zfill(6)
+        if code in seen:
+            raise FetchError(
+                f"fuyao 龙虎榜业务键重复（{code} range_days=1）：整日拒绝落库"
+            )
+        seen.add(code)
+        rows.append(
+            {
+                "trade_date": trade_date,
+                "stock_code": code,
+                "stock_name": item.get("name"),
+                "close_price": None,  # 上游不给 → NULL
+                "change_percent": None,  # `change` 换算未拍板 → NULL
+                "turnover_rate": None,  # 上游不给 → NULL
+                "lhb_reason": "",  # 上游无上榜原因；不伪造（见函数注）
+                "net_buy_amount": _wan(item.get("net_value")),
+                "buy_amount": _wan(item.get("buy_value")),
+                "sell_amount": _wan(item.get("sell_value")),
+                "total_amount": None,  # fuyao 无对应字段 → NULL 不伪造
+            }
+        )
+    return rows, {"range_days_dropped": dropped}
+
+
 def resolve_api_key(explicit: str | None = None) -> str:
     """取 `HITHINK_FINANCE_API_KEY`：显式入参 → 进程环境 → 仓库根 `.env`。
 
@@ -498,11 +617,14 @@ class FuyaoAdapter:
         *,
         sleep=None,
         timeout: float | None = None,
+        today=None,
     ) -> None:
         self._api_key = api_key
         # 默许走共享核心 `qstock_core.runtime.fallback.sleep`（测试夹具会把它置空）
         self._sleep = sleep if sleep is not None else (lambda s: _fallback.sleep(s))
         self._timeout = TIMEOUT_SEC if timeout is None else timeout
+        # 龙虎榜一年窗口的查询基准日（yyyymmdd）；测试注入固定值，生产用本地当日
+        self._today = today if today is not None else today_str
         # 已发过请求且此后未等待 → 下一请求前补足最短间隔（串行节流状态）
         self._requested = False
 
@@ -741,8 +863,70 @@ class FuyaoAdapter:
     def fetch_boards(self, trade_date: str) -> list[dict]:
         raise FetchError("fuyao 适配器不支持 boards", kind="unsupported")
 
+    # ------------------------------------------------------------ 龙虎榜当日榜（ADR 0027）
+
+    def _fetch_lhb(self, trade_date: str) -> tuple[list[dict], dict]:
+        """`dragon-tiger-list` 单次请求 → lhb_basic 行 + range_days 计数。
+
+        缺 Key 在发任何请求之前解析（配置错误 FetchError）。**窗口外不发请求**：
+        官方 `date` 仅一年内，越界由调用方（`FuyaoLhbAdapter`）改走交易所官方；
+        这里直接抛错是第二道防线。`code=1003` 等 `1xxx` 由 `_request` 致命分派，
+        不重试、不静默吞成空结果。
+        """
+        api_key = resolve_api_key(self._api_key)
+        reference = self._today()
+        if not lhb_date_in_window(trade_date, reference):
+            raise FetchError(
+                f"fuyao 龙虎榜 date 仅一年内（{lhb_window_start(reference)}~{reference}）："
+                f"{trade_date} 越界，不发请求；窗口外由交易所官方承载（ADR 0027）"
+            )
+        dash = f"{trade_date[:4]}-{trade_date[4:6]}-{trade_date[6:]}"
+        params = urllib.parse.urlencode(
+            {"board_type": LHB_BOARD_TYPE, "date": dash}
+        )
+        url = f"{BASE_URL}{DRAGON_TIGER_LIST_PATH}?{params}"
+        payload = self._request(api_key, url, context=f"date={dash}")
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise FetchError(
+                f"fuyao 龙虎榜响应缺 data（date={dash}）：无法确认榜单内容"
+            )
+        raw_items = data.get("stock_items")
+        if not isinstance(raw_items, list):
+            raise FetchError(
+                f"fuyao 龙虎榜响应缺 data.stock_items（date={dash}）："
+                "无法确认榜单内容，不静默当空日"
+            )
+        response_date = str(data.get("trade_date") or "").replace("-", "").strip()
+        if response_date and response_date != trade_date:
+            raise FetchError(
+                f"fuyao 龙虎榜响应交易日 {response_date} != 请求日 {trade_date}：拒收"
+            )
+        items = [r for r in raw_items if isinstance(r, dict)]
+        return map_lhb_basic_rows(items, trade_date)
+
+    def fetch_lhb_basic(self, trade_date: str) -> list[dict]:
+        """`lhb_basic` 行（只含 `range_days == 1`）：`_fetch_lhb` 薄包装。"""
+        return self._fetch_lhb(trade_date)[0]
+
     def fetch_lhb(self, trade_date: str) -> dict:
-        raise FetchError("fuyao 适配器不支持 lhb", kind="unsupported")
+        """龙虎榜当日榜 → `LhbAdapter` 形状（**只承载 `lhb_basic`**，ADR 0027）。
+
+        `lhb_stock_detail`/`lhb_yyb_*` 恒空：fuyao 席位端点只有席位索引与机构聚合，
+        **无逐席金额**（`department_id` 也不是交易所 `seat_code`），不可冒充逐席明细
+        行——席位明细仍由交易所官方承载。生产链经 `lhb_fuyao_adapter.FuyaoLhbAdapter`
+        组合本适配器与交易所官方，不直接把本适配器挂进公告链。
+        空 `stock_items`（非交易日/未发布）是正常语义 → 空列表，不抛错。
+        """
+        rows, meta = self._fetch_lhb(trade_date)
+        return {
+            "lhb_basic": rows,
+            "lhb_stock_detail": [],
+            "lhb_yyb_capital": [],
+            "lhb_yyb_most": [],
+            "lhb_basic_source": "fuyao",
+            "lhb_range_days_dropped": meta["range_days_dropped"],
+        }
 
 
 def probe(timeout: float | None = None) -> dict:

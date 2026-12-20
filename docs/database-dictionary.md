@@ -281,11 +281,11 @@
 #### `lhb_basic`
 
 - **含义/键**：按上榜原因拆分的龙虎榜父事件，键 `(trade_date, stock_code, lhb_reason)`；同股同日可多原因。
-- **何时写/来源**：CLI `close`、单日 `lhb` 经 `fetch_board_snapshot`/`tools_lhb` 核心调用从交易所官方披露写入（当前仅 CLI 写）；历史回溯中深圳默认 THS 主采、官方补缺，其他市场按既有后备规则处理。
+- **何时写/来源**：CLI `close`、单日 `lhb` 经 `fetch_board_snapshot`/`tools_lhb` 核心调用写入（当前仅 CLI 写）。**自 ADR 0027（#313）起一年窗口内主源是同花顺官方 fuyao REST（`dragon-tiger-list`），窗口外仍是交易所官方披露**；历史回溯窗口外深圳默认 THS 主采、官方补缺，其他市场按既有后备规则处理。窗口内 fuyao 承载的日期在台账 `source='fuyao+exchange'`、`detail` 带 `lhb_basic_source=fuyao; lhb_switch=<切换日>`。
 - **读方**：daily-review、statistic 和 coverage。
-- **字段来源**：代码、原因和可得行情为 U；buy/sell 是买卖前五席位的 L 汇总，net=buy−sell、total=buy+sell，均为 L。
+- **字段来源**：代码、原因和可得行情为 U。**交易所官方口径**（存量行与窗口外）：buy/sell 是买卖前五席位的 L 汇总，net=buy−sell、total=buy+sell。**fuyao 口径**（ADR 0027，切换日 `20261221` 起）：buy/sell/net 取上游同花顺聚合字段（`buy_value`/`sell_value`/`net_value`）元÷10000→万元，**`total_amount` 置 NULL**（上游无对应字段，不伪造），`lhb_reason` 取同日交易所官方披露的上榜原因（无官方原因者空串），只有 `range_days=1` 的当日榜落库。同表两种口径**混存**：切换日前后的行不可互相比较，也不回填覆盖。
 - **获取边界**：在上游覆盖范围内按日期重取；换源、详情子集和保留策略会影响汇总列。整表不能标为本地重算。
-- **fuyao 分级**：**C（主源）/ B（一年窗口内）；A（后备源替换）**——Spec #300 判交易所官方为原始披露且无一年限制；D4 拍板改为以同花顺为主（实施 #313，Blocked by #303 + #304）：一年窗口外仍走交易所官方、口径变更须先立新 ADR、`range_days=3` 区间行不落本表。**本表无 source 列** → 降级或换源行只能靠 `collection_log.detail` 归因（ADR 0026 §5.5）。
+- **fuyao 分级**：**主源（一年窗口内，ADR 0027 / #313 已实施）**——窗口外仍是交易所官方；口径变更、切换日、混存披露、`total_amount` 置 NULL、`range_days != 1` 不落库均见 ADR 0027。**本表无 source 列** → 换源行只能靠 `collection_log.detail` 归因，且**不得从单条台账反推整表来源**（同表混存，逐日按切换日与台账归因；ADR 0026 §5.5、ADR 0027 §10）。
 
 #### `lhb_stock_detail`
 
@@ -294,7 +294,7 @@
 - **读方**：席位分析和详情修复。
 - **字段来源**：席位、方向和可得金额为 U；`amount` 为方向金额的 L 兼容列。官方未提供的字段保持 NULL。
 - **获取边界**：可按日期重取，但受父事件、市场覆盖和详情保留规则约束；北交所、非 A 股和未知代码不强行补席位。
-- **fuyao 分级**：**C（主源）/ B（席位索引级）**——fuyao 无逐席金额（只有席位 ID/名称索引 + 机构聚合）；D4 拍板席位明细**继续由交易所官方承载**，且本表无 source 列（归因限制同 `lhb_basic`，ADR 0026 §4/§5.5）。
+- **fuyao 分级**：**仍由交易所官方承载（ADR 0027 §6）**——fuyao 席位端点（`dragon-tiger-stock-institution`）只有席位 ID/名称索引 + 机构聚合、**无逐席金额**，`department_id` 也不是交易所 `seat_code`，不得用来冒充逐席金额行。本表无 source 列（归因限制同 `lhb_basic`，ADR 0026 §4/§5.5）。**代价**：`range_days != 1` 的区间类上榜原因不落 `lhb_basic` ⇒ 其席位明细没有父记录，同轮丢弃并在台账 `range_reason_rows`/`detail_rows_unparented` 披露。
 
 #### `lhb_stock_statistic`
 
@@ -302,7 +302,7 @@
 - **写/读**：basic 写入后从本地 basic 重算；daily-review、lhb --check 和 coverage 读，无独立统计上游。
 - **字段来源**：全部为 L/M；`appear_count_3m` 实际是窗口 basic 行数，同股多原因分别计，不是自然三个月。
 - **重算条件**：目标日前 60 日历日 basic 必须完整；当日 DELETE+INSERT 可随窗口和修订自愈，缺输入时不能把短窗结果当完整统计。
-- **fuyao 分级**：**C（本地派生）**——本地重算，无对应上游端点；D4 换源后 60 日历日窗口跨切换日时须披露混合窗口（ADR 0026 §4）。
+- **fuyao 分级**：**C（本地派生）**——本地重算，无对应上游端点。**切换日（`20261221`）起 60 日历日窗口跨口径**：快照是「前段交易所官方口径 + 后段同花顺聚合口径」的混合窗口，统计公式未改，响应 `lhb_disclosure.statistic_window` 与台账 `statistic_window=mixed(...)` 明确披露（ADR 0027 §8）。
 
 #### `lhb_yyb_capital`
 

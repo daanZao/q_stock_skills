@@ -610,5 +610,8 @@ def test_history_adapters_disable_yyb_single_day_keeps_it():
     """#266：default_lhb_history_adapters 关闭 yyb，单日默认链保持开启。"""
     from qstock_cli.adapters import default_lhb_adapters, default_lhb_history_adapters
 
-    assert default_lhb_history_adapters()[0]._include_yyb is False
-    assert default_lhb_adapters()[0]._include_yyb is True
+    # #313 起两条链的首位都是组合适配器 `FuyaoLhbAdapter`（ADR 0027）：yyb 仍在它
+    # 内部的交易所官方适配器上配置，历史链关闭、单日链开启。
+    assert default_lhb_history_adapters()[0]._exchange._include_yyb is False
+    assert default_lhb_adapters()[0]._exchange._include_yyb is True
+    assert default_lhb_history_adapters()[0]._detail_exchange._include_yyb is False

@@ -687,13 +687,14 @@ class TestConfig:
         assert "交易日非法" in str(excinfo.value)
 
     def test_other_sections_are_unsupported(self):
+        # lhb 自 #313（D4/ADR 0027）起已承载：`fetch_lhb` 走 dragon-tiger-list，
+        # 覆盖见 tests/adapters/test_fuyao_lhb_adapter.py；此处只留仍 unsupported 的面。
         adapter = FuyaoAdapter()
         for call in (
             lambda: adapter.fetch_strong_stocks(TODAY),
             lambda: adapter.fetch_indices(TODAY),
             lambda: adapter.fetch_index_spot("000001"),
             lambda: adapter.fetch_boards(TODAY),
-            lambda: adapter.fetch_lhb(TODAY),
         ):
             with pytest.raises(FetchError) as excinfo:
                 call()
