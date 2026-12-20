@@ -85,7 +85,12 @@ PG_DSN=postgresql://localhost/qstock_test qstock-scheduler daily --codes 600519 
 
 智能体必须先关联一个 GitHub Issue 任务，再修改代码；没有任务时先创建 Issue，再进入实现。Issues are tracked in GitHub Issues for this repo (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
 
-- **短分支 + PR**：每个 Issue 从最新 `main` 切短分支 `<type>/<issue-id>-<slug>`，改动在分支上提交并经 PR 合并回 `main`（既有先例 `feat/241-core-split`、`spec/158_new-price-adj`、`docs/release-tags`）。
+- **分支：spec → task 两级**（独立 issue 走一级）：
+  - 独立 issue 从最新 `main` 切 `<type>/<issue-id>-<slug>`，完成后 PR 回 `main`。
+  - spec 与其 task 先从 `main` 切 **spec 分支** `spec/<spec-issue-id>-<slug>`；每张 task 从该 spec 分支切 `<type>/<task-issue-id>-<slug>`。
+  - task 完成后直接把 task 分支 merge 回 spec 分支（`main` 只接 spec 完成的 PR）。
+  - spec 的全部 task 关闭后，spec 分支一次 PR 回 `main`，正文列已关闭 task 与验收证据；spec 分支存活期间把 `main` 合回它。
+  - `<type>` 取 `feat` / `fix` / `docs` / `refactor` / `test` / `chore`（先例 `feat/241-core-split`、`spec/158_new-price-adj`、`docs/release-tags`）。
 - **完成评论**：Issue 开发提交代码后、关闭或交付前，必须在该 Issue 发布完成摘要，列明提交哈希、实际交付与范围差异、验证命令及结果、未执行项与剩余阻断，并链接证据；评论发布后才算完成交付。
 
 ### Triage labels
