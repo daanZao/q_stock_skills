@@ -11,7 +11,7 @@
     python review_runner.py --trade-date 20261217 --mode close \\
         --out /tmp/qstock_review_20261217 \\
         [--server ".venv/bin/qstock-mcp"] [--step-timeout 60] \\
-        [--total-timeout 900] [--top 75] [--board-days 11]
+        [--total-timeout 900] [--top 75] [--board-days 40]
 
 产物（--out 目录）：
     summary.json — 机器可读汇总 + 分步耗时（每步 elapsed/requests/failures）
@@ -20,7 +20,9 @@
 
 步骤（顺序执行，单点失败降级记 failures 与 data_gaps，不静默吞错）：
     readiness → index_history → market_indices → snapshot → boards_history →
-    zt_pool → lhb → top_daily → top_industry → indicators
+    zt_pool → lhb → top_daily → top_industry → amount_rank → indicators
+（#294 票 B：top_daily 拉 365 自然日，amount_rank 步逐日 query_amount_rank 30 次算
+30 日上榜次数；#317：board-days 40 交易日供 20 日 RS 曲线）
 口径与非目标：不改变任何数据口径、三态语义、历史模式禁写规则或指标公式；
 runner 只调用 MCP 只读查询工具（不调 CLI、不写库、不新增 MCP 工具）；历史日
 与当日走同一批只读调用，缺失由 data_gaps 与就绪台账归因。
@@ -62,13 +64,42 @@ MAJOR_INDICES = (
 )
 INDEX_HISTORY_LIMIT = 60
 TOP_N = 75
-BOARD_HISTORY_TRADING_DAYS = 11
-BOARD_LOOKBACK_CALENDAR_DAYS = 20
-DAILY_LOOKBACK_CALENDAR_DAYS = 90
+BOARD_HISTORY_TRADING_DAYS = 40
+BOARD_LOOKBACK_CALENDAR_DAYS = 70
+DAILY_LOOKBACK_CALENDAR_DAYS = 365
 PREV_DAY_MAX_LOOKBACK = 5
 CORR_SHORT = 20
 CORR_LONG = 60
 ABNORMAL_AMOUNT_CHG_PCT = 100.0
+# 成交额前 75 结构分析（#294 票 B）：52 周窗口 = 复盘日 T 前推 365 自然日内的全部交易日
+# （M1）；窗口内交易日 < 20 的股票不计算、不排序（M6）；30 日上榜窗口 T-30..T-1（不含
+# 当日，M7），排序来源 query_amount_rank（stock_daily_qfq.amount 全市场逐日重排，M8）；
+# 每榜取前 10、第 10 名并列时向后全取（M10）。
+TOP75_52W_CALENDAR_DAYS = DAILY_LOOKBACK_CALENDAR_DAYS
+TOP75_52W_MIN_ROWS = 20
+TOP75_30D_TRADING_DAYS = 30
+TOP75_RANK_TOP_N = 10
+TOP75_INSUFFICIENT_STATUS = "未满20日"
+TOP75_INSUFFICIENT_NOTE = "上市交易日未满 20 日，不计算"
+TOP75_MISSING_SERIES_STATUS = "序列缺失"
+TOP75_MISSING_SERIES_NOTE = "日线序列不可用（已从个股分析剔除）"
+_TOP75_RANK_TITLES = (
+    ("a1_diff_max", "榜 A1 · 差值最大前 10"),
+    ("a2_diff_min", "榜 A2 · 差值最小前 10"),
+    ("a3_pct_rank_max", "榜 A3 · 分位最高前 10"),
+    ("a4_pct_rank_min", "榜 A4 · 分位最低前 10"),
+    ("b1_days_max", "榜 B1 · 次数最多前 10"),
+    ("b2_days_min", "榜 B2 · 次数最少前 10"),
+)
+# 相对强弱（RS，探索类，#317 V4–V10）：RS = 板块 20 日累计涨跌幅 − 指数同窗累计涨跌幅，
+# 对 9 个指数分别各算一条（V5）→ 样本板块 × 9 条曲线；板块样本 = 申万二级按 5 日累计
+# 涨跌幅 top5 + bottom5（并列 board_code 升序，V6）；曲线取最近 20 个交易日（T-19..T）
+# → 板块序列需 40 交易日（T-39..T，V7，即上面的 BOARD_HISTORY_TRADING_DAYS=40）；
+# 斜率 = 20 点最小二乘（slope 管道，V8）。口径未经验证、不参与结论强度（V10）。
+RS_WINDOW = 20
+RS_BOARD_SAMPLE = 5
+RS_SAMPLE_OFFSETS = (0, 5, 10, 15, 19)
+RS_EXPLORATORY_LABEL = "探索类指标，口径未经验证"
 # 指数表现三表（#288 票 2，close 模式）：窗口类列统一含当日（D3）——MA5/MA20 与
 # 20 日均额都取 ma 管道末点；近 5 日涨跌序列取最近 5 个交易日（含当日，D7）。
 MA_WINDOWS = (5, 20)
@@ -304,6 +335,13 @@ class ReviewRunner:
         self.market_vol_price: dict | None = None
         self.top_metrics: dict[str, dict] = {}
         self.board_metrics: list[dict] = []
+        # 成交额前 75 结构分析（#294 票 B）：52 周中位/分位（表 A、榜 A1–A4）与
+        # 30 日上榜次数（表 B、榜 B1–B2）
+        self.top75_52w: list[dict] = []
+        self.top75_30d_rank: list[dict] = []
+        self.top75_30d_meta: dict = {}
+        # 相对强弱（RS，探索类，#317）：10 板块 × 9 指数 × 20 点 + 斜率 + 采样点
+        self.board_rs: dict = {}
 
     # ------------------------------------------------------------ 基础设施
 
@@ -890,7 +928,7 @@ class ReviewRunner:
         if len(days) < count:
             self.gap(
                 f"指数日历仅 {len(days)} 个交易日早于 {end_exclusive}（目标 {count} 个），"
-                "三池回溯窗口按工作日回溯补齐"
+                "回溯窗口（三池 / 30 日成交额排行）按工作日回溯补齐"
             )
             cursor = shift_date(end_exclusive, -1)
             while len(days) < count:
@@ -965,13 +1003,72 @@ class ReviewRunner:
             rows = payload.get("rows") or []
             self.industry[code] = rows[0] if rows else None
 
+    def step_amount_rank(self) -> None:
+        """今日前 75 的 30 日上榜次数（#294 M7/M8）：窗口 T-30..T-1（不含当日）逐日调
+        `query_amount_rank(trade_date=日, limit=top_n)`（共 30 次），统计今日前 75 各只
+        在过去 30 个交易日进入全市场成交额前 75 的天数。排序来源为 `stock_daily_qfq`
+        全市场逐日 `amount` 降序重排（`market_snapshot` 只有 3 天、实时语义不可回补）。
+        某日无行 → 记 gap，次数为可得日下界（不补 0）。
+        """
+        day = self.trade_date
+        window = self._lookback_trading_days(day, TOP75_30D_TRADING_DAYS)
+        names: dict[str, Any] = {}
+        counts: dict[str, int] = {}
+        for row in self.top_rows:
+            code = str(row.get("stock_code") or "")
+            if not code:
+                continue
+            names[code] = row.get("stock_name")
+            counts[code] = 0
+        missing_days: list[str] = []
+        if not counts:
+            self.gap("成交额前 75 名单为空，30 日上榜次数不可算（#294 M7）")
+        for wday in window:
+            payload = self.call_ok(
+                "query_amount_rank",
+                {"trade_date": wday, "limit": self.top_n},
+            )
+            rows = (payload or {}).get("rows") or []
+            if not rows:
+                missing_days.append(wday)
+                continue
+            for item in rows:
+                code = str(item.get("stock_code") or "")
+                if code in counts:
+                    counts[code] += 1
+        if missing_days:
+            self.gap(
+                f"query_amount_rank 在 30 日窗口缺 {len(missing_days)} 个交易日"
+                f"（{', '.join(sorted(missing_days))}）：30 日上榜次数为可得日下界"
+            )
+        self.top75_30d_meta = {
+            "window": window,
+            "window_start": window[0] if window else None,
+            "window_end": window[-1] if window else None,
+            "excludes_trade_date": True,
+            "missing_days": sorted(missing_days),
+            "query_count": len(window),
+        }
+        self.top75_30d_rank = [
+            {
+                "code": code,
+                "stock_name": names.get(code),
+                "days": days,
+            }
+            for code, days in sorted(
+                counts.items(), key=lambda item: (-item[1], item[0])
+            )
+        ]
+
     def step_indicators(self) -> None:
         self._index_metrics()
         self._index_corr()
         self._market_vol_price()
         self._top_metrics()
+        self._top75_52w()
         self._board_chg()
         self._board_rotation()
+        self._board_rs()
 
     # ------------------------------------------------------------ 指标细节
 
@@ -1197,6 +1294,92 @@ class ReviewRunner:
                         metrics["corr_aligned_length"] = out.get("aligned_length")
             self.top_metrics[code] = metrics
 
+    def _top75_52w(self) -> None:
+        """52 周位置（#294 M1–M6）：窗口 = 复盘日 T 前推 365 自然日内交易日（top_daily
+        已用同一 start 拉取，仍按 ≤ T 过滤）；`window_median` / `pct_rank` 走管道
+        （`--on close`，窗口 = 该股窗口行数），差值 = 收盘 − 中位数（元，绝对差，M4）。
+        窗口内交易日 < 20 的股票不计算、不排序，写 `未满20日` 标记与「上市交易日未满
+        20 日，不计算」文案（M6）。输出顺序 = 表 A 顺序（分位降序，样本不足者列末）。
+        """
+        day = self.trade_date
+        start = shift_date(day, -TOP75_52W_CALENDAR_DAYS)
+        entries: list[dict] = []
+        for row in self.top_rows:
+            code = str(row.get("stock_code") or "")
+            if not code:
+                continue
+            rows = self.daily.get(code)
+            window_rows = None
+            if rows:
+                window_rows = [
+                    r for r in rows if start <= str(r.get("trade_date") or "") <= day
+                ]
+            entries.append(self._top75_52w_entry(code, row, window_rows))
+        ranked = [e for e in entries if e["status"] == "ok"]
+        ranked.sort(
+            key=lambda e: (
+                -(e["pct_rank"] if e["pct_rank"] is not None else -1.0),
+                e["code"],
+            )
+        )
+        rest = sorted(
+            [e for e in entries if e["status"] != "ok"], key=lambda e: e["code"]
+        )
+        self.top75_52w = ranked + rest
+
+    def _top75_52w_entry(
+        self, code: str, row: dict, window_rows: list[dict] | None
+    ) -> dict:
+        entry: dict[str, Any] = {
+            "code": code,
+            "stock_name": row.get("stock_name"),
+            "close": None,
+            "median": None,
+            "diff": None,
+            "pct_rank": None,
+            "rows": 0 if window_rows is None else len(window_rows),
+            "status": TOP75_MISSING_SERIES_STATUS,
+            "note": TOP75_MISSING_SERIES_NOTE,
+        }
+        if not window_rows:
+            return entry
+        if len(window_rows) < TOP75_52W_MIN_ROWS:
+            entry["status"] = TOP75_INSUFFICIENT_STATUS
+            entry["note"] = TOP75_INSUFFICIENT_NOTE
+            return entry
+        close = _as_float(window_rows[-1].get("close"))
+        entry["close"] = None if close is None else round(close, 4)
+        entry["status"] = "ok"
+        entry["note"] = None
+        window = len(window_rows)
+        payload = {
+            "status": "ok",
+            "params": {"stock_code": code},
+            "rows": window_rows,
+        }
+        median_point = self._indicator_last_point(
+            ["window_median", "--window", str(window), "--on", "close", "--tail", "1"],
+            payload,
+            f"window_median:{code}",
+            f"{code} 52 周中位数",
+        )
+        rank_point = self._indicator_last_point(
+            ["pct_rank", "--window", str(window), "--on", "close", "--tail", "1"],
+            payload,
+            f"pct_rank:{code}",
+            f"{code} 52 周分位",
+        )
+        if median_point is not None:
+            entry["median"] = _point_last_value([median_point])
+        if rank_point is not None:
+            entry["pct_rank"] = _point_last_value([rank_point])
+        if entry["median"] is not None and close is not None:
+            entry["diff"] = round(close - entry["median"], 4)
+        if entry["median"] is None or entry["pct_rank"] is None:
+            entry["status"] = "指标缺失"
+            entry["note"] = "52 周中位数/分位指标不可用（见数据缺口）"
+        return entry
+
     def _board_chg(self) -> None:
         day = self.trade_date
         today_rows = [
@@ -1319,6 +1502,233 @@ class ReviewRunner:
             )
         self.board_rotation = section
 
+    def _board_rs(self) -> None:
+        """相对强弱曲线（#317 V3–V10，探索类）：RS_t = 板块 20 日累计涨跌幅 − 指数同窗
+        累计涨跌幅（V4），对 9 个指数分别各算一条（V5，不设等权综合版）；板块样本 =
+        申万二级按 5 日累计涨跌幅 top5 + bottom5（并列 board_code 升序，V6）；曲线取
+        最近 20 个交易日（T-19..T，V7，复用 board_window 的 40 个交易日）；斜率 = 20 点
+        最小二乘（slope 管道，V8）。口径未经验证、不参与结论强度（V10）。
+        """
+        sample_source = [
+            m
+            for m in self.board_metrics
+            if str(m.get("board_type")) == "industry_l2" and m.get("chg5") is not None
+        ]
+        top = sorted(
+            sample_source,
+            key=lambda m: (-float(m["chg5"]), str(m.get("board_code") or "")),
+        )[:RS_BOARD_SAMPLE]
+        bottom = sorted(
+            sample_source,
+            key=lambda m: (float(m["chg5"]), str(m.get("board_code") or "")),
+        )[:RS_BOARD_SAMPLE]
+        samples: list[dict] = []
+        seen: set[str] = set()
+        for side, group in (("top5", top), ("bottom5", bottom)):
+            for item in group:
+                code = str(item.get("board_code") or item.get("board_name") or "")
+                if not code or code in seen:
+                    continue
+                seen.add(code)
+                samples.append({**item, "sample_side": side})
+        section: dict[str, Any] = {
+            "exploratory": True,
+            "label": RS_EXPLORATORY_LABEL,
+            "rs_window": RS_WINDOW,
+            "board_days": len(self.board_window),
+            "sample_size": RS_BOARD_SAMPLE,
+            "sample_dates": [],
+            "sample_point_dates": [],
+            "boards": [
+                {
+                    "board_code": item.get("board_code"),
+                    "board_name": item.get("board_name"),
+                    "chg5": item.get("chg5"),
+                    "sample_side": item["sample_side"],
+                }
+                for item in samples
+            ],
+            "indices": [],
+            "series": [],
+            "basis": (
+                "RS = 板块 20 日累计涨跌幅 − 指数同窗累计涨跌幅（申万二级 latest_price "
+                "序列走 chg --window 20）；斜率 = 20 点最小二乘（slope 指标，--window 20）；"
+                "窗口 T-39..T 板块序列 40 交易日；探索类指标，口径未经验证"
+            ),
+        }
+        if not samples:
+            self.gap(
+                "相对强弱（RS，探索类）：申万二级板块 5 日累计涨跌幅不可算，RS 曲线缺失"
+            )
+            self.board_rs = section
+            return
+        if len(samples) < RS_BOARD_SAMPLE * 2:
+            self.gap(
+                f"相对强弱（RS，探索类）：申万二级样本板块仅 {len(samples)} 个"
+                f"（目标 top{RS_BOARD_SAMPLE} + bottom{RS_BOARD_SAMPLE}），按可得子集出"
+            )
+        rs_dates = _index_trading_dates(self.index_rows, n=RS_WINDOW)
+        if len(rs_dates) < RS_WINDOW:
+            self.gap(
+                f"相对强弱（RS，探索类）：交易日历不足 {RS_WINDOW} 个交易日"
+                f"（仅 {len(rs_dates)} 个），RS 曲线按可得日给出、斜率可能为 null"
+            )
+        series_by_board: dict[str, list[dict]] = {}
+        for day in sorted(self.board_window):
+            for row in self.board_window[day]:
+                if str(row.get("board_type")) != "industry_l2":
+                    continue
+                code = str(row.get("board_code") or "")
+                if code not in seen:
+                    continue
+                series_by_board.setdefault(code, []).append(
+                    {
+                        "trade_date": row.get("trade_date") or day,
+                        "open": row.get("open"),
+                        "high": row.get("high"),
+                        "low": row.get("low"),
+                        "close": row.get("latest_price"),
+                        "volume": row.get("volume"),
+                        "amount": row.get("amount"),
+                        "change_percent": row.get("change_percent"),
+                    }
+                )
+        board_chg: dict[str, dict[str, float]] = {}
+        for item in samples:
+            code = str(item.get("board_code") or "")
+            series = sorted(
+                series_by_board.get(code, []), key=lambda r: str(r.get("trade_date"))
+            )
+            board_chg[code] = {}
+            if len(series) < RS_WINDOW + 1:
+                continue
+            out = self._indicator(
+                ["chg", "--window", str(RS_WINDOW), "--tail", str(RS_WINDOW)],
+                {"status": "ok", "params": {"board_code": code}, "rows": series},
+                f"board_rs_chg20:{item.get('board_name')}",
+            )
+            if out is None:
+                continue
+            if out.get("status") != "ok":
+                if out.get("status") == "insufficient_data":
+                    self.gap(
+                        f"板块 {item.get('board_name')} 20 日涨跌幅数据不足（RS 曲线）"
+                    )
+                continue
+            board_chg[code] = _point_value_map(out.get("series") or [])
+        index_chg: dict[str, dict[str, float]] = {}
+        index_entries: list[dict] = []
+        for code in MAJOR_INDICES:
+            rows = self.index_rows.get(code) or []
+            name = self.index_names.get(code) or (
+                self.market_indices.get(code) or {}
+            ).get("index_name")
+            index_entries.append({"index_code": code, "index_name": name})
+            index_chg[code] = {}
+            if len(rows) < RS_WINDOW + 1:
+                self.gap(
+                    f"指数 {name or code} 序列不足 {RS_WINDOW + 1} 根，RS 曲线该指数腿缺失"
+                )
+                continue
+            out = self._indicator(
+                ["chg", "--window", str(RS_WINDOW), "--tail", str(RS_WINDOW)],
+                {"status": "ok", "params": {"index_code": code}, "rows": rows},
+                f"index_rs_chg20:{code}",
+            )
+            if out is None:
+                continue
+            if out.get("status") != "ok":
+                if out.get("status") == "insufficient_data":
+                    self.gap(
+                        f"指数 {name or code} 20 日涨跌幅数据不足（RS 曲线）"
+                    )
+                continue
+            index_chg[code] = _point_value_map(out.get("series") or [])
+        curves: list[dict] = []
+        incomplete = 0
+        for item in samples:
+            board_code = str(item.get("board_code") or "")
+            board_map = board_chg.get(board_code) or {}
+            for index in index_entries:
+                index_code = index["index_code"]
+                index_map = index_chg.get(index_code) or {}
+                points: list[dict] = []
+                for day in rs_dates:
+                    board_value = board_map.get(day)
+                    index_value = index_map.get(day)
+                    rs = (
+                        None
+                        if board_value is None or index_value is None
+                        else round(float(board_value) - float(index_value), 4)
+                    )
+                    points.append({"trade_date": day, "rs": rs})
+                values = [point["rs"] for point in points]
+                slope = None
+                if len(values) == RS_WINDOW and all(v is not None for v in values):
+                    slope = self._rs_slope(
+                        points,
+                        f"{item.get('board_name')}×{index['index_name'] or index_code}",
+                    )
+                else:
+                    incomplete += 1
+                curves.append(
+                    {
+                        "board_code": item.get("board_code"),
+                        "board_name": item.get("board_name"),
+                        "sample_side": item["sample_side"],
+                        "index_code": index_code,
+                        "index_name": index["index_name"],
+                        "points": points,
+                        "slope": slope,
+                        "samples": [
+                            points[i] for i in RS_SAMPLE_OFFSETS if i < len(points)
+                        ],
+                    }
+                )
+        if incomplete:
+            self.gap(
+                f"相对强弱（RS，探索类）：{incomplete}/{len(curves)} 条曲线 20 点不完整"
+                "（板块或指数 20 日涨跌幅缺失），斜率为 null"
+            )
+        section["sample_dates"] = rs_dates
+        section["sample_point_dates"] = [
+            rs_dates[i] for i in RS_SAMPLE_OFFSETS if i < len(rs_dates)
+        ]
+        section["indices"] = index_entries
+        section["series"] = curves
+        self.board_rs = section
+
+    def _rs_slope(self, points: list[dict], label: str) -> float | None:
+        """20 点 RS 序列走 slope 管道（--window 20 --on close）；数据不齐 → None。"""
+        rows = [
+            {
+                "trade_date": point["trade_date"],
+                "open": point["rs"],
+                "high": point["rs"],
+                "low": point["rs"],
+                "close": point["rs"],
+                "volume": 0,
+                "amount": 0,
+                "change_percent": None,
+            }
+            for point in points
+            if point["rs"] is not None
+        ]
+        if len(rows) < RS_WINDOW:
+            return None
+        out = self._indicator(
+            ["slope", "--window", str(RS_WINDOW), "--on", "close", "--tail", "1"],
+            {"status": "ok", "params": {"label": label}, "rows": rows},
+            f"rs_slope:{label}",
+        )
+        if out is None:
+            return None
+        if out.get("status") != "ok":
+            if out.get("status") == "insufficient_data":
+                self.gap(f"RS 曲线斜率数据不足（{label}）：{out.get('message')}")
+            return None
+        return _point_last_value(out.get("series") or [])
+
     # ------------------------------------------------------------ 汇总与渲染
 
     def run(self) -> dict:
@@ -1332,6 +1742,7 @@ class ReviewRunner:
             ("lhb", self.step_lhb),
             ("top_daily", self.step_top_daily),
             ("top_industry", self.step_top_industry),
+            ("amount_rank", self.step_amount_rank),
             ("indicators", self.step_indicators),
         )
         status = "ok"
@@ -1415,6 +1826,8 @@ class ReviewRunner:
             },
             # 板块轮动排名矩阵（#289 R1–R7）：industry_l1/industry_l2 × gain/loss，按日期新→旧
             "board_rotation": self.board_rotation,
+            # 相对强弱曲线（#317 V4–V12，探索类）：10 板块 × 9 指数 × 20 点 + 斜率 + 采样点
+            "board_rs": self.board_rs,
             # 三池（#291 L1–L7）：当日概览 + 当日板块分布（申万一级）+ 10 日回溯（不含当日）
             "zt_pool": self.pool_section,
             "lhb": {
@@ -1425,6 +1838,16 @@ class ReviewRunner:
                 for table, rows in self.lhb.items()
             },
             "top75": [self._top_entry(row) for row in self.top_rows],
+            # 成交额前 75 结构分析（#294 票 B）：52 周中位/分位（表 A）+ 30 日上榜次数（表 B）
+            # 与六张榜（A1–A4 / B1–B2，并列全列）
+            "top75_52w": self.top75_52w,
+            "top75_30d_rank": self.top75_30d_rank,
+            "top75_rankings": _top75_rankings_section(
+                self.top75_52w,
+                self.top75_30d_rank,
+                self.top75_30d_meta,
+                self.trade_date,
+            ),
             "data_gaps": self.data_gaps,
             "failures": self.failures,
         }
@@ -1469,6 +1892,99 @@ class ReviewRunner:
 
 
 # ---------------------------------------------------------------- 小工具
+
+
+def _point_last_value(series: list[dict]) -> Any:
+    """管道 series 末点的唯一数值列（排除 trade_date）；空 series → None。"""
+    if not series:
+        return None
+    point = series[-1]
+    return next((v for k, v in point.items() if k != "trade_date"), None)
+
+
+def _point_value_map(series: list[dict]) -> dict[str, float]:
+    """管道 series → {trade_date: 唯一数值列}（null 点跳过）。"""
+    out: dict[str, float] = {}
+    for point in series:
+        value = next((v for k, v in point.items() if k != "trade_date"), None)
+        if value is not None:
+            out[str(point.get("trade_date"))] = value
+    return out
+
+
+def _top_with_ties(
+    rows: list[dict], *, descending: bool = True, limit: int = TOP75_RANK_TOP_N
+) -> list[dict]:
+    """并列全列（#294 M10）：排序取前 limit，第 limit 名并列时向后全取。
+
+    rows = [{"code", "stock_name", "value"}]；同值按 code 升序，不截断并列。
+    """
+    ordered = sorted(
+        rows,
+        key=lambda r: (
+            -float(r["value"]) if descending else float(r["value"]),
+            str(r.get("code") or ""),
+        ),
+    )
+    if len(ordered) <= limit:
+        return ordered
+    threshold = float(ordered[limit - 1]["value"])
+    if descending:
+        return [r for r in ordered if float(r["value"]) >= threshold]
+    return [r for r in ordered if float(r["value"]) <= threshold]
+
+
+def _top75_rankings_section(
+    entries_52w: list[dict],
+    entries_30d: list[dict],
+    meta_30d: dict,
+    trade_date: str,
+) -> dict:
+    """六张榜（#294 M5/M10）：A1–A4 只收 52 周样本足够的股票（剔除样本不足者），
+    B1–B2 覆盖今日前 75；并列全列。"""
+    diff_rows = [
+        {"code": e["code"], "stock_name": e.get("stock_name"), "value": e.get("diff")}
+        for e in entries_52w
+        if e.get("status") == "ok" and e.get("diff") is not None
+    ]
+    rank_rows = [
+        {
+            "code": e["code"],
+            "stock_name": e.get("stock_name"),
+            "value": e.get("pct_rank"),
+        }
+        for e in entries_52w
+        if e.get("status") == "ok" and e.get("pct_rank") is not None
+    ]
+    days_rows = [
+        {"code": e["code"], "stock_name": e.get("stock_name"), "value": e.get("days")}
+        for e in entries_30d
+        if e.get("days") is not None
+    ]
+    return {
+        "top_n": TOP75_RANK_TOP_N,
+        "tie_policy": "并列全列（第 10 名并列时向后全取，M10）",
+        "window_52w": {
+            "calendar_days": TOP75_52W_CALENDAR_DAYS,
+            "start": shift_date(trade_date, -TOP75_52W_CALENDAR_DAYS),
+            "end": trade_date,
+            "min_rows": TOP75_52W_MIN_ROWS,
+            "insufficient_note": TOP75_INSUFFICIENT_NOTE,
+        },
+        "window_30d": dict(meta_30d or {}),
+        "a1_diff_max": _top_with_ties(diff_rows, descending=True),
+        "a2_diff_min": _top_with_ties(diff_rows, descending=False),
+        "a3_pct_rank_max": _top_with_ties(rank_rows, descending=True),
+        "a4_pct_rank_min": _top_with_ties(rank_rows, descending=False),
+        "b1_days_max": _top_with_ties(days_rows, descending=True),
+        "b2_days_min": _top_with_ties(days_rows, descending=False),
+        "basis": (
+            "A1–A4：差值/分位取 52 周窗口管道输出（window_median / pct_rank，"
+            "--on close，窗口 = 该股窗口行数），样本不足 20 日者剔除不排序；"
+            "B1–B2：窗口 T-30..T-1（不含当日）逐日 query_amount_rank(limit=75) "
+            "的入选天数；单位：差值 元、分位 0~100、次数 天"
+        ),
+    }
 
 
 def _ledger_summary(row: dict | None) -> dict | None:
@@ -2063,9 +2579,213 @@ def _render_pool_section(summary: dict) -> list[str]:
     return lines
 
 
+def _index_name_map(summary: dict) -> dict[str, str]:
+    """指数代码 → 中文名（#317 V1：全文以中文指数名指代，不裸代码）。"""
+    mapping: dict[str, str] = {}
+    for item in summary.get("indices") or []:
+        code = str(item.get("index_code") or "")
+        name = item.get("index_name")
+        if code and name:
+            mapping[code] = str(name)
+    for section in (
+        summary.get("index_corr") or {},
+        summary.get("board_rs") or {},
+    ):
+        for entry in section.get("indices") or []:
+            code = str(entry.get("index_code") or "")
+            name = entry.get("index_name")
+            if code and name:
+                mapping.setdefault(code, str(name))
+    return mapping
+
+
+def _render_top75_52w(summary: dict) -> list[str]:
+    """§四 新增：表 A（52 周位置）、榜 A1–A4、表 B（30 日上榜次数）、榜 B1–B2（#294）。"""
+    lines: list[str] = []
+    rankings = summary.get("top75_rankings") or {}
+    window_52w = rankings.get("window_52w") or {}
+    window_30d = rankings.get("window_30d") or {}
+
+    lines.append("### 表 A · 52 周位置（今日前 75，按分位降序）")
+    lines.append("")
+    lines.append("| 代码 | 名称 | 收盘 | 52 周中位数 | 差值(元) | 分位% |")
+    lines.append("|---|---|---|---|---|---|")
+    for entry in summary.get("top75_52w") or []:
+        if entry.get("status") == "ok":
+            lines.append(
+                f"| {entry.get('code')} | {entry.get('stock_name') or '—'} "
+                f"| {_fmt(_as_float(entry.get('close')))} "
+                f"| {_fmt(_as_float(entry.get('median')))} "
+                f"| {_fmt_signed(entry.get('diff'))} "
+                f"| {_fmt(_as_float(entry.get('pct_rank')))} |"
+            )
+        elif entry.get("status") == TOP75_INSUFFICIENT_STATUS:
+            note = TOP75_INSUFFICIENT_NOTE
+            lines.append(
+                f"| {entry.get('code')} | {entry.get('stock_name') or '—'} "
+                f"| {note} | {note} | {note} | {note} |"
+            )
+        else:
+            lines.append(
+                f"| {entry.get('code')} | {entry.get('stock_name') or '—'} "
+                "| — | — | — | — |"
+            )
+    lines.append("")
+    skipped = [
+        entry
+        for entry in summary.get("top75_52w") or []
+        if entry.get("status") not in ("ok", TOP75_INSUFFICIENT_STATUS)
+    ]
+    if skipped:
+        lines.append(
+            "- 未计算（序列/指标缺失）："
+            + "、".join(
+                f"{entry.get('code')}（{entry.get('note') or entry.get('status')}）"
+                for entry in skipped
+            )
+        )
+        lines.append("")
+    lines.append(
+        f"- 表 A 口径：窗口 = 复盘日 T 前推 {window_52w.get('calendar_days', 365)} "
+        f"自然日内的全部交易日（{window_52w.get('start') or '—'}–"
+        f"{window_52w.get('end') or '—'}，样本根数见 `top75_52w[].rows`）；"
+        "中位数 / 分位取 `window_median` / `pct_rank` 管道输出（`--on close`，窗口 = "
+        "该股窗口行数）；差值(元) = 收盘 − 52 周中位数（绝对差，正 = 高于中位）；"
+        "分位% = 该股当前收盘价在其 52 周收盘序列里的排名百分位"
+        "（≤ 当前值的根数 ÷ 有效根数 × 100，0~100）——与「20 日区间位置」"
+        "((c−low)/(high−low)) **不是同一口径，名字不得混用**；窗口内交易日 < "
+        f"{window_52w.get('min_rows', 20)} 的股票写「{TOP75_INSUFFICIENT_NOTE}」、"
+        "不出数不参与排序；每榜前 10，第 10 名并列时向后全取。"
+    )
+    lines.append("")
+
+    value_formats = {
+        "a1_diff_max": lambda v: _fmt_signed(v),
+        "a2_diff_min": lambda v: _fmt_signed(v),
+        "a3_pct_rank_max": lambda v: _fmt(_as_float(v)),
+        "a4_pct_rank_min": lambda v: _fmt(_as_float(v)),
+        "b1_days_max": lambda v: _fmt(_as_float(v), 0),
+        "b2_days_min": lambda v: _fmt(_as_float(v), 0),
+    }
+    for key, title in _TOP75_RANK_TITLES:
+        rows = rankings.get(key) or []
+        lines.append(f"### {title}")
+        lines.append("")
+        if not rows:
+            lines.append("- 无（样本不足或数据缺失）")
+            lines.append("")
+            continue
+        lines.append("| 代码 | 名称 | 值 |")
+        lines.append("|---|---|---|")
+        for row in rows:
+            lines.append(
+                f"| {row.get('code')} | {row.get('stock_name') or '—'} "
+                f"| {value_formats[key](row.get('value'))} |"
+            )
+        lines.append("")
+
+    lines.append("### 表 B · 30 日上榜次数（今日前 75）")
+    lines.append("")
+    lines.append("| 代码 | 名称 | 上榜次数 |")
+    lines.append("|---|---|---|")
+    for entry in summary.get("top75_30d_rank") or []:
+        lines.append(
+            f"| {entry.get('code')} | {entry.get('stock_name') or '—'} "
+            f"| {entry.get('days')} |"
+        )
+    lines.append("")
+    lines.append(
+        f"- 表 B 注：窗口 `{window_30d.get('window_start') or '—'}–"
+        f"{window_30d.get('window_end') or '—'}`（T-30..T-1，不含当日）；"
+        "全市场成交额按 `stock_daily_qfq.amount` 降序逐日重排、每日取前 75；"
+        "单位万元（ADR 0006）。某日无行 → 次数为可得日下界（见数据缺口）。"
+    )
+    lines.append("")
+    return lines
+
+
+def _render_rs_summary_line(summary: dict) -> str:
+    """§五 正文只给一句 RS 文字概括（#317 V9）；明细进附录。"""
+    section = summary.get("board_rs") or {}
+    curves = section.get("series") or []
+    label = RS_EXPLORATORY_LABEL
+    if not curves:
+        return f"- 相对强弱（RS，{label}）：无（见数据缺口）"
+    by_board: dict[str, list[float]] = {}
+    for curve in curves:
+        slope = curve.get("slope")
+        if slope is None:
+            continue
+        by_board.setdefault(str(curve.get("board_name")), []).append(float(slope))
+    if not by_board:
+        return f"- 相对强弱（RS，{label}）：斜率不可算（见数据缺口）"
+    means = {
+        name: round(sum(values) / len(values), 4)
+        for name, values in by_board.items()
+    }
+    best = max(means, key=lambda name: means[name])
+    worst = min(means, key=lambda name: means[name])
+    return (
+        f"- 相对强弱（RS，{label}）：申万二级 {len(means)} 个样本板块相对 "
+        f"{len(section.get('indices') or [])} 个指数的 20 日 RS 斜率均值最高 "
+        f"{best}（{_fmt_signed(means[best], 4)}%/交易日）、最低 {worst}"
+        f"（{_fmt_signed(means[worst], 4)}%/交易日）；{len(curves)} 条曲线明细见附录"
+    )
+
+
+def _render_board_rs_appendix(summary: dict) -> list[str]:
+    """附录：10 板块 × 9 指数 = 90 条 RS 曲线的采样点与斜率（#317 V9），探索类。"""
+    section = summary.get("board_rs") or {}
+    curves = section.get("series") or []
+    if not section:
+        return []
+    lines: list[str] = []
+    lines.append(f"## 附录 · 相对强弱（RS）曲线（{RS_EXPLORATORY_LABEL}）")
+    lines.append("")
+    lines.append(
+        "- 样本：申万二级按 5 日累计涨跌幅 top"
+        f"{section.get('sample_size', RS_BOARD_SAMPLE)} + bottom"
+        f"{section.get('sample_size', RS_BOARD_SAMPLE)}（并列 board_code 升序）；"
+        f"RS = 板块 {section.get('rs_window', RS_WINDOW)} 日累计涨跌幅 − 指数同窗"
+        "累计涨跌幅，对 9 个指数分别各算一条；斜率 = 20 点最小二乘（%/交易日）。"
+    )
+    lines.append(f"- 口径：{section.get('basis') or '—'}")
+    lines.append("")
+    if not curves:
+        lines.append("- 无（见数据缺口）")
+        lines.append("")
+        return lines
+    sample_dates = section.get("sample_point_dates") or [
+        str(point.get("trade_date")) for point in curves[0].get("samples") or []
+    ]
+    lines.append(
+        "| 板块 | 指数 | 斜率(%/交易日) | " + " | ".join(sample_dates) + " |"
+    )
+    lines.append("|---|---|---|" + "---|" * len(sample_dates))
+    for curve in curves:
+        by_date = {
+            str(point.get("trade_date")): point.get("rs")
+            for point in curve.get("points") or []
+        }
+        cells = " | ".join(_fmt_signed(by_date.get(day)) for day in sample_dates)
+        lines.append(
+            f"| {curve.get('board_name') or '—'} "
+            f"| {curve.get('index_name') or curve.get('index_code') or '—'} "
+            f"| {_fmt_signed(curve.get('slope'), 4)} | {cells} |"
+        )
+    lines.append("")
+    lines.append(
+        f"- 注：{RS_EXPLORATORY_LABEL}，不参与结论强度；20 点完整序列与斜率见 "
+        "`summary.json` → `board_rs.series[]`（每条含 `points` / `slope` / `samples`）。"
+    )
+    lines.append("")
+    return lines
+
+
 def render_markdown(summary: dict) -> str:
     lines: list[str] = []
     day = summary["trade_date"]
+    index_labels = _index_name_map(summary)
     lines.append(f"# {day} 复盘 runner 输出（{summary['mode']}）")
     lines.append("")
     lines.append(
@@ -2177,15 +2897,18 @@ def render_markdown(summary: dict) -> str:
     lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|")
     for row in summary["top75"]:
         industry = row.get("industry") or {}
+        benchmark = row.get("benchmark")
         lines.append(
             f"| {row['stock_code']} | {row.get('stock_name') or '—'} "
             f"| {_fmt(_as_float(row.get('amount')))} | {_fmt(_as_float(row.get('change_percent')))} "
             f"| {_industry_label(row)} | {industry.get('level2_name') or '—'} "
-            f"| {row.get('industry_effective_date') or '—'} | {row.get('benchmark') or '—'} "
+            f"| {row.get('industry_effective_date') or '—'} "
+            f"| {index_labels.get(benchmark, benchmark) or '—'} "
             f"| {_fmt(row.get('corr_20'), 4)} | {_fmt(row.get('amount_chg'))} "
             f"| {row.get('vol_price') or '—'} | {'是' if row.get('abnormal_amount') else '否'} |"
         )
     lines.append("")
+    lines.extend(_render_top75_52w(summary))
 
     lines.append("## 五、相关性与量价")
     lines.append("")
@@ -2193,13 +2916,21 @@ def render_markdown(summary: dict) -> str:
         lines.append(f"### 指数相关性 {name}（aligned={corr.get('aligned_length')}，覆盖 {corr.get('coverage')}）")
         symbols = corr.get("symbols") or []
         if symbols:
-            lines.append("| | " + " | ".join(symbols) + " |")
+            # #317 V1：行列头为纯中文指数名（不裸代码）；summary.json 仍保留代码键
+            labels = [index_labels.get(code, code) for code in symbols]
+            lines.append("| | " + " | ".join(labels) + " |")
             lines.append("|---|" + "---|" * len(symbols))
             matrix = corr.get("matrix") or {}
             for a in symbols:
                 row = matrix.get(a) or {}
-                lines.append(f"| {a} | " + " | ".join(_fmt(row.get(b), 4) for b in symbols) + " |")
+                lines.append(
+                    f"| {index_labels.get(a, a)} | "
+                    + " | ".join(_fmt(row.get(b), 4) for b in symbols)
+                    + " |"
+                )
         lines.append("")
+    lines.append(_render_rs_summary_line(summary))
+    lines.append("")
     vol_price = summary.get("market_vol_price")
     if vol_price:
         lines.append(
@@ -2213,6 +2944,7 @@ def render_markdown(summary: dict) -> str:
     lines.append(f"- 异常放量（amount_chg ≥ +{ABNORMAL_AMOUNT_CHG_PCT:.0f}%）：{', '.join(abnormal) or '无'}")
     lines.append("")
 
+    lines.extend(_render_board_rs_appendix(summary))
     lines.append("## 数据缺口")
     lines.append("")
     if summary["data_gaps"]:
@@ -2275,7 +3007,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--board-days",
         type=int,
         default=BOARD_HISTORY_TRADING_DAYS,
-        help="板块历史取多少个交易日（默认 11）",
+        help="板块历史取多少个交易日（默认 40，20 日 RS 曲线需 40 交易日）",
     )
     return parser
 
