@@ -1,0 +1,94 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+  "data": {
+    "timestamp": 1797732000,
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "ticker": "600519",
+        "name": "XD贵州茅",
+        "exchange": "SH",
+        "asset_type": "a-share",
+        "currency": "CNY",
+        "list_date": "2001-08-27",
+        "end_date": null,
+        "last_trade_date": null,
+        "last_delivery_date": null
+      },
+      {
+        "thscode": "000001.SZ",
+        "ticker": "000001",
+        "name": "平安银行",
+        "exchange": "SZ",
+        "asset_type": "a-share",
+        "currency": "CNY",
+        "list_date": "1991-04-03",
+        "end_date": null,
+        "last_trade_date": null,
+        "last_delivery_date": null
+      },
+      {
+        "thscode": "300750.SZ",
+        "ticker": "300750",
+        "name": "宁德时代",
+        "exchange": "SZ",
+        "asset_type": "a-share",
+        "currency": "CNY",
+        "list_date": "2018-06-11",
+        "end_date": null,
+        "last_trade_date": null,
+        "last_delivery_date": null
+      },
+      {
+        "thscode": "688165.SH",
+        "ticker": "688165",
+        "name": "埃夫特-U",
+        "exchange": "SH",
+        "asset_type": "a-share",
+        "currency": "CNY",
+        "list_date": "2020-07-15",
+        "end_date": null,
+        "last_trade_date": null,
+        "last_delivery_date": null
+      },
+      {
+        "thscode": "920097.BJ",
+        "ticker": "920097",
+        "name": "N泓毅",
+        "exchange": "BJ",
+        "asset_type": "a-share",
+        "currency": "CNY",
+        "list_date": "2026-12-18",
+        "end_date": null,
+        "last_trade_date": null,
+        "last_delivery_date": null
+      },
+      {
+        "thscode": "920113.BJ",
+        "ticker": "920113",
+        "name": "邦泽创科",
+        "exchange": "BJ",
+        "asset_type": "a-share",
+        "currency": "CNY",
+        "list_date": "2026-12-11",
+        "end_date": null,
+        "last_trade_date": null,
+        "last_delivery_date": null
+      },
+      {
+        "thscode": "000002.SZ",
+        "ticker": "000002",
+        "name": "万科Ａ",
+        "exchange": "SZ",
+        "asset_type": "a-share",
+        "currency": "CNY",
+        "list_date": "1991-01-29",
+        "end_date": null,
+        "last_trade_date": null,
+        "last_delivery_date": null
+      }
+    ]
+  }
+}

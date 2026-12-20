@@ -49,18 +49,27 @@ __all__ = [
 
 
 def default_adapters() -> list[ListAdapter]:
-    """股票清单 fallback 链（issue #121 定稿）：akshare → baostock（懒加载真实库）。
+    """股票清单 fallback 链（issue #311，Spec #300 D2）：fuyao → akshare → baostock。
 
-    efinance 随东财链路整体退役（issue #121，spec #111 收口）：本链此前承载
-    盘面/快照等多面，各面迁移完成后（个股日线 #112 / 快照 #116 / 指数 #117 /
-    boards #118 / zt_pool·strong_stocks #120 / lhb #114+#121）仅剩股票清单
-    消费本链——akshare 交易所官网源（stock_info_a_code_name，含北交所）→
-    baostock（query_stock_basic）兜底。清单以外勿挂本链，各面专用链见下。
+    主源为同花顺官方 fuyao `meta/tickers/list`（`FuyaoAdapter.fetch_stock_list`，
+    `X-api-key` 与串行 0.5 秒/限流/网络两份退避预算复用 ADR 0024 的未验证缺省；
+    #302 单次快照样本 5,587 条 1 请求取尽，集合与库内 5,583 差 7 新增/3 仅库内）。
+    旧两源保留作**显式 fallback**（issue #311 Q1）：akshare 交易所官网源
+    （`stock_info_a_code_name`，含北交所腿但 bse.cn WAF 可致整函数失败）→
+    baostock（`query_stock_basic`，无 920xxx）。落到旧源**不静默**：
+    `fetch_chain.fetch_stock_list_with_fallback` 的 note 与
+    `stock_list_refresh.run_stock_list_refresh` 把「本次清单来自旧源、北交所覆盖
+    口径不同」写进响应与台账 detail（`source` 仍如实记具体源名）。
+
+    efinance 随东财链路整体退役（issue #121，spec #111 收口）；清单以外勿挂本链，
+    各面专用链见下。本链只服务股票清单（init 清单 part / `stock-list` /
+    `stock-list --check` 多源互证）。
     """
     from .akshare_adapter import AkshareAdapter
     from .baostock_adapter import BaostockAdapter
+    from .fuyao_adapter import FuyaoAdapter
 
-    return [AkshareAdapter(), BaostockAdapter()]
+    return [FuyaoAdapter(), AkshareAdapter(), BaostockAdapter()]
 
 
 def default_snapshot_adapters() -> list[SnapshotAdapter]:
@@ -134,23 +143,34 @@ def default_index_daily_adapters() -> list[IndexDailyAdapter]:
 
 
 def default_lhb_adapters() -> list[LhbAdapter]:
-    """lhb section 专用链（issue #114/#121，spec #111 定稿）：交易所官方单源。
+    """lhb section 专用链：**同花顺官方 fuyao 主源（窗口内）+ 交易所官方（窗口外/席位明细）**
+    （issue #313，D4，ADR 0027）。
 
-    主源为沪深北交易所一手披露（深交所 ShowReport JSON + 上交所定宽文本 +
-    北交所 bseinfo.net JSONP，见 lhb_exchange_adapter），承载 lhb_basic 与
-    同花顺营业部榜两子表；lhb_stock_statistic 由库内 lhb_basic 滚动自算
-    （repository.recompute_lhb_statistic），不在链上。akshare 东财 lhb legacy
-    兜底随 issue #121 摘除；新浪互补校验（含 ggtj 统计窗口）为对拍通道
-    （`qstock-scheduler lhb --check`，不落库），不入 fallback 链。
-    其余 section 不走本链。
+    链上唯一成员是组合适配器 `FuyaoLhbAdapter`：按目标交易日做一年窗口判定——
+    窗口内 `lhb_basic` 取 fuyao `dragon-tiger-list`（只 `range_days == 1`）、
+    席位明细取交易所官方（深交所 ShowReport JSON + 上交所定宽文本 + 北交所
+    bseinfo.net JSONP，见 lhb_exchange_adapter），窗口外整日交回交易所官方
+    （窗口外不发 fuyao 请求，不降级不伪造）。营业部两榜（yyb）仍由
+    `ExchangeLhbAdapter` 内部承载、**未变**（ADR 0023）；lhb_stock_statistic 由
+    库内 lhb_basic 滚动自算（repository.recompute_lhb_statistic），不在链上。
+    新浪互补校验（含 ggtj 统计窗口）为对拍通道（`qstock-scheduler lhb --check`，
+    不落库），不入 fallback 链。其余 section 不走本链。
     """
     from .lhb_exchange_adapter import ExchangeLhbAdapter
+    from .lhb_fuyao_adapter import FuyaoLhbAdapter
 
-    return [ExchangeLhbAdapter()]
+    return [FuyaoLhbAdapter(exchange=ExchangeLhbAdapter())]
 
 
 def default_lhb_history_adapters(ths=None) -> list[LhbAdapter]:
-    """历史回溯专用：深圳同花顺主采，沪深北官方保留失败补缺能力。
+    """历史回溯专用：窗口内 fuyao 主源、窗口外深圳同花顺主采 + 沪深北官方补缺。
+
+    链上同样是 `FuyaoLhbAdapter`，但两处不同（#313/ADR 0027）：
+    - `exchange` 保留历史链既有配置（`szse_primary=ths`，ADR 0016：一年窗口外
+      的深市历史 basic 仍由同花顺历史页主采、失败才由深交所官方补缺；沪市/北交所
+      只在显式 `--fallback ths` 时补 basic）；
+    - `detail_exchange` 是**纯交易所官方**实例：窗口内的 `lhb_stock_detail` 席位
+      明细只由交易所官方承载（fuyao 无逐席金额），不为窗口内日期产生同花顺网页请求。
 
     两个营业部榜（`lhb_yyb_capital`/`lhb_yyb_most`）只有当前快照语义、上游无
     日期参数，历史回溯与统计前置 staging 都不写（docs/lhb-source-cli.md「链序」），
@@ -159,10 +179,16 @@ def default_lhb_history_adapters(ths=None) -> list[LhbAdapter]:
     `default_lhb_adapters()` 默认开启。
     """
     from .lhb_exchange_adapter import ExchangeLhbAdapter
+    from .lhb_fuyao_adapter import FuyaoLhbAdapter
     from .lhb_ths_adapter import ThsLhbAdapter
 
     return [
-        ExchangeLhbAdapter(szse_primary=ths or ThsLhbAdapter(), include_yyb=False)
+        FuyaoLhbAdapter(
+            exchange=ExchangeLhbAdapter(
+                szse_primary=ths or ThsLhbAdapter(), include_yyb=False
+            ),
+            detail_exchange=ExchangeLhbAdapter(include_yyb=False),
+        )
     ]
 
 

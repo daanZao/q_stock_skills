@@ -1,7 +1,8 @@
 """qstock-scheduler：调度 CLI（直调 tools_* 核心层，不经 MCP 协议层）。
 
 子命令：
-  close [--date YYYYMMDD]    收盘后批：盘面五 section（boards/zt_pool/
+  close [--date YYYYMMDD] [--sections A,B] [--fallback fuyao]
+                             收盘后批：盘面五 section（boards/zt_pool/
                              strong_stocks/lhb/indices）快照采集，各 section
                              独立成败报告、逐 section 落采集台账（台账由
                              tools_board 内联记录，本层不重复落账）。
@@ -15,6 +16,13 @@
                              status=planned_absent、不计失败、不影响退出码。
                              lhb section 走专用链（交易所官方单源，issue #114/
                              #121；新浪互补校验走 lhb --check 对拍）。
+                             --sections 只抓指定段（缺省 CLOSE_SECTIONS 全部）；
+                             --fallback fuyao 是**显式灾备开关**（ADR 0026 §5，
+                             issue #314，默认关闭）：只对 indices 段生效，主源链
+                             腾讯→新浪全败后降级取 fuyao 当日 9 大指数截面，
+                             降级行 volume_ratio=NULL 并披露、trade_date 取本地
+                             交易日历、每次降级写一行台账归因。紧急用法：
+                             `close --sections indices --fallback fuyao`。
   morning [--date YYYYMMDD]  次晨批：baostock 一把抓前一交易日全市场 raw
                              + 已初始化股票追加 qfq 与前向事件处理（#161/#233）
                              + 9 大指数尾行补漏 + 申万板块分析报表估值维度。
@@ -56,10 +64,22 @@
                              默认走 腾讯批量报价→腾讯 rank→新浪 三层链抓取
                              落库；--check 三源直取对拍（不落库）。
   index [--codes A,B] [--date D | --start D --end D] [--verify]
+        [--fallback fuyao]
                              指数日线固定入口（issue #117，spec #111）：
                              默认走 腾讯→baostock 链抓取落库（断档回填/T+0
                              当日行补采）；--verify 纯读覆盖核验（对照交易日历
                              列缺口），不写库。缺省代码 = 9 大指数白名单。
+                             --fallback fuyao 是**显式灾备开关**（ADR 0026 §5，
+                             issue #314，默认关闭、不进自动链）：主源链全败且
+                             目标区间在「查询基准日向前滚动 5 个自然年」下界内时
+                             降级取 fuyao 指数历史并写 source='fuyao'；窗口外
+                             不降级只报错（不发请求、不返回部分行）。
+  qfq-event-witness --codes A,B [--start D --end D] --fallback fuyao
+                             stock_qfq_event 事后旁证（#314，ADR 0026 §5.2）：
+                             只读比对「同期该股有无分红/送转事件」以抓漏登记，
+                             输出 missing_in_db（疑似漏登记）/only_in_db/matched；
+                             **不写 stock_qfq_event 行、不参与重锚、不写任何表**。
+                             必须显式带 --fallback fuyao（默认关闭）。
   lhb [--date D] [--start D --end D | --trading-days N] [--check]
        [--fallback ths] [--force]
                              龙虎榜固定入口：单日实时抓取；历史仅 basic/statistic，
@@ -135,12 +155,7 @@ from .daily_parity import compare_daily_sources
 from qstock_core.utils.dates import normalize_date, today_str, trading_day_window
 from qstock_core.runtime.db import connect
 from .ddl import ensure_schema
-from qstock_core.runtime.fallback import (
-    AllSourcesFailed,
-    aggregate_error_kind,
-)
-from .fetch_chain import fetch_stock_list_with_fallback
-from .ledger import record_collection, summarize_attempted
+from .stock_list_refresh import run_stock_list_refresh
 from qstock_core.domain.output import aggregate_batch_status
 from .direct_delivery import run_direct_export, run_direct_restore
 from .derived_replay import run_derived_replay
@@ -151,7 +166,6 @@ from .qfq_restore_baseline import generate_restore_baseline
 from .restore_acceptance import run_restore_backup, run_restore_verify
 from .parity_acceptance import run_parity_acceptance
 from qstock_core.read_model.repository import select_all_qfq_pending
-from qstock_cli.repository import upsert_stock_list
 from qstock_core.runtime.runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
 from .snapshot_parity import compare_snapshot_sources
 from .stock_list_parity import compare_stock_list_sources
@@ -221,11 +235,19 @@ def cmd_init(*, adapters=None, snapshot_adapters=None, index_adapters=None) -> i
 
 def cmd_close(date_arg: str | None,
               adapters: Sequence[BoardAdapter] | None = None,
-              lhb_adapters: Sequence[BoardAdapter] | None = None) -> int:
-    """收盘后批：五 section 盘面快照。任一 section 失败 exit 1。"""
+              lhb_adapters: Sequence[BoardAdapter] | None = None,
+              sections_arg: str | None = None,
+              fallback: str | None = None) -> int:
+    """收盘后批：五 section 盘面快照。任一 section 失败 exit 1。
+
+    `--sections` 只抓指定段（缺省 CLOSE_SECTIONS 全部，行为不变）；
+    `--fallback fuyao`＝显式灾备开关（ADR 0026 §5，默认关闭）：只对 indices
+    段生效（`market_indices`），紧急用法 `close --sections indices --fallback fuyao`。
+    """
     result = fetch_board_snapshot(
-        trade_date=date_arg, sections=list(CLOSE_SECTIONS), adapters=adapters,
-        lhb_adapters=lhb_adapters)
+        trade_date=date_arg,
+        sections=sections_arg if sections_arg else list(CLOSE_SECTIONS),
+        adapters=adapters, lhb_adapters=lhb_adapters, fallback=fallback)
     failed = result.get("failed_sections")
     if failed is None:
         # 参数解析等前置失败（fetch_board_snapshot 的 error 契约，无 sections）
@@ -850,11 +872,13 @@ def cmd_fundamentals(
                 k for k in data if k != "errors" and isinstance(data[k], (dict, list))
             )
             entry["planned_absent"] = raw.get("planned_absent") or {}
+            entry["section_notes"] = raw.get("section_notes") or {}
             if data.get("errors"):
                 entry["section_errors"] = data["errors"]
         else:
             entry["error"] = raw.get("error")
             entry["planned_absent"] = raw.get("planned_absent") or {}
+            entry["section_notes"] = raw.get("section_notes") or {}
             for key in BAOSTOCK_ERROR_FIELDS:
                 if key in raw:
                     entry[key] = raw[key]
@@ -891,8 +915,14 @@ def cmd_index(
     verify: bool = False,
     trading_days: int | None = None,
     index_adapters: Sequence | None = None,
+    fallback: str | None = None,
 ) -> int:
-    """指数日线固定入口（issue #117）：抓取落库 / 覆盖核验。"""
+    """指数日线固定入口（issue #117）：抓取落库 / 覆盖核验。
+
+    `--fallback fuyao`＝显式灾备开关（ADR 0026 §5，默认关闭、不进自动链）：
+    主源链（腾讯→baostock）全败且目标区间在近 5 个自然年滚动窗口内时才降级；
+    --verify 为纯读核验，与 --fallback 无关（不触发任何抓取）。
+    """
     tool = "index"
     rng, err = _daily_range(date_arg, start_arg, end_arg, trading_days)
     if err:
@@ -909,9 +939,37 @@ def cmd_index(
     from .tools_index import fetch_index_backfill
 
     result = fetch_index_backfill(
-        codes=codes_arg, start=start, end=end, adapters=index_adapters
+        codes=codes_arg, start=start, end=end, adapters=index_adapters,
+        fallback=fallback,
     )
     _emit({"job": tool, "mode": "fetch", "trading_days": trading_days, **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_qfq_event_witness(
+    codes_arg: str | None = None,
+    start_arg: str | None = None,
+    end_arg: str | None = None,
+    fallback: str | None = None,
+) -> int:
+    """`stock_qfq_event` 事后旁证（issue #314，ADR 0026 §5.2）——**只读**。
+
+    必须显式带 `--fallback fuyao`（开关默认关闭）；输出比对结果
+    （`missing_in_db` 疑似漏登记 / `only_in_db` / `matched_dates`），
+    **不写 `stock_qfq_event` 行、不参与重锚、不写任何表**。
+    """
+    tool = "qfq-event-witness"
+    if fallback != "fuyao":
+        _emit({
+            "status": "error",
+            "job": tool,
+            "error": "需要显式 --fallback fuyao（ADR 0026 §5.1：开关默认关闭）",
+        })
+        return 1
+    from .qfq_event_witness import witness_qfq_events
+
+    result = witness_qfq_events(codes=codes_arg, start=start_arg, end=end_arg)
+    _emit({"job": tool, "mode": "witness", "fallback": fallback, **result})
     return 0 if result.get("status") == "ok" else 1
 
 
@@ -1110,12 +1168,14 @@ def cmd_stock_list(
 ) -> int:
     """股票清单固定入口（issue #122 长尾验收）：抓取落库 / 多源互证。
 
-    默认（fetch）经清单 fallback 链（akshare 交易所官网 →
-    baostock，efinance 已随 issue #121 退役）抓取并按 stock_code 幂等
-    upsert stock_list，落采集台账
-    （section=stock_list，与 init 清单 part 同语义）——清单链健康巡检与
-    长尾冒烟的固定入口；--check 逐源独立抓取互证（行数 + 代码集合差集 +
-    北交所覆盖），不落库不写台账。
+    默认（fetch）经清单 fallback 链（**fuyao `meta/tickers/list` 主源** → akshare
+    交易所官网 → baostock 显式 fallback，issue #311/ADR 0026 D2）抓取并按
+    `stock_code` 幂等 upsert `stock_list`，落采集台账（section=stock_list，与 init
+    清单 part 同语义，实现共用 `stock_list_refresh.run_stock_list_refresh`）——
+    清单链健康巡检与长尾冒烟的固定入口。落到旧源**不静默**：响应 `note`/
+    `disclosure` 与台账 detail 披露「本次清单来自旧源、北交所覆盖口径不同」；缺席
+    行不删、名称不覆盖也如实披露。`--check` 逐源独立抓取互证（行数 + 代码集合
+    差集 + 北交所覆盖），不落库不写台账。
     """
     tool = "stock-list"
     if check:
@@ -1133,39 +1193,17 @@ def cmd_stock_list(
         _emit({"status": "error", "job": tool, "error": db_err})
         return 1
     try:
-        try:
-            r = fetch_stock_list_with_fallback(list_adapters)
-        except AllSourcesFailed as e:
-            kind = aggregate_error_kind(e.attempted)
-            record_collection(
-                conn, trade_date=today, section="stock_list", status="error",
-                error_kind=kind, detail=summarize_attempted(e.attempted),
-                started_at=started,
-            )
-            _emit({"status": "error", "job": tool, "mode": "fetch",
-                   "error": str(e), "error_kind": kind,
-                   "attempted_sources": e.attempted})
+        r = run_stock_list_refresh(
+            conn, list_adapters, today=today, started=started
+        )
+        if r["status"] == "error":
+            _emit({
+                "status": "error", "job": tool, "mode": "fetch",
+                "error": r["error"], "error_kind": r["error_kind"],
+                "attempted_sources": r["attempted_sources"],
+            })
             return 1
-        n = upsert_stock_list(conn, r["rows"], r["source"])
-        record_collection(
-            conn, trade_date=today, section="stock_list",
-            status="ok" if n > 0 else "empty", source=r["source"], rows=n,
-            error_kind=None if n > 0 else "no_data_for_date",
-            detail=summarize_attempted(r["attempted_sources"]), started_at=started,
-        )
-        bse = sum(
-            1 for row in r["rows"]
-            if str(row.get("stock_code") or "")[:1] in ("4", "8", "9")
-        )
-        _emit({
-            "status": "ok" if n > 0 else "empty",
-            "job": tool,
-            "mode": "fetch",
-            "source": r["source"],
-            "rows_upserted": n,
-            "bse_rows": bse,
-            "attempted_sources": r["attempted_sources"],
-        })
+        _emit({"job": tool, "mode": "fetch", **r})
         # empty 为上游确认无数据的正常语义（非故障），退出码 0
         return 0
     finally:
@@ -1267,6 +1305,16 @@ def _main(argv: list[str] | None = None,
         "close", help="收盘后批：盘面五 section 快照采集并落台账")
     p_close.add_argument("--date", default=None,
                          help="交易日 yyyymmdd，缺省当日")
+    p_close.add_argument(
+        "--sections", default=None,
+        help="只抓指定段（逗号分隔）：indices,boards,zt_pool,strong_stocks,lhb；"
+             "缺省 CLOSE_SECTIONS 全部")
+    p_close.add_argument(
+        "--fallback", choices=("fuyao",), default=None,
+        help="显式灾备开关（ADR 0026 §5，默认关闭、不进自动链）：只对 indices 段生效，"
+             "主源链腾讯→新浪全败后降级取 fuyao 当日 9 大指数截面"
+             "（volume_ratio=NULL 并披露、trade_date 取本地交易日历、逐次落台账）；"
+             "紧急用法 `--sections indices --fallback fuyao`")
     p_morning = sub.add_parser(
         "morning", help="次晨批：baostock 一把抓前日全市场日线 + 指数尾行补漏")
     p_morning.add_argument("--date", default=None,
@@ -1461,6 +1509,11 @@ def _main(argv: list[str] | None = None,
                          help="最近 N 个交易日；可用 --end 指定截止日")
     p_index.add_argument("--verify", action="store_true",
                          help="覆盖核验：对照交易日历列缺口，不写库")
+    p_index.add_argument(
+        "--fallback", choices=("fuyao",), default=None,
+        help="显式灾备开关（ADR 0026 §5，默认关闭、不进自动链）：主源链腾讯→baostock "
+             "全败且目标区间在近 5 个自然年滚动窗口内时降级取 fuyao 指数历史并写 "
+             "source='fuyao'；窗口外不降级只报错（不发请求、不返回部分行）")
     p_coverage = sub.add_parser(
         "coverage", help="历史分析窗口覆盖核验（纯读，不触发抓取）")
     p_coverage.add_argument("--start", default=None,
@@ -1512,6 +1565,19 @@ def _main(argv: list[str] | None = None,
     p_hot.add_argument(
         "--list", default=None,
         help="逗号分隔榜单：hot（A股热股榜单）/ skyrocket（飙升榜），缺省两者都取")
+    p_witness = sub.add_parser(
+        "qfq-event-witness",
+        help="stock_qfq_event 事后旁证（只读）：比对同期有无分红/送转事件以抓漏登记，"
+             "不写事件行、不参与重锚")
+    p_witness.add_argument("--codes", default=None,
+                           help="逗号分隔股票代码（必填）：旁证按显式清单逐只比对")
+    p_witness.add_argument("--start", default=None,
+                           help="比对起点 yyyymmdd（缺省 end 前 30 自然日）")
+    p_witness.add_argument("--end", default=None,
+                           help="比对终点 yyyymmdd，缺省当日")
+    p_witness.add_argument(
+        "--fallback", choices=("fuyao",), default=None,
+        help="必需：显式 --fallback fuyao 才执行旁证（ADR 0026 §5.1 默认关闭）")
     p_parity = sub.add_parser(
         "parity",
         help="迁移总验收对拍（issue #122）：五核心面逐面对拍 + 库内历史连续性，不落库")
@@ -1560,7 +1626,8 @@ def _main(argv: list[str] | None = None,
             )
         if args.command == "close":
             return cmd_close(args.date, adapters=adapters,
-                             lhb_adapters=lhb_adapters)
+                             lhb_adapters=lhb_adapters,
+                             sections_arg=args.sections, fallback=args.fallback)
         if args.command == "morning":
             return cmd_morning(args.date)
         if args.command == "daily":
@@ -1684,6 +1751,14 @@ def _main(argv: list[str] | None = None,
                 verify=args.verify,
                 trading_days=args.trading_days,
                 index_adapters=index_adapters,
+                fallback=args.fallback,
+            )
+        if args.command == "qfq-event-witness":
+            return cmd_qfq_event_witness(
+                codes_arg=args.codes,
+                start_arg=args.start,
+                end_arg=args.end,
+                fallback=args.fallback,
             )
         if args.command == "coverage":
             return cmd_coverage(

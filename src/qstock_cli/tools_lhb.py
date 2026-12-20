@@ -39,6 +39,7 @@ from .tools_board import (
     _lhb_detail_key_sets,
     _merge_lhb_basic_fallback,
     fetch_board_snapshot,
+    lhb_section_max_retries,
 )
 
 PROGRESS_LOG_EVERY = 20  # staging/正式回溯每 N 日报告一次进度
@@ -93,7 +94,15 @@ def _is_complete_lhb_day(entry: dict) -> bool:
 
 
 def _is_official_lhb_day(entry: dict) -> bool:
+    """该日 basic 是否交易所官方原始披露口径（可被官方重采覆盖的「官方日」）。
+
+    D4（#313/ADR 0027）起窗口内的 basic 主源是 fuyao：`source='fuyao+exchange'`
+    里虽然含 `exchange`（席位明细承载方），但 basic 是同花顺聚合口径，**不算**
+    官方日——不因为 source 里带 exchange 就把它当官方日保留或重采覆盖。
+    """
     if not _is_complete_lhb_day(entry) or "exchange" not in entry["source"]:
+        return False
+    if "fuyao" in entry["source"]:
         return False
     detail = entry.get("detail") or ""
     for raw_part in detail.split(";"):
@@ -203,7 +212,11 @@ def _lhb_staging_rows(
                 progress.update(i, date=d, reused=1)
                 continue
             try:
-                result = fetch_section_with_fallback(adapters, "lhb", d)
+                # 同 tools_board：fuyao 承载的日期不叠同源重试（ADR 0027 §11，评审 R1）
+                result = fetch_section_with_fallback(
+                    adapters, "lhb", d,
+                    max_retries=lhb_section_max_retries(adapters, d),
+                )
             except AllSourcesFailed as e:
                 if lhb_fallback is not None:
                     result = _lhb_all_markets_failure_result(e)

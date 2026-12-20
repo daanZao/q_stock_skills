@@ -140,3 +140,39 @@ def test_repeated_init_is_idempotent(pg_test):
     assert before["stock_list"] > 0
     assert before["market_snapshot"] > 0
     assert before["index_daily"] > 0
+
+
+def test_stock_list_part_discloses_legacy_fallback_in_response_and_ledger(pg_test):
+    """#311 Q1：init 清单 part 落到旧源同样不静默（part note + 台账 detail）。"""
+    result = init_database(adapters=[
+        _fake("fuyao", fail={"list"}),
+        _fake("akshare"),
+    ])
+
+    assert result["status"] == "ok"
+    part = result["parts"]["stock_list"]
+    assert part["status"] == "ok"
+    assert part["source"] == "akshare"
+    assert "旧源" in part["note"] and "北交所" in part["note"]
+    assert part["disclosure"]["fallback_from_primary"] is True
+    assert part["disclosure"]["primary_source"] == "fuyao"
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT source, detail FROM collection_log"
+            " WHERE section = 'stock_list' ORDER BY id DESC LIMIT 1")
+        source, detail = cur.fetchone()
+    conn.close()
+    assert source == "akshare"
+    assert "旧源" in detail and "北交所" in detail
+
+
+def test_stock_list_part_primary_fuyao_has_no_legacy_note(pg_test):
+    result = init_database(adapters=[_fake("fuyao")])
+
+    assert result["status"] == "ok"
+    part = result["parts"]["stock_list"]
+    assert part["source"] == "fuyao"
+    assert part["note"] is None
+    assert part["disclosure"]["primary_source"] == "fuyao"
+    assert part["disclosure"]["fallback_from_primary"] is False

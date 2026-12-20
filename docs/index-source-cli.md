@@ -53,6 +53,18 @@ qstock-scheduler index --codes 000001,399006 --start 20261001 --end 20261023
   `dates.is_trading_day` 交易日历列示窗口内缺失交易日；纯读不写库。
   窗口缺省 = 近 31 自然日。退出码 1 表示存在 gap（`missing_days` 即回填命令的
   `--start` 线索）。
+- `--fallback fuyao`：**显式灾备开关**（#314，ADR 0026 §5；默认关闭、不进自动链）。
+  主源链（腾讯 → baostock）**全败**且目标区间起点在「查询基准日向前滚动 5 个自然年」
+  下界内时，才降级取 fuyao 指数历史（`a-share-index/prices/historical`，`thscode`
+  走白名单、`interval=1d`）：降级行写 `source='fuyao'`，`amplitude`/`change_percent`/
+  `change_amount`/`turnover_rate` 四列上游无源 → 恒 NULL 并在响应与台账 detail 披露；
+  **窗口外不降级只报错**（不发请求、不返回部分行）。详见
+  [`docs/fuyao-fallback-cli.md`](fuyao-fallback-cli.md)。
+
+```bash
+# 主源全挂时的指数灾备降级（近 5 年窗口内）
+qstock-scheduler index --codes 000300 --start 20261201 --end 20261218 --fallback fuyao
+```
 
 ## 输出与退出码
 
@@ -77,6 +89,11 @@ stdout 只输出一份 JSON（日志走 stderr）：
 - **T+0**：腾讯 K 线收盘后当晚返回当日行（#117 实测 10-23 行 16:15 已可取）；
   baostock 为 T+1，保留次晨批权威复核（`morning` 子命令指数尾行补漏经
   腾讯→baostock 链，两源经 `index_daily.source` 列并存对账）。
+- **fuyao 降级行的量比**：`--fallback fuyao` 下 `market_indices` 降级行的
+  `volume_ratio` 恒 NULL（fuyao 指数快照无此字段），响应与台账同时披露；降级行
+  `trade_date` 取本地交易日历（fuyao 快照 `data.timestamp` 是响应时刻，不是行情日期），
+  本表无 `source` 列 → 归因看当次 `collection_log.detail` 与 `source='fuyao'`
+  （见 [`docs/fuyao-fallback-cli.md`](fuyao-fallback-cli.md)）。
 - **量比（volume_ratio）**：仅腾讯快照源提供（`market_indices` 列）；腾讯批量
   报价量比字段位为响应 [49]（2026-10-23 收盘数据复核；注意 [38] 是换手率，
   调研报告 2026-10-20-index-alternatives.md §2.1 曾误标为量比，已修正）。

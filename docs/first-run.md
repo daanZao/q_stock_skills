@@ -51,7 +51,7 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 .venv/bin/qstock-scheduler init
 ```
 
-该命令完成建表和轻量初始化，不采集或写入个股 raw/qfq。MCP 不提供 `init_database`，也不执行 DDL；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。当前 MCP 固定 14 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI；#294 票 A 新增 `query_amount_rank`）。CLI 当前共 28 个子命令，外部契约快照见 `docs/contracts/qstock-external-contract.json`。全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
+该命令完成建表和轻量初始化，不采集或写入个股 raw/qfq。MCP 不提供 `init_database`，也不执行 DDL；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。当前 MCP 固定 14 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI；#294 票 A 新增 `query_amount_rank`）。CLI 当前共 29 个子命令，外部契约快照见 `docs/contracts/qstock-external-contract.json`。全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
 
 独立空库也可以使用纯 SQL bootstrap，再执行 `qstock-scheduler init` 初始化数据：
 

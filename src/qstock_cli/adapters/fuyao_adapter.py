@@ -62,64 +62,86 @@
   失败分派复用 `_request`（同三池：`1xxx`/`2xxx` 不重试、`daily_limited` 立即致命、
   网络错误与 `5xxx` 有界退避）；请求数 = 所选榜单数（1 或 2，两榜间同样守 0.5 秒
   串行最短间隔）。
-**数据源纪律（ADR 0024 决策 7 与 Consequences；官方只写机制、一个数值都不公布）**：
+- **龙虎榜当日榜（issue #313，D4，ADR 0027）**：`GET /api/a-share/special-data/dragon-tiger-list`
+  （`board_type=all`、`date=yyyy-MM-dd`；**`date` 仅一年内**，非交易日 `code=1002`、
+  超窗 `code=1003`）。`data = {timestamp, board_type, trade_date, count, stock_count,
+  stock_items[], hot_money_items[]}`，单次返回全量**不分页**；`board_type=all` 下
+  `hot_money_items` 实测为空数组（#303）。`stock_items[]` 实测字段面（#303 §3）：
+  `ticker`（6 位，235/235 有值）/`thscode`（**4/235 为 null** → 不作业务键）/
+  `name`/`range_days`（**实测取值 `1`/`3`/`10`**，`10` 官方文档未列）/`buy_value`/
+  `sell_value`（1/235 为 `null`）/`net_value`/`net_rate`/`change`/`limit_reason`
+  （仅 70/235 有值，语义是涨跌停原因/题材标签）/`hot_rank`/`concept_list`/
+  `org_net_value`/`hot_money_net_value`；**文档写的 `amount` 235/235 未返回**。
+  落库口径（`map_lhb_basic_rows`）：**只接受 `range_days == 1`**（3 日/10 日区间行
+  不落 `lhb_basic`，只计数披露）；金额**元 ÷10000 → 万元**（ADR 0006）；
+  `total_amount` **置 NULL 不伪造**（fuyao 无对应字段，`amount` 语义是成交额）；
+  `lhb_reason` 不由本适配器填（上游无上榜原因 → 组合适配器 `lhb_fuyao_adapter`
+  引用交易所官方披露）；`close_price`/`change_percent`/`turnover_rate` 无源 → NULL。
+  fuyao 独有 UD 字段（`net_rate`/`hot_rank`/`concept_list`/`org_net_value`/
+  fuyao 独有 UD 字段（`net_rate`/`hot_rank`/`concept_list`/`org_net_value`/
+  `hot_money_net_value`）**本票不加列、不落库**——新增事实面需另立票。窗口判定
+  在 `lhb_window_start`/`lhb_date_in_window`（按查询基准日向前滚动 1 个自然年，
+  越界不发请求）；**切换日分流护栏**在 `LHB_FUYAO_SWITCH_DATE` / `lhb_fuyao_carried`
+  （`trade_date >= 切换日` 且窗口内才走 fuyao，切换日前一律交易所官方——存量不覆盖，
+  ADR 0027 §2）。席位端点 `dragon-tiger-stock-institution` 只给
+  `{name, department_id}` 索引 + `org_*` 机构聚合金额、**无逐席金额**，且
+  `department_id` 不是交易所 `seat_code` → **不承载 `lhb_stock_detail`**（ADR 0027）。
+**数据源纪律（ADR 0024 决策 7；官方只写机制、一个数值都不公布）**：#312 起串行节流、
+`(1,2,4)` 秒两份有界退避预算、`daily_limited`/`2003`/其余 `1xxx`/`2xxx` 立即致命不重试
+这些**未验证缺省**与「待验证」措辞随传输内核下沉 `qstock_core/runtime/fuyao.py` 模块头注，
+本模块只引用不复述（`_request` 的行为由该内核提供）。
 
-- 官方文档仅写明「秒限额或日限额触发时 HTTP 429 + `code=4001`，`message` 分
-  `rate_limited`（请求过快：降频退避重试）与 `daily_limited`（今日额度已上限：
-  停止自动重试、明日再试）」，**秒限额数值、日额度数值、并发上限与窗口一律未
-  公布**（2026-12-19 复核，未实测任何数值）。
-- **请求失败的处理按官方错误处理逻辑**（2026-12-19 复核 `docs/api/README.md`：
-  「`1xxx` 和 `2xxx` 属于调用方可修复错误，不应无条件重试。网络错误和 `5xxx` 可
-  在有界次数内退避重试」；`4001` 限流「秒限时降频退避，日限时明日再试」）；
-  2026-12-19 用户决策：可重试的**两类各给一份独立预算**，单页请求最坏
-  `1 + 3 + 3 = 7` 次（首次 + 限流 3 次重试 + 网络/5xxx 3 次重试）：
-  * `RATE_LIMIT_BACKOFF_S = (1.0, 2.0, 4.0)`：`code=4001` 且 `message` 为
-    `rate_limited`，**或 `message` 缺失/未知**（官方「遇到其他限流提示时，请降低
-    并发量并稍后重试」）——同一份限流预算内有界退避重试最多 3 次。
-  * `NETWORK_BACKOFF_S = (1.0, 2.0, 4.0)`：**网络错误**（传输层异常 TLS/超时/连接/
-    URLError、非 JSON 信封的 HTTP 错误、HTTP 200 但响应体非 JSON）与 `5000..5999`
-    服务端异常——同一份网络预算内有界退避重试最多 3 次。
-  * `daily_limited`（4001）：**立即致命、不重试**（今日额度已上限，官方明示停止
-    自动重试、明日再试）；`2003` 配置错误致命；其余 `1xxx`/`2xxx` 致命不重试；
-    其它未知业务码（含 HTTP 非 200 而 `code=0`）致命不重试。
-- 下面这组参数是**用户 2026-12-19 决策的未验证缺省**（不是官方值、不是实测结论，
-  不按「没写就是没有」处理、不做分级放量），**待验证**：
-  * `MIN_INTERVAL_S = 0.5`：请求**串行**、无并发、单线程逐页，相邻请求（含分页之间）
-    最短间隔 0.5 秒；实现为「上一请求完成后至少等 0.5 秒再发下一请求」，不引入单调
-    时钟补偿（保守且可测）。
-  * 两条退避序列各 3 个元素 = 各最多 3 次重试（ADR 0024「(1,2,4) 秒最多 3 次重试」，
-    2026-12-19 用户确认取「重试 3 次」读法，否则第 3 个 4 秒元素永不使用）。
-  * 节流状态只在进程内单实例持有，不跨进程/不并发共享；官方未公布并发上限，未采用
-    任何并发。
-- 待验证项（尚未实测，禁止抄成已验证结论）：0.5 秒间隔是否足以避免
-  `rate_limited`；单日额度可支撑多少次全量池采集；`pages` 上限 50 的实际触达性；
-  退避序列长度是否与官方真实限流窗口匹配（本仓库自选）。
+**传输内核（`BASE_URL`/`TIMEOUT_SEC`/`API_KEY_ENV`/`resolve_api_key`/串行节流与
+限流·网络两份有界退避预算/错误码分派）已下沉 `qstock_core.runtime.fuyao`（issue
+#312）：`qstock_core` 不得 import 入口包（门禁
+`tests/infra/test_core_import_boundaries.py`），而基本面透传面必须住在 core
+（ADR 0022 §5），故传输内核落 core、本适配器继承 `FuyaoRestClient` 复用。ADR 0024
+的**未验证缺省**（串行 0.5 秒、`(1,2,4)` 秒各最多 3 次重试、`daily_limited`/`2003`/
+其余 `1xxx`/`2xxx` 立即致命不重试）与「待验证」措辞、凭证缺失/`2003` 配置错误语义
+都在那边（模块头注）；本模块把常量与 `resolve_api_key`/`_http_get_json` 原样再
+导出，既有引用点（`probe` 与 `tests/adapters/test_fuyao_*`）不变、行为零漂移。
+本模块只保留三池与热榜的端点、分页、映射与探测（另有 #314 的**灾备三面**：
+指数历史、指数快照与复权事件旁证——只经显式 `--fallback fuyao` 生效）。
 
-凭证：`HITHINK_FINANCE_API_KEY` 由仓库根 `.env` 或环境变量提供（`env_file`
-最小加载器，环境变量永远优先）。缺键或上游 `2003` 为**配置错误**：抛 FetchError、
-不发任何请求、不回退旧源、不写任何行（工具层按核心 section 语义让整次采集报错）。
+**B 级灾备面（issue #314，ADR 0026 §5：只经显式 `--fallback fuyao` 生效，默认关闭、
+不进任何 `default_*` 自动链）**：`fetch_index_daily`（`a-share-index/prices/historical`，
+单只 `thscode`、`interval=1d`、区间毫秒戳；近 5 个自然年滚动下界由调用方本地判定，
+本适配器不判窗口）、`fetch_indices`（`a-share-index/prices/snapshot`，**必传 `thscodes`**，
+降级行 `volume_ratio` 恒 NULL）、`fetch_adjustment_events`（`corporate-actions/
+adjustment-factors`，**只读事后旁证**，不写 `stock_qfq_event`、不参与重锚）。
+三面的字段形状依据 #302 报告（`docs/research/2026-12-20-fuyao-field-parity-302.md`）
+与 `docs/research/2026-12-18-fuyao-hithink-finance-api.md`；
+本交付零真实上游请求，指数快照的逐字段名与复权事件端点路径前缀仍属**待验证**。
+
 """
 
-import json
 import logging
-import os
 import re
-import urllib.error
 import urllib.parse
-import urllib.request
+import urllib.request  # 既有测试经本模块 patch urlopen（monkeypatch urllib.request）
 from datetime import datetime, timedelta, timezone
-from ._num import _int, _num, _wan
+from ._num import _first, _int, _num, _wan
 from qstock_core.domain.errors import FetchError
-from qstock_core.runtime import fallback as _fallback
-from qstock_core.runtime.env_file import load_env_file
+# 传输内核再导出（#312 下沉 core）：常量与入口保持原有引用点可用，行为零漂移。
+from qstock_core.runtime.fuyao import (
+    API_KEY_ENV,
+    BASE_URL,
+    MIN_INTERVAL_S,
+    NETWORK_BACKOFF_S,
+    RATE_LIMIT_BACKOFF_S,
+    TIMEOUT_SEC,
+    FuyaoRestClient,
+    RetryableNetworkFailure as _RetryableNetworkFailure,
+    http_get_json as _http_get_json,
+    resolve_api_key,
+)
+from qstock_core.utils.dates import today_str
 
 log = logging.getLogger(__name__)
 
-BASE_URL = "https://fuyao.aicubes.cn"
 LIMIT_UP_POOL_PATH = "/api/a-share/special-data/limit-up-pool"
 LIMIT_DOWN_POOL_PATH = "/api/a-share/special-data/limit-down-pool"
 LIMIT_BREAK_POOL_PATH = "/api/a-share/special-data/limit-break-pool"
-TIMEOUT_SEC = 20
 
 # 三池端点与池标识（`zt_pool` section 逐池独立成败，见 tools_board._zt_pool_section）
 POOLS = ("zt", "dt", "zb")
@@ -145,16 +167,136 @@ HOT_LIST_PATHS = {
     "skyrocket": SKYROCKET_LIST_PATH,
 }
 _HOT_LIST_LABELS = {"hot": "A股热股榜单", "skyrocket": "飙升榜"}
+# 龙虎榜当日榜端点（issue #313，D4，ADR 0027）：`board_type=all`、`date=yyyy-MM-dd`；
+# **`date` 仅一年内**（硬边界，非建议）——窗口外不发请求，由交易所官方适配器承载。
+# 单次返回全量、不分页；`range_days` 是当日榜/区间榜的识别标记（实测 `1`/`3`/`10`）。
+DRAGON_TIGER_LIST_PATH = "/api/a-share/special-data/dragon-tiger-list"
+LHB_BOARD_TYPE = "all"
+LHB_RANGE_DAYS_SINGLE = 1
+LHB_WINDOW_YEARS = 1  # 官方文档：`date` 仅一年内
+# 口径切换日（ADR 0027 §2）：上线后首个交易日。**分流护栏（硬边界，不是披露数字）**：
+# `trade_date >= 本常量` 且在一年窗口内才由 fuyao 承载 `lhb_basic`；切换日之前（哪怕
+# 仍在一年窗口内）一律走交易所官方——存量行是交易所官方口径的真实历史，不回填、
+# 不覆盖、不重采（ADR 0027 §2「存量治理」）。若实际上线日晚于此日，须同步本常量与 ADR。
+LHB_FUYAO_SWITCH_DATE = "20261221"
+
 HOT_LIST_PERIOD = "day"
 HOT_LIST_LIMIT = 100  # 官方 `limit` 取值范围 1..100、默认 30，取上限一次取全
 
-# 凭证环境变量（仓库根 .env 或进程环境；环境变量优先，见 env_file）
-API_KEY_ENV = "HITHINK_FINANCE_API_KEY"
+# 股票清单（issue #311，Spec #300 D2）：同花顺官方 `meta/tickers/list`。
+# 官方契约（2026-12-20 复核 + #302 实采样本，见
+# docs/research/2026-12-20-fuyao-field-parity-302.md §1/§4.1）：
+# - `GET /api/meta/tickers/list?asset_type=a-share&limit=10000&offset=0`；
+#   取尽规则 = 循环 `offset += limit` 直到 `len(item) < limit`（#302 实测 5,587 条
+#   在 limit=10000 下 1 请求取尽；保留循环防未来突破 10,000）。
+# - `ticker` 恒 6 位 = 库内 `stock_code`；`thscode == ticker + "." + exchange`
+#   （单次快照 0 条不一致），`exchange ∈ {SH, SZ, BJ}`。
+# - `name` 是**展示名**（`XD`/`N` 前缀、`-U/-W/-UW` 后缀、截断、全半角，77/5,580
+#   与库内不同）→ 不覆盖库内既有 `stock_name`（写库层策略，见
+#   `stock_list_refresh` 与 `repository._UPSERT_STOCK_LIST_SQL`）。
+# - `list_date`/`end_date`/`last_trade_date` 不落列（#311 Q2，schema 不改）。
+# - `data.timestamp` 是秒级 Unix 时间戳（#302 实测 1797732000 ≈ 2026-12-20
+#   10:00:20 CST，与热榜毫秒戳不同），只透传作台账/披露的 `snapshot_ts`，不解读。
+TICKERS_LIST_PATH = "/api/meta/tickers/list"
+TICKER_LIST_ASSET_TYPE = "a-share"
+TICKER_LIST_LIMIT = 10000  # 官方 `limit` 上限 10000（单页取尽；分页按 offset 递增）
+TICKER_LIST_MAX_PAGES = 10  # 防御：10×10000=100,000 行 > 全市场，超限报错不静默截断
+TICKER_EXCHANGES = ("SH", "SZ", "BJ")
+# ---------------------------------------------------------------- 指数与复权事件（#314，ADR 0026 §5）
+# 灾备显式开关 `--fallback fuyao` 的三个作用面中，本适配器承载其中两面的上游请求：
+#   * `index_daily`：`GET /api/a-share-index/prices/historical`（单只、`interval=1d`，
+#     区间 `start`/`end` 毫秒戳；#302 §3.1 探针原文
+#     `/api/a-share-index/prices/historical?thscode=000300.SH&interval=1d&start=..&end=..`）。
+#     指数历史只有**近 5 个自然年滚动下界**（#302 §3.2：越界 `code=1003` +
+#     `data=null`，不是静默截断），窗口判定由调用方 `qstock_cli.fuyao_fallback`
+#     在**发请求之前**本地做（不靠上游 `1003` 兜底，ADR 0026 §5.2）。
+#   * `market_indices`：`GET /api/a-share-index/prices/snapshot`（**必传 `thscodes`**，
+#     不支持空入参枚举全量；实测见 `docs/research/2026-12-19-ths-fuyao-source-triage.md`
+#     §1/§2）。本面**没有 `volume_ratio`（量比）** → 降级行恒 NULL 并披露。
+#   * `stock_qfq_event` 事后旁证：`corporate-actions/adjustment-factors`（单只、
+#     `thscode` 不接受逗号，可传 `from`/`to`；只返回 `dividend_per_share`/
+#     `per_share_bonus`，**不返回** `event_type`/`record_date`/`adjust_factor`）。
+#     **只读比对，不写任何行、不参与重锚**（ADR 0026 §5.2）。
+# 以上三端点的**字段形状**来自 #302 报告（`docs/research/2026-12-20-fuyao-field-parity-302.md`）
+# 与 `docs/research/2026-12-18-fuyao-hithink-finance-api.md`；
+# 本交付（#314）**零真实上游请求**，指数快照面的逐字段名与复权事件的端点路径前缀仍属
+# **待验证**（首次真实使用前不得写成已验证结论，见 ADR 0026 §7 V1–V10）。
+INDEX_HISTORICAL_PATH = "/api/a-share-index/prices/historical"
+INDEX_SNAPSHOT_PATH = "/api/a-share-index/prices/snapshot"
+ADJUSTMENT_FACTORS_PATH = "/api/a-share/corporate-actions/adjustment-factors"
+INDEX_INTERVAL = "1d"  # REST 文档唯一枚举（#302 §4.3）
+END_OF_DAY_MS = 86_399_000  # end 取当日 23:59:59（与 #302 §3.1 探针一致）
 
-# 见模块头注「数据源纪律」：以下三个常量是用户 2026-12-19 决策的未验证缺省，待验证。
-MIN_INTERVAL_S = 0.5
-RATE_LIMIT_BACKOFF_S = (1.0, 2.0, 4.0)  # 4001 限流（rate_limited 与缺失/未知 message）
-NETWORK_BACKOFF_S = (1.0, 2.0, 4.0)  # 网络错误与 5xxx：与限流分开的一份独立预算
+# 指数代码（库内 6 位无后缀）→ fuyao `thscode`（带交易所后缀）**显式白名单**：
+# #302 §4.3 硬要求——`thscode` 必须是 `code + "." + 交易所`，而库内 `index_code` 是 6 位
+# 无后缀；`000001` 既是指数（上证指数）也是平安银行，故**只走本白名单常量，不做前缀猜**。
+# 白名单外代码（如自定义指数）→ 不降级、只报错（`FetchError`）。
+# 覆盖集 = `qstock_core.domain.indices.MAJOR_INDICES`（main #319 已由 7→9，新增 000852/000680），
+# 测试 `tests/adapters/test_fuyao_index_adapter.py` 断言两者集合相等。
+# 2026-12-20 12:55–12:56 CST 实测（`a-share-index/prices/historical`，`interval=1d`，区间 20261211–20261218，
+# 串行 4 次请求、间隔 2.0 s、单次样本，HTTP 200 全部 `code=0`）：
+#   000852.SH → code=0 / 6 根 bar；000680.SH → code=0 / 6 根 bar
+#   000852.CSI / 000680.CSI → `code=1002 Unknown thscode`（后缀必须是 .SH，不是 .CSI）
+# 仍属单样本，长期稳定性与其他指数形态**待验证**（ADR 0026 §7 V7）。
+INDEX_THSCODES: dict[str, str] = {
+    "000001": "000001.SH",
+    "399001": "399001.SZ",
+    "399006": "399006.SZ",
+    "000300": "000300.SH",
+    "000016": "000016.SH",
+    "000905": "000905.SH",
+    "000688": "000688.SH",
+    "000852": "000852.SH",
+    "000680": "000680.SH",
+}
+INDEX_THSCODE_TO_CODE: dict[str, str] = {
+    v: k for k, v in INDEX_THSCODES.items()
+}
+
+
+def index_thscode(index_code: str) -> str:
+    """指数代码 → fuyao `thscode`（白名单查表，不做前缀猜测）。"""
+    thscode = INDEX_THSCODES.get(str(index_code or "").strip())
+    if thscode is None:
+        raise FetchError(
+            f"fuyao 指数代码未在 thscode 白名单内：{index_code!r}"
+            f"（白名单：{', '.join(sorted(INDEX_THSCODES))}）——不做前缀猜，不降级"
+        )
+    return thscode
+
+
+def stock_thscode(stock_code: str) -> str:
+    """个股代码 → fuyao `thscode`（`ticker + "." + 交易所`，交易所走既有 `market_of`）。"""
+    from qstock_core.domain.codes import market_of
+
+    code = str(stock_code or "").strip()
+    return f"{code}.{market_of(code).upper()}"
+
+
+def _date_from_ms(value) -> str | None:
+    """毫秒戳 → `yyyymmdd`（按东八区折算；缺失/非法 → None，不伪造）。"""
+    ms = _int(value)
+    if ms is None:
+        return None
+    try:
+        return datetime.fromtimestamp(ms / 1000, _TZ8).strftime("%Y%m%d")
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _require_price_fields(row: dict, *, context: str) -> None:
+    """映射后校验：四价全空视为上游字段契约不符（报错，不写空壳行、不伪造）。"""
+    if all(row.get(k) is None for k in ("open", "high", "low", "close")):
+        raise FetchError(
+            f"fuyao {context} 映射后四价全空：上游字段名与映射契约不符，"
+            "报错不写空壳行（不伪造）"
+        )
+
+# 凭证环境变量与节流/退避常量（`API_KEY_ENV` / `MIN_INTERVAL_S` /
+# `RATE_LIMIT_BACKOFF_S` / `NETWORK_BACKOFF_S`）**不在本模块重复定义**：唯一来源是
+# `qstock_core.runtime.fuyao`（#312 下沉），本模块只 import 后原样再导出（见文件头
+# import 段）。改 core 的值即全局生效；就地再赋值一份会让 CLI 侧引用点继续读到旧值
+# （评审 R2），故本模块不许再写一份定义。
 PAGE_SIZE = 200  # 官方 `size` 取值范围 1..200，取上限减少请求数
 MAX_PAGES = 50  # 防御：pages 超上限报错而非静默截断（50×200=10000 行 > 全市场）
 
@@ -172,6 +314,47 @@ def date_ms(trade_date: str) -> int:
     """交易日 `yyyymmdd` → 官方 `date_ms`（上海时区零点 Unix 毫秒戳）。"""
     day = datetime.strptime(trade_date, "%Y%m%d").replace(tzinfo=_TZ8)
     return int(day.timestamp() * 1000)
+
+
+def lhb_window_start(reference_date: str) -> str:
+    """fuyao 龙虎榜 `date` 可查询下界（yyyymmdd）：按**查询基准日**向前滚动 1 个自然年。
+
+    窗口是相对查询时刻（不是相对目标交易日）的滚动边界：官方文档明写 `date` 仅一年内，
+    超窗 `code=1003`。闰日（2/29）前一年无 2/29 时取 2/28——保守，不把越界日算作窗口内。
+    """
+    ref = datetime.strptime(reference_date, "%Y%m%d")
+    year = ref.year - LHB_WINDOW_YEARS
+    try:
+        start = ref.replace(year=year)
+    except ValueError:
+        start = ref.replace(year=year, day=28)
+    return start.strftime("%Y%m%d")
+
+
+def lhb_date_in_window(trade_date: str, reference_date: str) -> bool:
+    """目标交易日是否落在 fuyao 一年窗口内（`[下界, 基准日]` 两端含）。
+
+    窗口外一律**不发请求**（`FuyaoAdapter.fetch_lhb` 直接抛错），由组合适配器
+    `lhb_fuyao_adapter.FuyaoLhbAdapter` 改走交易所官方。切换日之前（但仍在窗口内）
+    的分流由 `lhb_fuyao_carried` 判，不由本函数判。
+    """
+    return lhb_window_start(reference_date) <= trade_date <= reference_date
+
+
+def lhb_fuyao_carried(trade_date: str, reference_date: str) -> bool:
+    """该交易日的 `lhb_basic` 是否由 fuyao 承载（ADR 0027 §1/§2 的**分流护栏**）。
+
+    两道闸门都过才走 fuyao：① `trade_date >= LHB_FUYAO_SWITCH_DATE`（切换日前的存量行是
+    交易所官方口径的真实历史，不回填、不覆盖）；② 落在 fuyao 一年 `date` 窗口内
+    （`[基准日-1 年, 基准日]`，越界不发请求）。任一不满足 → 整日交回交易所官方。
+
+    工具层重试判定也读这个判据（fuyao 承载的日期在 `_request` 内已有 3 次限流 + 3 次
+    网络退避预算 → 链上不叠同源重试，ADR 0027 §11）。
+    """
+    return (
+        trade_date >= LHB_FUYAO_SWITCH_DATE
+        and lhb_date_in_window(trade_date, reference_date)
+    )
 
 
 def normalize_limit_time(value) -> str | None:
@@ -406,78 +589,303 @@ def map_hot_list_rows(
     return rows
 
 
-def resolve_api_key(explicit: str | None = None) -> str:
-    """取 `HITHINK_FINANCE_API_KEY`：显式入参 → 进程环境 → 仓库根 `.env`。
+_TICKER_RE = re.compile(r"^\d{6}$")
 
-    只补未设置的键（环境变量永远优先，见 `env_file`）。缺失 → 抛配置错误
-    `FetchError`（调用方在发任何请求之前调用本函数）。
+
+def thscode_to_stock_code(thscode: object) -> str | None:
+    """同花顺 `thscode`（`ticker.exchange`，如 `600519.SH` / `920097.BJ`）→ 6 位 `stock_code`。
+
+    纯字符串映射（#302：`thscode == ticker + "." + exchange`，5,587/5,587 一致）：
+    必须 `<6 位数字>.<SH|SZ|BJ>`（交易所大小写不敏感，空白容忍）。任何不符
+    （缺后缀、未知交易所、非 6 位数字、空值/非字符串）→ None（非法不伪造，
+    调用方跳过并计数）。
     """
-    key = explicit if explicit else None
-    if key is None:
-        key = os.environ.get(API_KEY_ENV)
-    if not (key and key.strip()):
-        load_env_file()  # 定位规则见 env_file：QSTOCK_ENV_FILE 覆盖 / 向上找 pyproject.toml
-        key = os.environ.get(API_KEY_ENV)
-    if not (key and key.strip()):
-        raise FetchError(
-            f"fuyao 配置错误：未设置 {API_KEY_ENV}（在仓库根 .env 或环境变量中提供，"
-            "ADR 0024 §7）；不发请求、不回退旧源、不写任何行"
-        )
-    return key.strip()
-
-
-class _RetryableNetworkFailure(Exception):
-    """适配器内部信号：可重试的网络/服务端故障（官方「网络错误和 `5xxx` 可在有界
-    次数内退避重试」）。不外泄——`_request_page` 在预算内退避重试，耗尽后转成
-    `FetchError` 并沿异常链保留 `cause`，使 `fetch_failure_kind` 仍能判定连接级。
-    """
-
-    def __init__(self, message: str, *, cause: BaseException | None = None):
-        super().__init__(message)
-        self.cause = cause
-
-
-def _try_json_object(text: str) -> dict | None:
-    try:
-        payload = json.loads(text)
-    except (TypeError, ValueError):
+    if not isinstance(thscode, str):
         return None
-    return payload if isinstance(payload, dict) else None
+    code, sep, exchange = thscode.strip().upper().partition(".")
+    if not sep or exchange not in TICKER_EXCHANGES or not _TICKER_RE.match(code):
+        return None
+    return code
 
 
-def _http_get_json(url: str, headers: dict, timeout: float) -> tuple[int, dict]:
-    """单次 GET → (HTTP 状态码, 响应信封 dict)。传输错误/非 JSON 信封抛 FetchError。
+def stock_code_to_thscode(stock_code: object, exchange: object) -> str | None:
+    """6 位 `stock_code` + 交易所（`SH`/`SZ`/`BJ`）→ `thscode`（`600519.SH`）。
 
-    HTTP 错误若响应体是合法信封（如 HTTP 429 + code=4001）则照常返回状态码与信封，
-    由调用方按 `code` 分派；否则视为传输级失败。
+    反向映射：代码必须 6 位数字、交易所必须 `SH`/`SZ`/`BJ`（大小写不敏感）；
+    任一非法 → None（不伪造）。
     """
-    req = urllib.request.Request(url, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            status = int(getattr(resp, "status", None) or 200)
-            body = resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as e:
-        status = int(e.code)
-        body = ""
-        try:
-            body = e.read().decode("utf-8", errors="replace")
-        except Exception:  # noqa: BLE001 - 错误页读取失败不掩盖原始 HTTP 错误
-            pass
-        payload = _try_json_object(body)
-        if payload is None:
-            raise _RetryableNetworkFailure(
-                f"fuyao HTTP 错误：status={e.code}（响应体非 JSON 信封）", cause=e
-            ) from e
-        return status, payload
-    except Exception as e:  # noqa: BLE001 - URLError/超时/TLS 断连等传输错误
-        raise _RetryableNetworkFailure(f"fuyao 传输错误：{e}", cause=e) from e
-    payload = _try_json_object(body)
-    if payload is None:
-        raise _RetryableNetworkFailure(f"fuyao 返回非法 JSON 信封：status={status}")
-    return status, payload
+    code = str(stock_code or "").strip()
+    ex = str(exchange or "").strip().upper()
+    if not _TICKER_RE.match(code) or ex not in TICKER_EXCHANGES:
+        return None
+    return f"{code}.{ex}"
 
 
-class FuyaoAdapter:
+def map_stock_list_items(items: list[dict]) -> dict:
+    """fuyao `meta/tickers/list` `item[]` → 清单落库行与跳过计数（`stock_list`，issue #311）。
+
+    返回 `{"rows": [{"stock_code", "stock_name"}], "skipped": int, "reasons": {...}}`：
+    - `stock_code` ← `ticker`（必须 **恰好 6 位数字**；不 `zfill`、不伪造）；
+    - `stock_name` ← `name`（同花顺**展示名**原样透传，是否覆盖库内名称由写库层
+      决定——`stock_list_refresh` + `repository._UPSERT_STOCK_LIST_SQL` 保留库内
+      既有名称，只补空名）；
+    - 行级校验（任一失败**跳过该行并计数**，不整表拒绝也不伪造）：
+      `missing_ticker`（缺 `ticker`/空白）、`invalid_ticker`（非 6 位数字）、
+      `thscode_mismatch`（给了 `thscode` 但与 `ticker` 不自洽，含非法形态）、
+      `missing_name`（缺/空白，`stock_name` 为 NOT NULL 列）、
+      `duplicate_ticker`（同一代码重复出现，保留首次出现）；
+    - `list_date`/`end_date`/`last_trade_date`/`last_delivery_date`/`exchange`/
+      `thscode` **不落列也不进落库行**（#311 Q2：schema 不改）；
+    - 跳过行逐条记 log（含计数），不静默丢弃。
+    """
+    reasons = {
+        "missing_ticker": 0,
+        "invalid_ticker": 0,
+        "thscode_mismatch": 0,
+        "missing_name": 0,
+        "duplicate_ticker": 0,
+    }
+    rows: list[dict] = []
+    seen: set[str] = set()
+    skipped_samples: list[str] = []
+    for index, item in enumerate(items):
+        raw_ticker = item.get("ticker")
+        ticker = raw_ticker.strip() if isinstance(raw_ticker, str) else ""
+        if not ticker:
+            reasons["missing_ticker"] += 1
+            skipped_samples.append(f"第{index}行:missing_ticker")
+            continue
+        if not _TICKER_RE.match(ticker):
+            reasons["invalid_ticker"] += 1
+            skipped_samples.append(f"第{index}行:invalid_ticker")
+            continue
+        raw_thscode = item.get("thscode")
+        if raw_thscode is not None and str(raw_thscode).strip():
+            if thscode_to_stock_code(raw_thscode) != ticker:
+                reasons["thscode_mismatch"] += 1
+                skipped_samples.append(f"第{index}行:thscode_mismatch")
+                continue
+        raw_name = item.get("name")
+        name = raw_name.strip() if isinstance(raw_name, str) else ""
+        if not name:
+            reasons["missing_name"] += 1
+            skipped_samples.append(f"第{index}行:missing_name")
+            continue
+        if ticker in seen:
+            reasons["duplicate_ticker"] += 1
+            skipped_samples.append(f"第{index}行:duplicate_ticker:{ticker}")
+            continue
+        seen.add(ticker)
+        rows.append({"stock_code": ticker, "stock_name": name})
+    skipped = sum(reasons.values())
+    if skipped:
+        log.warning(
+            "fuyao 股票清单跳过 %d 行（不伪造业务键/名称）：%s；样本：%s",
+            skipped, reasons, skipped_samples[:5],
+        )
+    return {"rows": rows, "skipped": skipped, "reasons": reasons}
+# ---------------------------------------------------------------- 指数与复权事件映射（#314）
+def map_index_daily_rows(items: list[dict]) -> list[dict]:
+    """fuyao 指数历史 `item[]` → `index_daily` 落库行（bar 键同 `BAR_FIELDS`）。
+
+    字段映射（#302 §3.3 实测 bar 字段集 7 个）：
+
+    | 库列 | 上游 | 说明 |
+    | --- | --- | --- |
+    | `trade_date` | `date_ms`（交易日 CST 零点毫秒戳） | **业务键，缺失即报错**（不伪造） |
+    | `open`/`high`/`low`/`close` | `open_price`/`high_price`/`low_price`/`close_price` | 四价全空 → 报错（字段契约不符） |
+    | `volume` | `volume` | 股（ADR 0008，上游原值） |
+    | `amount` | `turnover` | 元 ÷ 10000 → 万元（ADR 0006） |
+    | `amplitude`/`change_percent`/`change_amount`/`turnover_rate` | **无源** | 恒 NULL，**不伪造**；降级时在响应与台账披露 |
+
+    `data.adjust` 恒 `null`（指数无复权语义），库内 `index_daily` 本就无 adj 列。
+    """
+    rows: list[dict] = []
+    for index, item in enumerate(items):
+        trade_date = _date_from_ms(item.get("date_ms"))
+        if trade_date is None:
+            raise FetchError(
+                f"fuyao 指数日线第 {index} 根缺 date_ms：交易日是业务键，不伪造"
+            )
+        row = {
+            "trade_date": trade_date,
+            "open": _num(item.get("open_price")),
+            "high": _num(item.get("high_price")),
+            "low": _num(item.get("low_price")),
+            "close": _num(item.get("close_price")),
+            "volume": _int(item.get("volume")),  # 股（ADR 0008）
+            "amount": _wan(item.get("turnover")),  # 元 ÷ 10000 → 万元（ADR 0006）
+            "amplitude": None,  # 上游不给 → NULL（不伪造）
+            "change_percent": None,
+            "change_amount": None,
+            "turnover_rate": None,
+        }
+        _require_price_fields(row, context=f"指数日线 {trade_date}")
+        rows.append(row)
+    return rows
+
+
+# 指数快照列 ← 上游字段候选（**字段名待验证**：#314 零真实上游请求，指数快照端点
+# 的逐字段名未做过一手核对；按 `a-share/prices/snapshot` 的命名习惯取候选，
+# 映射后对「四价全空」直接报错而不是写空壳行——首轮真实使用须先对拍字段名）。
+_INDEX_SNAPSHOT_FIELDS: dict[str, tuple[str, ...]] = {
+    "latest_price": ("last_price", "latest_price", "price"),
+    "change_percent": ("price_change_ratio_pct", "change_percent"),
+    "change_amount": ("price_change", "change_amount"),
+    "volume": ("volume",),
+    "amount": ("turnover", "amount"),  # 元 → 万元
+    "amplitude": ("amplitude_ratio_pct", "amplitude"),
+    "high": ("high_price", "high"),
+    "low": ("low_price", "low"),
+    "open": ("open_price", "open"),
+    "pre_close": ("prev_price", "pre_close"),
+}
+
+
+def map_index_snapshot_rows(items: list[dict], trade_date: str) -> list[dict]:
+    """fuyao 指数快照 `item[]` → `market_indices` 落库行（`INDEX_FIELDS` 全列）。
+
+    - `index_code`：上游 `thscode` 反查 `INDEX_THSCODES` 白名单（`000300.SH` → `000300`）；
+      白名单外 `thscode` → 报错（响应与请求契约不符，不静默丢行）。
+    - `index_name`：**本地白名单常量**（`qstock_core.domain.indices.INDEX_NAMES`）——
+      上游指数快照不带名称字段，该列 NOT NULL 由本地常量填，披露里注明来源是本地常量。
+    - `volume_ratio`（量比）：**上游无源，恒 NULL 并披露**（ADR 0026 §5.2/§5.6）。
+    - `trade_date`：**入参**（本地交易日历判定，ADR 0026 §5.7）——fuyao 快照
+      `data.timestamp` 是响应时刻，不作行情日期。
+    - 金额元 → 万元（ADR 0006）、成交量股（ADR 0008）在映射层换算。
+    """
+    from qstock_core.domain.indices import INDEX_NAMES
+
+    rows: list[dict] = []
+    for index, item in enumerate(items):
+        thscode = str(item.get("thscode") or "").strip()
+        code = INDEX_THSCODE_TO_CODE.get(thscode)
+        if code is None:
+            raise FetchError(
+                f"fuyao 指数快照第 {index} 行 thscode={thscode!r} 不在白名单内："
+                "响应与请求契约不符，不静默丢行"
+            )
+        row: dict = {
+            "trade_date": trade_date,
+            "index_code": code,
+            "index_name": INDEX_NAMES.get(code),
+            "volume_ratio": None,  # 上游无源 → NULL，响应与台账同时披露
+        }
+        for column, keys in _INDEX_SNAPSHOT_FIELDS.items():
+            raw = _first(item, *keys)
+            if column == "amount":
+                row[column] = _wan(raw)
+            elif column == "volume":
+                row[column] = _int(raw)
+            else:
+                row[column] = _num(raw)
+        _require_price_fields(row, context=f"指数快照 {thscode}")
+        rows.append(row)
+    return rows
+
+
+def map_adjustment_event_rows(items: list[dict]) -> list[dict]:
+    """fuyao 复权事件 `item[]` → 旁证比对用的最小事件记录（**只读，不落库**）。
+
+    上游只给 `ex_date`（或 dump 口径的 `ex_date_ms`）/`dividend_per_share`/
+    `per_share_bonus`，**不返回** `event_type`/`record_date`/`adjust_factor`
+    （#302 / `docs/research/2026-12-18-fuyao-hithink-finance-api.md` §2）→
+    本结构只表达「某日有事件 + 每股分红/送转」，不能当 `stock_qfq_event` 的行源。
+    """
+    events: list[dict] = []
+    for index, item in enumerate(items):
+        raw_date = item.get("ex_date")
+        ex_date: str | None = None
+        if isinstance(raw_date, str) and raw_date.strip():
+            text = raw_date.strip().replace("-", "")
+            if len(text) == 8 and text.isdigit():
+                ex_date = text
+            elif text.isdigit():
+                ex_date = _date_from_ms(int(text))
+        elif raw_date is not None:
+            ex_date = _date_from_ms(raw_date)
+        if ex_date is None:
+            ex_date = _date_from_ms(item.get("ex_date_ms"))
+        if ex_date is None:
+            raise FetchError(
+                f"fuyao 复权事件第 {index} 条缺 ex_date/ex_date_ms：事件日不可伪造"
+            )
+        events.append(
+            {
+                "ex_date": ex_date,
+                "dividend_per_share": _num(item.get("dividend_per_share")),
+                "per_share_bonus": _num(item.get("per_share_bonus")),
+            }
+        )
+    return events
+
+
+def map_lhb_basic_rows(
+    items: list[dict], trade_date: str
+) -> tuple[list[dict], dict]:
+    """fuyao 龙虎榜 `stock_items[]` → `lhb_basic` 落库行（ADR 0027）。
+
+    只接受 **`range_days == 1`** 的当日榜行；`3`（3 日榜）与 `10`（10 日严重异常
+    波动榜，官方文档未列）**不落 `lhb_basic`**（Q3：业务键 `(trade_date,
+    stock_code, lhb_reason)` 语义是「当日因某原因上榜」，区间累计是另一种事实），
+    只按取值计数进 `range_days_dropped` 供台账披露。`range_days` 缺失同样不落。
+
+    字段映射（库列 ← 上游）：
+
+    | 库列 | 上游 | 说明 |
+    | --- | --- | --- |
+    | `stock_code` | `ticker` | 6 位纯代码；缺/空白 → **整日拒绝抛 FetchError**（业务键不可伪造）|
+    | `stock_name` | `name` | 原值 |
+    | `buy_amount` | `buy_value` | 元 ÷10000 → 万元（ADR 0006）|
+    | `sell_amount` | `sell_value` | 同上；上游 `null`（1/235）→ NULL 不伪造 |
+    | `net_buy_amount` | `net_value` | 同上；上游原值，**不由 buy−sell 反推** |
+    | `total_amount` | — | **恒 NULL**：fuyao 无对应字段（文档的 `amount` 语义是「成交额」且实测 235/235 未返回）→ 不伪造（#303 §5.4）|
+    | `lhb_reason` | — | **恒空串**：上游无上榜原因（`limit_reason` 是涨跌停题材，**不得冒充**）；上榜原因由组合适配器引用交易所官方披露 |
+    | `close_price`/`change_percent`/`turnover_rate` | — | 无源 → NULL（`change` 是小数涨跌幅，×100 换算未拍板，本票不落）|
+
+    fuyao 独有字段 `net_rate`/`hot_rank`/`concept_list`/`org_net_value`/
+    `hot_money_net_value` 属上游已算 UD，**本票不加列、不落库**（新增事实面需另立票）。
+    同股当日多条 `range_days == 1` 行 → 业务键重复 → 抛 FetchError（整日拒绝）。
+    """
+    rows: list[dict] = []
+    dropped: dict[str, int] = {}
+    seen: set[str] = set()
+    for index, item in enumerate(items):
+        ticker = str(item.get("ticker") or "").strip()
+        if not ticker:
+            raise FetchError(
+                f"fuyao 龙虎榜第 {index} 行缺 ticker：业务键不可伪造，整日拒绝落库"
+            )
+        range_days = _int(item.get("range_days"))
+        if range_days != LHB_RANGE_DAYS_SINGLE:
+            key = "missing" if range_days is None else str(range_days)
+            dropped[key] = dropped.get(key, 0) + 1
+            continue
+        code = ticker.zfill(6)
+        if code in seen:
+            raise FetchError(
+                f"fuyao 龙虎榜业务键重复（{code} range_days=1）：整日拒绝落库"
+            )
+        seen.add(code)
+        rows.append(
+            {
+                "trade_date": trade_date,
+                "stock_code": code,
+                "stock_name": item.get("name"),
+                "close_price": None,  # 上游不给 → NULL
+                "change_percent": None,  # `change` 换算未拍板 → NULL
+                "turnover_rate": None,  # 上游不给 → NULL
+                "lhb_reason": "",  # 上游无上榜原因；不伪造（见函数注）
+                "net_buy_amount": _wan(item.get("net_value")),
+                "buy_amount": _wan(item.get("buy_value")),
+                "sell_amount": _wan(item.get("sell_value")),
+                "total_amount": None,  # fuyao 无对应字段 → NULL 不伪造
+            }
+        )
+    return rows, {"range_days_dropped": dropped}
+
+
+class FuyaoAdapter(FuyaoRestClient):
     """fuyao 官方 REST 三池股票池源（`zt_pool` 唯一自动采集源，ADR 0024 §2）。
 
     `fetch_pool(trade_date, pool_type)` 按 `date_ms` 逐页取指定池（`pool_type` ∈
@@ -487,7 +895,11 @@ class FuyaoAdapter:
     `fetch_zt_pool` / `fetch_dt_pool` / `fetch_zb_pool` 为三池薄包装（`tools_board`
     经 `fetch_section_with_fallback([adapter], f"{pool}_pool", ...)` 逐池调用）。
     失败一律抛 `FetchError`；成功但当日无池数据返回空列表（不是错误）。
-    旧 dataapi 薄封装（`ths_adapter.ThsAdapter`）保留代码但不再被调用、不做回退。
+    股票清单（issue #311，Spec #300 D2）走同类的 `fetch_stock_list` /
+    `fetch_stock_list_result`（`meta/tickers/list`，清单链主源），节流与失败分派
+    同样复用 `_request`（#312 起传输内核在 `qstock_core.runtime.fuyao.FuyaoRestClient`，
+    本类只拼端点与映射）。旧 dataapi 薄封装（`ths_adapter.ThsAdapter`）保留代码但
+    不再被调用、不做回退。
     """
 
     name = "fuyao"
@@ -498,109 +910,13 @@ class FuyaoAdapter:
         *,
         sleep=None,
         timeout: float | None = None,
+        today=None,
     ) -> None:
-        self._api_key = api_key
-        # 默许走共享核心 `qstock_core.runtime.fallback.sleep`（测试夹具会把它置空）
-        self._sleep = sleep if sleep is not None else (lambda s: _fallback.sleep(s))
-        self._timeout = TIMEOUT_SEC if timeout is None else timeout
-        # 已发过请求且此后未等待 → 下一请求前补足最短间隔（串行节流状态）
-        self._requested = False
-
-    # ------------------------------------------------------------ 节流（串行）
-    def _wait(self, seconds: float) -> None:
-        """唯一等待出口：测试注入 self._sleep 后可断言间隔。等待后间隔即已满足。"""
-        self._sleep(seconds)
-        self._requested = False
-
-    def _before_request(self) -> None:
-        if self._requested:
-            self._wait(MIN_INTERVAL_S)
-        self._requested = True
-
-    # ------------------------------------------------------------ 单次请求（含退避预算）
-    def _request(self, api_key: str, url: str, *, context: str) -> dict:
-        """单次 GET 请求（含两份有界退避预算）→ 成功信封 dict。
-
-        `context` 只进日志/错误文案（三池传 `page=N`，热榜传 `list_type=hot` 等）。
-        成功判定 = HTTP 200 且 `code == 0`（官方契约）。其余按官方错误处理逻辑：
-        限流预算内重试 `code=4001`（`rate_limited`，及缺失/未知 message）；网络预算内
-        重试网络错误（传输层、非 JSON 信封的 HTTP 错误、HTTP 200 非 JSON 响应体）与
-        `5000..5999`；`daily_limited`、`2003` 与其余 `1xxx`/`2xxx` 立即致命不重试。
-        预算耗尽一律 FetchError。
-        """
-        headers = {"X-api-key": api_key, "Accept": "application/json"}
-        rate_retries = 0
-        net_retries = 0
-        while True:
-            self._before_request()
-            try:
-                status, payload = _http_get_json(url, headers, self._timeout)
-            except _RetryableNetworkFailure as exc:
-                if net_retries >= len(NETWORK_BACKOFF_S):
-                    raise FetchError(
-                        f"{exc}（{context}）：网络错误/5xxx 退避重试已用尽"
-                        f"（{len(NETWORK_BACKOFF_S)} 次）"
-                    ) from (exc.cause or exc)
-                wait = NETWORK_BACKOFF_S[net_retries]
-                net_retries += 1
-                log.warning(
-                    "fuyao 网络类失败（%s）：%s；%.1fs 后第 %d 次重试",
-                    context, exc, wait, net_retries,
-                )
-                self._wait(wait)
-                continue
-            code = payload.get("code")
-            message = payload.get("message")
-            if status == 200 and code == 0:
-                return payload
-            if code == 4001:
-                msg = str(message or "").strip()
-                if msg == "daily_limited":
-                    raise FetchError(
-                        f"fuyao 今日额度已达上限（HTTP {status} code=4001 "
-                        f"daily_limited）：停止自动重试，明日再试；{context}"
-                    )
-                # rate_limited 与缺失/未知 message 同一份限流预算（官方：请求过快请
-                # 降频退避；遇到其他限流提示请降低并发量并稍后重试）。
-                if rate_retries < len(RATE_LIMIT_BACKOFF_S):
-                    wait = RATE_LIMIT_BACKOFF_S[rate_retries]
-                    rate_retries += 1
-                    log.warning(
-                        "fuyao 限流 4001（message=%r，HTTP %s，%s）：%.1fs 后第 %d 次重试",
-                        message, status, context, wait, rate_retries,
-                    )
-                    self._wait(wait)
-                    continue
-                raise FetchError(
-                    f"fuyao 限流 4001：退避重试已用尽（{len(RATE_LIMIT_BACKOFF_S)} 次，"
-                    f"message={message!r}，HTTP {status}，{context}），需降频后人工重跑"
-                )
-            detail = f"HTTP {status} code={code} message={message!r} {context}"
-            if code == 2003:
-                raise FetchError(
-                    f"fuyao 配置错误：无权限或 Key 无效（{detail}）——"
-                    f"核对 {API_KEY_ENV}；不发后续请求、不回退旧源、不写任何行"
-                )
-            if isinstance(code, int) and 1000 <= code < 3000:
-                raise FetchError(
-                    f"fuyao 调用方错误（{detail}）：1xxx/2xxx 属可修复错误不重试，"
-                    "修复参数/日期后再采"
-                )
-            if isinstance(code, int) and 5000 <= code < 6000:
-                if net_retries < len(NETWORK_BACKOFF_S):
-                    wait = NETWORK_BACKOFF_S[net_retries]
-                    net_retries += 1
-                    log.warning(
-                        "fuyao 服务端异常（%s）：%.1fs 后第 %d 次重试",
-                        detail, wait, net_retries,
-                    )
-                    self._wait(wait)
-                    continue
-                raise FetchError(
-                    f"fuyao 服务端异常（{detail}）：网络错误/5xxx 退避重试已用尽"
-                    f"（{len(NETWORK_BACKOFF_S)} 次），下一轮采集重跑"
-                )
-            raise FetchError(f"fuyao 响应非成功（{detail}）")
+        # 传输内核（串行节流与 `_request` 的退避预算/错误码分派）继承
+        # `qstock_core.runtime.fuyao.FuyaoRestClient`（#312 下沉）；本类只补
+        # 龙虎榜一年窗口的查询基准日（yyyymmdd；测试注入固定值，生产用本地当日）。
+        super().__init__(api_key, sleep=sleep, timeout=timeout)
+        self._today = today if today is not None else today_str
 
     # ------------------------------------------------------------ 单页请求（三池）
     def _request_page(
@@ -725,6 +1041,85 @@ class FuyaoAdapter:
         items = [r for r in raw_items if isinstance(r, dict)]
         return map_hot_list_rows(items, list_type, _int(data.get("timestamp")))
 
+    # ------------------------------------------------------------ 股票清单（issue #311 / Spec #300 D2）
+    def fetch_stock_list_result(self) -> dict:
+        """同花顺官方 `meta/tickers/list` 全量清单 → 行 + 采集元信息。
+
+        返回 `{"rows": [{stock_code, stock_name}], "skipped": int, "reasons": {...},
+        "snapshot_ts": int | None, "pages": int}`：
+        - `asset_type=a-share&limit=10000&offset=0` 起，循环 `offset += limit`
+          直到 `len(item) < limit`（官方取尽规则；#302 实测 5,587 条 1 请求取尽，
+          保留循环防未来突破 10,000）；翻页上限 `TICKER_LIST_MAX_PAGES`，超限报错
+          不静默截断；
+        - 缺 Key 在发任何请求之前解析（配置错误 FetchError）；节流（串行 0.5 秒、
+          分页之间同样守最短间隔）与失败分派（限流/网络两份退避预算）复用本类
+          `_request`（ADR 0024 未验证缺省，待验证）；
+        - 响应缺 `data`/`data.item` → FetchError 不静默当空清单；`item` 为空列表
+          → 空行（上游确认无数据，正常语义）；`item` 非空但**全部行非法** →
+          FetchError（不把整表脏数据当空清单成功）；
+        - `ticker`/`name` 非法行跳过并计数（`map_stock_list_items`），不伪造；
+        - `snapshot_ts` ← `data.timestamp` 原值（秒级 Unix 戳，只审计不解读）。
+        """
+        api_key = resolve_api_key(self._api_key)
+        items: list[dict] = []
+        pages = 0
+        snapshot_ts = None
+        offset = 0
+        while True:
+            pages += 1
+            if pages > TICKER_LIST_MAX_PAGES:
+                raise FetchError(
+                    f"fuyao 股票清单翻页超过上限 {TICKER_LIST_MAX_PAGES} 页"
+                    f"（limit={TICKER_LIST_LIMIT}，offset={offset}）：报错不静默截断"
+                )
+            params = urllib.parse.urlencode({
+                "asset_type": TICKER_LIST_ASSET_TYPE,
+                "limit": TICKER_LIST_LIMIT,
+                "offset": offset,
+            })
+            url = f"{BASE_URL}{TICKERS_LIST_PATH}?{params}"
+            payload = self._request(api_key, url, context=f"offset={offset}")
+            data = payload.get("data")
+            if not isinstance(data, dict):
+                raise FetchError(
+                    f"fuyao 股票清单响应缺 data（offset={offset}）："
+                    "无法确认清单内容，不静默当空"
+                )
+            raw_items = data.get("item")
+            if not isinstance(raw_items, list):
+                raise FetchError(
+                    f"fuyao 股票清单响应缺 data.item（offset={offset}）："
+                    "无法确认清单内容，不静默当空"
+                )
+            if snapshot_ts is None:
+                snapshot_ts = _int(data.get("timestamp"))
+            page_items = [r for r in raw_items if isinstance(r, dict)]
+            items.extend(page_items)
+            if len(raw_items) < TICKER_LIST_LIMIT:
+                break
+            offset += TICKER_LIST_LIMIT
+        mapped = map_stock_list_items(items)
+        if items and not mapped["rows"]:
+            raise FetchError(
+                f"fuyao 股票清单 {len(items)} 行全部非法（{mapped['reasons']}）："
+                "不把整表脏数据当空清单成功"
+            )
+        return {
+            "rows": mapped["rows"],
+            "skipped": mapped["skipped"],
+            "reasons": mapped["reasons"],
+            "snapshot_ts": snapshot_ts,
+            "pages": pages,
+        }
+
+    def fetch_stock_list(self) -> list[dict]:
+        """股票清单（`ListAdapter` 协议）：`meta/tickers/list` 主源（#311，Spec #300 D2）。
+
+        行键 `{stock_code, stock_name}`；采集元信息（跳过计数/快照时点/页数）见
+        `fetch_stock_list_result`，链包装用其透传到响应与台账披露。
+        """
+        return self.fetch_stock_list_result()["rows"]
+
     # zt_pool 之外的 section 不由本适配器承载（strong_stocks 为库内自算）
     def fetch_strong_stocks(self, trade_date: str) -> list[dict]:
         raise FetchError(
@@ -732,17 +1127,196 @@ class FuyaoAdapter:
             kind="unsupported",
         )
 
+    # ------------------------------------------------------------ 指数与复权事件（#314 灾备）
+    def _get_json(self, api_key: str, url: str, *, context: str) -> dict:
+        """`_request` 的成功信封 + `data.item` 列表（缺失即报错，不静默当空）。"""
+        payload = self._request(api_key, url, context=context)
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise FetchError(
+                f"fuyao 响应缺 data（{context}）：无法确认内容，不静默当空"
+            )
+        raw_items = data.get("item")
+        if not isinstance(raw_items, list):
+            raise FetchError(
+                f"fuyao 响应缺 data.item（{context}）：无法确认取全，不静默当空"
+            )
+        return data
+
+    def fetch_index_daily(
+        self, index_code: str, start: str, end: str
+    ) -> list[dict]:
+        """指数日线 `[start, end]`（#314 灾备降级面，ADR 0026 §5.2）。
+
+        `GET /api/a-share-index/prices/historical?thscode=..&interval=1d&start=&end=`
+        （#302 §3.1 探针原文）。`thscode` 走 `INDEX_THSCODES` 白名单（不做前缀猜）；
+        单只、无分页、一次返回区间内全部 bar。
+
+        **窗口判定不在本方法内**：近 5 个自然年滚动下界由调用方
+        （`qstock_cli.fuyao_fallback.degrade_index_daily`）在**发请求之前**本地判定，
+        越界不降级只报错。本方法只做「窗口已确认在界内」后的取数与映射。
+
+        区间内无 bar → 空列表（正常语义，非错误，对应主源三态的 no_data_for_date）。
+        """
+        thscode = index_thscode(index_code)
+        api_key = resolve_api_key(self._api_key)
+        try:
+            params = urllib.parse.urlencode(
+                {
+                    "thscode": thscode,
+                    "interval": INDEX_INTERVAL,
+                    "start": date_ms(start),
+                    "end": date_ms(end) + END_OF_DAY_MS,
+                }
+            )
+        except ValueError as exc:
+            raise FetchError(
+                f"fuyao 指数日线区间非法：{start!r}~{end!r}（需 yyyymmdd）"
+            ) from exc
+        url = f"{BASE_URL}{INDEX_HISTORICAL_PATH}?{params}"
+        data = self._get_json(
+            api_key, url, context=f"index_daily={index_code} {start}~{end}"
+        )
+        items = [r for r in data.get("item") or [] if isinstance(r, dict)]
+        rows = map_index_daily_rows(items)
+        # 只保留请求区间内的 bar（上游越界返回也不写区间外的行）
+        return [
+            row
+            for row in sorted(rows, key=lambda r: r["trade_date"])
+            if start <= row["trade_date"] <= end
+        ]
+
     def fetch_indices(self, trade_date: str) -> list[dict]:
-        raise FetchError("fuyao 适配器不支持 indices", kind="unsupported")
+        """9 大指数当日截面（#314 灾备降级面，ADR 0026 §5.2）。
+
+        `GET /api/a-share-index/prices/snapshot?thscodes=000001.SH,399001.SZ,...`
+        ——官方**必传 `thscodes`**（不支持空入参枚举全量，调研 2026-12-19 §1）。
+        行 `trade_date` = **入参**（调用方按本地交易日历判定，ADR 0026 §5.7）：
+        fuyao 快照 `data.timestamp` 是响应时刻，不是行情日期。
+        降级行 `volume_ratio` 恒 NULL（上游无源）并披露。
+        """
+        from qstock_core.domain.indices import MAJOR_INDICES
+
+        api_key = resolve_api_key(self._api_key)
+        thscodes = ",".join(INDEX_THSCODES[code] for code, _ in MAJOR_INDICES)
+        params = urllib.parse.urlencode({"thscodes": thscodes})
+        url = f"{BASE_URL}{INDEX_SNAPSHOT_PATH}?{params}"
+        data = self._get_json(api_key, url, context=f"indices trade_date={trade_date}")
+        items = [r for r in data.get("item") or [] if isinstance(r, dict)]
+        return map_index_snapshot_rows(items, trade_date)
 
     def fetch_index_spot(self, index_code: str) -> list[dict]:
+        """单 code 指数补抓（issue #49 白名单补漏）**不由 fuyao 承载**：
+        补漏留在主源链（腾讯 → 新浪），灾备只做「主源全败后的当日 7 指数截面」。
+        """
         raise FetchError("fuyao 适配器不支持指数补抓", kind="unsupported")
+
+    def fetch_adjustment_events(
+        self, stock_code: str, start: str, end: str
+    ) -> list[dict]:
+        """单只复权事件流（#314 **只读旁证**，ADR 0026 §5.2）：
+        `GET /api/a-share/corporate-actions/adjustment-factors?thscode=..&from=&to=`
+        （单只、`thscode` 不接受逗号；`from`/`to` 毫秒戳）。
+
+        **只输出比对用事件日 + 每股分红/送转**：上游不返回 `event_type`/
+        `record_date`/`adjust_factor` → 结果**不得**写 `stock_qfq_event`
+        （该表行语义是「已登记并参与重锚」，写进去会污染重锚幂等判据），
+        也不参与重锚。端点路径前缀属**待验证**（本交付零真实上游请求）。
+        """
+        thscode = stock_thscode(stock_code)
+        api_key = resolve_api_key(self._api_key)
+        try:
+            params = urllib.parse.urlencode(
+                {
+                    "thscode": thscode,
+                    "from": date_ms(start),
+                    "to": date_ms(end) + END_OF_DAY_MS,
+                }
+            )
+        except ValueError as exc:
+            raise FetchError(
+                f"fuyao 复权事件区间非法：{start!r}~{end!r}（需 yyyymmdd）"
+            ) from exc
+        url = f"{BASE_URL}{ADJUSTMENT_FACTORS_PATH}?{params}"
+        data = self._get_json(
+            api_key, url, context=f"adjustment_events={stock_code} {start}~{end}"
+        )
+        items = [r for r in data.get("item") or [] if isinstance(r, dict)]
+        events = map_adjustment_event_rows(items)
+        return [
+            event
+            for event in sorted(events, key=lambda e: e["ex_date"])
+            if start <= event["ex_date"] <= end
+        ]
 
     def fetch_boards(self, trade_date: str) -> list[dict]:
         raise FetchError("fuyao 适配器不支持 boards", kind="unsupported")
 
+    # ------------------------------------------------------------ 龙虎榜当日榜（ADR 0027）
+
+    def _fetch_lhb(self, trade_date: str) -> tuple[list[dict], dict]:
+        """`dragon-tiger-list` 单次请求 → lhb_basic 行 + range_days 计数。
+
+        缺 Key 在发任何请求之前解析（配置错误 FetchError）。**窗口外不发请求**：
+        官方 `date` 仅一年内，越界由调用方（`FuyaoLhbAdapter`）改走交易所官方；
+        这里直接抛错是第二道防线。**切换日之前**（但仍在一年窗口内）的分流在组合
+        适配器 `lhb_fuyao_carried` 判（本适配器不承载存量日期，ADR 0027 §2）。
+        `code=1003` 等 `1xxx` 由 `_request` 致命分派，不重试、不静默吞成空结果。
+        """
+        api_key = resolve_api_key(self._api_key)
+        reference = self._today()
+        if not lhb_date_in_window(trade_date, reference):
+            raise FetchError(
+                f"fuyao 龙虎榜 date 仅一年内（{lhb_window_start(reference)}~{reference}）："
+                f"{trade_date} 越界，不发请求；窗口外由交易所官方承载（ADR 0027）"
+            )
+        dash = f"{trade_date[:4]}-{trade_date[4:6]}-{trade_date[6:]}"
+        params = urllib.parse.urlencode(
+            {"board_type": LHB_BOARD_TYPE, "date": dash}
+        )
+        url = f"{BASE_URL}{DRAGON_TIGER_LIST_PATH}?{params}"
+        payload = self._request(api_key, url, context=f"date={dash}")
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise FetchError(
+                f"fuyao 龙虎榜响应缺 data（date={dash}）：无法确认榜单内容"
+            )
+        raw_items = data.get("stock_items")
+        if not isinstance(raw_items, list):
+            raise FetchError(
+                f"fuyao 龙虎榜响应缺 data.stock_items（date={dash}）："
+                "无法确认榜单内容，不静默当空日"
+            )
+        response_date = str(data.get("trade_date") or "").replace("-", "").strip()
+        if response_date and response_date != trade_date:
+            raise FetchError(
+                f"fuyao 龙虎榜响应交易日 {response_date} != 请求日 {trade_date}：拒收"
+            )
+        items = [r for r in raw_items if isinstance(r, dict)]
+        return map_lhb_basic_rows(items, trade_date)
+
+    def fetch_lhb_basic(self, trade_date: str) -> list[dict]:
+        """`lhb_basic` 行（只含 `range_days == 1`）：`_fetch_lhb` 薄包装。"""
+        return self._fetch_lhb(trade_date)[0]
+
     def fetch_lhb(self, trade_date: str) -> dict:
-        raise FetchError("fuyao 适配器不支持 lhb", kind="unsupported")
+        """龙虎榜当日榜 → `LhbAdapter` 形状（**只承载 `lhb_basic`**，ADR 0027）。
+
+        `lhb_stock_detail`/`lhb_yyb_*` 恒空：fuyao 席位端点只有席位索引与机构聚合，
+        **无逐席金额**（`department_id` 也不是交易所 `seat_code`），不可冒充逐席明细
+        行——席位明细仍由交易所官方承载。生产链经 `lhb_fuyao_adapter.FuyaoLhbAdapter`
+        组合本适配器与交易所官方，不直接把本适配器挂进公告链。
+        空 `stock_items`（非交易日/未发布）是正常语义 → 空列表，不抛错。
+        """
+        rows, meta = self._fetch_lhb(trade_date)
+        return {
+            "lhb_basic": rows,
+            "lhb_stock_detail": [],
+            "lhb_yyb_capital": [],
+            "lhb_yyb_most": [],
+            "lhb_basic_source": "fuyao",
+            "lhb_range_days_dropped": meta["range_days_dropped"],
+        }
 
 
 def probe(timeout: float | None = None) -> dict:

@@ -31,6 +31,17 @@ ADR 0007 命名：upstream_unreachable 带 retry_advice / fetch_failed /
 （default_index_spot_adapters）；东财口径已随 #121 摘除，白名单补漏机制保留
 （腾讯 9 指数全命中时零补抓请求）。注入适配器时（测试）全 section 沿用注入。
 
+**indices 段 fuyao 灾备显式开关（issue #314，ADR 0026 §5）**：`fallback="fuyao"` 时，
+indices section 在**主源链（腾讯 → 新浪）全败之后**才按显式降级取一次 fuyao 当日
+9 大指数截面（`qstock_cli.fuyao_fallback.degrade_market_indices`）；降级行
+`volume_ratio` 恒 NULL（上游无源）并在响应与台账同时披露；行 `trade_date` 取
+**本地交易日历**（`last_closed_trading_day`，fuyao 快照 `data.timestamp` 是响应时刻
+不是行情日期）；`market_indices` 无 `source` 列 → 每次降级写一行 `collection_log`
+（detail 记降级面、原因、缺失字段）归因，不得从单条台账反推整表来源。
+白名单只有 indices 段：其余 section 一律不降级。默认关闭（`fallback=None`）时
+行为与现役完全一致，fuyao 不进任何 `default_*` 自动链；实时 section 的历史日期
+防线不解除（ADR 0007 §3）。
+
 服务端防线（issue #78，ADR 0007 补记）：boards/indices 为实时语义 section
 （REALTIME_SECTIONS），对历史日期调用返回 section 级 unsupported
 （detail=realtime_section_no_backfill）零落库；indices 段落库前校验行级日期
@@ -92,9 +103,14 @@ from .adapters import (
 from qstock_core.domain.errors import FetchError
 from qstock_core.domain.codes import market_of
 from .adapters._lhb_detail import seat_problem
-from qstock_core.utils.dates import last_closed_trading_day, normalize_date, today_str
+from .adapters.lhb_fuyao_adapter import (
+    LHB_FUYAO_SWITCH_DATE,
+    statistic_window_spans_switch,
+)
+from qstock_core.utils.dates import add_days, last_closed_trading_day, normalize_date, today_str
 from qstock_core.runtime.db import connect
 from qstock_core.runtime.fallback import (
+    DEFAULT_MAX_RETRIES,
     UPSTREAM_RETRY_ADVICE,
     AllSourcesFailed,
     aggregate_error_kind,
@@ -104,9 +120,16 @@ from .fetch_chain import (
     fetch_index_spot_with_fallback,
     fetch_section_with_fallback,
 )
+from .fuyao_fallback import (
+    FuyaoDegradeError,
+    degrade_market_indices,
+    market_indices_degrade_detail,
+    validate_fallback,
+)
+from qstock_core.read_model.ledger import already_collected
 from qstock_cli.ledger import record_collection, summarize_attempted
 from qstock_core.domain.output import error as _error
-from qstock_cli.repository import BOARD_SECTION_TABLES, recompute_lhb_statistic, replace_lhb_basic_day, replace_lhb_details_day, replace_lhb_yyb_day, replace_zt_pool_day, upsert_board_rows, upsert_lhb_day
+from qstock_cli.repository import BOARD_SECTION_TABLES, LHB_STATISTIC_WINDOW_DAYS, recompute_lhb_statistic, replace_lhb_basic_day, replace_lhb_details_day, replace_lhb_yyb_day, replace_zt_pool_day, upsert_board_rows, upsert_lhb_day
 from qstock_core.read_model.repository import select_board_rows, select_complete_lhb_detail_parent_keys, select_lhb_statistic
 from qstock_core.domain.indices import MAJOR_INDICES
 
@@ -149,6 +172,133 @@ PLANNED_ABSENT_BOARD_FIELDS: dict[str, str] = {
 }
 
 _LHB_EMPTY_NOTE = "当日无龙虎榜数据（龙虎榜盘后发布）"
+
+# D4（issue #313）口径变更披露：`lhb_basic`/`lhb_stock_detail` **没有 source 列**
+# （ADR 0026 §5.5 既定限制）→ 当日实际承载源只能靠 `collection_log.detail` 归因，
+# 响应 note 同步披露（"三处披露" = 台账 detail + 响应 note + 文档/ADR 0027）。
+_LHB_FUYAO_NOTE = (
+    "lhb_basic 主源=同花顺官方 fuyao REST（ADR 0027，切换日 {switch} 起；"
+    "切换日之前与一年窗口外一律走交易所官方）："
+    "buy/sell/net 为同花顺聚合口径、total_amount 置 NULL（上游无对应字段）、"
+    "只落 range_days=1 当日榜（3 日/10 日区间榜不落库）、lhb_reason 取同日交易所"
+    "官方披露的上榜原因（官方披露整轮失败则当日不出行）；"
+    "存量行是交易所官方口径的真实历史，不回填不覆盖"
+)
+_LHB_MIXED_STAT_NOTE = (
+    "lhb_stock_statistic 窗口 {start}~{end} 跨口径切换日 {switch}："
+    "该快照是「前段交易所官方口径 + 后段同花顺聚合口径」的混合窗口，"
+    "统计公式未改，按原样披露"
+)
+
+
+def lhb_section_max_retries(chain: Sequence[Any], trade_date: str) -> int:
+    """lhb section 的工具层链级重试次数（ADR 0027 §11，评审 R1）。
+
+    **按实际链成员判定**，不一刀切：链上有适配器声明「该交易日由 fuyao 承载」
+    （`carries_fuyao_lhb(trade_date)`，即 `FuyaoLhbAdapter` 且过了切换日 + 一年窗口
+    两道闸门）→ 返回 0；否则返回 `DEFAULT_MAX_RETRIES`（既有语义）。
+
+    fuyao 承载时工具层**不叠同源重试**：`FuyaoRestClient._request` 内已有 3 次限流 +
+    3 次网络退避预算（ADR 0024/0027 §11「龙虎榜每日 1 次请求」），外层再叠
+    `max_retries=2` 会把单日最坏请求数放大到 12 次（同 zt_pool 的 `max_retries=0`
+    先例）。切换日之前 / 一年窗口外由交易所官方承载的日期不走 fuyao，**保留**链级
+    既有重试语义。
+    """
+    for adapter in chain:
+        probe = getattr(adapter, "carries_fuyao_lhb", None)
+        if callable(probe) and probe(trade_date):
+            return 0
+    return DEFAULT_MAX_RETRIES
+
+
+def _lhb_statistic_window(trade_date: str) -> dict:
+    """`lhb_stock_statistic` 重算窗口（近 60 日历日）与切换日的关系。"""
+    window_start = add_days(trade_date, -LHB_STATISTIC_WINDOW_DAYS)
+    return {
+        "start": window_start,
+        "end": trade_date,
+        "days": LHB_STATISTIC_WINDOW_DAYS,
+        "switch_date": LHB_FUYAO_SWITCH_DATE,
+        "mixed": statistic_window_spans_switch(
+            trade_date, LHB_STATISTIC_WINDOW_DAYS
+        ),
+    }
+
+
+def _lhb_disclosure(data: dict, trade_date: str) -> dict:
+    """lhb 响应里的机器可读披露（ADR 0027）；无可披露项时返回空 dict。"""
+    info = dict(data.get("lhb_disclosure") or {})
+    out: dict = {}
+    basic_source = data.get("lhb_basic_source")
+    if basic_source:
+        out["basic_source"] = basic_source
+        if data.get("lhb_detail_source"):
+            out["detail_source"] = data["lhb_detail_source"]
+        out["switch_date"] = info.get("switch_date") or LHB_FUYAO_SWITCH_DATE
+    if info.get("window"):
+        out["window"] = info["window"]
+    if data.get("lhb_range_days_dropped"):
+        out["range_days_dropped"] = data["lhb_range_days_dropped"]
+    for key in ("fuyao_only_rows", "range_reason_rows", "detail_rows_unparented"):
+        if key in info:
+            out[key] = info[key]
+    if info.get("official_uncovered"):
+        out["official_uncovered"] = info["official_uncovered"]
+    if basic_source == "fuyao":
+        # 口径变更的两个必披露项（ADR 0027）
+        out["total_amount"] = "NULL（fuyao 无对应字段，不伪造）"
+        out["lhb_reason"] = "交易所官方披露的上榜原因（非 fuyao limit_reason）"
+    stat = _lhb_statistic_window(trade_date)
+    if stat["mixed"]:
+        out["statistic_window"] = stat
+    return out
+
+
+def _lhb_disclosure_notes(disclosure: dict) -> list[str]:
+    """响应 note 文案（人读）。"""
+    notes: list[str] = []
+    if disclosure.get("basic_source") == "fuyao":
+        notes.append(_LHB_FUYAO_NOTE.format(switch=LHB_FUYAO_SWITCH_DATE))
+    if disclosure.get("statistic_window"):
+        stat = disclosure["statistic_window"]
+        notes.append(
+            _LHB_MIXED_STAT_NOTE.format(
+                start=stat["start"], end=stat["end"], switch=stat["switch_date"]
+            )
+        )
+    return notes
+
+
+def _lhb_disclosure_detail(disclosure: dict) -> str:
+    """台账 `collection_log.detail` 片段（照既有 `key=value; ...` 风格）。"""
+    parts: list[str] = []
+    if disclosure.get("basic_source"):
+        parts.append(f"lhb_basic_source={disclosure['basic_source']}")
+    if disclosure.get("detail_source"):
+        parts.append(f"lhb_detail_source={disclosure['detail_source']}")
+    if disclosure.get("switch_date"):
+        parts.append(f"lhb_switch={disclosure['switch_date']}")
+    if disclosure.get("range_days_dropped"):
+        parts.append(
+            "range_days_dropped=" + ",".join(
+                f"{key}:{value}"
+                for key, value in sorted(disclosure["range_days_dropped"].items())
+            )
+        )
+    for key in ("fuyao_only_rows", "range_reason_rows", "detail_rows_unparented"):
+        if key in disclosure:
+            parts.append(f"{key}={disclosure[key]}")
+    if disclosure.get("official_uncovered"):
+        parts.append(
+            "official_uncovered=" + ",".join(disclosure["official_uncovered"])
+        )
+    if disclosure.get("statistic_window"):
+        stat = disclosure["statistic_window"]
+        parts.append(
+            f"statistic_window=mixed({stat['start']}~{stat['end']},"
+            f"switch={stat['switch_date']})"
+        )
+    return "; ".join(parts)
 
 # zt_pool 重试建议（ADR 0024，issue #269）：官方 fuyao REST 只写限流机制、不公布任何
 # 数值；rate_limited 已由适配器按有界退避处理完，daily_limited 为今日额度上限——
@@ -483,14 +633,23 @@ def _lhb_detail_market(stock_code: str) -> str | None:
 def _lhb_detail_key_sets(
     rows: list[dict],
 ) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    """父行 → 期望有官方席位明细的键集与「无法识别证券代码」键集。
+
+    空 `lhb_reason` 的父行**不期望**官方席位明细：D4（#313/ADR 0027）起窗口内
+    `lhb_basic` 由 fuyao 承载，**没有上榜原因的父行**只可能是 fuyao 独有行
+    （科创板 `688xxx`——#303 实测交易所官方路径从未落这些行；可转债等非 A 股）
+    或官方原因文本缺失的退化行，交易所官方本就没有它们的席位明细可挂。若不排除，
+    每个 fuyao 日都会假报 `detail_missing`、并被回溯判成不完整日反复重采。
+    """
     expected: set[tuple[str, str]] = set()
     unknown: set[tuple[str, str]] = set()
     for row in rows:
-        key = (row["stock_code"], row.get("lhb_reason") or "")
+        reason = row.get("lhb_reason") or ""
+        key = (row["stock_code"], reason)
         market = _lhb_detail_market(row["stock_code"])
         if market is None:
             unknown.add(key)
-        elif market != "bj":
+        elif market != "bj" and reason:
             expected.add(key)
     return expected, unknown
 
@@ -667,8 +826,12 @@ def fetch_board_snapshot(
     lhb_fallback=None,
     lhb_detail_only: bool = False,
     lhb_basic_source: str | None = None,
+    fallback: str | None = None,
 ) -> dict:
     """抓取盘面快照并落库：各 section 独立 fallback 重试、独立成败报告。
+
+    `fallback="fuyao"`＝显式灾备开关（ADR 0026 §5，issue #314）：只对 indices
+    section 生效（`market_indices`），且只在主源链全败后；默认 `None`＝关闭、零漂移。
 
     lhb section 专用链（issue #114/#121，spec #111 定稿）：默认走
     default_lhb_adapters()（交易所官方单源，东财 legacy 兜底已摘除），其余
@@ -688,6 +851,12 @@ def fetch_board_snapshot(
         selected = _parse_sections(sections)
     except ValueError as e:
         return _error(tool, params, str(e))
+    try:
+        fallback = validate_fallback(fallback)
+    except ValueError as e:
+        return _error(tool, params, str(e))
+    if fallback:
+        params["fallback"] = fallback
     # adapters 为 None 保留到循环内按 section 解析生产链（indices 走腾讯→新浪，
     # issue #117；boards 行业段走申万官网单源链，issue #118；lhb 走交易所官方链，
     # issue #114/#121；zt_pool 生产路径走同花顺官方 fuyao REST（ADR 0024，issue #269）、
@@ -775,8 +944,78 @@ def fetch_board_snapshot(
             else:
                 chain = default_adapters()
             try:
-                r = fetch_section_with_fallback(chain, name, effective)
+                max_retries = (
+                    lhb_section_max_retries(chain, effective)
+                    if name == "lhb"
+                    else DEFAULT_MAX_RETRIES
+                )
+                r = fetch_section_with_fallback(
+                    chain, name, effective, max_retries=max_retries
+                )
             except AllSourcesFailed as e:
+                if name == "indices" and fallback is not None:
+                    # 显式降级（ADR 0026 §5.2/§5.4）：仅 indices section、仅主源链
+                    # （腾讯 → 新浪）全败时；白名单外的 section 不走这里
+                    try:
+                        deg = degrade_market_indices(main_attempted=e.attempted)
+                    except FuyaoDegradeError as fde:
+                        entry = {
+                            "rows": 0,
+                            "status": "error",
+                            "error": str(fde),
+                            "error_kind": fde.error_kind,
+                            "attempted_sources": e.attempted + fde.fuyao_attempted,
+                        }
+                        if fde.retry_advice:
+                            entry["retry_advice"] = fde.retry_advice
+                        record_collection(
+                            conn,
+                            trade_date=effective,
+                            section=name,
+                            status="error",
+                            error_kind=fde.error_kind,
+                            detail=(
+                                f"{summarize_attempted(e.attempted)}; {fde.detail}"
+                            ),
+                            started_at=started,
+                        )
+                        results[name] = entry
+                        continue
+                    written = _upsert_section(
+                        conn, name, deg["rows"], deg["trade_date"]
+                    )
+                    # 本表无 source 列：每次降级写一行台账归因（detail=动作摘要，
+                    # 不是原始响应）；trade_date 用本地交易日历判定值
+                    record_collection(
+                        conn,
+                        trade_date=deg["trade_date"],
+                        section=name,
+                        status="ok",
+                        source=deg["source"],
+                        rows=written,
+                        detail=(
+                            f"{summarize_attempted(e.attempted)}; "
+                            + market_indices_degrade_detail(
+                                deg["trade_date"], effective
+                            )
+                        ),
+                        started_at=started,
+                    )
+                    res = {
+                        "rows": written,
+                        "source": deg["source"],
+                        "status": "ok",
+                        "fallback": deg["source"],
+                        "degraded": True,
+                        "trade_date": deg["trade_date"],
+                        "missing_fields": deg["missing_fields"],
+                        "disclosure": deg["disclosure"],
+                        "attempted_sources": e.attempted,
+                    }
+                    if written == 0:
+                        res["empty_kind"] = "no_data_for_date"
+                    results[name] = res
+                    continue
                 if name == "lhb" and lhb_history and lhb_fallback is not None:
                     r = _lhb_all_markets_failure_result(e)
                 else:
@@ -842,11 +1081,19 @@ def fetch_board_snapshot(
                 ) = _validated_lhb_details(data, effective)
             source = r["source"]
             szse_primary = data.get("szse_primary") if name == "lhb" else None
-            if szse_primary and szse_primary["source"] != r["source"]:
-                source = f"{szse_primary['source']}+{source}"
             basic_fallback = data.get("basic_fallback") if name == "lhb" else None
-            if basic_fallback and basic_fallback["source"] not in source.split("+"):
-                source = f"{source}+{basic_fallback['source']}"
+            declared_source = data.get("lhb_source") if name == "lhb" else None
+            if declared_source:
+                # D4（#313/ADR 0027）：组合适配器显式声明当日真实承载源——窗口内
+                # `fuyao+exchange`（basic 同花顺官方、席位明细交易所官方），窗口外
+                # `exchange`（或历史链的 `ths+exchange`）。lhb 两表无 source 列，
+                # 台账 source 是唯一归因，不从这里再推断别的组合。
+                source = declared_source
+            else:
+                if szse_primary and szse_primary["source"] != r["source"]:
+                    source = f"{szse_primary['source']}+{source}"
+                if basic_fallback and basic_fallback["source"] not in source.split("+"):
+                    source = f"{source}+{basic_fallback['source']}"
             patch = None
             if name == "indices":
                 data, patch = _patch_major_indices(chain, data)
@@ -913,10 +1160,19 @@ def fetch_board_snapshot(
             statistic_written = 0
             detail_written = 0
             detail_source = (
-                _lhb_detail_source(data, r["source"], szse_primary, basic_fallback)
+                (data.get("lhb_detail_source")
+                 or _lhb_detail_source(data, r["source"], szse_primary, basic_fallback))
                 if name == "lhb" else source
             )
             detail_parent_rows = data["lhb_basic"] if name == "lhb" else []
+            if (
+                name == "lhb" and basic_fallback is None
+                and data.get("detail_parent_rows") is not None
+            ):
+                # D4：席位明细完整性以「能由交易所官方披露明细的父行」为准——
+                # fuyao 独有的科创板/可转债行列不进期望集（官方本就没有它们的
+                # 席位明细，不计缺失），否则每日都会假报 detail_missing。
+                detail_parent_rows = data["detail_parent_rows"]
             if name == "lhb" and lhb_detail_only:
                 source = lhb_basic_source or source
                 detail_parent_rows = select_board_rows(
@@ -961,6 +1217,7 @@ def fetch_board_snapshot(
                 "source": source,
                 "status": "ok",
             }
+            disclosure: dict = {}
             if szse_primary:
                 res["source_detail"] = {"szse_primary": szse_primary}
             if basic_fallback:
@@ -1011,9 +1268,16 @@ def fetch_board_snapshot(
                     res["partial_error"] = "; ".join(partial_errors)
                 if non_detail_errors:
                     res["non_detail_partial_error"] = "; ".join(non_detail_errors)
+                disclosure = _lhb_disclosure(data, effective)
+                notes: list[str] = []
                 if not data["lhb_basic"]:
                     res["empty_kind"] = "no_data_for_date"
-                    res["note"] = _LHB_EMPTY_NOTE
+                    notes.append(_LHB_EMPTY_NOTE)
+                if disclosure:
+                    res["lhb_disclosure"] = disclosure
+                    notes.extend(_lhb_disclosure_notes(disclosure))
+                if notes:
+                    res["note"] = "; ".join(notes)
                 # statistic 子表不在适配器承载（issue #114 定稿，spec 冲突修正）：
                 # lhb_basic 落库后由库内近 60 日历日窗口滚动自算（DELETE+INSERT
                 # 幂等，窗口滑出/上游修订自愈）；新浪 ggtj 回归 --check 对拍校验位
@@ -1049,6 +1313,8 @@ def fetch_board_snapshot(
                 )
                 if detail_errors:
                     note += "; detail_error=" + "; ".join(detail_errors)
+                if disclosure:
+                    note += "; " + _lhb_disclosure_detail(disclosure)
                 detail = f"{detail}; {note}" if detail else note
             if name == "boards":
                 note = "planned_absent_fields=" + ",".join(

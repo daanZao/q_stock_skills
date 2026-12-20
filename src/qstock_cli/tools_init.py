@@ -49,13 +49,13 @@ from qstock_core.runtime.fallback import (
 from .fetch_chain import (
     fetch_index_daily_with_fallback,
     fetch_snapshot_with_fallback,
-    fetch_stock_list_with_fallback,
 )
 from .ledger import record_collection, summarize_attempted
 from qstock_core.domain.output import error as _error
 from qstock_core.domain.indices import MAJOR_INDICES
 
-from qstock_cli.repository import replace_board_classification, upsert_index_daily, upsert_snapshot, upsert_stock_list, upsert_sw_industry_meta
+from qstock_cli.repository import replace_board_classification, upsert_index_daily, upsert_snapshot, upsert_sw_industry_meta
+from .stock_list_refresh import run_stock_list_refresh
 from qstock_core.runtime.baostock_lock import baostock_error
 
 log = logging.getLogger(__name__)
@@ -65,27 +65,23 @@ FULL_HISTORY_START = "19900101"  # 指数日线起点，各源自行截断到上
 
 
 def _init_stock_list(conn, adapters: Sequence[ListAdapter]) -> dict:
-    today = today_str()
-    started = datetime.now(timezone.utc)
-    try:
-        r = fetch_stock_list_with_fallback(adapters)
-    except AllSourcesFailed as e:
-        record_collection(
-            conn, trade_date=today, section="stock_list", status="error",
-            error_kind=aggregate_error_kind(e.attempted),
-            detail=summarize_attempted(e.attempted), started_at=started,
-        )
-        return {"status": "error", "error": str(e), "attempted_sources": e.attempted}
-    n = upsert_stock_list(conn, r["rows"], r["source"])
-    record_collection(
-        conn, trade_date=today, section="stock_list",
-        status="ok" if n > 0 else "empty", source=r["source"], rows=n,
-        started_at=started,
-    )
+    """清单 part（issue #311 起主源 fuyao `meta/tickers/list`）：抓取 → 披露 → 幂等
+    upsert → 台账。
+
+    实现收敛在 `stock_list_refresh.run_stock_list_refresh`（与 `qstock-scheduler
+    stock-list` 共用）：part 结构保持既有键 `status`/`rows`/`source`，新增 `note`
+    （不静默披露：旧源 fallback 的北交所口径差、缺席行不删、名称差异、跳过行）与
+    机器可读 `disclosure`；全链失败按既有语义返回 `status=error` + attempted_sources。
+    """
+    r = run_stock_list_refresh(conn, adapters)
+    if r["status"] == "error":
+        return r
     return {
         "status": "ok",
-        "rows": n,
+        "rows": r["rows_upserted"],
         "source": r["source"],
+        "note": r["note"],
+        "disclosure": r["disclosure"],
     }
 
 

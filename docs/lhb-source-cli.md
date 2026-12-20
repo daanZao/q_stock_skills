@@ -1,5 +1,14 @@
 # 龙虎榜固定入口操作手册（`qstock-scheduler lhb`）
 
+> **口径变更提醒（D4 / issue #313 / ADR 0027）**：自切换日 `20261221`（= 上线日）起，
+> `lhb_basic` 的**主源是同花顺官方 fuyao REST**（`dragon-tiger-list`，`date` **仅一年内**）；
+> 交易所官方适配器**职责收窄**为 ① 一年窗口外的历史 ② `lhb_stock_detail` 席位明细承载
+> ③ 可选校验（`--check` 仍交易所官方 vs 新浪）。`buy/sell/net` 由「交易所席位自算（买前五/
+> 卖前五）」变为**同花顺聚合口径**、`total_amount` **置 NULL**、只落 `range_days == 1`；
+> **存量行是交易所官方口径的真实历史，不回填不覆盖**（同表新旧混存）；
+> `lhb_basic`/`lhb_stock_detail` 无 `source` 列 → 逐日归因看 `collection_log.detail`。
+> **CLI 参数面未变**（外部契约快照零漂移）。
+
 issue #114（spec #111）：龙虎榜迁移交易所官方源——深交所 ShowReport API（零鉴权 JSON，
 汇总+席位明细）、上交所 showTradePublicFile.do（自写定宽文本解析器，需 Referer）、
 北交所 bseinfo.net callAuctionController（curl_cffi TLS 指纹；**不走 bse.cn** 的 JS
@@ -11,7 +20,8 @@ issue #114（spec #111）：龙虎榜迁移交易所官方源——深交所 Sho
 
 | 场景 | 命令要点 |
 | --- | --- |
-| 收盘后当日龙虎榜落库 | `lhb --date <当日>`（T 日盘后 16:30–18:00 发布） |
+| 收盘后当日龙虎榜落库（切换日起且在一年窗口内：basic 取 fuyao、席位明细取交易所官方） | `lhb --date <当日>`（T 日盘后 16:30–18:00 发布） |
+| 一年窗口**外**或**切换日（`20261221`）之前**的历史日（自动走交易所官方，不请求 fuyao） | `lhb --date <一年多前或切换日前的交易日>` |
 | 历史回补/回溯 | `lhb --start <起> --end <止>`（逐交易日，单日失败不中断） |
 | 最近 90 个交易日整窗刷新 | `lhb --trading-days 90`（basic/沪深详情按日替换 + statistic 重算） |
 | 迁移后数据质量验证 | `lhb --date <交易日> --check`（新浪对拍，不写库） |
@@ -124,9 +134,72 @@ fetch/backfill 模式 JSON 示例：
 
 ## 数据口径
 
+### D4 主源切换（issue #313 / ADR 0027，切换日 = 上线日 `20261221`）
+
+**谁在哪一天发请求**：分流判据在代码里（`fuyao_adapter.lhb_fuyao_carried`）——**两道闸门**：
+① `trade_date >= 切换日 20261221` ② 在**一年窗口内**（`lhb_window_start` /
+`lhb_date_in_window`，按查询基准日向前滚动 1 个自然年，越界不发请求）。
+
+| 目标交易日 | `lhb_basic` | `lhb_stock_detail` | 台账 `source` |
+| --- | --- | --- | --- |
+| 切换日起且一年窗口内 | fuyao `dragon-tiger-list`（只 `range_days == 1`） | 交易所官方 | `fuyao+exchange` |
+| **一年窗口内但切换日之前** | 交易所官方（存量口径不被回填覆盖） | 交易所官方 | `exchange` |
+| 一年窗口外 | 交易所官方（历史链深市仍 THS 主采、官方补缺） | 交易所官方 | `exchange` / `ths+exchange` |
+
+- **切换日是真护栏不是披露数字**：`lhb_basic` 无 `source` 列，fuyao 行会以
+  `ON CONFLICT DO UPDATE` 覆盖同日官方存量行 → 切换日之前的日期连 fuyao 请求都不发。
+- **窗口内 fuyao 失败即当日失败**：不重试 `1xxx`/`2xxx`（含一年越界 `code=1003`）、
+  `daily_limited`/`2003` 立即致命、限流与网络/`5xxx` 各 `(1,2,4)` 秒最多 3 次退避；
+  **不静默换回交易所官方**（`--fallback ths` 才是历史回溯的显式人工开关）。
+  **工具层不叠同源重试**（`max_retries=0`，按实际链成员判定：fuyao 承载的日期单日 1 次
+  尝试；切换日前/窗口外的交易所官方路径仍保留链级 3 次尝试）。
+  请求纪律沿用 ADR 0024 的**未验证缺省**（串行 0.5 秒最短间隔；秒限额/日额度/并发
+  「待验证」），龙虎榜每日 1 次请求。
+- **上榜原因承载方整轮失败 → 当日不出行**：`lhb_reason` 只能引用「同日交易所官方披露的
+  上榜原因」，拿不到就报当日失败（`FetchError`）；不写空原因行——`upsert_lhb_day` 是业务键
+  upsert 不是整日替换，空原因行会被后续成功重跑**追加**并虚增 `lhb_stock_statistic.appear`。
+- **可重取性**：近一年内可重取（fuyao 为主源）；更早日期只能靠备份恢复或走交易所
+  官方补缺（fuyao `date` 仅一年内是硬边界）。
+- **口径变更**：`buy/sell/net` 变为同花顺聚合口径（上游 `buy_value`/`sell_value`/
+  `net_value`），深市/北交所与交易所官方系统不等（fuyao ≥ 官方，最大 +8,503 万元 /
+  +1,415 万元）、沪市近同源（差在 float32）；跨源金额**不可互比**，对拍容差固定
+  `0.01 万元 + float32 半 ulp`（严格相等不可用——库内列是 `real`）。
+- **`total_amount` 置 NULL**：fuyao 没有「买前五 + 卖前五合计」的对应字段（文档的
+  `amount` 语义是全日成交额且实测 235/235 未返回）→ 不伪造，也不写 `buy + sell`。
+- **只落 `range_days == 1`**：`range_days` 实测取值 `1`/`3`/`10`（`10` 官方文档未列），
+  `3` 与 `10` 都是区间累计事实，**不落 `lhb_basic`**，只计数披露
+  （`range_days_dropped=10:3,3:16`）。代价：官方**区间类**上榜原因的席位明细也没有
+  父记录 → 同轮丢弃并披露（`range_reason_rows`、`detail_rows_unparented`）。
+- **`lhb_reason` 与业务键**：fuyao 无上榜原因（`limit_reason` 是涨跌停题材，**不冒充**）
+  → 用**同日交易所官方披露的上榜原因**（官方披露承载方整轮失败 → 当日不出行，不写空原因
+  行）；无官方原因的行（科创板 `688xxx`、可转债等
+  多原因多行」语义保持（每行金额为同一条 fuyao 聚合金额，与存量官方多原因行同构）。
+- **科创板/可转债从「无」变「有」**：库内 `lhb_basic` 整表 3,745 行零条 `688xxx`；
+  fuyao 单日集 100% 覆盖库内单日行并多出科创板与 1 只可转债 → 属**覆盖口径变化**，
+  已披露、不伪造、不硬删，也**不得写成「修正历史」**。
+- **席位明细仍由交易所官方承载**：fuyao `dragon-tiger-stock-institution` 只有席位
+  索引（`{name, department_id}`，`department_id ≠ seat_code`）+ 机构聚合金额，**无逐席
+  金额**、`org_buy_num` 与金额不自洽 → 不当明细用；明细期望父行按「有官方上榜原因的
+  父行」判定（空 `lhb_reason` 的 fuyao 独有行不计 `detail_missing`，否则每日假报缺口）。
+- **混存与归因**：`lhb_basic`/`lhb_stock_detail` **无 `source` 列**（ADR 0026 §5.5）→
+  当日承载源只写台账 `collection_log.detail`（`lhb_basic_source=fuyao;
+  lhb_detail_source=exchange; lhb_switch=20261221; range_days_dropped=...;
+  fuyao_only_rows=...; range_reason_rows=...; detail_rows_unparented=...`），
+  响应另带 `lhb_disclosure` 与 `note`。**不得从单条台账反推整表来源**——同表混存，
+  逐日按切换日 + 台账归因。新增披露字段都是台账 detail 片段，不改表、不加列。
+- **`lhb_stock_statistic` 混合窗口**：60 日历日重算窗口跨切换日（`交易日 ∈ [切换日,
+  切换日+60 天]`）时，快照是「前段交易所官方口径 + 后段同花顺聚合口径」的混合口径
+  窗口——**统计公式未改**，响应 `lhb_disclosure.statistic_window` 与台账
+  `statistic_window=mixed(<起>~<止>,switch=20261221)` 明确披露。
+- **不落库的 fuyao 独有字段**：`net_rate`/`hot_rank`/`concept_list`/`org_net_value`/
+  `hot_money_net_value`（上游已算 UD）与 `change`（小数涨跌幅，×100 换算未拍板）——
+  本票不加列、不落库，要落另立票（schema 变更 + 消费方）。
+
+### 未变部分（存量行与窗口外仍适用）
+
 - **金额**：全库万元（ADR 0006）。交易所席位明细为原始元，适配器映射层
-  ÷1e4 收敛。lhb_basic 的 buy/sell/net 为**买前五/卖前五席位合计**（东财
-  同口径），`total_amount = buy + sell`（与存量行一致）；全日成交金额随行
+  ÷1e4 收敛。**交易所官方口径**下 lhb_basic 的 buy/sell/net 为**买前五/卖前五席位
+  合计**（东财同口径），`total_amount = buy + sell`（与存量行一致）；全日成交金额随行
   携带 `day_amount` 元数据键仅供对拍（非落库列，repository 忽略）。
 - **close_price / change_percent**：交易所官方汇总不提供（披露文本中的
   "偏离值"是偏离基准的数值，≠ 个股涨跌幅，**不伪造**置 null）。需要时可与
@@ -173,9 +246,13 @@ fetch/backfill 模式 JSON 示例：
   小节处理。非 A 小节（B股/封闭式基金）汇总行不落 basic，也**不进入席位解析**
   （此前会掉进席位正则变成垃圾席位）。个股席位块只绑定**本情形**内尚未绑定的
   同代码汇总行；找不到即跳过并告警，绝不跨情形串挂。
-- **链序**：单日 `default_lhb_adapters()` 保持交易所官方单源；历史
-  `default_lhb_history_adapters()` 在深圳组合同花顺主采，成功时不请求深交所，
-  失败才由官方补缺，沪市/北交所仍走官方。显式 `--fallback ths` 只启用其他
+- **链序**：两条链的唯一成员都是**组合适配器 `FuyaoLhbAdapter`**（ADR 0027）——
+  按目标交易日做**两道闸门**的分流判定（切换日 + 一年窗口，`lhb_fuyao_carried`）：
+  切换日起且在窗口内 `lhb_basic` 取 fuyao、席位明细取交易所官方；**切换日之前**与
+  窗口外整日交回交易所官方。单日 `default_lhb_adapters()` 的交易所官方是纯官方实例；
+  历史 `default_lhb_history_adapters()` 的 `exchange` 在窗口外**深圳仍组合同花顺主采**
+  （成功时不请求深交所，失败才由官方补缺，沪市/北交所仍走官方），而窗口内的
+  `detail_exchange` 是**纯交易所官方**实例（不为席位明细发同花顺网页请求）。显式 `--fallback ths` 只启用其他
   市场后备，同花顺同一日期页面缓存复用，不重复请求。深交所官方汇总/个股明细
   与上交所交易文件均有最多 3 次（0.5/1 秒退避）的防御性重试。同花顺
   buy/sell/net 的上游元/万元/亿元与普通行 `day_amount` 均统一为万元；累计行
@@ -189,7 +266,8 @@ fetch/backfill 模式 JSON 示例：
 
 ## 落库与回滚
 
-单日实时 CLI 写 basic、沪深席位详情、两个营业部榜与 statistic；历史回溯写
+单日实时 CLI 写 basic、沪深席位详情、两个营业部榜与 statistic（窗口内 basic 来自
+fuyao、席位明细来自交易所官方；营业部两榜与 statistic 路径未变，ADR 0023/0027）；历史回溯写
 basic、沪深详情与 statistic，并在运行开始时写一份营业部两榜当前快照（按
 `trade_date` 整体替换），另写 append-only 台账 `collection_log`。实际重抓日
 按日替换，完整保留日不重写也不新增采集台账；只补详情时 basic 不变。恢复旧值须
@@ -224,7 +302,7 @@ DELETE FROM lhb_stock_statistic WHERE trade_date = '20261020';
 
 ## 验证
 
-- 单元/集成：`.venv/bin/pytest tests/adapters/test_lhb_parsers.py tests/adapters/test_lhb_exchange_adapter.py tests/cli/test_lhb_tools.py`
+- 单元/集成：`.venv/bin/pytest tests/adapters/test_lhb_parsers.py tests/adapters/test_lhb_exchange_adapter.py tests/adapters/test_fuyao_lhb_adapter.py tests/cli/test_lhb_tools.py tests/cli/test_lhb_fuyao_primary.py`（**全离线**：fixture 手写自官方文档形状与 #303 实测字段面，fake 注入，零真实上游请求）
 - 全量：`.venv/bin/pytest tests/`（PG 不可达自动 skip）
 - 真实冒烟（写测试库，不写业务库）：
 

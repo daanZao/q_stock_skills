@@ -1,0 +1,36 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "6f0bae6d845943d895beb7fc5bb94d25",
+  "data": {
+    "thscode": "002467.SZ",
+    "trade_date": "2026-12-18",
+    "item": [
+      {
+        "range_days": 1,
+        "start_date": "2026-12-18",
+        "end_date": "2026-12-18",
+        "org_buy_value": 20209880.0,
+        "org_sell_value": 80857109.86,
+        "org_net_value": -60647229.86,
+        "org_buy_num": 0,
+        "org_sell_num": 1,
+        "org_net_rate": -0.01378243,
+        "buy_departments": [
+          {"name": "深股通专用", "department_id": "a3f4c2ec68cc685c"},
+          {"name": "国信证券股份有限公司浙江互联网分公司", "department_id": "T0001234"},
+          {"name": "东方财富证券股份有限公司拉萨金融城南环路证券营业部", "department_id": "T0045678"},
+          {"name": "东方财富证券股份有限公司拉萨团结路第一证券营业部", "department_id": "T0045679"},
+          {"name": "国泰海通证券股份有限公司北京知春路证券营业部", "department_id": "Q0012345"}
+        ],
+        "sell_departments": [
+          {"name": "国新证券股份有限公司北京分公司", "department_id": "Q11D6789"},
+          {"name": "机构专用", "department_id": "THS59"},
+          {"name": "深股通专用", "department_id": "a3f4c2ec68cc685c"},
+          {"name": "国泰海通证券股份有限公司北京安贞门证券营业部", "department_id": "00217830"},
+          {"name": "国泰海通证券股份有限公司上海静安新闸路证券营业部", "department_id": "Q0012346"}
+        ]
+      }
+    ]
+  }
+}

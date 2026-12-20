@@ -2,7 +2,7 @@
 
 本字典回答五个问题：这张表是什么、从哪里来、谁在读、按什么日期查询、以后如何重新取得或重算。迁移真源以 `src/qstock_cli/sql/` 为准；`scripts/qstock_schema.sql` 是由其生成的空库安装快照，二者通过空库 catalog 对比保持一致。本文件不复制整段 DDL。
 
-> **职责与配置时点（2026-12-16 #238/#239）**：CLI 是唯一市场数据写方；当前 MCP 恰好 14 工具（#294 票 A 新增 `query_amount_rank` 全市场按日成交额排行），只做市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传，已退出 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个旧写工具（核心 `tools_*` 保留供 CLI 调用）。CLI 当前共 28 个命令，新增 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）和 `sw-meta`，以及热榜快照 `hotpool`（#292，ADR 0025）；`sw-dict`（本地文件或在线）与 `sw-meta` 写路径显式执行 `ensure_schema`。轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。市场采集与派生只经 CLI。MCP 的 11 个 DB 工具只读受限账号 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），CLI/核心默认 `PG_DSN`；受限角色与验证见 `docs/mcp-pg-role.md`，生产授权未执行。空库 schema 初始化使用生成型 `scripts/qstock_schema.sql`，存量库迁移仍只经 CLI。
+> **职责与配置时点（2026-12-16 #238/#239）**：CLI 是唯一市场数据写方；当前 MCP 恰好 14 工具（#294 票 A 新增 `query_amount_rank` 全市场按日成交额排行），只做市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传，已退出 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个旧写工具（核心 `tools_*` 保留供 CLI 调用）。CLI 当前共 29 个命令，新增 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）和 `sw-meta`，以及热榜快照 `hotpool`（#292，ADR 0025）与 qfq 事件旁证 `qfq-event-witness`（#314，只读）；`sw-dict`（本地文件或在线）与 `sw-meta` 写路径显式执行 `ensure_schema`。轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。市场采集与派生只经 CLI。MCP 的 11 个 DB 工具只读受限账号 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），CLI/核心默认 `PG_DSN`；受限角色与验证见 `docs/mcp-pg-role.md`，生产授权未执行。空库 schema 初始化使用生成型 `scripts/qstock_schema.sql`，存量库迁移仍只经 CLI。
 
 ## 1. 阅读约定
 
@@ -99,6 +99,40 @@
 | `conclusions` | 业务产物 | `trade_date` | 只能备份/原产物恢复 | 未专项验证 |
 | `collection_log` | 系统记录 | `trade_date` + 起止时间 | 只能备份恢复 | 未专项验证 |
 
+> **fuyao（同花顺官方数据服务）分级**（Spec [#300](https://github.com/daanZao/q_stock_skills/issues/300)、决策 ADR 0026、证据 `docs/research/2026-12-19-ths-fuyao-source-triage.md`）：A 替换候选 2 表（`stock_daily_raw`、`stock_list`）｜已替换 1 表（`zt_pool`）｜B 灾备 2 表（`index_daily`、`market_indices`）｜C 不可替换 18 表。逐表依据见 §3.1，逐表明细的 **fuyao 分级** 行给出该表一句结论。
+
+### 3.1 fuyao 分级依据（为何 A / B / C）
+
+判据不是「哪个源更权威」，而是四项：**字段面逐列等价性、历史深度、口径差异、请求成本与未验证限流**。**C 不是「质量差」**，是下面四类理由之一拍定（ADR 0026 §2）。
+
+| 级 / 理由 | 表 | 依据 |
+| --- | --- | --- |
+| **A 替换候选** | `stock_daily_raw`（有条件）、`stock_list` | 字段面等价或严格更全；换源前必须先有字段级对拍证据（V3/V4 未验证）。`stock_daily_raw` 六列无源、停牌无行 → D1 拍板**暂不换主源**；`stock_list` D2 拍板换（#311） |
+| **已替换** | `zt_pool` | #269/#271 已换源 fuyao 官方 REST（ADR 0024）；池接口只「今日 −1 年」滚动窗口 |
+| **B 灾备** | `index_daily`（仅近 5 个自然年窗口内）、`market_indices` | 能提供可用子集但受深度 / 字段硬边界；**只作显式 `--fallback fuyao` 降级、默认关闭、不进自动 fallback 链**，降级必须披露缺失字段（ADR 0026 §5） |
+| **C 口径不同** | `stock_daily_qfq`、`market_boards`、`sw_board_valuation`、`sw_industry_class`、`lhb_basic`/`lhb_stock_detail`（主源）、`zt_pool` 旧源历史行 | 差额法 ≠ 乘数法（ADR 0021）；申万 ≠ 同花顺分类体系且 `market_boards` 唯一键不含 source；聚合口径不能冒充交易所原始披露；官方池含 ST 的口径变化不可「修正」旧行 |
+| **C 深度不够** | `index_daily`（全历史）、交易日历、`zt_pool`/`lhb` 一年窗口外 | 指数历史仅近 5 个自然年滚动下界；龙虎榜/热榜/交易日历只一年内；A 股公开 K 线只有 `1d` |
+| **C 字段面不够** | `market_snapshot`、`market_indices`（量比）、`stock_daily_raw`（六列） | 缺总/流通市值、换手率、振幅、量比、名称；量比无源；dump 缺 `preclose`/`amplitude`/`change_percent`/`change_amount`/`turnover_rate`/`tradestatus` |
+| **C 本地事实 / 无端点** | `qfq_backfill_commit`、`collection_log`、`conclusions`、`strong_stocks`、`lhb_stock_statistic`、`hot_pool`、`lhb_yyb_capital`、`lhb_yyb_most`、`sw_industry_meta`、`news_items` | 本地运行史、派生结果、业务产物、本地种子或不同产品；`hot_pool` 是 fuyao 唯一源（没有替换问题，但过去时点不可回补）；yyb 两榜无「当前累计榜」端点 |
+
+非表数据面：`get_fundamentals` 的**财务 sections** 为 A（D3 拍板以同花顺为主，#312，须以新 section 名共存，透传契约见 ADR 0005/0022 §5）；**估值日序列**为 C（fuyao 只有 `valuations/snapshot` 最新）；**交易日历**为 C（深度）/ B（近一年校验）；**端内专用 13 端点不可用**——`capital-flow/*`、`high-frequency/*`、`chip-shape-*`、`turnover-prediction-snapshot`、`a-share-index/capital-flow/intraday`、`baseinfo/new-concepts`、`fund/etf-flow/*`、`futures/fundamentals/*`、`news/events/search`：官方文档有字段说明页，但 API Key 不赋予端内专用能力调用权限，分钟 K / tick / Level-2 / 港美股 / 研报原文不在公开范围。「文档里有端点」不等于「能接」。
+
+未验证项（V1–V10；**单样本不外推、长期稳定性仍待验证，不得写成已验证结论**；证据 `docs/research/2026-12-20-fuyao-field-parity-302.md` §5）：**仍待验证**——限流秒限额/日额度/并发（V1）、dump 更新时点（V2）、`daily-k` 全量行数与 10 年起点（V3）、龙虎榜同日口径（V6）、复权因子公式（V8）、数据授权条款（V9）、错误码文档自相矛盾（V10）；**已证实（限单次样本）**——清单集合差（V4：2026-12-20 10:27 CST 一次 `limit=10000` 请求得 5,587 条、1 请求取尽，与库内 5,583 交集 5,580、仅同花顺 7、仅库内 3；集合随新股上市与 ST 变动逐日可能变化，长期稳定性与刷新时点仍待验证）、指数 5 年窗口下界行为（V7：2026-12-20 000300.SH 两次请求样本，越界 `start=2020-01-01` 返回 `code=1003` + `data=null`，**不是静默截断**；精确到日/秒的下界边界与其他 6 只/其他 `thscode` 形态待验证）；**部分证实（静态对照、零上游请求）**——`index_id` ↔ sections 映射（V5：24 个 `index_id` 分 5 能力块、块级与语义映射已定，三报表字段面严格超出 `profit`/`growth`；新浪摘要 80 指标的逐 `index_id` 覆盖率仍未验证）。
+
+### 3.2 已落库数据中任何上游都重建不了的清单
+
+下面这些**不是 fuyao 抢不走的，而是任何上游都重建不了**的：换源、重抓或覆盖都会造成永久丢失。它们的保护手段只有备份与恢复保真检查（`restore-backup` / `restore-verify`，#221，手册 [restore-acceptance-cli.md](restore-acceptance-cli.md)）——**不得为了换源而重抓或覆盖**。清单来自 Spec #300 与研究报告 §4；括号内数字是 2026-12-19 只读盘点的时点证据，不是永久定义。
+
+- `collection_log`（append-only 运行史，故意非幂等）与 `qfq_backfill_commit`（run_id 绑定的提交台账）。
+- `conclusions`（agent 业务产物，证券上游不会回来）。
+- `hot_pool`（当前榜无历史端点，只有执行过的自然日有行，跨日不可回填）。
+- `lhb_yyb_capital` / `lhb_yyb_most`（接口无日期参数、仅取当前累计榜，错过时点不可回补）。
+- `market_snapshot` 与 `market_indices` 只能取得执行时刻的当前截面（盘点时 `market_snapshot` 只有 3 个交易日、`market_indices` 14 行）。
+- `market_boards` 的 **current 行**（`source=NULL`，盘点时 20261218 的 155 行）：只代表采集时刻截面，与可按日期重取的 trend 行不同。
+- `stock_list` 的历史版本（无业务日期轴，按 code upsert 不删除缺席代码，不能重建历史 Universe）。
+- `stock_daily_qfq` 的 `upstream_qfq` 与 `local_reanchor` 行：是特定锚与重锚路径的产物，用 baostock 重抓会**重锚**（不是同一张表）。
+- `stock_daily_raw` 的冻结边界（首行 20261207）与「2026-12 之前的重锚行在本库没有事件日账依据」（`stock_qfq_event` 只覆盖 20261207 起的事件日）。
+
 ## 4. 逐表明细
 
 ### 4.1 个股、指数与复权
@@ -107,19 +141,21 @@
 
 - **含义/键**：9 个主要指数的发布点位日线，键 `(index_code, trade_date)`；不应用个股前复权模型，因此无 `adj`。指数自身的成分调整和除数修正属于指数编制规则，不能与个股复权混称。
 - **角色**：长期历史、当日日终行情和分析窗口的事实源；目标 close 复盘的指数收盘、20/60 日窗口、相关性和量价均以此表为准。
-- **何时写/来源**：init 建历史底座；`index` 按区间或当日补抓；morning 仅在尾行落后目标日时补抓。当前链为腾讯 → baostock，已覆盖目标日的尾行会直接跳过，不保证 baostock 次晨复核。
+- **何时写/来源**：init 建历史底座；`index` 按区间或当日补抓；morning 仅在尾行落后目标日时补抓。当前链为腾讯 → baostock，已覆盖目标日的尾行会直接跳过，不保证 baostock 次晨复核。显式 `index --fallback fuyao`（默认关闭、不进自动链，ADR 0026 §5）时，主源链全败且目标区间在近 5 年窗口内才降级写 `source='fuyao'`（手册 `docs/fuyao-fallback-cli.md`）。
 - **读方**：query_index_daily、daily-review、SEPA 和指数覆盖核验；SEPA 只有历史不足时才以 market_indices 快照降级。
 - **字段来源**：OHLCV、amount、turnover 为 U；腾讯涨跌和振幅为 L，baostock 部分字段为 U 或 NULL；source 为 M。
 - **获取边界**：按指数和日期重取，T+0、尾行补抓和换源可修订；upsert 不清理上游撤掉的历史行。
+- **fuyao 分级**：**B（仅近 5 个自然年滚动窗口内）**——`a-share-index/prices/historical(-batch)` 指数历史只有近 5 年滚动下界，全历史（1990 起）仍是 C；只作显式 `--fallback fuyao` 降级并写 `source='fuyao'`，越界不降级只报错（ADR 0026 §5.2，V7 未验证）。
 
 #### `market_indices`
 
 - **含义/键**：指数实时/收盘截面，键 `(trade_date, index_code)`；不是指数历史日线，也不要求连续交易日覆盖。
 - **角色**：盘中报价、原始量比和当前 SEPA 降级快照。当前生产适配器只取 9 大指数，旧东财路径曾留下更广泛指数代码，不能把存量代码数当作当前采集 Universe。
-- **何时写/来源**：CLI `close` 经 `fetch_board_snapshot(indices)` 核心调用触发（当前仅 CLI 写），当前链为腾讯批量报价 → 新浪，并含主要指数白名单补漏。
+- **何时写/来源**：CLI `close` 经 `fetch_board_snapshot(indices)` 核心调用触发（当前仅 CLI 写），当前链为腾讯批量报价 → 新浪，并含主要指数白名单补漏。显式 `close --sections indices --fallback fuyao` 时主源链全败才降级取 fuyao 当日截面，本表无 `source` 列 → 每次降级写一行 `collection_log` 归因。
 - **读方**：当前 daily-review、SEPA 指数降级和 query_board_data。
 - **字段来源**：腾讯行情和量比为 U/UD，新浪部分涨跌字段为 L；本表没有行级 source。
 - **获取边界**：仅取当前，历史日期被实时 section 防线拒绝。目标 close 不消费本表，其当日 0 行不得被用来判定 `index_daily` 或 close 指数数据缺失。
+- **fuyao 分级**：**B**——指数快照能填 OHLC/涨跌/振幅，但缺 `volume_ratio`（量比）、`data.timestamp` 是响应时刻而非行情日；显式降级时 `volume_ratio` 置 NULL 并披露、`trade_date` 取本地交易日历，本表无 source 列（ADR 0026 §5.5/§5.7）。
 - **覆盖差异示例（2026-11-18 只读核验）**：000905 在 `index_daily` 有 5,311 行（20050104–20261117），在 `market_indices` 只有 5 个采集日（20261009–20261019）；5 个重叠日收盘点位全部一致，成交额仅小数舍入差。这是历史日线与有限快照采集范围不同，不是同一数据集的行数冲突。
 
 #### `market_snapshot`
@@ -130,6 +166,7 @@
 - **当前读方**：query_snapshot、当前 daily-review 与 limit-up-analysis；close 当前仍用其做广度、成交额和前 75，涨停子技能用市值/PE 做启发式归因，这些是当前实现而非目标消费。
 - **字段来源**：行情、估值、市值为 U/UD；广度和成交额聚合在查询时计算，不是本表物化列。
 - **获取边界**：仅取当前；API 日期与请求日期不符即拒收。目标 close 的就绪检查不查询本表，其当日 0 行不得判为 close 数据缺失；市值/PE 等无法从日线派生的增强项必须删除、独立降级或另找事实源。
+- **fuyao 分级**：**C（字段面不够）**——fuyao 快照缺总/流通市值、换手率、振幅、量比、名称；PE/PB 需另调 `valuations/snapshot` 且仅最新（Spec #300）。
 
 #### `stock_daily_qfq`
 
@@ -138,6 +175,7 @@
 - **读方**：`query_daily_qfq` 纯读本表，无 adj、无上游自愈、免 baostock 租约；OHLC/preclose 在响应中以字符串保留 10 位，避免 JSON float 丢精度，并按股票披露全部未决 pending 和分原因文案。北交所、沪深 B 股及其他默认 Universe 外代码返回 `empty_kind=outside_qfq_universe` 与具体 `bse_excluded/unsupported_stock_code` 原因，不冒充普通空数据；若未来 opt-in 股票已有 qfq 行则正常查询，不被排除短路。#216 后四个 skill 与 indicator-tools 只经本工具消费日线，并传递 pending、混合隔离和 Universe 排除。close 只读汇总全市场 pending，零上游请求且不因此改变退出码。`qfq-backfill` 的提交前/后业务哈希也读本表；#253 恢复基线读取滞后票窗口业务行，重算哈希并与提交台账互证。#223 `direct-export` 的历史冻结链接口保留结果行读取兼容，`direct-restore` 在独立哈希与目标门禁后恢复本表；#235 后不支持为新数据生成 qfq 冻结交付。本表是唯一对外日线服务，调用链为 `server.py:query_daily_qfq` → `tools_daily.query_daily_qfq` → `repository.select_daily_qfq`；raw 不具有公共查询入口；#294 票 A 另增 `query_amount_rank`（按单个交易日读全市场 `amount` 降序前 N，`amount` NULL 行剔除、同额按 `stock_code` 升序决胜，单位万元 ADR 0006），是 §四「成交额前 75」与 30 日上榜次数逐日重排的读侧来源（#294 M8）。#226 已交付整窗隔离：窗口内任一 `adjustflag=3` 时查询与事件重锚均明确拒绝 `mixed_adjustflag`，不返回其中的 `2` 行，不进入 pending 自动补偿。
 - **字段来源**：纯 `2` 初始化 OHLC/preclose 为上游 qfq，numeric 保留 10 位；混合响应中各价格行按 `adjustflag` 区分实际上游口径，不能统称为 qfq。日常新行从 raw 恒等复制，事件仅本地乘算未隔离窗口的事件日前 OHLC/preclose。volume/amount/turn/tradestatus/pctChg/isST 不从 back 或事件因子派生；amount 元转万元、volume 为股。source/value_origin/qfq_anchor_date/adjustment_status 为 M。初始化 value_origin=upstream_qfq 只表示来自 qfq 初始化请求；纯 `2` 响应 anchor 为该票实际最大交易日，候选事件核验通过或单票刷新成功后全股统一推进到事件日，无事件新增行继承当前锚；混合响应整窗 anchor/status 均为 NULL；正常状态为 NULL，异常状态只取 factor_unverified/reanchor_pending。
 - **获取边界**：初始化/人工刷新需完整单票响应，可重取但会重锚历史；重复执行不得产生重复键或窗口外删除。通用 backfill 保持全 `2` 校验，历史 #226 独立暂存导入曾接受任意 `2/3`，refresh 只接受纯 `2` 并用于解除隔离；其他源更正不在本期范围。#210/#212 证据来自 fake 适配器 + qstock_test，不证明生产可用；#211/#226 已完成 qstock_test_qfq 全市场响应归档与混合隔离验收。全市场默认只覆盖沪深 A 股（排除北交所 4/8/9，ADR 0021 §1.1），归档覆盖也不等于可用 qfq 覆盖。人工生产重置清空本表后必须停服，零行和零 pending 不代表健康；历史路径为 #217 硬验收、#223 冻结导出、#218 导入并追赶冻结后缺口、#219 验收后恢复服务。#218 已在 qstock_prod 完成 20120101–20261204 冻结产物导入和 20261207–20261211 有界追赶，最终 13,110,852 行、5,226 股、pending 0，58 只混合窗口哈希不变；#219 已完成只读切读验收。#235 退役三个一次性顶层命令并保留历史证据。#250 以轻量恢复基线支持通用恢复后追赶，从 `T+1` 处理到显式 `end`；#253 允许提交台账与现库业务哈希互证的 `verified_commit_lag` 进入基线，但不抹除该票 `T` 及以前的覆盖缺口，也不把原因写成停牌/退市。窗口内新出现的股票只增补窗口数据，不回抓 `T` 及之前历史。#221 已完成生产 `qstock_prod` 的实际备份恢复与恢复保真验收。
+- **fuyao 分级**：**C（口径不同）**——fuyao `adjust=forward` 是差额法，本表是 baostock `foreAdjustFactor` 乘数法（ADR 0021）；因子公式文档未写、REST 事件流缺 `event_type`/`record_date`/`adjust_factor`，重锚语义无法映射（ADR 0026 §2，V8 未验证）。
 
 #### `stock_qfq_event`
 
@@ -146,6 +184,7 @@
 - **读方**：`append_daily_qfq` 的幂等判据，以及历史缺行补写前对更晚已处理事件的拒绝门禁；普通 qfq 查询不读此表。
 - **字段来源**：股票代码、除权日、fore_latest 为 U；event_factor、source、created_at 为 L/M。fore=1 的事件保留证据但不改写历史价格。
 - **获取边界**：历史 fore 可随新锚点重算，因此每次事件重新查询单票历史，不把本表绝对值当永久缓存；精确已应用事件集合仍需本地保留。#217 有 18 条隔离验收事件；#218 在 qstock_prod 的 20261207–20261211 追赶上登记 44 条事件并逐票恢复，pending 为 0；长期上游可用性不据此推断。#250 的恢复基线允许本表最大事件日早于行情基线日 `T`，但禁止晚于 `T` 的事件；恢复点已有事件继续按业务键防重，不重复重锚。该能力已实现，#221 已完成生产 `qstock_prod` 的实际备份恢复与恢复保真验收。
+- **fuyao 分级**：**C（主源）/ B（仅事后旁证）**——`corporate-actions/adjustment-factors` 不返回 `event_type`/`record_date`/`adjust_factor`，只适合事后比对同期有无分红/送转事件以检测漏登记，**不写事件行、不参与重锚**（ADR 0026 §5.2）。
 
 #### `qfq_backfill_commit`
 
@@ -154,6 +193,7 @@
 - **读方**：`qfq-backfill --resume` 的恢复矩阵；`query_daily_qfq` 与事件重锚的混合窗口判据；#223 `direct-export` 的响应/提交信任链与 `direct-restore` 的台账恢复核验；#215 coverage 复用同一混合窗口判据；#253 恢复基线只读最新提交，并与当前窗口业务行哈希、行数、首末日和 anchor 互证后记录 `verified_commit_lag`。不供 close 或 skills 直接读取。
 - **字段来源**：全部为本地运行元数据（run_id/窗口/哈希/行数/日期），不含上游行情值；哈希算法版本随 manifest 固定。旧行的 window 为空，新运行按同窗口比对。
 - **获取边界**：只能备份恢复，不能从上游重取；常规历史运行台账保留，新的同窗口运行使用新 run_id，不覆盖旧行。人工生产重置是唯一例外：#214 SQL 在单独导出后备份清空该活台账，避免同窗口重建被旧 target hash 判为 commit_conflict；清空后禁止旧 manifest/resume。
+- **fuyao 分级**：**C（本地系统记录）**——提交台账无对应端点，只能备份恢复。
 
 #### `stock_daily_raw`
 
@@ -162,6 +202,7 @@
 - **读方**：`append_daily_qfq` 读取当日 raw 并恒等追加 qfq，事件核验读取相应事件点的 raw/qfq；coverage 以 `adj=none` 独立核验 raw 日期覆盖，不继承 qfq pending 或隔离状态。MCP、skills 和 indicator-tools 不直接读取本表。
 - **字段来源**：baostock OHLC、preclose、量额、pctChg、tradestatus、turn 为 U；source 为 M。amount 元转万元、volume 为股；内部 raw 读取保留库内 amplitude/change_amount，上游未提供的字段保持 NULL。
 - **获取边界**：常规按业务日期重取并支持修订，preclose 是除权参考价，不恒等于上一 raw close；请求失败不能当空日。人工生产重置后只追赶 `(冻结截止日, 恢复目标日]` 的权威 raw 并持续积累，不补冻结截止日前历史、不从 qfq 反推。#218 已在 qstock_prod 实施该边界，#219 已完成只读切读验收。#250 的通用恢复基线允许恢复点已有 raw；非空 raw 最大交易日必须等于 qfq 基线日 `T`，不对齐时零上游、零写入拒绝。该能力已实现，#221 已完成生产 `qstock_prod` 的实际备份恢复与恢复保真验收。
+- **fuyao 分级**：**A（有条件，暂不换主源）**——`dump/market-dumps/daily-k(-10d)` 的 `open/high/low/close/volume/amount` 六列等价，但缺 `preclose`/`amplitude`/`change_percent`/`change_amount`/`turnover_rate`/`tradestatus` 且停牌股无行；D1 拍板主源仍 baostock，且本表**不在** `--fallback fuyao` 作用面白名单内（ADR 0026 §4/§5.2，V2/V3 未验证）。
 
 ### 4.2 板块、涨停与强势股
 
@@ -174,6 +215,7 @@
 - **与自算板块的区别**：`query_sw_board_daily` 是“申万成分字典 × 库内个股 qfq”的查询时成交额加权聚合，`basis=sw_amount_weighted`，不写 `market_boards`。#224/#215 交付的计算与公共入口仅保留研究/诊断用途；2026-12-10 起正式报告和四个 skill 在任何日期都不消费自算，恢复消费须 #228 对齐研究和新的明确决策。两条链不能混称，也不能拼接序列。
 - **读方**：query_board_data、daily-review 和 limit-up-analysis；#223 `direct-export` 只冻结 industry_l1/l2 的 trend 历史与 current 截止日行，`direct-restore` 恢复同一来源口径。daily-review 当日只读 current、历史只读 trend；current/trend 缺失只披露，官网结构性不提供的涨跌平家数/成分覆盖/停牌统计不设报告栏目。
 - **获取边界**：trend 可按日期重取，current 仅取当前。实时、回补和退役留档不能混成同口径；`NULL` 还可能包含旧东财实时留档，必须结合 `board_type`、业务日期和台账判断。upsert 不清理改名或消失板块。
+- **fuyao 分级**：**C（口径不同）**——申万分类体系与同花顺指数体系不可互换；唯一键不含 source，复用 `board_type` 会被 `ON CONFLICT DO UPDATE` 静默覆盖申万行、复用 `industry/concept` 会覆盖 ADR 0013 只读留档；同花顺指数还缺涨跌家数/领涨股/资金流/量比/换手率（D5 拍板先不动，ADR 0026 §4）。
 - **时点证据（2026-11-19 只读核验）**：表内 `swsresearch` 的 industry_l1/l2 合计 16,120 行；`NULL` 的 concept/industry 合计 1,002 行且均为 20261013 留档。该分布只描述当前库，不改变上述 current/trend 代码契约。
 
 #### `zt_pool`
@@ -183,6 +225,7 @@
 - **读方**：limit-up-analysis、daily-review 和强势股自算；#223 `direct-export` 逐交易日核对 `zt_pool` 三池成功/空结果台账后冻结，`direct-restore` 恢复行与对应台账（冻结族按旧 17 列，需按 #273 以 22 列重做）。
 - **字段来源**：换源后（#269/ADR 0024）`latest_price`←`last_price`、`limit_up_time`←`limit_up_time`（上游 `HH:MM` 在适配层规范化为库内 `HHMMSS`）、`consecutive_boards`←`continue_day_cnt`、`sealed_amount`←`seal_money`（元÷10000→万元，ADR 0006）、`reason_type`←`limit_up_reason`（上游 null/空→NULL）为上游直供；上游不提供的 `zt_price`、`limit_up_type`、`zb_info`、`volume`、`amount`、`industry`、`dt_price` 保持 NULL 不伪造（换源后旧源曾有来源的 `limit_up_type`、`zb_info` 与旧炸板池的 `zt_price` 在 #272 对拍归因交代）。新源另给 `is_st`/`is_new`/`max_seal_money`/`continue_day_text` 尚未落库（加列见 #270）。dt/zb 的同口径落库：`limit_up_time` 三池统一取首封（zt `limit_up_time` / dt `first_limit_time` / zb `first_seal_time`）、zb `open_times`→`zb_info` 与 `turnover`（元÷10000）→`amount`，其余无源列 NULL；官方池**含 ST**（旧 dataapi 源不含，20261218 差 7/8 只全部由 ST 解释）。#270 起另加六列承接接口字段：`is_st`/`is_new`/`max_sealed_amount`（万元）/`continue_day_text`（只有 zt 有源）与 `turnover_rate`（换手率百分数原值）/`last_limit_time`（末封时间，dt `last_limit_time`、zb `last_seal_time`；只有 dt/zb 有源）——`src/qstock_cli/sql/025_zt_pool_fuyao_columns.sql` 幂等加。**池内价格是交易日当日的未复权原始价，与 `stock_daily_raw` 同口径、不得与 `stock_daily_qfq` 比较或据其派生**（ADR 0024）。
 - **获取边界**：2026-10-20 THS dataapi 限定调研记录 4 天历史可取，这是接口样本，不是库内总覆盖或已证明的最大历史深度。2026-10-23 `qstock_test_120` 三次低频冒烟验证当日三池字段，并非深史验证；详见 ADR 0012。换源后（#269/ADR 0024）官方池接口只提供「今日 −1 年」滚动窗口（实测 2025-12-18 可取、2025-12-01 返回 `1002`），窗口之外的池历史只能来自既有库内数据、不能重采；采集参数是串行 0.5 秒最小间隔的**未验证缺省**，请求失败按官方错误处理逻辑分两份独立预算（限流 `rate_limited` 与缺失/未知 message 的 `4001`、网络错误与 `5xxx`，各 (1,2,4) 秒最多 3 次重试；`daily_limited`/`2003`/其余 `1xxx`/`2xxx` 立即致命），官方文档只公布 429+`4001` 与 `rate_limited`/`daily_limited` 语义、无任何数值，秒限额、日额度与并发上限保持「待验证」。每日一次守卫使重跑可能故意零请求。
+- **fuyao 分级**：**已替换**（#269/#271，ADR 0024）——现主源即 fuyao 官方 REST；池接口只「今日 −1 年」滚动窗口，窗口外历史不可重采；官方池含 ST 的口径变化已落库，旧源历史行不作「修正」（Spec #300）。
 - **时点证据（2026-11-19 只读核验）**：业务库现有 1,713 行、20 个有事件记录的交易日期，范围 20260914–20261019；有行日期不等于区间内每日三池均已成功采集，完整性仍须结合交易日历与采集台账核验。
 - **后续工作——THS 实测**：[调研：THS 涨停池历史覆盖与低频请求性能 #200](https://github.com/daanZao/q_stock_skills/issues/200) 验证三池历史边界、同日期重取一致性，以及限定样本串行低频下的时延、分页和成功率；不主动做并发/压力测试，未验证的上游 TPS 与并发上限保持“待验证”。
 - **后续工作——日线自算**：[Spec（待核实）：由个股日线派生收盘涨跌停与疑似炸板候选 #201](https://github.com/daanZao/q_stock_skills/issues/201) 研究以 `stock_daily_raw` 和当日有效交易制度判定收盘涨停/跌停，并以日内高/低价触及涨跌停价但收盘未封识别疑似炸板。该路线是 L 派生结果，不能提供首封时间、封单额、炸板次数或题材；存储口径由 Spec 决定，未决前不得直接混入或覆盖本表的 THS 原始事实。
@@ -195,6 +238,7 @@
 - **读方**：当前仅落库，MCP 暂无查询面（消费方另立票）；外部契约 13 工具不变。
 - **字段来源**：`list_type` 入参（U/M）、`stock_code`←`ticker`（缺/空白整榜拒绝不伪造）、`stock_name`←`name`、`rank`←`rank`、`heat`←`heat` 原串 text（文档明示保留原始字符串，不转数值、不做算术）、`rank_change`←`rank_change`（上游 `null` → NULL）、`rank_trend`←`rank_trend`（`up`/`down`/`flat`/`unknown`）、`snap_ts`←`data.timestamp`；`thscode` 不落库；热榜不返回 `is_st`、无价格/量/额字段（**没有单位换算**）；无源列一律 NULL。
 - **获取边界**：`hot-stock-list-history` 日榜（固定 Top30、仅 `rank`、滚动一年）、`hot-stock-rank-trend`、`period=hour` 小时榜均**不落库**；当前榜无法重取过去时点——只有执行过的自然日有行、跨日不可回填。限流复用 ADR 0024 的未验证缺省（串行 0.5 秒、限流/网络各 `(1,2,4)` 秒最多 3 次重试、`daily_limited`/`2003`/`1xxx`/`2xxx` 立即致命），秒限额/日额度/并发上限与热榜-三池共用额度的关系**待验证**。手册 `docs/hot-pool-cli.md`、ADR 0025、一手调研 `docs/research/2026-12-19-ths-hot-list-fuyao-api.md`。
+- **fuyao 分级**：**C（唯一源）**——本表唯一承载源就是 fuyao（ADR 0025），没有「替换」问题；当前榜无历史端点，过去时点只能备份恢复。
 - **时点证据（2026-12-19 22:17–22:20 CST，`qstock_prod` 首采，单轮样本）**：`PG_DSN=postgresql://localhost/qstock_prod qstock-scheduler hotpool` 两次执行：① 两榜同取——`hot` 榜 4 次尝试均传输层失败（connection reset / SSL EOF，网络退避预算用尽）记 `partial_error`、`skyrocket` 榜重试 1 次成功落 100 行（110 s，exit 0）；② `--list hot` 补跑 1 次成功落 100 行（6 s，无重试）。结果 `snap_date=20261219`（周六，非交易日）共 200 行：`hot`/`skyrocket` 各 100 行、rank 1..100 连续、各 100 个不同 `stock_code`；`heat` 实测为字符串原值（`hot` 纯数字如 `6129289`，`skyrocket` 带小数如 `537223.0` → text 原样落库不改写）；`snap_ts` 两榜各一个值（`hot` 1797689963572、`skyrocket` 1797689956271）；`collection_log` 增 2 行（id 89372/89373，section=`hot_pool`，status=ok，rows=100）；DDL 仅新建 `hot_pool` 表/序列/索引（public 表 27→28）。离线 fixture 手写自一手调研字段形状，与本样本口径一致。单轮样本只代表当次，不外推上游稳定性、限流额度或全量可用性；热榜与三池共用额度的关系仍「待验证」。
 
 #### `strong_stocks`
@@ -204,6 +248,7 @@
 - **字段来源**：入选集合和 reason 为 L；行情、连板和名称复制其他事实；市值和行业无真源保持 NULL。
 - **时点证据**：2026-11-19 只读核验的是 #218 生产重置前的旧业务库，当时 3,193 行、18 个有结果日期，范围 20260915–20261019，该分布不证明区间内逐日完整；#218 后 `qstock_prod` 为 20261126–20261211 共 3,284 行，全量机检 12/12 交易日与独立抽样 80 项通过，原工件 `files/qfq-production-218_20261207_20261211/derived/`；#247 只读修正溯源后的 schema 2 工件为 `files/derived-delivery-247_20261126_20261211/`，有效输入快照与输出哈希复验通过。
 - **重算条件**：需要目标日的完整价格事实、60 交易日价格窗口、10 交易日 `zt_pool` 窗口和 `stock_list`。`zt_pool` 无行必须结合采集台账区分空池与未采集，否则“近 10 日多次涨停”分支不能判为完整。#215 公共写路径与 `derived-replay` 均为事务内整日替换，空日清旧行、修订落选不残留；输入不完整时保留旧版并披露，不以单分支结果冒充完整并集。
+- **fuyao 分级**：**C（本地派生）**——规则输入是 `stock_daily_qfq` + `zt_pool`，无对应上游端点（ADR 0026 §2）。
 - **后续工作——连续窗口重放**：[Spec：strong_stocks 连续窗口重放与交付 #203](https://github.com/daanZao/q_stock_skills/issues/203) 定义整窗重放契约，[#224 派生数据完整运行、机检与抽样验证](https://github.com/daanZao/q_stock_skills/issues/224) 已交付 `derived_replay.py` + `qstock-scheduler derived-replay` 固定入口（手册 `docs/derived-replay-cli.md`）：零上游、逐日输入完整性核验、按日原子替换并清理落选旧行、断点续跑、全量机检与独立抽样；缺事实只报告缺口（`input_incomplete`），不自动转为采集，也不只计算单一分支冒充完整结果。#229 已交付 `files/direct-delivery-229_20120101_20261204/`（zt_pool 连续 13 日至 20261201）；完整运行已于 2026-12-10 在 `qstock_test_qfq` 完成（20261126–20261201 共 4 交易日、876 行，全量机检与独立抽样通过，工件 `files/derived-delivery-224_20261126_20261201/`），不宣称 2012 全历史；#215 公共 close/limitpool 已复用该固定口径核心，并只读确认原 876 行及内容哈希不变。
 
 #### `sw_board_valuation`
@@ -212,6 +257,7 @@
 - **何时写/来源**：morning 从申万 analysis report 写入；单日补写走 `sw-boards --valuation --date <日>`（只写本表 + 台账，issue #274）。query_board_data 和次日修订分析读取，当前收盘版不作为当晚必需输入。
 - **字段来源**：收盘指数、换手、PE/PB、流通市值和股息率为 U/UD，金额换算为万元。
 - **获取边界**：可按日期区间重取，但属于 T+1 修订口径，不能与 current/trend 混作同字段版本。
+- **fuyao 分级**：**C（无对应端点）**——无板块估值端点；fuyao 个股估值只有 `valuations/snapshot` 且仅最新，无历史估值序列（Spec #300）。
 
 #### `sw_industry_meta`
 
@@ -219,6 +265,7 @@
 - **何时写/来源**：CLI `sw-meta` 经核心函数 `import_sw_industry_meta` 从仓库内置 CSV 种子写入（写路径显式 `ensure_schema`）；自算板块和 coverage 读取；#223 `direct-export/reference` 冻结参考快照，`direct-restore` 在空目标恢复。
 - **字段来源**：来自固定种子，不是某日官网快照；种子合并多版本，新版名称优先。
 - **获取边界**：同一 commit 的种子可本地重放；跨版本集合可变化，upsert 不删除种子已移除代码。
+- **fuyao 分级**：**C（本地种子）**——内置 CSV 种子，不是上游快照。
 
 #### `sw_industry_class`
 
@@ -227,16 +274,18 @@
 - **读方**：`query_board_data(table="sw_industry_class", trade_date, code)`（#256，MCP 只读查询面；`effective_date <= trade_date` 取每股最新，只读 'sw' 体系，一级/二级由行业码前 2/4 位派生、名称取自 `sw_industry_meta`）、自算板块 `query_sw_board_daily` 与 #223 `direct-export/reference`。
 - **字段来源**：sw 来自申万 xls，代码和日期经本地映射；em 为退役留档。
 - **获取边界**：固定同一文件可确定重放并清陈旧行；在线 URL 只提供当前发布版本，不能恢复过去某次文件版本。
+- **fuyao 分级**：**C（口径不同 + 深度不够）**——分类体系不同；同花顺成分/反查只当前、无生效日期轴，做不了 point-in-time（Spec #300）。
 
 ### 4.3 龙虎榜
 
 #### `lhb_basic`
 
 - **含义/键**：按上榜原因拆分的龙虎榜父事件，键 `(trade_date, stock_code, lhb_reason)`；同股同日可多原因。
-- **何时写/来源**：CLI `close`、单日 `lhb` 经 `fetch_board_snapshot`/`tools_lhb` 核心调用从交易所官方披露写入（当前仅 CLI 写）；历史回溯中深圳默认 THS 主采、官方补缺，其他市场按既有后备规则处理。
+- **何时写/来源**：CLI `close`、单日 `lhb` 经 `fetch_board_snapshot`/`tools_lhb` 核心调用写入（当前仅 CLI 写）。**自 ADR 0027（#313）起一年窗口内主源是同花顺官方 fuyao REST（`dragon-tiger-list`），窗口外仍是交易所官方披露**；历史回溯窗口外深圳默认 THS 主采、官方补缺，其他市场按既有后备规则处理。窗口内 fuyao 承载的日期在台账 `source='fuyao+exchange'`、`detail` 带 `lhb_basic_source=fuyao; lhb_switch=<切换日>`。
 - **读方**：daily-review、statistic 和 coverage。
-- **字段来源**：代码、原因和可得行情为 U；buy/sell 是买卖前五席位的 L 汇总，net=buy−sell、total=buy+sell，均为 L。
+- **字段来源**：代码、原因和可得行情为 U。**交易所官方口径**（存量行与窗口外）：buy/sell 是买卖前五席位的 L 汇总，net=buy−sell、total=buy+sell。**fuyao 口径**（ADR 0027，切换日 `20261221` 起）：buy/sell/net 取上游同花顺聚合字段（`buy_value`/`sell_value`/`net_value`）元÷10000→万元，**`total_amount` 置 NULL**（上游无对应字段，不伪造），`lhb_reason` 取同日交易所官方披露的上榜原因（无官方原因者空串），只有 `range_days=1` 的当日榜落库。同表两种口径**混存**：切换日前后的行不可互相比较，也不回填覆盖。
 - **获取边界**：在上游覆盖范围内按日期重取；换源、详情子集和保留策略会影响汇总列。整表不能标为本地重算。
+- **fuyao 分级**：**主源（一年窗口内，ADR 0027 / #313 已实施）**——窗口外仍是交易所官方；口径变更、切换日、混存披露、`total_amount` 置 NULL、`range_days != 1` 不落库均见 ADR 0027。**本表无 source 列** → 换源行只能靠 `collection_log.detail` 归因，且**不得从单条台账反推整表来源**（同表混存，逐日按切换日与台账归因；ADR 0026 §5.5、ADR 0027 §10）。
 
 #### `lhb_stock_detail`
 
@@ -245,6 +294,7 @@
 - **读方**：席位分析和详情修复。
 - **字段来源**：席位、方向和可得金额为 U；`amount` 为方向金额的 L 兼容列。官方未提供的字段保持 NULL。
 - **获取边界**：可按日期重取，但受父事件、市场覆盖和详情保留规则约束；北交所、非 A 股和未知代码不强行补席位。
+- **fuyao 分级**：**仍由交易所官方承载（ADR 0027 §6）**——fuyao 席位端点（`dragon-tiger-stock-institution`）只有席位 ID/名称索引 + 机构聚合、**无逐席金额**，`department_id` 也不是交易所 `seat_code`，不得用来冒充逐席金额行。本表无 source 列（归因限制同 `lhb_basic`，ADR 0026 §4/§5.5）。**代价**：`range_days != 1` 的区间类上榜原因不落 `lhb_basic` ⇒ 其席位明细没有父记录，同轮丢弃并在台账 `range_reason_rows`/`detail_rows_unparented` 披露。
 
 #### `lhb_stock_statistic`
 
@@ -252,6 +302,7 @@
 - **写/读**：basic 写入后从本地 basic 重算；daily-review、lhb --check 和 coverage 读，无独立统计上游。
 - **字段来源**：全部为 L/M；`appear_count_3m` 实际是窗口 basic 行数，同股多原因分别计，不是自然三个月。
 - **重算条件**：目标日前 60 日历日 basic 必须完整；当日 DELETE+INSERT 可随窗口和修订自愈，缺输入时不能把短窗结果当完整统计。
+- **fuyao 分级**：**C（本地派生）**——本地重算，无对应上游端点。**切换日（`20261221`）起 60 日历日窗口跨口径**：快照是「前段交易所官方口径 + 后段同花顺聚合口径」的混合窗口，统计公式未改，响应 `lhb_disclosure.statistic_window` 与台账 `statistic_window=mixed(...)` 明确披露（ADR 0027 §8）。
 
 #### `lhb_yyb_capital`
 
@@ -259,6 +310,7 @@
 - **何时写/来源**：单日 `close`/`lhb --date` 各写一份当前快照；历史回溯与统计前置 staging 不逐日请求该榜，只在回溯运行开始时取一次当前快照写入。经 akshare `stock_lh_yyb_capital` 取得；daily-review 读取。
 - **字段来源**：排名、席位和累计金额为 U/UD；卖出、净额和均额无来源保持 NULL。
 - **获取边界**：接口无日期参数，仅取当前；写入按 `trade_date` 整体替换当日全部行（同一天多次运行只保留最后一次，消失席位不残留），子项失败时该榜不写、保留旧行；窗口内没跑过采集的交易日没有行，上游不可回补；`fetch_date` 不揭示上游统计窗口。
+- **fuyao 分级**：**C（无对应端点）**——fuyao 无「营业部当前累计资金榜」端点、无营业部枚举端点（ID 只能从机构详情反查），换不了；错过时点不可回补（Spec #300）。
 
 #### `lhb_yyb_most`
 
@@ -266,6 +318,7 @@
 - **何时写/来源**：单日 `close`/`lhb --date` 与回溯运行开始时的一次当前快照，经 akshare `stock_lh_yyb_most` 写入；daily-review 读取。
 - **字段来源**：排名、上榜次数和年内买入股票只数为 U/UD；`buy_amount` 实为“合计动用资金”（买+卖），不是纯买入。
 - **获取边界**：同 `lhb_yyb_capital`——按 `trade_date` 整体替换、仅取当前、不能由 `fetch_date` 推断统计窗口。
+- **fuyao 分级**：**C（无对应端点）**——同 `lhb_yyb_capital`：fuyao 无「当前累计上榜排行」端点、无营业部枚举端点；20261001 的 `partial_error` 是可靠性问题、不是口径问题（Spec #300）。
 
 ### 4.4 清单、资讯、结论与台账
 
@@ -276,6 +329,7 @@
 - **读方**：全量回溯、快照清单、coverage 和名称补充；#223 `direct-export/qfq` 将当时表内容固化为 Universe 参考快照，快照 artifact 不试图把本表改成历史生效轴。
 - **字段来源**：代码名称为 U，source/updated_at 为 M。
 - **获取边界**：仅取当前；按 code upsert 不删除缺席代码，不能重建历史 Universe。#219 对适配器历史缺陷误写入的 `399xxx` 指数使用 `scripts/qstock_stock_list_remove_indices_219.sql` 做一次性精确清理；该例外不改变常规 upsert 语义。
+- **fuyao 分级**：**A（替换候选）**——`meta/tickers/list` 字段面严格更全（`exchange`/`asset_type`/`currency`/`list_date`/`end_date`）；D2 拍板换主源（实施 #311，Blocked by #302），`list_date`/`end_date` 不落列（另票），旧链 `akshare → baostock` 降为显式 fallback 并披露北交所覆盖差异；集合差（V4）未对拍前不得当作已验证（ADR 0026 §4）。
 
 #### `news_items`
 
@@ -283,6 +337,7 @@
 - **何时写/来源**：daily-review、limit-up-analysis 或调用方执行 mx_search 时，从妙想当前搜索结果写入；query_news 和 daily-review、limit-up-analysis 读取。当前 SEPA 不读本表。
 - **字段来源**：内容和发布时间为 U，主体关联为调用方输入，fallback 键和时间解析含 L/M。
 - **获取边界**：搜索是问句驱动的当前结果，同问句不保证同集合。已存 raw 可再投影，不能恢复未曾搜到的资讯或历史排名。
+- **fuyao 分级**：**C（不同产品）**——妙想是问句驱动搜索 + 主体关联；fuyao 资讯域无 MCP，事件检索端点属端内专用、不可调（Spec #300）。
 
 #### `conclusions`
 
@@ -290,6 +345,7 @@
 - **何时写/读**：skill 调 save_conclusion 写入；query_conclusions 和 skill 间引用读取。payload 结构由 skill 自报，server 不校验语义。
 - **字段来源**：主体、业务日、类型和 payload 都是本地业务产物；created/updated 为 M。
 - **获取边界**：同键 upsert 会覆盖旧 payload 且无版本历史；可重复保存相同 JSON，但不能从证券上游重建 agent 文本和判断。
+- **fuyao 分级**：**C（本地业务产物）**——agent 结论不能从证券上游重建（ADR 0026 §2）。
 
 #### `collection_log`
 
@@ -297,6 +353,7 @@
 - **何时写/读**：各写路径执行动作时记录；就绪归因、断点续跑和 `zt_pool` 每日一次守卫（section 级）读取。内部日线使用 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 和 qfq 初始化/追加；qfq 事务状态与事件防重分别由 `qfq_backfill_commit`、`stock_qfq_event` 承载，不用本表代替。#223 `direct-export` 冻结申万/zt_pool 对应台账，`direct-restore` 恢复该数据族的台账快照并另写本地恢复报告，不伪造一次新采集。
 - **字段来源**：section/status/source/rows/error_kind/detail 都是一次动作的 M 摘要，detail 不是原始响应。
 - **获取边界**：故意非幂等，每次动作新增行；历史行只描述当时动作，不等于当前 pending 或覆盖状态，精确运行史只能由本地备份恢复。
+- **fuyao 分级**：**C（本地系统记录）**——本地 append-only 台账，无对应上游端点；B 级降级动作的归因只能写在本表 `detail`（ADR 0026 §5.5）。
 
 ## 5. 每日复盘：当前实现与目标消费
 
@@ -355,5 +412,5 @@
 - [静态表语义研究](https://github.com/daanZao/q_stock_skills/blob/research/database-table-semantics-20261118/docs/research/2026-11-18-database-table-semantics.md)（issue #190）。
 - [业务库只读核验](https://github.com/daanZao/q_stock_skills/blob/research/database-live-schema-20261118/docs/research/2026-11-18-database-live-schema.md)（issue #191）。
 - 分类决策：issue #192；词汇同步到根 `CONTEXT.md`。
-- 决策原因：ADR 0003（结论）、0006/0008（单位）、0007（错误语义）、0012（涨停与强势股）、0014–0017（龙虎榜）、0019（baostock 租约）、[0020](adr/0020-sw-boards-published-and-selfcalc.md)（申万官网发布、自算与 source 层级）、[0021](adr/0021-raw-qfq-event-reanchor.md)（对外 qfq、数据来源与前向事件）。ADR 0018 只作被取代决策的历史证据。
+- 决策原因：ADR 0003（结论）、0006/0008（单位）、0007（错误语义）、0012（涨停与强势股）、0014–0017（龙虎榜）、0019（baostock 租约）、[0020](adr/0020-sw-boards-published-and-selfcalc.md)（申万官网发布、自算与 source 层级）、[0021](adr/0021-raw-qfq-event-reanchor.md)（对外 qfq、数据来源与前向事件）、[0024](adr/0024-zt-pool-fuyao-official-rest-and-unadjusted-price.md)/[0025](adr/0025-hot-pool-snapshot-at-collection-time.md)（zt_pool 换源 fuyao、hot_pool 热榜快照）、[0026](adr/0026-fuyao-source-grades-and-explicit-fallback-switch.md)（fuyao 分级结论与 B 级灾备显式开关）。ADR 0018 只作被取代决策的历史证据。
 - 操作手册：`docs/daily-source-cli.md`、`docs/qfq-cli-design.md`、`docs/index-source-cli.md`、`docs/sw-boards-cli.md`、`docs/lhb-source-cli.md`。

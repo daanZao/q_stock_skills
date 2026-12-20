@@ -28,7 +28,7 @@
 
 市场数据与 schema 的生产写方是 `qstock-scheduler`；MCP 消费库内数据。资讯与业务产物是指定的 MCP 写例外，职责决策见 ADR 0022。
 
-当前边界（2026-12-16 #238）：MCP 恰好 13 个工具，已退出 #237 时点保留的四个市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）；市场数据与派生只经 `qstock-scheduler` CLI 写入，CLI 共 28 个命令，含 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）、`sw-meta` 导入命令与热榜快照 `hotpool`。`mx_search`/`save_conclusion` 保留为指定写例外。外部契约快照见 [docs/contracts/qstock-external-contract.json](docs/contracts/qstock-external-contract.json)，生成/校验脚本为 `scripts/qstock_external_contract.py`（capture/verify），黑盒测试为 `tests/integration/test_external_contract.py`。
+当前边界（2026-12-16 #238）：MCP 恰好 13 个工具，已退出 #237 时点保留的四个市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）；市场数据与派生只经 `qstock-scheduler` CLI 写入，CLI 共 29 个命令，含 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）、`sw-meta` 导入命令、热榜快照 `hotpool` 与 qfq 事件旁证 `qfq-event-witness`（#314，只读）。`mx_search`/`save_conclusion` 保留为指定写例外。外部契约快照见 [docs/contracts/qstock-external-contract.json](docs/contracts/qstock-external-contract.json)，生成/校验脚本为 `scripts/qstock_external_contract.py`（capture/verify），黑盒测试为 `tests/integration/test_external_contract.py`。
 
 ### Agent skill
 
