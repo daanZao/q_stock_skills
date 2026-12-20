@@ -40,8 +40,13 @@
     URLError、非 JSON 信封的 HTTP 错误、HTTP 200 但响应体非 JSON）与 `5000..5999`
     服务端异常——同一份网络预算内有界退避重试最多 3 次。
   * `daily_limited`（4001）：**立即致命、不重试**（今日额度已上限，官方明示停止
-    自动重试、明日再试）；`2003` 配置错误致命；其余 `1xxx`/`2xxx` 致命不重试；
-    其它未知业务码（含 HTTP 非 200 而 `code=0`）致命不重试。
+    自动重试、明日再试）。判据 `limit_message_kind`：#327 起同时命中**两种真实形态**
+    ——裸词 `daily_limited`，与官方 SDK/CLI 正则 `^User quota exceeded: daily_limited(?:;|$)`
+    的「前缀 + `;`/end」（真实样例 `User quota exceeded: daily_limited; 今日额度已达上限，请明日重试`）；
+    此前只判精确等值，真实日额度响应会掉进「4001 未知 message」白烧 3 次退避。
+    `rate_limited`（裸词或同前缀形态）与缺失/未知 message 走限流预算。`2003` 配置错误
+    致命；其余 `1xxx`/`2xxx` 致命不重试；其它未知业务码（含 HTTP 非 200 而 `code=0`）
+    致命不重试。
 - 下面这组参数是**用户 2026-12-19 决策的未验证缺省**（不是官方值、不是实测结论，
   不按「没写就是没有」处理、不做分级放量），**待验证**：
   * `MIN_INTERVAL_S = 0.5`：请求**串行**、无并发、单线程逐个发，相邻请求最短
@@ -56,6 +61,12 @@
   退避序列长度是否与官方真实限流窗口匹配（本仓库自选）。
   （#312 新接的 `financials/*` 三报表 + 指标端点的请求节奏同属这批**未验证**缺省：
   按查询发起、串行、不并发——未做过任何真实节奏实测。）
+  （#327 2026-12-20 实测样本，`docs/research/2026-12-20-fuyao-rate-limit-probe.md`：
+  `limit-up-pool` `page=1&size=1`、REST、串行、两段合计 9 次请求（`code=0` 7 次 / 传输层
+  `SSL: UNEXPECTED_EOF_WHILE_READING` 2 次即停整轮）——配置间隔 1.5s/1.0s，实测单请求
+  耗时 2.1–10.3 s，故相邻请求**起始**间隔实际 ≥2.1 s；全程无 429/`4001`、无
+  `Retry-After`/`X-RateLimit-*` 头。**单轮样本，不外推**：本轮延迟远大于配置间隔，
+  0.5 秒/秒级窗口是否安全、日额度数值仍**待验证**。）
 
 凭证：`HITHINK_FINANCE_API_KEY` 由仓库根 `.env` 或环境变量提供（`env_file`
 最小加载器，环境变量永远优先）。缺键或上游 `2003` 为**配置错误**：抛
@@ -67,8 +78,10 @@
 import json
 import logging
 import os
+import re
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 
 from qstock_core.domain.errors import FetchError
 from qstock_core.runtime import fallback as _fallback
@@ -82,14 +95,75 @@ TIMEOUT_SEC = 20
 # 凭证环境变量（仓库根 .env 或进程环境；环境变量优先，见 env_file）
 API_KEY_ENV = "HITHINK_FINANCE_API_KEY"
 
-# 见模块头注「数据源纪律」：以下三个常量是用户 2026-12-19 决策的未验证缺省，待验证。
+# 见模块头注「数据源纪律」：以下常量是用户 2026-12-19 决策的未验证缺省，待验证。
+# 它们是 **fuyao 自己的**一套参数（#327 D10 按数据源独立限速配置）：baostock 的
+# 节流/日预算住 `baostock_throttle`/`baostock_api`/`baostock_lease`（ADR 0019），
+# 妙想的日配额住 `mx_quota`（`MX_DAILY_LIMIT*`），三者互不共享预算、互不读对方的
+# 常量；改这里只影响 fuyao（隔离测试 `tests/core/test_source_rate_limits.py`）。
 MIN_INTERVAL_S = 0.5
 RATE_LIMIT_BACKOFF_S = (1.0, 2.0, 4.0)  # 4001 限流（rate_limited 与缺失/未知 message）
 NETWORK_BACKOFF_S = (1.0, 2.0, 4.0)  # 网络错误与 5xxx：与限流分开的一份独立预算
+# `Retry-After` 等待上限（#309 D10 保守节奏模板「有 Retry-After 按其等待但上限 30s」）。
+# **截至 2026-12-20 未接线**：上游至今从未返回过该头（2026-12-19 复核无 `Retry-After`、
+# 无 `X-RateLimit-*`；2026-12-20 观测 6 次请求无任何限流头），故内核不读响应头；
+# 接上时按 `min(Retry-After, RETRY_AFTER_CAP_S)` 等待——待验证项。
+RETRY_AFTER_CAP_S = 30.0
+
+
+@dataclass(frozen=True)
+class FuyaoRateLimit:
+    """fuyao **自己的一套**限速/退避参数（#327 D10：按数据源独立限速配置）。
+
+    只属于 fuyao：baostock（ADR 0019 租约 + 本地自然日预算）与妙想（`MX_DAILY_LIMIT*`）
+    各有一套，互不共享预算——本对象不读也不写别源的任何状态，退避预算挂在
+    `FuyaoRestClient` 实例上（不是模块/全局）。客户端构造可注入自定义配置（测试接缝）；
+    缺省值见模块头注「数据源纪律」，整组是**未验证缺省**（待验证）。
+    """
+
+    source: str = "fuyao"
+    min_interval_s: float = MIN_INTERVAL_S
+    rate_limit_backoff_s: tuple[float, ...] = RATE_LIMIT_BACKOFF_S
+    network_backoff_s: tuple[float, ...] = NETWORK_BACKOFF_S
+    retry_after_cap_s: float = RETRY_AFTER_CAP_S
+
+    @property
+    def worst_case_attempts_per_request(self) -> int:
+        """单个请求最坏尝试次数 = 首次 + 限流退避 + 网络退避（缺省 1+3+3=7）。"""
+        return 1 + len(self.rate_limit_backoff_s) + len(self.network_backoff_s)
+
+
+DEFAULT_RATE_LIMIT = FuyaoRateLimit()
+
+# 官方 SDK/CLI 对 `4001` 的 `message` 判据（一手：官方 TS CLI
+# `src/infrastructure/fuyao/client.ts`，见 `docs/research/2026-12-19-ths-hot-list-fuyao-api.md`
+# §8 与 §6 疑点 13）：日额度用正则 `^User quota exceeded: daily_limited(?:;|$)` 识别，真实响应的
+# message 形如 `User quota exceeded: daily_limited; 今日额度已达上限，请明日重试`
+# ——**带前缀 + 分号**。#327 之前本内核用 `msg == "daily_limited"` 精确等值，真实日额度
+# 响应会掉进「4001 未知 message」白烧 3 次退避重试；现在裸词与「前缀 + `;`/end」两种
+# 形态都命中（裸词形态仍被官方文档表格与本仓库既有 fixture 使用）。
+_DAILY_LIMITED_RE = re.compile(r"^User quota exceeded: daily_limited(?:;|$)")
+_RATE_LIMITED_RE = re.compile(r"^User quota exceeded: rate_limited(?:;|$)")
+
+
+def limit_message_kind(message) -> str:
+    """`code=4001` 的 `message` → `daily_limited` / `rate_limited` / `unknown`。
+
+    `daily_limited` 立即致命零重试（官方「停止自动重试、明日再试」）；`rate_limited`
+    与 `unknown`（缺失/未知 message）同一份限流退避预算（官方「请求过快请降频退避重试」
+    「遇到其他限流提示请降低并发量并稍后重试」）。两种形态（裸词 / 前缀 `User quota
+    exceeded: <kind>` + `;`/end）都命中；子串与大小写不符不命中（按官方正则区分大小写）。
+    """
+    msg = str(message or "").strip()
+    if msg == "daily_limited" or _DAILY_LIMITED_RE.match(msg):
+        return "daily_limited"
+    if msg == "rate_limited" or _RATE_LIMITED_RE.match(msg):
+        return "rate_limited"
+    return "unknown"
 
 
 class FuyaoDailyLimitError(FetchError):
-    """fuyao 今日额度已上限（`code=4001` + `message=daily_limited`）。
+    """fuyao 今日额度已上限（`code=4001` + `message` 为 `daily_limited` 裸词或
+    `User quota exceeded: daily_limited; …` 前缀形态，判据见 `limit_message_kind`）。
 
     官方明示「停止自动重试、明日再试」：不重试、不做退避；基本面透传面据此
     **立即停本步**（不再发后续请求，issue #312），市场采集面按既有段级 error
@@ -186,6 +260,8 @@ class FuyaoRestClient:
 
     `_request(api_key, url, context=...)` 是唯一请求出口（含预算与分派）；子类只
     负责拼 URL、解析 `data` 与映射。`sleep` 可注入（测试断言间隔用，不真睡）。
+    节流/退避参数来自 `rate_limit`（`FuyaoRateLimit`，缺省 `DEFAULT_RATE_LIMIT`）：
+    这套参数**只属于 fuyao**，预算状态挂在实例上（不跨实例、不跨源共享，#327）。
     """
 
     def __init__(
@@ -194,12 +270,15 @@ class FuyaoRestClient:
         *,
         sleep=None,
         timeout: float | None = None,
+        rate_limit: "FuyaoRateLimit | None" = None,
     ) -> None:
         self._api_key = api_key
         # 默许走共享核心 `qstock_core.runtime.fallback.sleep`（测试夹具会把它置空）
         self._sleep = sleep if sleep is not None else (lambda s: _fallback.sleep(s))
         self._timeout = TIMEOUT_SEC if timeout is None else timeout
-        # 已发过请求且此后未等待 → 下一请求前补足最短间隔（串行节流状态）
+        # fuyao 自己的一套限速参数（注入只影响本实例；不读写别源的任何预算）
+        self._rate_limit = DEFAULT_RATE_LIMIT if rate_limit is None else rate_limit
+        # 已发过请求且此后未等待 → 下一请求前补足最短间隔（串行节流状态，按实例）
         self._requested = False
 
     # ------------------------------------------------------------ 节流（串行）
@@ -210,7 +289,7 @@ class FuyaoRestClient:
 
     def _before_request(self) -> None:
         if self._requested:
-            self._wait(MIN_INTERVAL_S)
+            self._wait(self._rate_limit.min_interval_s)
         self._requested = True
 
     # ------------------------------------------------------------ 单次请求（含退避预算）
@@ -221,9 +300,12 @@ class FuyaoRestClient:
         成功判定 = HTTP 200 且 `code == 0`（官方契约）。其余按官方错误处理逻辑：
         限流预算内重试 `code=4001`（`rate_limited`，及缺失/未知 message）；网络预算内
         重试网络错误（传输层、非 JSON 信封的 HTTP 错误、HTTP 200 非 JSON 响应体）与
-        `5000..5999`；`daily_limited`、`2003` 与其余 `1xxx`/`2xxx` 立即致命不重试。
+        `5000..5999`；`daily_limited`（裸词与「前缀 + `;`/end」两种形态，判据见
+        `limit_message_kind`）、`2003` 与其余 `1xxx`/`2xxx` 立即致命不重试。
         预算耗尽一律 FetchError（`2003` 是 `FuyaoConfigError`）。
         """
+        rate_backoff = self._rate_limit.rate_limit_backoff_s
+        net_backoff = self._rate_limit.network_backoff_s
         headers = {"X-api-key": api_key, "Accept": "application/json"}
         rate_retries = 0
         net_retries = 0
@@ -232,12 +314,12 @@ class FuyaoRestClient:
             try:
                 status, payload = http_get_json(url, headers, self._timeout)
             except RetryableNetworkFailure as exc:
-                if net_retries >= len(NETWORK_BACKOFF_S):
+                if net_retries >= len(net_backoff):
                     raise FetchError(
                         f"{exc}（{context}）：网络错误/5xxx 退避重试已用尽"
-                        f"（{len(NETWORK_BACKOFF_S)} 次）"
+                        f"（{len(net_backoff)} 次）"
                     ) from (exc.cause or exc)
-                wait = NETWORK_BACKOFF_S[net_retries]
+                wait = net_backoff[net_retries]
                 net_retries += 1
                 log.warning(
                     "fuyao 网络类失败（%s）：%s；%.1fs 后第 %d 次重试",
@@ -250,25 +332,25 @@ class FuyaoRestClient:
             if status == 200 and code == 0:
                 return payload
             if code == 4001:
-                msg = str(message or "").strip()
-                if msg == "daily_limited":
+                kind = limit_message_kind(message)
+                if kind == "daily_limited":
                     raise FuyaoDailyLimitError(
-                        f"fuyao 今日额度已达上限（HTTP {status} code=4001 "
-                        f"daily_limited）：停止自动重试，明日再试；{context}"
+                        f"fuyao 今日额度已达上限（HTTP {status} code=4001 daily_limited，"
+                        f"message={message!r}）：停止自动重试，明日再试；{context}"
                     )
                 # rate_limited 与缺失/未知 message 同一份限流预算（官方：请求过快请
                 # 降频退避；遇到其他限流提示请降低并发量并稍后重试）。
-                if rate_retries < len(RATE_LIMIT_BACKOFF_S):
-                    wait = RATE_LIMIT_BACKOFF_S[rate_retries]
+                if rate_retries < len(rate_backoff):
+                    wait = rate_backoff[rate_retries]
                     rate_retries += 1
                     log.warning(
-                        "fuyao 限流 4001（message=%r，HTTP %s，%s）：%.1fs 后第 %d 次重试",
-                        message, status, context, wait, rate_retries,
+                        "fuyao 限流 4001（kind=%s，message=%r，HTTP %s，%s）：%.1fs 后第 %d 次重试",
+                        kind, message, status, context, wait, rate_retries,
                     )
                     self._wait(wait)
                     continue
                 raise FetchError(
-                    f"fuyao 限流 4001：退避重试已用尽（{len(RATE_LIMIT_BACKOFF_S)} 次，"
+                    f"fuyao 限流 4001：退避重试已用尽（{len(rate_backoff)} 次，"
                     f"message={message!r}，HTTP {status}，{context}），需降频后人工重跑"
                 )
             detail = f"HTTP {status} code={code} message={message!r} {context}"
@@ -283,8 +365,8 @@ class FuyaoRestClient:
                     "修复参数/日期后再采"
                 )
             if isinstance(code, int) and 5000 <= code < 6000:
-                if net_retries < len(NETWORK_BACKOFF_S):
-                    wait = NETWORK_BACKOFF_S[net_retries]
+                if net_retries < len(net_backoff):
+                    wait = net_backoff[net_retries]
                     net_retries += 1
                     log.warning(
                         "fuyao 服务端异常（%s）：%.1fs 后第 %d 次重试",
@@ -294,7 +376,7 @@ class FuyaoRestClient:
                     continue
                 raise FetchError(
                     f"fuyao 服务端异常（{detail}）：网络错误/5xxx 退避重试已用尽"
-                    f"（{len(NETWORK_BACKOFF_S)} 次），下一轮采集重跑"
+                    f"（{len(net_backoff)} 次），下一轮采集重跑"
                 )
             raise FetchError(f"fuyao 响应非成功（{detail}）")
 
@@ -306,6 +388,10 @@ __all__ = [
     "MIN_INTERVAL_S",
     "RATE_LIMIT_BACKOFF_S",
     "NETWORK_BACKOFF_S",
+    "RETRY_AFTER_CAP_S",
+    "FuyaoRateLimit",
+    "DEFAULT_RATE_LIMIT",
+    "limit_message_kind",
     "FuyaoConfigError",
     "FuyaoDailyLimitError",
     "RetryableNetworkFailure",
