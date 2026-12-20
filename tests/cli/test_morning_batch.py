@@ -443,7 +443,10 @@ class TestIndexTailFill:
         }
 
     def test_missing_tail_filled(self, pg_ready):
-        for code in ("000001", "399001", "399006", "000300", "000016", "000905", "000688"):
+        for code in (
+            "000001", "399001", "399006", "000300", "000016", "000905",
+            "000688", "000852", "000680",
+        ):
             last = "20261014" if code == "000001" else TARGET
             self._seed_index(pg_ready, code, [self._index_row(last)])
         filler = FakeInitAdapter("fake", index_rows=[self._index_row(TARGET)])

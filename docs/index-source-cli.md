@@ -13,7 +13,7 @@ baostock 保留为次晨权威复核。东财口径（akshare 沪深
 | 场景 | 命令要点 |
 | --- | --- |
 | 科创50（000688）断档回填（如 2026-10-13 起缺口） | `index --codes 000688 --start <缺口首日> --end <截止日>` |
-| 收盘后当晚补指数当日行（T+0） | `index --date <当日>`（缺省代码 = 7 大指数） |
+| 收盘后当晚补指数当日行（T+0） | `index --date <当日>`（缺省代码 = 9 大指数） |
 | 最近 90 个交易日回补与核验 | `index --trading-days 90` 后 `index --trading-days 90 --verify` |
 | 复盘前覆盖核验（主要指数清单逐一对照） | `index --verify [--start D --end D]`（不写库） |
 | 换源后数据质量抽查 | `index --codes 000001 --start D --end D` 后 `query_index_daily` 读数与行情软件对照 |
@@ -30,19 +30,19 @@ baostock 保留为次晨权威复核。东财口径（akshare 沪深
 # 科创50 断档回填（2026-10-13 起缺口，回填写例；幂等可重跑）
 qstock-scheduler index --codes 000688 --start 20261013 --end 20261023
 
-# 收盘后当晚补 7 大指数当日行（T+0）
+# 收盘后当晚补 9 大指数当日行（T+0）
 qstock-scheduler index --date 20261023
 
 # 覆盖核验：逐指数列库内缺口（对照 A 股交易日历），不写库
 qstock-scheduler index --start 20261013 --end 20261023 --verify
 
-# 自定义区间与代码（逗号分隔；缺省 = 7 大指数白名单）
+# 自定义区间与代码（逗号分隔；缺省 = 9 大指数白名单）
 qstock-scheduler index --codes 000001,399006 --start 20261001 --end 20261023
 ```
 
 参数说明：
 
-- `--codes`：逗号分隔指数代码；缺省 = `MAJOR_INDICES` 7 大指数白名单
+- `--codes`：逗号分隔指数代码；缺省 = `MAJOR_INDICES` 9 大指数白名单
   （000001 上证指数 / 399001 深证成指 / 399006 创业板指 / 000300 沪深300 /
   000016 上证50 / 000905 中证500 / 000688 科创50）。
 - `--date` 与 `--start/--end/--trading-days` 互斥；都不传时缺省当日。
@@ -139,7 +139,7 @@ DELETE FROM index_daily
 
 ## 定时任务示例（launchd）
 
-收盘后 19:30 补 7 大指数当日行（示例；路径按实际仓库替换）：
+收盘后 19:30 补 9 大指数当日行（示例；路径按实际仓库替换）：
 
 ```xml
 <key>ProgramArguments</key>
@@ -166,6 +166,6 @@ DELETE FROM index_daily
     --codes 000688 --start 20261013 --end 20261023
   PG_DSN=postgresql://localhost/qstock_test qstock-scheduler index \
     --start 20261013 --end 20261023 --verify
-  # 期望：fetch 7 指数全部 status=ok、source=tencent（rows=窗口交易日数）；
+  # 期望：fetch 9 指数全部 status=ok、source=tencent（rows=窗口交易日数）；
   # verify 逐指数 missing_days=[]（000688 回填后无缺口）
   ```

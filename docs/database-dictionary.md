@@ -139,7 +139,7 @@
 
 #### `index_daily`
 
-- **含义/键**：7 个主要指数的发布点位日线，键 `(index_code, trade_date)`；不应用个股前复权模型，因此无 `adj`。指数自身的成分调整和除数修正属于指数编制规则，不能与个股复权混称。
+- **含义/键**：9 个主要指数的发布点位日线，键 `(index_code, trade_date)`；不应用个股前复权模型，因此无 `adj`。指数自身的成分调整和除数修正属于指数编制规则，不能与个股复权混称。
 - **角色**：长期历史、当日日终行情和分析窗口的事实源；目标 close 复盘的指数收盘、20/60 日窗口、相关性和量价均以此表为准。
 - **何时写/来源**：init 建历史底座；`index` 按区间或当日补抓；morning 仅在尾行落后目标日时补抓。当前链为腾讯 → baostock，已覆盖目标日的尾行会直接跳过，不保证 baostock 次晨复核。显式 `index --fallback fuyao`（默认关闭、不进自动链，ADR 0026 §5）时，主源链全败且目标区间在近 5 年窗口内才降级写 `source='fuyao'`（手册 `docs/fuyao-fallback-cli.md`）。
 - **读方**：query_index_daily、daily-review、SEPA 和指数覆盖核验；SEPA 只有历史不足时才以 market_indices 快照降级。
@@ -150,7 +150,7 @@
 #### `market_indices`
 
 - **含义/键**：指数实时/收盘截面，键 `(trade_date, index_code)`；不是指数历史日线，也不要求连续交易日覆盖。
-- **角色**：盘中报价、原始量比和当前 SEPA 降级快照。当前生产适配器只取 7 大指数，旧东财路径曾留下更广泛指数代码，不能把存量代码数当作当前采集 Universe。
+- **角色**：盘中报价、原始量比和当前 SEPA 降级快照。当前生产适配器只取 9 大指数，旧东财路径曾留下更广泛指数代码，不能把存量代码数当作当前采集 Universe。
 - **何时写/来源**：CLI `close` 经 `fetch_board_snapshot(indices)` 核心调用触发（当前仅 CLI 写），当前链为腾讯批量报价 → 新浪，并含主要指数白名单补漏。显式 `close --sections indices --fallback fuyao` 时主源链全败才降级取 fuyao 当日截面，本表无 `source` 列 → 每次降级写一行 `collection_log` 归因。
 - **读方**：当前 daily-review、SEPA 指数降级和 query_board_data。
 - **字段来源**：腾讯行情和量比为 U/UD，新浪部分涨跌字段为 L；本表没有行级 source。
@@ -362,11 +362,11 @@
 | 逻辑事实 | 当前实现 | 目标消费 |
 | --- | --- | --- |
 | 个股前复权日线 | `query_daily_qfq` 纯读 `stock_daily_qfq` | 初始化来自 baostock 纯 `2` 响应；每日新增使用 raw_identity，事件重锚使用 local_reanchor；pending、混合隔离和 Universe 排除必须披露 |
-| 指数收盘与历史 | 当日读 `market_indices`，历史读 `index_daily`，因此快照缺失会被误判为指数未就绪 | close 统一以 `index_daily` 为指数事实；就绪检查查当日行及所需历史窗口，`market_indices` 0 行不参与判定；量比另定派生或删除 |
+| 指数收盘与历史 | 当日读 `market_indices`，历史读 `index_daily`，因此快照缺失会被误判为指数未就绪；#288 票 2 起 close 的指数表现段收盘/涨跌幅/振幅/成交额改取 `index_daily` 复盘日当日行，历史指标、MA5/MA20、20 日均额与近 5 日序列复用同一条 60 根 `index_daily` 序列 | close 统一以 `index_daily` 为指数事实；就绪检查查当日行及所需历史窗口，`market_indices` 0 行不参与判定；量比另定派生或删除（#288 D9 定：close 的量比仍取 `market_indices.volume_ratio`，`index_daily` 无此列、唯一来源，缺则「—」并记缺口） |
 | 市场广度与成交额 | `market_snapshot` 聚合，快照缺失会阻断 close | 从全市场个股日线事实本地聚合；`market_snapshot` 0 行不参与判定 |
 | 成交额前 75 | `market_snapshot` 排序 | 从个股日线事实排序，`stock_list` 补名称，不依赖快照表 |
 | 个股时点截面 | close 将 `market_snapshot` 当核心输入 | `market_snapshot` 仅用于盘中/午市时点分析和明确增强，不进入 close 数据源或就绪检查 |
-| 指数实时截面 | close 必需 `market_indices` | 不进入 close；midday 如保留则单独定义 |
+| 指数实时截面 | close 必需 `market_indices` | 不进入 close 数据源或就绪检查；#288 D9 例外：close 指数表现段的「量比」列仍取本表 `volume_ratio`（`index_daily` 无该列，唯一来源，缺则「—」记缺口）；midday 如保留则单独定义 |
 | 涨停/连板 | `zt_pool` + 物化 `strong_stocks` + `limit_up.close` | zt_pool 是事件事实；强势股和 limit_up 是派生结果，不冒充独立上游 |
 | 龙虎榜 | basic + statistic + 两个 yyb 累计榜 | basic/detail 是按日期事实；统计和排行目标为查询时派生 |
 | 市值/PE 归因 | limit-up-analysis 读 `market_snapshot` | 删除、独立增强，或另找明确基本面/股本事实；不得保留隐藏快照依赖 |

@@ -49,7 +49,7 @@ qstock-scheduler index --codes 000300 --start 20200101 --end 20261218 --fallback
 `1003` 不是截断、窗口内 6 根 bar 与库内 0 差异、`thscode` 必须带后缀）与
 `docs/research/2026-12-19-ths-fuyao-source-triage.md` §3.2。
 
-`thscode` 走**显式白名单**（`fuyao_adapter.INDEX_THSCODES`，7 大指数）：
+`thscode` 走**显式白名单**（`fuyao_adapter.INDEX_THSCODES`，9 大指数）：
 `000300` → `000300.SH`。白名单外代码（自定义指数等）**不降级、只报错**——
 `000001` 既是指数也是平安银行，不做前缀猜（#302 §4.3）。
 
@@ -60,10 +60,10 @@ fuyao_degrade=index_daily source=fuyao window: floor=20211022 baseline=20261022
 in_window=true(20261201~20261218) missing_fields=amplitude,change_percent,change_amount,turnover_rate
 ```
 
-### 2.2 `market_indices`（当日 7 大指数截面）
+### 2.2 `market_indices`（当日 9 大指数截面）
 
 ```bash
-# 腾讯→新浪全挂时，用 fuyao 取当日 7 大指数截面（只跑 indices 段）
+# 腾讯→新浪全挂时，用 fuyao 取当日 9 大指数截面（只跑 indices 段）
 qstock-scheduler close --sections indices --fallback fuyao
 ```
 

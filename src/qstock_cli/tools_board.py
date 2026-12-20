@@ -18,7 +18,7 @@ lhb 子项或席位详情部分失败落已得数据并报 partial_error；历�
 保留旧日，详情部分失败保存有效 basic 与其他父记录详情。
 
 indices 段白名单定点补漏（issue #49）：生产链腾讯批量报价口径已全量覆盖
-7 大指数白名单（含科创50 000688），全命中时零补抓请求；补漏机制为口径性
+9 大指数白名单（含科创50 000688），全命中时零补抓请求；补漏机制为口径性
 缺失的兜底保留。indices 段抓取后对照 MAJOR_INDICES 白名单（复用 tools_init
 清单，单一事实来源）检查覆盖，缺谁按单 code 补抓补落库
 （fetch_index_spot_with_fallback）。补漏失败不静默也不触发核心 section
@@ -29,11 +29,11 @@ ADR 0007 命名：upstream_unreachable 带 retry_advice / fetch_failed /
 承载源（issue #117/#121，spec #111）：indices section 由腾讯批量报价承载
 （唯一覆盖量比字段、含 000688），fallback 链 腾讯 → 新浪
 （default_index_spot_adapters）；东财口径已随 #121 摘除，白名单补漏机制保留
-（腾讯 7 指数全命中时零补抓请求）。注入适配器时（测试）全 section 沿用注入。
+（腾讯 9 指数全命中时零补抓请求）。注入适配器时（测试）全 section 沿用注入。
 
 **indices 段 fuyao 灾备显式开关（issue #314，ADR 0026 §5）**：`fallback="fuyao"` 时，
 indices section 在**主源链（腾讯 → 新浪）全败之后**才按显式降级取一次 fuyao 当日
-7 大指数截面（`qstock_cli.fuyao_fallback.degrade_market_indices`）；降级行
+9 大指数截面（`qstock_cli.fuyao_fallback.degrade_market_indices`）；降级行
 `volume_ratio` 恒 NULL（上游无源）并在响应与台账同时披露；行 `trade_date` 取
 **本地交易日历**（`last_closed_trading_day`，fuyao 快照 `data.timestamp` 是响应时刻
 不是行情日期）；`market_indices` 无 `source` 列 → 每次降级写一行 `collection_log`

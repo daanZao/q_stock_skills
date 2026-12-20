@@ -151,7 +151,7 @@ def test_index_thscode_uses_explicit_whitelist():
 def test_index_thscode_unknown_code_raises_without_request(monkeypatch):
     scripted = _install(monkeypatch, [])
     with pytest.raises(FetchError) as excinfo:
-        _adapter().fetch_index_daily("000852", "20261218", "20261218")
+        _adapter().fetch_index_daily("000999", "20261218", "20261218")
     assert "白名单" in str(excinfo.value)
     assert scripted.requests == []
 
@@ -301,7 +301,7 @@ def test_fetch_indices_requires_thscodes_and_maps_missing_volume_ratio(monkeypat
     assert INDEX_SNAPSHOT_PATH in scripted.requests[0][0]
     assert query["thscodes"].split(",") == [
         INDEX_THSCODES[code] for code, _ in MAJOR_INDICES
-    ]  # 必传 thscodes、7 大指数显式列举
+    ]  # 必传 thscodes、9 大指数显式列举
     assert "thscode" not in query  # 单只参数名与批量不同，不混用
 
     by_code = {r["index_code"]: r for r in rows}

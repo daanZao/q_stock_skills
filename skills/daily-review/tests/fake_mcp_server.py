@@ -7,6 +7,8 @@
 
   特殊 trade_date（对任何工具生效）："error" → isError 工具错误；"badjson" → text 非 JSON。
   环境变量 FAKE_MCP_HANG_ON=<tool> → 该工具的请求不响应（挂起检测测试用）。
+  环境变量 FAKE_MCP_INDEX_END=<yyyymmdd> → query_index_daily 序列末日改为该日
+  （模拟 index_daily 当日行尚未落库的滞后，验证「不以前一日行冒充当日」）。
   环境变量 FAKE_MCP_CALL_LOG=<path> → 每次 tools/call 追加一行 JSON（会话数与调用顺序断言用）。
 
   工具分派：
@@ -45,7 +47,10 @@ SNAPSHOT_PAYLOAD = {
     "rows": SNAPSHOT_ROWS,
 }
 
-MAJOR_INDICES = ("000001", "399001", "399006", "000300", "000016", "000905", "000688")
+MAJOR_INDICES = (
+    "000001", "399001", "399006", "000300", "000016", "000905", "000688",
+    "000852", "000680",
+)
 
 # 成交额前 75 的代码表：70 只沪市 + 2 只深市 + 1 只创业板 + 2 只北交所
 TOP_CODES = (
@@ -237,7 +242,7 @@ def _dispatch(tool: str, args: dict) -> dict:
             }
         return SNAPSHOT_PAYLOAD
     if tool == "query_index_daily":
-        end = args.get("end") or "20261014"
+        end = os.environ.get("FAKE_MCP_INDEX_END") or args.get("end") or "20261014"
         index_code = str(args.get("index_code") or "")
         rows = _index_rows(end, index_code)
         limit = args.get("limit")

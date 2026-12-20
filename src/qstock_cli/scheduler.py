@@ -19,13 +19,13 @@
                              --sections 只抓指定段（缺省 CLOSE_SECTIONS 全部）；
                              --fallback fuyao 是**显式灾备开关**（ADR 0026 §5，
                              issue #314，默认关闭）：只对 indices 段生效，主源链
-                             腾讯→新浪全败后降级取 fuyao 当日 7 大指数截面，
+                             腾讯→新浪全败后降级取 fuyao 当日 9 大指数截面，
                              降级行 volume_ratio=NULL 并披露、trade_date 取本地
                              交易日历、每次降级写一行台账归因。紧急用法：
                              `close --sections indices --fallback fuyao`。
   morning [--date YYYYMMDD]  次晨批：baostock 一把抓前一交易日全市场 raw
                              + 已初始化股票追加 qfq 与前向事件处理（#161/#233）
-                             + 7 大指数尾行补漏 + 申万板块分析报表估值维度。
+                             + 9 大指数尾行补漏 + 申万板块分析报表估值维度。
                              默认目标日为前一交易日；仅全部校验通过才 verified。
   backfill [--start D] [--end D] [--source sw]
                              板块历史回补（issue #121 定稿申万单源）：申万官网
@@ -68,7 +68,7 @@
                              指数日线固定入口（issue #117，spec #111）：
                              默认走 腾讯→baostock 链抓取落库（断档回填/T+0
                              当日行补采）；--verify 纯读覆盖核验（对照交易日历
-                             列缺口），不写库。缺省代码 = 7 大指数白名单。
+                             列缺口），不写库。缺省代码 = 9 大指数白名单。
                              --fallback fuyao 是**显式灾备开关**（ADR 0026 §5，
                              issue #314，默认关闭、不进自动链）：主源链全败且
                              目标区间在「查询基准日向前滚动 5 个自然年」下界内时
@@ -1278,7 +1278,7 @@ def _main(argv: list[str] | None = None,
     p_close.add_argument(
         "--fallback", choices=("fuyao",), default=None,
         help="显式灾备开关（ADR 0026 §5，默认关闭、不进自动链）：只对 indices 段生效，"
-             "主源链腾讯→新浪全败后降级取 fuyao 当日 7 大指数截面"
+             "主源链腾讯→新浪全败后降级取 fuyao 当日 9 大指数截面"
              "（volume_ratio=NULL 并披露、trade_date 取本地交易日历、逐次落台账）；"
              "紧急用法 `--sections indices --fallback fuyao`")
     p_morning = sub.add_parser(
@@ -1464,7 +1464,7 @@ def _main(argv: list[str] | None = None,
         "index",
         help="指数日线：腾讯→baostock 抓取落库（回填/T+0）/ --verify 覆盖核验")
     p_index.add_argument("--codes", default=None,
-                         help="逗号分隔指数代码，缺省 7 大指数白名单")
+                         help="逗号分隔指数代码，缺省 9 大指数白名单")
     p_index.add_argument("--date", default=None,
                          help="单日 yyyymmdd，缺省当日")
     p_index.add_argument("--start", default=None,

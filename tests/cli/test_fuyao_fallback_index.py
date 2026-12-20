@@ -268,7 +268,7 @@ def test_switch_on_window_out_preserves_upstream_unreachable_kind(pg_test, fuyao
 
 def test_switch_on_unknown_index_code_skips_without_request(pg_test, fuyao):
     out = fetch_index_backfill(
-        codes="000852", start="20261020", end="20261022",
+        codes="000999", start="20261020", end="20261022",
         adapters=[FailingMainAdapter()], now=NOW, fallback="fuyao",
     )
     entry = out["indices"][0]

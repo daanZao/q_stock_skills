@@ -231,6 +231,13 @@ END_OF_DAY_MS = 86_399_000  # end 取当日 23:59:59（与 #302 §3.1 探针一�
 # #302 §4.3 硬要求——`thscode` 必须是 `code + "." + 交易所`，而库内 `index_code` 是 6 位
 # 无后缀；`000001` 既是指数（上证指数）也是平安银行，故**只走本白名单常量，不做前缀猜**。
 # 白名单外代码（如自定义指数）→ 不降级、只报错（`FetchError`）。
+# 覆盖集 = `qstock_core.domain.indices.MAJOR_INDICES`（main #319 已由 7→9，新增 000852/000680），
+# 测试 `tests/adapters/test_fuyao_index_adapter.py` 断言两者集合相等。
+# 2026-12-20 12:55–12:56 CST 实测（`a-share-index/prices/historical`，`interval=1d`，区间 20261211–20261218，
+# 串行 4 次请求、间隔 2.0 s、单次样本，HTTP 200 全部 `code=0`）：
+#   000852.SH → code=0 / 6 根 bar；000680.SH → code=0 / 6 根 bar
+#   000852.CSI / 000680.CSI → `code=1002 Unknown thscode`（后缀必须是 .SH，不是 .CSI）
+# 仍属单样本，长期稳定性与其他指数形态**待验证**（ADR 0026 §7 V7）。
 INDEX_THSCODES: dict[str, str] = {
     "000001": "000001.SH",
     "399001": "399001.SZ",
@@ -239,6 +246,8 @@ INDEX_THSCODES: dict[str, str] = {
     "000016": "000016.SH",
     "000905": "000905.SH",
     "000688": "000688.SH",
+    "000852": "000852.SH",
+    "000680": "000680.SH",
 }
 INDEX_THSCODE_TO_CODE: dict[str, str] = {
     v: k for k, v in INDEX_THSCODES.items()
@@ -1178,7 +1187,7 @@ class FuyaoAdapter(FuyaoRestClient):
         ]
 
     def fetch_indices(self, trade_date: str) -> list[dict]:
-        """7 大指数当日截面（#314 灾备降级面，ADR 0026 §5.2）。
+        """9 大指数当日截面（#314 灾备降级面，ADR 0026 §5.2）。
 
         `GET /api/a-share-index/prices/snapshot?thscodes=000001.SH,399001.SZ,...`
         ——官方**必传 `thscodes`**（不支持空入参枚举全量，调研 2026-12-19 §1）。

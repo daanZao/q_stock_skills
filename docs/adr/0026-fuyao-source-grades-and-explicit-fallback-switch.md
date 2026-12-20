@@ -55,7 +55,7 @@ B 类**只允许显式降级，不进自动 fallback 链**。以下各行是能�
 | 作用面 | 允许降级的范围 | 硬边界 |
 | --- | --- | --- |
 | `index_daily` | 主源链（腾讯 → baostock）连接级失败、且目标日在**近 5 个自然年滚动窗口内** | 窗口下界须在代码里显式判定（按查询基准日向前滚动 5 年），不靠上游报错兜底；**窗口外不降级只报错**；各指数按 `thscode` 显式传；写行标 `source='fuyao'` |
-| `market_indices` | 显式开关下的当日 7 大指数截面（当前链 腾讯 → 新浪 全败时） | 降级行 `volume_ratio` 置 NULL 并披露；`trade_date` 取本地交易日历；历史日期仍被实时 section 防线拒绝（ADR 0007 §3）；本表无 source 列 |
+| `market_indices` | 显式开关下的当日 9 大指数截面（当前链 腾讯 → 新浪 全败时） | 降级行 `volume_ratio` 置 NULL 并披露；`trade_date` 取本地交易日历；历史日期仍被实时 section 防线拒绝（ADR 0007 §3）；本表无 source 列 |
 | `stock_qfq_event` | 仅**事后旁证**：比对同期有无分红/送转事件以检测漏登记 | 不写事件行、不参与重锚、不进任何写路径，只输出比对结果 |
 
 **不包含 `stock_daily_raw`**（六列缺口与停牌无行未解，D1 另票）；也不包含 `stock_daily_qfq`（口径不同）、`market_snapshot`、`market_boards` 与龙虎榜席位明细。龙虎榜的 fuyao 承载由 D4/#313 作为**主源切换**另行承载并先立口径变更 ADR，不属于本开关。
