@@ -398,7 +398,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
   .venv/bin/qstock-scheduler limitpool --probe
   ```
 
-- **关键参数**：`--date` 缺省当日；`--probe` 探同花顺官方数据服务与 `HITHINK_FINANCE_API_KEY`（单次最小请求 `page=1&size=1`，不落库；缺 key/限流/业务错均 `reachable=false` 且 exit 1）。三池（zt/dt/zb）逐池独立成败，当日已有 ok/empty 台账即整体跳过上游；请求串行 0.5 秒、限流与网络/5xxx 各有 (1,2,4) 秒 × 3 次有界退避（无 IP 封禁语义，详见 `docs/limitpool-cli.md`）。
+- **关键参数**：`--date` 缺省当日；`--probe` 探同花顺官方数据服务与 `HITHINK_FINANCE_API_KEY`（单次最小请求 `page=1&size=1`，不落库；缺 key/限流/业务错均 `reachable=false` 且 exit 1）；`--start D1 --end D2` 三池区间历史回补（#290，与 `--date`/`--probe` 互斥：逐交易日串行、只补缺的、连续 3 个交易日连接级失败即熔断停轮、可断点续跑，只写 `zt_pool`）。三池（zt/dt/zb）逐池独立成败；守卫按**行**判（#290）：某池当日已有行即跳过上游、不覆盖既有行，三池均有行 = 整日跳过，当日已有 ok 台账行但个别池无行时只补缺失池；请求串行 0.5 秒、限流与网络/5xxx 各有 (1,2,4) 秒 × 3 次有界退避（无 IP 封禁语义，详见 `docs/limitpool-cli.md`）。
 - **结果判断**：检查 `status`、各池结果和 `failed_sections`；历史深度有限，不能用本命令承诺补齐 90 日涨停池。
 - **详细手册**：[涨停池 CLI](limitpool-cli.md)。
 

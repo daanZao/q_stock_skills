@@ -13,9 +13,10 @@ dt `limit_down_pool.json` / zb `limit_break_pool.json` **按 2026-12-19 实测�
 
 覆盖：三池行集落库（列值/单位/时间格式 + 无源列 NULL + ST 原样）、单池失败
 （partial_error，其余池照常落库）、三池全失败（连接级触发核心 section 中止线）、
-逐池整日替换（重采少行后旧行消失 / `rows is None` 保留旧行 / 空列表删空该池）、
-缺 Key 与上游 2003 为配置错误（三池皆失败、整次采集报错、不写任何行）、每日一次
-守卫（section 级）、limitpool CLI 与 `--probe` 改探 fuyao 的形状与退出码。
+只补缺的行级守卫（已有行的池跳过不覆盖 / 缺失池才抓，issue #290；整日整池替换
+的 repository 边界见 `TestReplaceZtPoolDay`）、缺 Key 与上游 2003 为配置错误
+（三池皆失败、整次采集报错、不写任何行）、limitpool CLI 与 `--probe` 改探 fuyao
+的形状与退出码（区间回补入口 `--start/--end` 见 `test_zt_pool_backfill.py`）。
 """
 
 import json
@@ -328,25 +329,41 @@ class TestZtPoolFuyaoPath:
         assert "partial_error" in log["detail"]
         assert "dt" in log["detail"]
 
-    def test_recollect_with_fewer_rows_drops_old_rows(self, pg_test, monkeypatch):
-        """逐池整日整池替换：重采少行后旧行消失；rows=None 的池与其他日期保留。"""
+    def test_existing_pool_rows_are_skipped_and_missing_pool_filled(
+        self, pg_test, monkeypatch
+    ):
+        """只补缺的（issue #290）：已有行的池不重抓不覆盖，缺失池才补；其他日期不动。
+
+        旧语义（#269 首版）是「无台账 ok 行就整日重抓 + 整日整池替换」；#290 起
+        守卫改为**行级**：某池当日已有行即跳过上游、不覆盖既有行。整日整池替换
+        的边界（None 保留 / 空列表删空 / last-wins 去重）仍由
+        `TestReplaceZtPoolDay` 在 repository 层覆盖。
+        """
         _seed_rows(pg_test, [
-            _old_row("600001"), _old_row("600002"), _old_row("600003"),
-            _old_row("600004", pool_type="dt"),  # dt 返回 None → 保留旧行
+            _old_row("600001"), _old_row("600002"),
+            _old_row("600004", pool_type="dt"),
         ])
         _seed_rows(pg_test, [_old_row("600009")], trade_date=OTHER_DAY)
-        _install_fake(monkeypatch, FakeFuyaoAdapter(
-            rows=_fixture_rows("zt")[:1],
-            pool_rows={"dt": None, "zb": []},
-        ))
+        fake = _install_fake(monkeypatch, FakeFuyaoAdapter(
+            rows=_fixture_rows("zt")[:1]))
         result = fetch_board_snapshot(trade_date=TODAY, sections=["zt_pool"])
         section = result["sections"]["zt_pool"]
-        assert section["rows"] == 1
-        assert "rows=None" in section["note"]
-        zt_rows = [r for r in _table_rows(pg_test, "zt_pool", TODAY)
-                   if r["pool_type"] == "zt"]
-        assert [r["stock_code"] for r in zt_rows] == ["603986"]
-        # 其他池与其他日期的旧行不受影响
+        assert section["status"] == "ok"
+        # 只有 zb 池缺行 → 只打 zb 一个上游请求
+        assert fake.calls_by_pool == {"zb": 1}
+        assert section["fetched_pools"] == ["zb"]
+        assert section["skipped_pools"] == ["zt", "dt"]
+        assert section["written_rows"] == 2
+        assert section["rows"] == 5  # 既有 3 行 + 新补 2 行
+        assert "skip: zt,dt" in _ledger(pg_test)[0]["detail"]
+        today_rows = _table_rows(pg_test, "zt_pool", TODAY)
+        zt_rows = [r for r in today_rows if r["pool_type"] == "zt"]
+        assert sorted(r["stock_code"] for r in zt_rows) == ["600001", "600002"]
+        assert all(r["stock_name"].startswith("旧行") for r in zt_rows)  # 未被覆盖
+        dt_rows = [r for r in today_rows if r["pool_type"] == "dt"]
+        assert [r["stock_code"] for r in dt_rows] == ["600004"]
+        zb_rows = [r for r in today_rows if r["pool_type"] == "zb"]
+        assert {r["stock_code"] for r in zb_rows} == ZB_CODES
         conn = psycopg2.connect(pg_test)
         with conn.cursor() as cur:
             cur.execute(
@@ -354,13 +371,10 @@ class TestZtPoolFuyaoPath:
             )
             all_rows = cur.fetchall()
         conn.close()
-        assert (TODAY, "dt", "600004") in all_rows
         assert (OTHER_DAY, "zt", "600009") in all_rows
 
-    def test_empty_fetch_clears_day_pool_and_records_empty(
-        self, pg_test, monkeypatch
-    ):
-        _seed_rows(pg_test, [_old_row("600001")])
+    def test_empty_fetch_with_no_existing_rows_records_empty(self, pg_test, monkeypatch):
+        """当日无行且三池上游确认 0 家 → 空台账（既有 empty 语义不变）。"""
         _install_fake(monkeypatch, FakeFuyaoAdapter(
             pool_rows={"zt": [], "dt": [], "zb": []}))
         result = fetch_board_snapshot(trade_date=TODAY, sections=["zt_pool"])
@@ -390,8 +404,9 @@ class TestZtPoolFuyaoPath:
         assert section["status"] == "error"
         assert section["error_kind"] == "fetch_failed"  # 非连接级，但段仍报 error
         assert fuyao_adapter.API_KEY_ENV in section["error"]
-        # 三池皆失败（各自聚合）→ attempted_sources 合并三池
-        assert len(section["attempted_sources"]) == 3
+        # 守卫按行判（#290）：zt 池当日已有行被跳过，只有缺失的 dt/zb 两池发过请求
+        # → 两池皆失败（各自聚合）→ attempted_sources 合并两池、段仍按 error 上报
+        assert len(section["attempted_sources"]) == 2
         # 不静默跳过、不回退旧源、不写任何行：旧行原样保留、无新行
         rows = _table_rows(pg_test, "zt_pool", TODAY)
         assert [r["stock_code"] for r in rows] == ["600001"]
