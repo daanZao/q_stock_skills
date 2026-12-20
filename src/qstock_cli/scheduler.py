@@ -107,6 +107,17 @@
                             两榜各自独立成败（失败榜入 partial_error，全败 error）；
                             不接 history 日榜、不采 hour 榜、不接 rank-trend；
                             手册见 docs/hot-pool-cli.md。
+  abnormal-monitor [--state current|history]
+                            异动监控固定入口（issue #330，Spec #309 D4）：同花顺官方
+                            fuyao `special-data/abnormal-monitor-list` 在监记录落
+                            abnormal_monitor；缺省 --state current（日频跑一次当前在监
+                            记录），--state history 为历史回补（串行分页翻到
+                            pagination.has_next=false）；业务键 (thscode,
+                            monitor_start_date, monitor_type) 按 upsert 写入、不删行；
+                            monitor_type/monitor_label 逐字保留不二次分类（交易所认定 +
+                            平台归类 = O1/O3 混合）；pagination.total 可为 null，不当完整
+                            集合——是「当时能取到的记录」；台账 section abnormal_monitor
+                            的 trade_date 记抓取日；手册见 docs/abnormal-monitor-cli.md。
   parity [--date D] [--faces LIST] [--window N] [--limit N] [--no-probe]
                              迁移总验收对拍（issue #122，spec #111）：五核心面
                              （boards/snapshot/indices/lhb/zt_pool）逐面对拍 +
@@ -1120,6 +1131,30 @@ def cmd_hotpool(list_arg: str | None = None) -> int:
     return 0 if result.get("status") == "ok" else 1
 
 
+def cmd_abnormal_monitor(state: str = "current") -> int:
+    """异动监控固定入口（issue #330，Spec #309 D4）：同花顺官方 fuyao 在监记录落
+    `abnormal_monitor`。
+
+    默认 `--state current`（日频跑一次：当前在监记录）；`--state history` 是**历史
+    回补**（串行翻到 `pagination.has_next=false`）。两端点共用同一张表与业务键
+    `(thscode, monitor_start_date, monitor_type)`，按业务键 upsert、**不删行**；上游
+    `pagination.total` 可为 null，不当完整集合。语义 = 交易所认定 + 平台归类
+    （O1/O3 混合）：`monitor_type`/`monitor_label` 逐字原样落库、不二次分类。台账
+    section `abnormal_monitor`，`trade_date` 记**抓取日**（本表无交易日轴列）；三态
+    错误契约 ADR 0007；缺 Key / 上游 `2003` 为配置错误不写任何行。写路径显式
+    `ensure_schema`（ADR 0022）。无每日一次守卫（重跑幂等）。手册见
+    `docs/abnormal-monitor-cli.md`。
+    """
+    tool = "abnormal-monitor"
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_abnormal import fetch_abnormal_monitor
+
+    result = fetch_abnormal_monitor(state=state)
+    _emit({"job": tool, "mode": state, **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
 def cmd_parity(
     date_arg: str | None = None,
     faces_arg: str | None = None,
@@ -1565,6 +1600,13 @@ def _main(argv: list[str] | None = None,
     p_hot.add_argument(
         "--list", default=None,
         help="逗号分隔榜单：hot（A股热股榜单）/ skyrocket（飙升榜），缺省两者都取")
+    p_abn = sub.add_parser(
+        "abnormal-monitor",
+        help="异动监控：同花顺官方 fuyao 在监记录落 abnormal_monitor（--state current 日频 / history 历史回补）")
+    p_abn.add_argument(
+        "--state", choices=("current", "history"), default="current",
+        help="current（缺省）当前在监记录，日频跑一次；history 历史在监记录（串行翻到 "
+             "has_next=false 的历史回补）")
     p_witness = sub.add_parser(
         "qfq-event-witness",
         help="stock_qfq_event 事后旁证（只读）：比对同期有无分红/送转事件以抓漏登记，"
@@ -1771,6 +1813,8 @@ def _main(argv: list[str] | None = None,
                                  start_arg=args.start, end_arg=args.end)
         if args.command == "hotpool":
             return cmd_hotpool(args.list)
+        if args.command == "abnormal-monitor":
+            return cmd_abnormal_monitor(args.state)
         if args.command == "parity":
             return cmd_parity(
                 date_arg=args.date,

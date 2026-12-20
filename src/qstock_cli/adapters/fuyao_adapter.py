@@ -86,6 +86,18 @@
   ADR 0027 §2）。席位端点 `dragon-tiger-stock-institution` 只给
   `{name, department_id}` 索引 + `org_*` 机构聚合金额、**无逐席金额**，且
   `department_id` 不是交易所 `seat_code` → **不承载 `lhb_stock_detail`**（ADR 0027）。
+- **异动监控（issue #330，Spec #309 D4）**：`GET /api/a-share/special-data/abnormal-monitor-list`
+  （`state=current` 当前在监 | `history` 历史在监、`page`、`size` 1..30 缺省 30；实测
+  `size=31` → `code=1003`）。`data = {item[], pagination:{page, size, total, has_next}}`，
+  **`pagination.total` 可为 null——不把 total 当完整集合**，串行翻页唯一依据
+  `pagination.has_next=false`（非布尔即报错不静默截断）。`item[]` 6 字段：`thscode`
+  （含交易所后缀，样本含转债）/`name`（可 null）/`start_date_ms`/`end_date_ms`/
+  `monitor_type`（原始业务类型码，实测 1/2）/`monitor_label`（实测恒「严重异动」）。
+  落库口径（`map_abnormal_monitor_rows`，`ABNORMAL_MONITOR_FIELDS` 7 列）：
+  `monitor_type`/`monitor_label` **逐字保留、不二次分类**（O1/O3 混合：交易所认定 + 平台
+  归类）；`start_date_ms`/`end_date_ms` 按 `Asia/Shanghai` 折算成 `yyyymmdd`
+  （`monitor_start_date` 是业务键、缺失整轮拒绝；`end_date` 可空、上游 null → NULL）；
+  `thscode`/`name` 上游 null 原样 NULL 不补造；`source` 恒 `'fuyao'`。
 **数据源纪律（ADR 0024 决策 7；官方只写机制、一个数值都不公布）**：#312 起串行节流、
 `(1,2,4)` 秒两份有界退避预算、`daily_limited`/`2003`/其余 `1xxx`/`2xxx` 立即致命不重试
 这些**未验证缺省**与「待验证」措辞随传输内核下沉 `qstock_core/runtime/fuyao.py` 模块头注，
@@ -182,6 +194,24 @@ LHB_FUYAO_SWITCH_DATE = "20261221"
 
 HOT_LIST_PERIOD = "day"
 HOT_LIST_LIMIT = 100  # 官方 `limit` 取值范围 1..100、默认 30，取上限一次取全
+
+# ---------------------------------------------------------------- 异动监控（#330，Spec #309 D4）
+# 官方契约（2026-12-20 真实探针复核，请求条件与结果见手册 docs/abnormal-monitor-cli.md）：
+# - `GET /api/a-share/special-data/abnormal-monitor-list`（信封/认证/失败分派同三池）；
+# - query：`state`（`current` 当前在监 | `history` 历史在监；缺省 `current`）、`page`（>=1）、
+#   `size`（**1..30**，缺省 30；实测 `size=31` → `code=1003`「size is out of range」）；
+# - 响应 `data = {item[], pagination:{page, size, total, has_next}}`；**`pagination.total`
+#   可为 null**——**不把 total 当完整集合**，翻页唯一依据是 `has_next`；`has_next` 非布尔
+#   → 报错不静默截断；`data`/`data.item`/`data.pagination` 缺失同样报错不当空；
+# - `item[]` 实测 6 字段：`thscode`（含交易所后缀，样本还含转债 `123270.SZ`）/`name`
+#   （可 null）/`start_date_ms`/`end_date_ms`（毫秒戳，实测为上海时区零点）/`monitor_type`
+#   （实测取 1/2）/`monitor_label`（实测恒「严重异动」）；`monitor_type`/`monitor_label`
+#   两列**逐字原样落库、不二次分类**（O1/O3 混合：交易所认定 + 平台归类）。
+ABNORMAL_MONITOR_PATH = "/api/a-share/special-data/abnormal-monitor-list"
+ABNORMAL_MONITOR_STATES = ("current", "history")
+ABNORMAL_MONITOR_PAGE_SIZE = 30  # 官方 `size` 取值范围 1..30，取上限减少请求数
+# 防御：60×30=1800 行 > 实测 history 757 行（2026-12-20 单轮样本）；超限报错不静默截断
+ABNORMAL_MONITOR_MAX_PAGES = 60
 
 # 股票清单（issue #311，Spec #300 D2）：同花顺官方 `meta/tickers/list`。
 # 官方契约（2026-12-20 复核 + #302 实采样本，见
@@ -584,6 +614,62 @@ def map_hot_list_rows(
                 "rank_change": _int(item.get("rank_change")),
                 "rank_trend": (item.get("rank_trend") or None),
                 "snap_ts": snap_ts,
+            }
+        )
+    return rows
+
+
+def map_abnormal_monitor_rows(items: list[dict]) -> list[dict]:
+    """fuyao 异动监控 `item[]` → `abnormal_monitor` 落库行（产出全部 7 列
+    `ABNORMAL_MONITOR_FIELDS`，issue #330 / Spec #309 D4）。
+
+    字段映射（库列 ← 上游）：
+
+    | 库列 | 上游 | 说明 |
+    | --- | --- | --- |
+    | `thscode` | `thscode` | **原值**（含交易所后缀，如 `603778.SH`）；不剥后缀、不换算 `stock_code`；上游 `null`/空 → NULL **不补造** |
+    | `stock_name` | `name` | 原值；上游 `null`/空 → NULL **不补造** |
+    | `monitor_start_date` | `start_date_ms` | 按 `Asia/Shanghai` 折算 `yyyymmdd`；**业务键：缺失/非法 → 整轮拒绝抛 FetchError**（不伪造日期轴） |
+    | `end_date` | `end_date_ms` | 同法折算；上游 `null`/非法 → NULL 不补造（不在业务键内：同日可有多段监控区间） |
+    | `monitor_type` | `monitor_type` | **原始业务类型码（整数）逐字保留、不二次分类**；缺失 → 整轮拒绝（业务键） |
+    | `monitor_label` | `monitor_label` | 上游标签文本**原样落库，不改写上游标签语义**；空/缺失 → NULL |
+    | `source` | 常量 | 恒 `'fuyao'` |
+
+    语义（字典同口径）：交易所认定 + 平台归类 = **O1/O3 混合**——「某票自某日起进入异动
+    监控期」是交易所公开认定的事实（O1），`monitor_type`/`monitor_label` 的归类码与标签
+    文本是平台口径（O3），故两列不猜不改写。业务键
+    `(thscode, monitor_start_date, monitor_type)`：同一票可多段区间、同一区间可同时有
+    两个 `monitor_type`（实测 `688066.SH` 20261127 同时有 type=1 与 type=2）。
+    """
+    rows: list[dict] = []
+    for index, item in enumerate(items):
+        start_date = _date_from_ms(item.get("start_date_ms"))
+        if start_date is None:
+            raise FetchError(
+                f"fuyao 异动监控第 {index} 行缺 start_date_ms：监控起始日是业务键，"
+                "不伪造日期轴，整轮拒绝落库"
+            )
+        monitor_type = _int(item.get("monitor_type"))
+        if monitor_type is None:
+            raise FetchError(
+                f"fuyao 异动监控第 {index} 行缺 monitor_type：业务键不可伪造，整轮拒绝落库"
+            )
+        raw_thscode = item.get("thscode")
+        thscode = str(raw_thscode).strip() if raw_thscode is not None else ""
+        raw_name = item.get("name")
+        name = str(raw_name).strip() if raw_name is not None else ""
+        raw_label = item.get("monitor_label")
+        label = str(raw_label).strip() if raw_label is not None else ""
+        rows.append(
+            {
+                # 上游 null/空白原样 NULL（不补造，也不拒绝：不是我们造得出来的键）
+                "thscode": thscode or None,
+                "stock_name": name or None,
+                "monitor_start_date": start_date,
+                "end_date": _date_from_ms(item.get("end_date_ms")),
+                "monitor_type": monitor_type,
+                "monitor_label": label or None,
+                "source": "fuyao",
             }
         )
     return rows
@@ -1040,6 +1126,91 @@ class FuyaoAdapter(FuyaoRestClient):
             )
         items = [r for r in raw_items if isinstance(r, dict)]
         return map_hot_list_rows(items, list_type, _int(data.get("timestamp")))
+
+    # ------------------------------------------------------------ 异动监控（#330）
+    def fetch_abnormal_monitor_result(self, state: str = "current") -> dict:
+        """异动监控 `state`（`current` 当前在监 | `history` 历史在监）→ 行 + 采集元信息。
+
+        返回 `{"rows": [...], "pages": int, "total": int | None, "state": state}`：
+        - 端点 `GET /api/a-share/special-data/abnormal-monitor-list`，query
+          `state`/`page`/`size=30`（官方 `size` 1..30，取上限减少请求数）；**串行**分页、
+          按上游顺序翻到 `pagination.has_next=false` 为止——**`pagination.total` 可为 null、
+          不当完整集合**，翻页不依赖它；`pages` 上限 `ABNORMAL_MONITOR_MAX_PAGES`，超限报错
+          不静默截断；分页之间同样守最短间隔（复用 `_request`，限流/网络两份有界退避预算）；
+        - 缺 Key 在发任何请求之前解析（配置错误 FetchError，不写任何行、不回退）；
+        - `data`/`data.item`/`data.pagination` 缺失、或 `has_next` 非布尔 → FetchError
+          （无法确认取全，不静默当空/不静默截断）；上游确认空列表 → 空 rows（正常语义）；
+        - `total` 仅披露：可为 null，非 null 且与实取行数不符时只记 warning。
+        """
+        if state not in ABNORMAL_MONITOR_STATES:
+            raise FetchError(
+                f"fuyao 未知异动监控 state：{state!r}"
+                f"（可选: {', '.join(ABNORMAL_MONITOR_STATES)}）"
+            )
+        api_key = resolve_api_key(self._api_key)
+        items: list[dict] = []
+        pages = 0
+        total: int | None = None
+        while True:
+            pages += 1
+            if pages > ABNORMAL_MONITOR_MAX_PAGES:
+                raise FetchError(
+                    f"fuyao 异动监控（state={state}）翻页超过上限 "
+                    f"{ABNORMAL_MONITOR_MAX_PAGES} 页（size={ABNORMAL_MONITOR_PAGE_SIZE}）："
+                    "报错不静默截断"
+                )
+            params = urllib.parse.urlencode({
+                "state": state,
+                "page": pages,
+                "size": ABNORMAL_MONITOR_PAGE_SIZE,
+            })
+            url = f"{BASE_URL}{ABNORMAL_MONITOR_PATH}?{params}"
+            payload = self._request(api_key, url, context=f"state={state} page={pages}")
+            data = payload.get("data")
+            if not isinstance(data, dict):
+                raise FetchError(
+                    f"fuyao 异动监控响应缺 data（state={state} page={pages}）："
+                    "无法确认内容，不静默当空"
+                )
+            raw_items = data.get("item")
+            if not isinstance(raw_items, list):
+                raise FetchError(
+                    f"fuyao 异动监控响应缺 data.item（state={state} page={pages}）："
+                    "无法确认取全，不静默当空"
+                )
+            pagination = data.get("pagination")
+            if not isinstance(pagination, dict):
+                raise FetchError(
+                    f"fuyao 异动监控响应缺 data.pagination（state={state} page={pages}）："
+                    "无法确认已取全，不静默截断"
+                )
+            has_next = pagination.get("has_next")
+            if not isinstance(has_next, bool):
+                raise FetchError(
+                    f"fuyao 异动监控响应 pagination.has_next 非布尔"
+                    f"（{has_next!r}，state={state} page={pages}）："
+                    "无法确认已取全，不静默截断"
+                )
+            items.extend(r for r in raw_items if isinstance(r, dict))
+            if total is None:
+                total = _int(pagination.get("total"))  # 可为 null：只披露，不作完整集合
+            if not has_next:
+                break
+        rows = map_abnormal_monitor_rows(items)
+        if total is not None and total != len(items):
+            log.warning(
+                "fuyao 异动监控（state=%s）pagination.total=%s 与实取行数 %d 不一致",
+                state, total, len(items),
+            )
+        return {"rows": rows, "pages": pages, "total": total, "state": state}
+
+    def fetch_abnormal_monitor(self, state: str = "current") -> list[dict]:
+        """异动监控行（只取行）：`fetch_abnormal_monitor_result` 薄包装。
+
+        采集元信息（请求页数/上游 total）见 `fetch_abnormal_monitor_result`——台账
+        「请求页数 / 实际覆盖起点」由工具层用它落账。
+        """
+        return self.fetch_abnormal_monitor_result(state)["rows"]
 
     # ------------------------------------------------------------ 股票清单（issue #311 / Spec #300 D2）
     def fetch_stock_list_result(self) -> dict:

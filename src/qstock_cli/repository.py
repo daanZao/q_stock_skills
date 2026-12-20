@@ -15,7 +15,19 @@ from decimal import Decimal
 from psycopg2.extras import execute_values
 
 from .adapters._num import _decimal
-from qstock_core.domain.fields import BAR_FIELDS, BOARD_FIELDS, HOT_POOL_FIELDS, INDEX_FIELDS, LHB_BASIC_FIELDS, LHB_DETAIL_FIELDS, LHB_YYB_CAPITAL_FIELDS, LHB_YYB_MOST_FIELDS, SNAPSHOT_FIELDS, ZT_POOL_FIELDS
+from qstock_core.domain.fields import (
+    ABNORMAL_MONITOR_FIELDS,
+    BAR_FIELDS,
+    BOARD_FIELDS,
+    HOT_POOL_FIELDS,
+    INDEX_FIELDS,
+    LHB_BASIC_FIELDS,
+    LHB_DETAIL_FIELDS,
+    LHB_YYB_CAPITAL_FIELDS,
+    LHB_YYB_MOST_FIELDS,
+    SNAPSHOT_FIELDS,
+    ZT_POOL_FIELDS,
+)
 from qstock_core.domain.fields import STRONG_FIELDS
 from qstock_core.utils.dates import add_days
 
@@ -546,6 +558,68 @@ def replace_hot_pool_day(
                     template="(" + ", ".join(["%s"] * len(cols)) + ")",
                 )
                 written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written
+
+
+def upsert_abnormal_monitor_rows(conn, rows: list[dict]) -> int:
+    """abnormal_monitor 按业务键 upsert（issue #330，Spec #309 D4）。
+
+    与 `replace_hot_pool_day` 的「整日快照替换」不同：异动监控行是**在监记录**，同一业务键
+    `(thscode, monitor_start_date, monitor_type)` 在多次执行间指同一条事实——所以走
+    `INSERT ... ON CONFLICT (thscode, monitor_start_date, monitor_type) DO UPDATE`，只更新
+    `stock_name`/`end_date`/`monitor_label`/`source`（监控区间结束日会从 NULL 变成具体日期、
+    名称会变、平台标签可能改写），**不删除任何行**：上游撤下某条记录不等于它从未存在，库内
+    保留「当时能取到的记录」。重复执行幂等（不产生重复行、不改 `created_at`）。
+
+    - 同业务键重复行 last-wins 去重（上游脏数据防御，如 current 与 history 重叠抓取）；
+    - `source` 取行内值，缺失补 `'fuyao'`（不写空串）；
+    - 上游 `thscode`/`name` 为 NULL 原样落 NULL（不补造）：此时该行不受唯一约束保护
+      （PostgreSQL 唯一约束把 NULL 视为互不相等），实测 770 行 0 例，如实披露；
+    - 空 `rows` 直接返回 0（不删行、不写行）。
+    """
+    if not rows:
+        return 0
+    cols = ABNORMAL_MONITOR_FIELDS
+    deduped: dict[tuple, list] = {}
+    for row in rows:
+        key = (
+            row.get("thscode"),
+            row.get("monitor_start_date"),
+            row.get("monitor_type"),
+        )
+        deduped[key] = [
+            "fuyao" if field == "source" and not row.get(field) else row.get(field)
+            for field in cols
+        ]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_abnormal_monitor_rows: 丢弃 %d 行业务键重复行（last-wins）", dropped,
+        )
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}"
+        for field in cols
+        if field not in ("thscode", "monitor_start_date", "monitor_type")
+    )
+    statement = (
+        f"INSERT INTO abnormal_monitor ({', '.join(cols)}) VALUES %s "
+        "ON CONFLICT (thscode, monitor_start_date, monitor_type) "
+        f"DO UPDATE SET {updates}"
+    )
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            execute_values(
+                cur,
+                statement,
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+            )
+            written = len(deduped)
         conn.commit()
     except Exception:
         conn.rollback()

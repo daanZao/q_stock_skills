@@ -1,0 +1,14 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "item": [
+      {"thscode": "688489.SH", "name": "三未信安", "start_date_ms": 1796572800000, "end_date_ms": 1797523200000, "monitor_type": 1, "monitor_label": "严重异动"},
+      {"thscode": "688066.SH", "name": "*ST航图", "start_date_ms": 1796054400000, "end_date_ms": 1797177600000, "monitor_type": 2, "monitor_label": "严重异动"},
+      {"thscode": "688066.SH", "name": "*ST航图", "start_date_ms": 1796054400000, "end_date_ms": 1797177600000, "monitor_type": 1, "monitor_label": "严重异动"},
+      {"thscode": "688121.SH", "name": null, "start_date_ms": 1792944000000, "end_date_ms": 1793894400000, "monitor_type": 1, "monitor_label": "严重异动"}
+    ],
+    "pagination": {"page": 1, "size": 30, "total": 4, "has_next": false}
+  },
+  "request_id": "fixture-history"
+}

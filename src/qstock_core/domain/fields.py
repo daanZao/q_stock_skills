@@ -124,6 +124,22 @@ HOT_POOL_FIELDS = (
     "snap_ts",
 )
 
+# 异动监控（issue #330，Spec #309 D4）：`abnormal_monitor` 行 dict 键集。字段取官方
+# fuyao `special-data/abnormal-monitor-list` 原值：`monitor_type` 原始业务类型码与
+# `monitor_label` 标签文本**逐字保留、不二次分类**（O1/O3 混合：交易所认定 + 平台归类）；
+# `thscode` 是上游带交易所后缀的原值（含转债，不剥后缀不换算）；`monitor_start_date`/
+# `end_date` 由 `start_date_ms`/`end_date_ms` 按 Asia/Shanghai 折算成 yyyymmdd（`end_date`
+# 可空）；上游 null 原样 NULL 不补造。
+ABNORMAL_MONITOR_FIELDS = (
+    "thscode",
+    "stock_name",
+    "monitor_start_date",
+    "end_date",
+    "monitor_type",
+    "monitor_label",
+    "source",
+)
+
 STRONG_FIELDS = (
     "stock_code",
     "stock_name",
