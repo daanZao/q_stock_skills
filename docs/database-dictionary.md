@@ -141,7 +141,7 @@
 
 - **含义/键**：7 个主要指数的发布点位日线，键 `(index_code, trade_date)`；不应用个股前复权模型，因此无 `adj`。指数自身的成分调整和除数修正属于指数编制规则，不能与个股复权混称。
 - **角色**：长期历史、当日日终行情和分析窗口的事实源；目标 close 复盘的指数收盘、20/60 日窗口、相关性和量价均以此表为准。
-- **何时写/来源**：init 建历史底座；`index` 按区间或当日补抓；morning 仅在尾行落后目标日时补抓。当前链为腾讯 → baostock，已覆盖目标日的尾行会直接跳过，不保证 baostock 次晨复核。
+- **何时写/来源**：init 建历史底座；`index` 按区间或当日补抓；morning 仅在尾行落后目标日时补抓。当前链为腾讯 → baostock，已覆盖目标日的尾行会直接跳过，不保证 baostock 次晨复核。显式 `index --fallback fuyao`（默认关闭、不进自动链，ADR 0026 §5）时，主源链全败且目标区间在近 5 年窗口内才降级写 `source='fuyao'`（手册 `docs/fuyao-fallback-cli.md`）。
 - **读方**：query_index_daily、daily-review、SEPA 和指数覆盖核验；SEPA 只有历史不足时才以 market_indices 快照降级。
 - **字段来源**：OHLCV、amount、turnover 为 U；腾讯涨跌和振幅为 L，baostock 部分字段为 U 或 NULL；source 为 M。
 - **获取边界**：按指数和日期重取，T+0、尾行补抓和换源可修订；upsert 不清理上游撤掉的历史行。
@@ -151,7 +151,7 @@
 
 - **含义/键**：指数实时/收盘截面，键 `(trade_date, index_code)`；不是指数历史日线，也不要求连续交易日覆盖。
 - **角色**：盘中报价、原始量比和当前 SEPA 降级快照。当前生产适配器只取 7 大指数，旧东财路径曾留下更广泛指数代码，不能把存量代码数当作当前采集 Universe。
-- **何时写/来源**：CLI `close` 经 `fetch_board_snapshot(indices)` 核心调用触发（当前仅 CLI 写），当前链为腾讯批量报价 → 新浪，并含主要指数白名单补漏。
+- **何时写/来源**：CLI `close` 经 `fetch_board_snapshot(indices)` 核心调用触发（当前仅 CLI 写），当前链为腾讯批量报价 → 新浪，并含主要指数白名单补漏。显式 `close --sections indices --fallback fuyao` 时主源链全败才降级取 fuyao 当日截面，本表无 `source` 列 → 每次降级写一行 `collection_log` 归因。
 - **读方**：当前 daily-review、SEPA 指数降级和 query_board_data。
 - **字段来源**：腾讯行情和量比为 U/UD，新浪部分涨跌字段为 L；本表没有行级 source。
 - **获取边界**：仅取当前，历史日期被实时 section 防线拒绝。目标 close 不消费本表，其当日 0 行不得被用来判定 `index_daily` 或 close 指数数据缺失。

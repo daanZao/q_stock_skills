@@ -687,10 +687,12 @@ class TestConfig:
         assert "交易日非法" in str(excinfo.value)
 
     def test_other_sections_are_unsupported(self):
+        # indices 自 #314 起是显式灾备面（`--fallback fuyao`，默认不进任何链），
+        # 但指数**单 code 补漏**（fetch_index_spot）仍由主源链承载 → 保持 unsupported；
+        # fetch_indices 的实现与错误契约见 tests/adapters/test_fuyao_index_adapter.py
         adapter = FuyaoAdapter()
         for call in (
             lambda: adapter.fetch_strong_stocks(TODAY),
-            lambda: adapter.fetch_indices(TODAY),
             lambda: adapter.fetch_index_spot("000001"),
             lambda: adapter.fetch_boards(TODAY),
             lambda: adapter.fetch_lhb(TODAY),

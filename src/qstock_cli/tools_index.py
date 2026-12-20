@@ -11,6 +11,14 @@ issue #117）抓取 [start, end] 并 upsert index_daily（业务键
 verify_index_coverage：覆盖核验（纯读不写）——逐指数读库内区间行数/
 首末日期/来源分布，并对照 A 股交易日历（dates.is_trading_day）列示窗口内
 缺失交易日，供复盘主要指数清单逐一对照。缺口定位即回填命令的 --start。
+
+**fuyao 灾备显式开关（issue #314，ADR 0026 §5）**：`fallback="fuyao"` 时，
+逐指数在主源链（腾讯 → baostock）**全败之后**才按显式降级取一次 fuyao 指数历史
+（`qstock_cli.fuyao_fallback.degrade_index_daily`）；窗口判定（近 5 个自然年滚动
+下界）在**发请求之前**本地做，越界不降级只报错；降级行写 `source='fuyao'`，
+上游无源的 4 列（amplitude/change_percent/change_amount/turnover_rate）恒 NULL
+并在响应与台账 detail 披露。**默认关闭**（`fallback=None`）时行为与现役完全一致，
+fuyao 不进任何 `default_*` 自动链、也不参与 `_with_fallback` 的重试预算。
 """
 
 import logging
@@ -26,6 +34,12 @@ from qstock_core.runtime.fallback import (
     aggregate_error_kind,
 )
 from .fetch_chain import fetch_index_daily_with_fallback
+from .fuyao_fallback import (
+    FuyaoDegradeError,
+    degrade_index_daily,
+    index_daily_degrade_detail,
+    validate_fallback,
+)
 from .ledger import record_collection, summarize_attempted
 from qstock_core.read_model.repository import select_index_daily
 from qstock_cli.repository import upsert_index_daily
@@ -62,15 +76,25 @@ def fetch_index_backfill(
     end: str | None = None,
     adapters: Sequence[IndexDailyAdapter] | None = None,
     now=None,
+    fallback: str | None = None,
 ) -> dict:
     """指数日线区间抓取落库（固定入口核心）：断档回填与 T+0 当日行补采。
 
     start/end 缺省均为当日；逐指数独立成败（单指数失败不拖垮其他），
     结果带逐指数 source/rows/deferred；盘中（now 注入时钟，issue #78）
     当日行剔除并计 deferred。返回结构与退出码约定见 scheduler index。
+
+    `fallback="fuyao"`＝显式灾备开关（ADR 0026 §5，issue #314）：只在主源链全败
+    后生效，且目标区间须在近 5 个自然年滚动窗口内；默认 `None`＝关闭、零漂移。
     """
     tool = "fetch_index_backfill"
     params = {"codes": codes, "start": start, "end": end}
+    try:
+        fallback = validate_fallback(fallback)
+    except ValueError as e:
+        return {"status": "error", "tool": tool, "params": params, "error": str(e)}
+    if fallback:
+        params["fallback"] = fallback
     today = today_str(now)
     try:
         start_n = normalize_date(start) if start else today
@@ -97,31 +121,67 @@ def fetch_index_backfill(
     try:
         for code in selected:
             started = datetime.now(timezone.utc)
+            degrade = None
             try:
                 r = fetch_index_daily_with_fallback(adapters, code, start_n, end_n)
             except AllSourcesFailed as e:
-                record_collection(
-                    conn,
-                    trade_date=end_n,
-                    section="index_daily",
-                    status="error",
-                    error_kind=aggregate_error_kind(e.attempted),
-                    detail=(
-                        f"index_backfill {code} {start_n}~{end_n}: "
-                        f"{summarize_attempted(e.attempted)}"
-                    ),
-                    started_at=started,
-                )
-                indices.append(
-                    {
+                if fallback is None:
+                    record_collection(
+                        conn,
+                        trade_date=end_n,
+                        section="index_daily",
+                        status="error",
+                        error_kind=aggregate_error_kind(e.attempted),
+                        detail=(
+                            f"index_backfill {code} {start_n}~{end_n}: "
+                            f"{summarize_attempted(e.attempted)}"
+                        ),
+                        started_at=started,
+                    )
+                    indices.append(
+                        {
+                            "index_code": code,
+                            "status": "error",
+                            "error": str(e),
+                            "error_kind": aggregate_error_kind(e.attempted),
+                            "attempted_sources": e.attempted,
+                        }
+                    )
+                    continue
+                # 显式降级（ADR 0026 §5.4）：主源链全败 → 窗口判定 → 单次 fuyao 请求
+                try:
+                    degrade = degrade_index_daily(
+                        code, start_n, end_n, main_attempted=e.attempted, now=now
+                    )
+                except FuyaoDegradeError as fde:
+                    entry = {
                         "index_code": code,
                         "status": "error",
-                        "error": str(e),
-                        "error_kind": aggregate_error_kind(e.attempted),
-                        "attempted_sources": e.attempted,
+                        "error": str(fde),
+                        "error_kind": fde.error_kind,
+                        "attempted_sources": e.attempted + fde.fuyao_attempted,
                     }
-                )
-                continue
+                    if fde.retry_advice:
+                        entry["retry_advice"] = fde.retry_advice
+                    record_collection(
+                        conn,
+                        trade_date=end_n,
+                        section="index_daily",
+                        status="error",
+                        error_kind=fde.error_kind,
+                        detail=(
+                            f"index_backfill {code} {start_n}~{end_n}: "
+                            f"{summarize_attempted(e.attempted)}; {fde.detail}"
+                        ),
+                        started_at=started,
+                    )
+                    indices.append(entry)
+                    continue
+                r = {
+                    "rows": degrade["rows"],
+                    "source": degrade["source"],
+                    "attempted_sources": e.attempted,
+                }
             rows = r["rows"]
             deferred = 0
             if defer_today is not None:
@@ -129,6 +189,11 @@ def fetch_index_backfill(
                 deferred = len(rows) - len(keep)
                 rows = keep
             n = upsert_index_daily(conn, code, rows, r["source"])
+            degrade_detail = (
+                f"; {index_daily_degrade_detail(degrade['window'])}"
+                if degrade is not None
+                else ""
+            )
             record_collection(
                 conn,
                 trade_date=end_n,
@@ -138,7 +203,8 @@ def fetch_index_backfill(
                 rows=n,
                 error_kind=None if n > 0 else "no_data_for_date",
                 detail=f"index_backfill {code} {start_n}~{end_n}"
-                + (f" deferred={deferred}" if deferred else ""),
+                + (f" deferred={deferred}" if deferred else "")
+                + degrade_detail,
                 started_at=started,
             )
             entry = {
@@ -147,6 +213,13 @@ def fetch_index_backfill(
                 "rows": n,
                 "source": r["source"],
             }
+            if degrade is not None:
+                # 降级披露（ADR 0026 §5.4/§5.6）：降级面、窗口判定结果、缺失字段
+                entry["fallback"] = degrade["source"]
+                entry["degraded"] = True
+                entry["disclosure"] = degrade["disclosure"]
+                entry["missing_fields"] = degrade["missing_fields"]
+                entry["attempted_sources"] = r["attempted_sources"]
             if deferred:
                 entry["deferred"] = deferred
             if n == 0:
