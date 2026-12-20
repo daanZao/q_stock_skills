@@ -232,3 +232,70 @@ LHB_YYB_MOST_FIELDS = (
     "sell_count",
     "net_buy_amount",
 )
+
+# 同花顺官方 fuyao 三大报表（issue #331，Spec #309 D8）：三张自有事实表
+# （`income_statement` / `balance_sheet` / `cash_flow_statement`）的行 dict 键集，
+# 不含代理列 `id` 与本地 `created_at`。业务键 `(thscode, report_period, report_type)`：
+# `report_type` ∈ `annual`/`quarterly` 是上游 `period` 入参原值（`annual` 仅 Q4/FY 的
+# 年度累计值，`quarterly` 是年累计到该季的值，同 `report_period` 两者不同口径）。
+# 字段口径：**逐字照上游科目名落列，不重命名、不聚合、不换算口径**；`report_period`
+# 由 `period_end_ms` 按 Asia/Shanghai 换算 `yyyymmdd`；`report_date_ms`/`period_end_ms`/
+# `currency`/`fiscal_year`/`fiscal_period` 原值保留。除 `basic_eps`（元/股）外全是
+# **金额列**，上游原币元 → 适配器映射层 ÷10000 落万元（ADR 0006）；`source` 恒 `'fuyao'`。
+_FINANCIAL_STATEMENT_META_FIELDS = (
+    "thscode",
+    "report_period",
+    "report_type",
+    "fiscal_year",
+    "fiscal_period",
+    "period_end_ms",
+    "report_date_ms",
+    "currency",
+)
+
+INCOME_STATEMENT_FIELDS = _FINANCIAL_STATEMENT_META_FIELDS + (
+    "operating_income",
+    "operating_costs",
+    "operating_expenses",
+    "sales_fee",
+    "manage_fee",
+    "research_and_development_expenses",
+    "operating_profit",
+    "interest_expenses",
+    "profit_total",
+    "income_tax_expense",
+    "net_profit",
+    "parent_holder_net_profit",
+    "basic_eps",
+    "source",
+)
+
+BALANCE_SHEET_FIELDS = _FINANCIAL_STATEMENT_META_FIELDS + (
+    "assets_total",
+    "total_current_assets",
+    "non_current_nets_total",
+    "cash",
+    "accounts_receivable",
+    "total_debt",
+    "holder_equity_total",
+    "source",
+)
+
+CASH_FLOW_STATEMENT_FIELDS = _FINANCIAL_STATEMENT_META_FIELDS + (
+    "act_cash_flow_net",
+    "invest_cash_flow_net",
+    "financing_cash_flow_net",
+    "pay_fixed_assets_etc_cash",
+    "pay_dividends_profits_interest_cash",
+    "cash_equivalents_net_addition",
+    "source",
+)
+
+# 报表标识 → (表名, 行字段元组)：适配器/工具层/repository 共用一份映射；键取自上游
+# 三个端点（记成 `income`/`balance`/`cash_flow`，与 core 的 `FUYAO_STATEMENT_PATHS`
+# 和 `THS_STATEMENT_SECTIONS` 同名）。
+FINANCIAL_STATEMENTS = {
+    "income": ("income_statement", INCOME_STATEMENT_FIELDS),
+    "balance": ("balance_sheet", BALANCE_SHEET_FIELDS),
+    "cash_flow": ("cash_flow_statement", CASH_FLOW_STATEMENT_FIELDS),
+}

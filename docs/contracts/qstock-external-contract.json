@@ -1,6 +1,6 @@
 {
   "cli": {
-    "command_count": 31,
+    "command_count": 32,
     "commands": [
       "abnormal-monitor",
       "backfill",
@@ -11,6 +11,7 @@
       "derived-replay",
       "direct-export",
       "direct-restore",
+      "financials-store",
       "fundamentals",
       "hotpool",
       "index",

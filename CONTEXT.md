@@ -11,7 +11,7 @@
 _Avoid_: 后端、B/S 服务
 
 **CLI 写库 / MCP 消费**:
-市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。市场采集与派生只经 CLI（当前 29 个命令，含 `sw-dict --file PATH`/在线 `sw-dict`、`sw-meta`、热榜快照 `hotpool` 与 qfq 事件旁证 `qfq-event-witness`（#314，只读），相关写路径显式执行 `ensure_schema`）。空库 schema 初始化由现役 DDL 生成的独立 SQL 快照承担；CLI 继续提供幂等建表、轻量数据初始化和存量库 schema 迁移，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。配置契约（#239 已实现）：MCP 的 10 个 DB 工具只读独立受限 `MCP_PG_DSN`（缺失返回统一配置错误，不回退到 `PG_DSN`），CLI/核心默认使用 `PG_DSN`；生产授权未执行。两端入口与测试各自独立，共同能力只经显式共享核心复用，表结构是两端共同契约。
+市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、三大报表、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。市场采集与派生只经 CLI（当前 32 个命令，含 `sw-dict --file PATH`/在线 `sw-dict`、`sw-meta`、热榜快照 `hotpool`、qfq 事件旁证 `qfq-event-witness`（#314，只读）与三大报表落库 `financials-store`（#331），相关写路径显式执行 `ensure_schema`）。空库 schema 初始化由现役 DDL 生成的独立 SQL 快照承担；CLI 继续提供幂等建表、轻量数据初始化和存量库 schema 迁移，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。配置契约（#239 已实现）：MCP 的 10 个 DB 工具只读独立受限 `MCP_PG_DSN`（缺失返回统一配置错误，不回退到 `PG_DSN`），CLI/核心默认使用 `PG_DSN`；生产授权未执行。两端入口与测试各自独立，共同能力只经显式共享核心复用，表结构是两端共同契约。
 _Avoid_: MCP 市场数据写入、MCP 初始化、MCP DDL、MCP 与 CLI 共用写账号、CLI/MCP 互相依赖、独立 SQL 承担旧库迁移
 
 **生产库**:

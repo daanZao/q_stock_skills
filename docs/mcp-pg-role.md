@@ -48,6 +48,7 @@ WHERE n.nspname = 'public' AND c.relkind IN ('r','p')
     'stock_daily_qfq','qfq_backfill_commit','index_daily','market_snapshot',
     'market_indices','market_boards','sw_board_valuation','zt_pool',
     'hot_pool','ipo_calendar',
+    'income_statement','balance_sheet','cash_flow_statement',
     'strong_stocks','lhb_basic','lhb_stock_detail','lhb_stock_statistic',
     'lhb_yyb_capital','lhb_yyb_most','sw_industry_class','sw_industry_meta',
     'collection_log','news_items','conclusions','abnormal_monitor','stock_daily_raw',
@@ -89,7 +90,7 @@ WHERE d.defaclobjtype IN ('r', 'S')
 核对要点：
 
 - `current_database()` 与 `EXPECTED_DB` 一致，且当前连接具备创建/规范化角色和管理目标库授权的权限（建议使用超级用户管理员连接）。
-- active schema 的 25 张现役表与 `news_items_id_seq`、`conclusions_id_seq` 序列齐备；缺少对象时先由 CLI 完成 schema 初始化/迁移，或对空库执行 `scripts/qstock_schema.sql` 后执行 CLI 轻量数据初始化。
+- active schema 的 28 张现役表与 `news_items_id_seq`、`conclusions_id_seq` 序列齐备；缺少对象时先由 CLI 完成 schema 初始化/迁移，或对空库执行 `scripts/qstock_schema.sql` 后执行 CLI 轻量数据初始化。
 - `qstock_mcp` 若已存在，不能拥有任何对象（包括函数、类型、表/序列/schema/数据库及其他库对象，由 `pg_shdepend` `deptype='o'` 覆盖），也不能属于任何角色成员关系；管理员须先手动转交所有权或 `REVOKE` 成员关系。脚本自身也会再次做对象存在、所有权和成员关系预检并拒绝执行。
 - 默认权限查询非空表示默认权限会向 PUBLIC 或 `qstock_mcp` 授予表/序列权限；脚本会明确报错拒绝，不会静默执行 `ALTER DEFAULT PRIVILEGES`。管理员须先单独撤销对应默认权限后再重跑。
 - 脚本不修改 PUBLIC 共享 ACL。若 PUBLIC 已使 `qstock_mcp` 获得白名单外表/序列/列权限、额外表权限、schema `CREATE`、数据库 `CREATE` 或非 `public` schema 访问，最终有效权限自检会明确报错并整事务回滚；管理员须按第 3 节单独排查并撤销 PUBLIC 授权。
@@ -129,7 +130,7 @@ psql "$ADMIN_DSN"
 
 **现役契约（#239）**：
 
-- CLI 数据命令与核心默认使用写账号 `PG_DSN`；CLI 的 29 个命令不变。
+- CLI 数据命令与核心默认使用写账号 `PG_DSN`；CLI 的 32 个命令不变。
 - MCP 使用显式受限账号 `MCP_PG_DSN`，不回退到 `PG_DSN`。缺失时 10 个 DB 工具返回明确配置错误；连接失败沿用统一错误契约；stdio server 启动本身不依赖数据库可达。
 - DSN 形态为 `postgresql://qstock_mcp@host:5432/目标库`，密码经 `.pgpass`/service/密钥管理提供，不写入仓库或命令行；示例中不得出现明文密码。
 - 运行时接入由 `tests/mcp/test_mcp_dsn.py` 与 `tests/integration/test_mcp_stdio_dsn.py` 覆盖，授权/回滚矩阵由 `tests/integration/test_mcp_pg_role.py` 在隔离库覆盖；隔离测试均不能替代生产授权与生产只读验证。
@@ -140,7 +141,7 @@ psql "$ADMIN_DSN"
 | --- | --- | --- |
 | `public` schema | `USAGE` | `CREATE`（脚本拒绝有效 `CREATE`，不修改 PUBLIC ACL）及任何持久 schema DDL |
 | 数据库 | `CONNECT`（显式授予） | `CREATE`（通过 PUBLIC 获得同样拒绝）；不修改 PUBLIC 的共享 `TEMP`/`CONNECT` ACL |
-| 20 张只读表：`stock_daily_qfq`、`qfq_backfill_commit`、`index_daily`、`market_snapshot`、`market_indices`、`market_boards`、`sw_board_valuation`、`zt_pool`、`hot_pool`、`ipo_calendar`、`strong_stocks`、`lhb_basic`、`lhb_stock_detail`、`lhb_stock_statistic`、`lhb_yyb_capital`、`lhb_yyb_most`、`sw_industry_class`、`sw_industry_meta`、`collection_log`、`abnormal_monitor` | `SELECT` | `INSERT`、`UPDATE`、`DELETE`、`TRUNCATE`、`REFERENCES`、`TRIGGER`、`MAINTAIN`（PostgreSQL 17+）及所有 DDL |
+| 23 张只读表：`stock_daily_qfq`、`qfq_backfill_commit`、`index_daily`、`market_snapshot`、`market_indices`、`market_boards`、`sw_board_valuation`、`zt_pool`、`hot_pool`、`ipo_calendar`、`income_statement`、`balance_sheet`、`cash_flow_statement`、`strong_stocks`、`lhb_basic`、`lhb_stock_detail`、`lhb_stock_statistic`、`lhb_yyb_capital`、`lhb_yyb_most`、`sw_industry_class`、`sw_industry_meta`、`collection_log`、`abnormal_monitor` | `SELECT` | `INSERT`、`UPDATE`、`DELETE`、`TRUNCATE`、`REFERENCES`、`TRIGGER`、`MAINTAIN`（PostgreSQL 17+）及所有 DDL |
 | `news_items`、`conclusions` | `SELECT`、`INSERT`、`UPDATE`（含业务键 upsert） | `DELETE`、`TRUNCATE`、`REFERENCES`、`TRIGGER`、`MAINTAIN`（PostgreSQL 17+）及所有 DDL |
 | `news_items_id_seq`、`conclusions_id_seq` | 仅 `USAGE`（`nextval`/`currval` 所需） | `SELECT`、`UPDATE`（`setval`）、其他序列权限 |
 | `stock_daily_raw`、`stock_qfq_event`、`stock_list` 及所有未白名单/未来表 | 无 | 全部权限（含 PostgreSQL 17+ `MAINTAIN`） |
@@ -236,7 +237,7 @@ PGOPTIONS="-c qstock.expected_database=$EXPECTED_DB" \
 ### 恢复后重授权
 
 - 数据库备份/恢复只覆盖数据库对象与 ACL；角色与密码属于 PostgreSQL cluster 级对象。恢复到新实例时角色可能不存在，授权 SQL 会创建固定受限角色；再执行 `\password qstock_mcp` 设置口令（或沿用原实例口令）。
-- 恢复到已有实例/目标库后，先完成 active schema 初始化与迁移（25 张现役表和要求序列必须齐备），再重新执行：
+- 恢复到已有实例/目标库后，先完成 active schema 初始化与迁移（28 张现役表和要求序列必须齐备），再重新执行：
 
 ```bash
 PGOPTIONS="-c qstock.expected_database=$EXPECTED_DB" \
@@ -256,7 +257,7 @@ PGOPTIONS="-c qstock.expected_database=$EXPECTED_DB" \
 
 以下步骤仅由操作者在生产库执行，顺序执行并留证：
 
-1. **schema 前置**：目标库已完成 `qstock-scheduler init` 及所需迁移，`public` schema 含 25 张现役表与 `news_items_id_seq`、`conclusions_id_seq` 序列齐备（见第 2 节预检）。
+1. **schema 前置**：目标库已完成 `qstock-scheduler init` 及所需迁移，`public` schema 含 28 张现役表与 `news_items_id_seq`、`conclusions_id_seq` 序列齐备（见第 2 节预检）。
 2. **预检**：完成第 2 节全部只读预检（库名 guard、对象、角色成员关系、所有权、默认权限）；任一不符先由管理员处置。
 3. **授权**：按第 3 节在独立连接执行 `scripts/mcp_pg_role.sql`，确认事务提交且自检通过。
 4. **密码**：按第 4 节用 `\password qstock_mcp` 设置口令，通过 `.pgpass`/service/密钥管理提供。

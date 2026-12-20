@@ -19,9 +19,10 @@ from qstock_core.domain.fields import (
     ABNORMAL_MONITOR_FIELDS,
     BAR_FIELDS,
     BOARD_FIELDS,
+    FINANCIAL_STATEMENTS,
     HOT_POOL_FIELDS,
-    IPO_CALENDAR_FIELDS,
     INDEX_FIELDS,
+    IPO_CALENDAR_FIELDS,
     LHB_BASIC_FIELDS,
     LHB_DETAIL_FIELDS,
     LHB_YYB_CAPITAL_FIELDS,
@@ -1124,3 +1125,56 @@ def upsert_sw_industry_meta(conn, rows: list[dict]) -> int:
 # ---------------------------------------------------------------- 申万成分字典
 
 
+
+# ---------------------------------------------------------------- 三大报表（#331）
+
+
+def upsert_financial_statement_rows(conn, statement: str, rows: list[dict]) -> int:
+    """三大报表按业务键 `(thscode, report_period, report_type)` 幂等 upsert（issue #331）。
+
+    `statement` ∈ `income`/`balance`/`cash_flow` → 分别写 `income_statement` /
+    `balance_sheet` / `cash_flow_statement`（映射与列集取 `FINANCIAL_STATEMENTS`，
+    与适配器、字段契约共用一份定义）。同键重跑覆盖上游最新值（不新增行），
+    `created_at` 保持首次落库时间不动；不删除本次响应里没出现的旧键（增量 upsert，
+    不是整块替换）——分页/窗口变化时旧期行仍在库内。
+
+    同批内业务键重复 last-wins 去重并告警（上游脏数据防御）：PostgreSQL 的
+    `ON CONFLICT DO UPDATE` 不允许一条语句二次命中同一行，故先在本地去重。
+    空行列表不写库返回 0。异常 rollback 并上抛（调用方统一按工作单元收口）。
+    """
+    if statement not in FINANCIAL_STATEMENTS:
+        raise ValueError(f"未知报表标识: {statement!r}")
+    table, fields = FINANCIAL_STATEMENTS[statement]
+    if not rows:
+        return 0
+    cols = list(fields)
+    deduped: dict[tuple[str, str, str], list] = {}
+    for row in rows:
+        key = (
+            str(row.get("thscode") or ""),
+            str(row.get("report_period") or ""),
+            str(row.get("report_type") or ""),
+        )
+        deduped[key] = [row.get(field) for field in cols]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_financial_statement_rows: %s 丢弃 %d 行业务键重复行（last-wins）",
+            table, dropped,
+        )
+    updates = [field for field in cols if field not in ("thscode", "report_period", "report_type")]
+    try:
+        with conn.cursor() as cur:
+            execute_values(
+                cur,
+                f"INSERT INTO {table} ({', '.join(cols)}) VALUES %s"
+                " ON CONFLICT (thscode, report_period, report_type) DO UPDATE SET "
+                + ", ".join(f"{field} = EXCLUDED.{field}" for field in updates),
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return len(deduped)

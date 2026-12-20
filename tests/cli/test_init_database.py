@@ -32,6 +32,9 @@ EXPECTED_TABLES = {
     "zt_pool",
     "hot_pool",
     "ipo_calendar",
+    "income_statement",
+    "balance_sheet",
+    "cash_flow_statement",
     "strong_stocks",
     "lhb_basic",
     "lhb_stock_detail",
@@ -43,6 +46,9 @@ EXPECTED_TABLES = {
     "index_daily",
     "sw_industry_class",
     "sw_industry_meta",
+    "sw_board_valuation",
+    "news_items",
+    "collection_log",
 }
 
 
