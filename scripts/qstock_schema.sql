@@ -43,6 +43,26 @@ CREATE SEQUENCE public.conclusions_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.conclusions_id_seq OWNED BY public.conclusions.id;
+CREATE TABLE public.hot_pool (
+    id bigint NOT NULL,
+    snap_date text NOT NULL,
+    list_type text NOT NULL,
+    stock_code text NOT NULL,
+    stock_name text,
+    rank integer,
+    heat text,
+    rank_change integer,
+    rank_trend text,
+    snap_ts bigint,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.hot_pool_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.hot_pool_id_seq OWNED BY public.hot_pool.id;
 CREATE TABLE public.index_daily (
     id bigint NOT NULL,
     index_code text NOT NULL,
@@ -444,6 +464,7 @@ CREATE SEQUENCE public.zt_pool_id_seq
 ALTER SEQUENCE public.zt_pool_id_seq OWNED BY public.zt_pool.id;
 ALTER TABLE ONLY public.collection_log ALTER COLUMN id SET DEFAULT nextval('public.collection_log_id_seq'::regclass);
 ALTER TABLE ONLY public.conclusions ALTER COLUMN id SET DEFAULT nextval('public.conclusions_id_seq'::regclass);
+ALTER TABLE ONLY public.hot_pool ALTER COLUMN id SET DEFAULT nextval('public.hot_pool_id_seq'::regclass);
 ALTER TABLE ONLY public.index_daily ALTER COLUMN id SET DEFAULT nextval('public.index_daily_id_seq'::regclass);
 ALTER TABLE ONLY public.lhb_basic ALTER COLUMN id SET DEFAULT nextval('public.lhb_basic_id_seq'::regclass);
 ALTER TABLE ONLY public.lhb_stock_detail ALTER COLUMN id SET DEFAULT nextval('public.lhb_stock_detail_id_seq'::regclass);
@@ -462,6 +483,10 @@ ALTER TABLE ONLY public.conclusions
     ADD CONSTRAINT conclusions_business_key UNIQUE (subject_type, subject_code, trade_date, conclusion_type);
 ALTER TABLE ONLY public.conclusions
     ADD CONSTRAINT conclusions_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.hot_pool
+    ADD CONSTRAINT hot_pool_date_type_code_key UNIQUE (snap_date, list_type, stock_code);
+ALTER TABLE ONLY public.hot_pool
+    ADD CONSTRAINT hot_pool_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.index_daily
     ADD CONSTRAINT index_daily_code_date_key UNIQUE (index_code, trade_date);
 ALTER TABLE ONLY public.index_daily
@@ -530,6 +555,9 @@ CREATE INDEX idx_collection_log_status ON public.collection_log USING btree (sta
 CREATE INDEX idx_conclusions_date ON public.conclusions USING btree (trade_date);
 CREATE INDEX idx_conclusions_subject ON public.conclusions USING btree (subject_type, subject_code);
 CREATE INDEX idx_conclusions_type ON public.conclusions USING btree (conclusion_type);
+CREATE INDEX idx_hot_pool_code ON public.hot_pool USING btree (stock_code);
+CREATE INDEX idx_hot_pool_date ON public.hot_pool USING btree (snap_date);
+CREATE INDEX idx_hot_pool_type ON public.hot_pool USING btree (list_type);
 CREATE INDEX idx_index_daily_code ON public.index_daily USING btree (index_code);
 CREATE INDEX idx_index_daily_date ON public.index_daily USING btree (trade_date);
 CREATE INDEX idx_lhb_basic_code ON public.lhb_basic USING btree (stock_code);

@@ -1,0 +1,28 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "c2c3d4e5f6789012345678abcdef0123",
+  "data": {
+    "timestamp": 1797687097673,
+    "item": [
+      {
+        "thscode": "688981.SH",
+        "ticker": "688981",
+        "name": "示例飙升甲",
+        "rank": 1,
+        "heat": "876543",
+        "rank_change": 12,
+        "rank_trend": "up"
+      },
+      {
+        "thscode": "002594.SZ",
+        "ticker": "002594",
+        "name": "示例飙升乙",
+        "rank": 2,
+        "heat": "654321",
+        "rank_change": null,
+        "rank_trend": "unknown"
+      }
+    ]
+  }
+}

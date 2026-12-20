@@ -74,6 +74,15 @@
                              strong_stocks 库内自算（60日新高 ∪ 近10日多次
                              涨停）。--probe 探测 fuyao 接口与 Key（单次最小请求
                              page=1&size=1），不落库不触库。
+ hotpool [--list hot,skyrocket]
+                            热榜快照固定入口（issue #292，ADR 0025）：同花顺官方
+                            fuyao 当前榜（hot-stock-list 热股榜 /
+                            skyrocket-list 飙升榜，period=day、limit=100）
+                            按**执行时刻**落 hot_pool 当日快照；snap_date =
+                            执行时刻的上海自然日，同日重跑覆盖当日快照，
+                            两榜各自独立成败（失败榜入 partial_error，全败 error）；
+                            不接 history 日榜、不采 hour 榜、不接 rank-trend；
+                            手册见 docs/hot-pool-cli.md。
   parity [--date D] [--faces LIST] [--window N] [--limit N] [--no-probe]
                              迁移总验收对拍（issue #122，spec #111）：五核心面
                              （boards/snapshot/indices/lhb/zt_pool）逐面对拍 +
@@ -994,6 +1003,31 @@ def cmd_limitpool(date_arg: str | None, probe: bool = False) -> int:
     return 0 if not failed else 1
 
 
+def cmd_hotpool(list_arg: str | None = None) -> int:
+    """热榜快照固定入口（issue #292，ADR 0025）：同花顺官方 fuyao 当前榜落 `hot_pool`。
+
+    每日由本命令在**执行时刻**保存一份当前热榜（`hot-stock-list` 热股榜 /
+    `skyrocket-list` 飙升榜，`period=day`、`limit=100`，均无分页）；快照日期
+    `snap_date` = 执行时刻的上海自然日（非交易日照常落），**同日重跑用最新榜单
+    覆盖当日快照**（无每日一次守卫，快照语义就是"执行时刻的榜"）。不接
+    `hot-stock-list-history` 日榜、不采 `period=hour`、不接 `hot-stock-rank-trend`。
+    两榜各自独立成败（失败榜入 `partial_error`，全败 error）；缺 Key / 上游 `2003`
+    为配置错误不写任何行。写路径显式 `ensure_schema`（ADR 0022）。手册见
+    `docs/hot-pool-cli.md`。
+    """
+    tool = "hotpool"
+    selected: list[str] | None = None
+    if list_arg is not None:
+        selected = [part.strip() for part in list_arg.split(",") if part.strip()]
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_hot import fetch_hot_pool
+
+    result = fetch_hot_pool(list_types=selected)
+    _emit({"job": tool, "mode": "snapshot", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
 def cmd_parity(
     date_arg: str | None = None,
     faces_arg: str | None = None,
@@ -1433,6 +1467,12 @@ def _main(argv: list[str] | None = None,
                         help="交易日 yyyymmdd，缺省当日")
     p_pool.add_argument("--probe", action="store_true",
                         help="探测 fuyao 接口与 Key（单次最小请求 page=1&size=1），不落库")
+    p_hot = sub.add_parser(
+        "hotpool",
+        help="热榜快照：按执行时刻保存当日同花顺热榜（热股榜/飙升榜，period=day、limit=100）")
+    p_hot.add_argument(
+        "--list", default=None,
+        help="逗号分隔榜单：hot（A股热股榜单）/ skyrocket（飙升榜），缺省两者都取")
     p_parity = sub.add_parser(
         "parity",
         help="迁移总验收对拍（issue #122）：五核心面逐面对拍 + 库内历史连续性，不落库")
@@ -1614,6 +1654,8 @@ def _main(argv: list[str] | None = None,
             )
         if args.command == "limitpool":
             return cmd_limitpool(args.date, probe=args.probe)
+        if args.command == "hotpool":
+            return cmd_hotpool(args.list)
         if args.command == "parity":
             return cmd_parity(
                 date_arg=args.date,

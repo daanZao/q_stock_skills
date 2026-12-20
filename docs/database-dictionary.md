@@ -2,13 +2,13 @@
 
 本字典回答五个问题：这张表是什么、从哪里来、谁在读、按什么日期查询、以后如何重新取得或重算。迁移真源以 `src/qstock_cli/sql/` 为准；`scripts/qstock_schema.sql` 是由其生成的空库安装快照，二者通过空库 catalog 对比保持一致。本文件不复制整段 DDL。
 
-> **职责与配置时点（2026-12-16 #238/#239）**：CLI 是唯一市场数据写方；当前 MCP 恰好 13 工具，只做市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传，已退出 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个旧写工具（核心 `tools_*` 保留供 CLI 调用）。CLI 当前共 27 个命令，新增 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）和 `sw-meta`；`sw-dict`（本地文件或在线）与 `sw-meta` 写路径显式执行 `ensure_schema`。轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。市场采集与派生只经 CLI。MCP 的 10 个 DB 工具只读受限账号 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），CLI/核心默认 `PG_DSN`；受限角色与验证见 `docs/mcp-pg-role.md`，生产授权未执行。空库 schema 初始化使用生成型 `scripts/qstock_schema.sql`，存量库迁移仍只经 CLI。
+> **职责与配置时点（2026-12-16 #238/#239）**：CLI 是唯一市场数据写方；当前 MCP 恰好 13 工具，只做市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传，已退出 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个旧写工具（核心 `tools_*` 保留供 CLI 调用）。CLI 当前共 28 个命令，新增 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）和 `sw-meta`，以及热榜快照 `hotpool`（#292，ADR 0025）；`sw-dict`（本地文件或在线）与 `sw-meta` 写路径显式执行 `ensure_schema`。轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。市场采集与派生只经 CLI。MCP 的 10 个 DB 工具只读受限账号 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），CLI/核心默认 `PG_DSN`；受限角色与验证见 `docs/mcp-pg-role.md`，生产授权未执行。空库 schema 初始化使用生成型 `scripts/qstock_schema.sql`，存量库迁移仍只经 CLI。
 
 ## 1. 阅读约定
 
 ### 1.1 现役表与历史证据分开
 
-- 本字典只列 active schema 的现役表及其写方、读方和存储方式。#234 的新库不再创建已退出价格模型表；既有数据库中的历史对象由 #221 的备份/恢复边界处理，不列入现役表清单。`restore-backup` / `restore-verify` 对 22 张现役表只读生成表定义与抽样哈希，并在空目标库恢复后复核；完整备份同时保留历史对象，不把它们重新纳入现役读写路径。
+- 本字典只列 active schema 的现役表及其写方、读方和存储方式。#234 的新库不再创建已退出价格模型表；既有数据库中的历史对象由 #221 的备份/恢复边界处理，不列入现役表清单。`restore-backup` / `restore-verify` 对 23 张现役表只读生成表定义与抽样哈希，并在空目标库恢复后复核；完整备份同时保留历史对象，不把它们重新纳入现役读写路径。
 - 历史研究报告和 `files/` 工件可以记录旧对象与旧命令，但只作发生时点的证据，不构成当前读写路径。
 - 数据是否完整、某日是否可复盘，不在本字典中判断；完备等级和水位归 `data-status` 地图 #174。
 
@@ -84,6 +84,7 @@
 | `qfq_backfill_commit` | 系统记录（提交台账） | 无业务日期轴；按 run_id + stock_code | 只能备份恢复；重跑不改历史台账；人工生产重置导出后清空且禁止旧 resume | 未专项验证 |
 | `market_boards` | 原始事实（混合，含留档） | `trade_date` | trend 按日期重取；current 仅取当前 | 未专项验证 |
 | `zt_pool` | 原始事实（混合） | `trade_date` | 可按日期重取（限官方三池接口「今日 −1 年」滚动窗口，窗口外不能重采）；深史待验证 | 限定样本，见明细 |
+| `hot_pool` | 原始事实（混合） | `snap_date`（采集时刻的上海自然日，**不是交易日**） | 不可重取过去时点（当前榜无历史端点；执行过才有行，跨日不可回填） | 离线 fixture（手写自一手调研字段形状）+ 真实 PG 测试库；未做真实上游采集 |
 | `strong_stocks` | 派生结果 | `trade_date` | 本地重算 | #215/#216 fake + 测试库；#224 测试库机检/抽样通过；#218 已在 qstock_prod 完成生产重放与机检/抽样；#219 已完成只读切读验收 |
 | `sw_board_valuation` | 原始事实（UD 为主） | `trade_date` | 按日期重取，T+1 修订口径 | 未专项验证 |
 | `sw_industry_meta` | 原始事实（参考种子） | 无业务日期轴 | 固定种子本地重放 | 未做生产重放 |
@@ -185,6 +186,16 @@
 - **时点证据（2026-11-19 只读核验）**：业务库现有 1,713 行、20 个有事件记录的交易日期，范围 20260914–20261019；有行日期不等于区间内每日三池均已成功采集，完整性仍须结合交易日历与采集台账核验。
 - **后续工作——THS 实测**：[调研：THS 涨停池历史覆盖与低频请求性能 #200](https://github.com/daanZao/q_stock_skills/issues/200) 验证三池历史边界、同日期重取一致性，以及限定样本串行低频下的时延、分页和成功率；不主动做并发/压力测试，未验证的上游 TPS 与并发上限保持“待验证”。
 - **后续工作——日线自算**：[Spec（待核实）：由个股日线派生收盘涨跌停与疑似炸板候选 #201](https://github.com/daanZao/q_stock_skills/issues/201) 研究以 `stock_daily_raw` 和当日有效交易制度判定收盘涨停/跌停，并以日内高/低价触及涨跌停价但收盘未封识别疑似炸板。该路线是 L 派生结果，不能提供首封时间、封单额、炸板次数或题材；存储口径由 Spec 决定，未决前不得直接混入或覆盖本表的 THS 原始事实。
+
+#### `hot_pool`
+
+- **含义/键**：同花顺官方数据服务（fuyao）**热榜当前榜的采集时刻快照**，业务键 `(snap_date, list_type, stock_code)`；`list_type` ∈ `hot`（`hot-stock-list` A股热股榜单）/ `skyrocket`（`skyrocket-list` 飙升榜），`rank` 为榜单名次（1 起），`heat` 为上游原串热度值（text）。
+- **日期轴**：`snap_date` 是**采集时刻的上海自然日**（`yyyymmdd`，非交易日照常落，**不是交易日** `trade_date`）；`snap_ts` 记响应 `data.timestamp` 原值（实测≈请求时刻），仅审计——不作业务键、不当刷新时点或日切（ADR 0025）。
+- **何时写/来源**：CLI `qstock-scheduler hotpool [--list hot,skyrocket]` 经 `tools_hot.fetch_hot_pool` → `adapters/fuyao_adapter.py` `FuyaoAdapter.fetch_hot_list`（`hot-stock-list`/`skyrocket-list`，`period=day`、`limit=100`，无分页）→ `repository.replace_hot_pool_day` 写入；**按 `(snap_date, list_type)` 事务内 DELETE + INSERT 整日整榜原子替换**（`rows is None` 保留旧行、确认空列表删空该日该榜、同代码 last-wins 去重）；**没有每日一次守卫**——同日重跑用最新执行时刻的榜单覆盖当日快照，跨日互不覆盖；两榜各自独立成败（成功榜替换、失败榜入 `partial_error`，全败 error；连接级全败 → `upstream_unreachable` + retry_advice）；缺 `HITHINK_FINANCE_API_KEY` 或上游 `2003` 为配置错误不写任何行、不回退；写路径显式 `ensure_schema`。台账 section `hot_pool`（`collection_log.trade_date` 记 `snap_date`）。
+- **读方**：当前仅落库，MCP 暂无查询面（消费方另立票）；外部契约 13 工具不变。
+- **字段来源**：`list_type` 入参（U/M）、`stock_code`←`ticker`（缺/空白整榜拒绝不伪造）、`stock_name`←`name`、`rank`←`rank`、`heat`←`heat` 原串 text（文档明示保留原始字符串，不转数值、不做算术）、`rank_change`←`rank_change`（上游 `null` → NULL）、`rank_trend`←`rank_trend`（`up`/`down`/`flat`/`unknown`）、`snap_ts`←`data.timestamp`；`thscode` 不落库；热榜不返回 `is_st`、无价格/量/额字段（**没有单位换算**）；无源列一律 NULL。
+- **获取边界**：`hot-stock-list-history` 日榜（固定 Top30、仅 `rank`、滚动一年）、`hot-stock-rank-trend`、`period=hour` 小时榜均**不落库**；当前榜无法重取过去时点——只有执行过的自然日有行、跨日不可回填。限流复用 ADR 0024 的未验证缺省（串行 0.5 秒、限流/网络各 `(1,2,4)` 秒最多 3 次重试、`daily_limited`/`2003`/`1xxx`/`2xxx` 立即致命），秒限额/日额度/并发上限与热榜-三池共用额度的关系**待验证**。手册 `docs/hot-pool-cli.md`、ADR 0025、一手调研 `docs/research/2026-12-19-ths-hot-list-fuyao-api.md`。
+- **时点证据（2026-12-19 22:17–22:20 CST，`qstock_prod` 首采，单轮样本）**：`PG_DSN=postgresql://localhost/qstock_prod qstock-scheduler hotpool` 两次执行：① 两榜同取——`hot` 榜 4 次尝试均传输层失败（connection reset / SSL EOF，网络退避预算用尽）记 `partial_error`、`skyrocket` 榜重试 1 次成功落 100 行（110 s，exit 0）；② `--list hot` 补跑 1 次成功落 100 行（6 s，无重试）。结果 `snap_date=20261219`（周六，非交易日）共 200 行：`hot`/`skyrocket` 各 100 行、rank 1..100 连续、各 100 个不同 `stock_code`；`heat` 实测为字符串原值（`hot` 纯数字如 `6129289`，`skyrocket` 带小数如 `537223.0` → text 原样落库不改写）；`snap_ts` 两榜各一个值（`hot` 1797689963572、`skyrocket` 1797689956271）；`collection_log` 增 2 行（id 89372/89373，section=`hot_pool`，status=ok，rows=100）；DDL 仅新建 `hot_pool` 表/序列/索引（public 表 27→28）。离线 fixture 手写自一手调研字段形状，与本样本口径一致。单轮样本只代表当次，不外推上游稳定性、限流额度或全量可用性；热榜与三池共用额度的关系仍「待验证」。
 
 #### `strong_stocks`
 
