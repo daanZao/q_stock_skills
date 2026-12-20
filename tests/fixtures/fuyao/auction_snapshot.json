@@ -1,0 +1,46 @@
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "timestamp": 1797746302857,
+    "auction_phase": "closed",
+    "data_status": "final",
+    "total": 2,
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "ticker": "600519",
+        "name": "XD贵州茅",
+        "auction_price": 1490.0,
+        "auction_pct": 0.2422,
+        "auction_volume": 358.0,
+        "auction_amount": 53342000.0,
+        "auction_unmatched": 3.0,
+        "auction_turnover_pct": 0.0029,
+        "auction_yesterday_ratio_pct": 1.4973,
+        "auction_volume_ratio": 1.692,
+        "pre_close_price": 1486.4,
+        "open_price": 1490.0,
+        "last_price": 1516.44,
+        "float_market_cap": 1895673743020.4402
+      },
+      {
+        "thscode": "000001.SZ",
+        "ticker": "000001",
+        "name": "平安银行",
+        "auction_price": 11.75,
+        "auction_pct": -0.2547,
+        "auction_volume": 4986.0,
+        "auction_amount": 5858550.0,
+        "auction_unmatched": -1978.0,
+        "auction_turnover_pct": 0.0026,
+        "auction_yesterday_ratio_pct": 0.3601,
+        "auction_volume_ratio": 0.5349,
+        "pre_close_price": 11.78,
+        "open_price": 11.75,
+        "last_price": 11.7,
+        "float_market_cap": 227046514394.69998
+      }
+    ]
+  }
+}

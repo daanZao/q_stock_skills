@@ -1,8 +1,9 @@
 {
   "cli": {
-    "command_count": 33,
+    "command_count": 34,
     "commands": [
       "abnormal-monitor",
+      "auction-snapshot",
       "backfill",
       "baostock-lock",
       "close",

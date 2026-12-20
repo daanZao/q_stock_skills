@@ -6,6 +6,7 @@ ROOT = REPO_ROOT
 ANCHOR = ROOT / "docs" / "contracts" / "qstock-rc1-database-anchor.json"
 EXPECTED_KEYS = {
     "abnormal_monitor": ["thscode", "monitor_start_date", "monitor_type"],
+    "auction_snapshot": ["trade_date", "thscode"],
     "balance_sheet": ["thscode", "report_period", "report_type"],
     "cash_flow_statement": ["thscode", "report_period", "report_type"],
     "collection_log": ["id"],

@@ -228,7 +228,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
     .venv/bin/qstock-scheduler restore-verify --report-dir files/restore-acceptance --mcp-server .venv/bin/qstock-mcp
   ```
 
-- **结果判断**：核对 31 张现役表定义、固定种子抽样键与整行哈希、8 个保留数据库查询接口的真实 stdio MCP 响应；只有 `restore-report.json` 为 `status="ok"` 才可生成 #250 恢复基线。全程上游请求数为 0。`restore-verify` 不自动派生 DSN，操作者须分别显式提供 `PG_DSN` 给 CLI 与 `MCP_PG_DSN` 给其子 stdio MCP（子进程继承环境）；恢复保真验收不执行生产角色授权。
+- **结果判断**：核对 32 张现役表定义、固定种子抽样键与整行哈希、8 个保留数据库查询接口的真实 stdio MCP 响应；只有 `restore-report.json` 为 `status="ok"` 才可生成 #250 恢复基线。全程上游请求数为 0。`restore-verify` 不自动派生 DSN，操作者须分别显式提供 `PG_DSN` 给 CLI 与 `MCP_PG_DSN` 给其子 stdio MCP（子进程继承环境）；恢复保真验收不执行生产角色授权。
 - **详细手册**：[数据库备份恢复与恢复保真检查](restore-acceptance-cli.md)。
 
 #### `daily`：个股 raw 单日三源对拍

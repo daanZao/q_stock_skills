@@ -24,6 +24,26 @@ CREATE SEQUENCE public.abnormal_monitor_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.abnormal_monitor_id_seq OWNED BY public.abnormal_monitor.id;
+CREATE TABLE public.auction_snapshot (
+    trade_date text NOT NULL,
+    thscode text NOT NULL,
+    ticker text,
+    name text,
+    auction_price real,
+    auction_pct real,
+    auction_volume bigint,
+    auction_amount double precision,
+    auction_unmatched double precision,
+    auction_turnover_pct real,
+    auction_yesterday_ratio_pct real,
+    auction_volume_ratio real,
+    pre_close_price real,
+    open_price real,
+    last_price real,
+    float_market_cap double precision,
+    source text DEFAULT 'fuyao'::text NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE public.balance_sheet (
     id bigint NOT NULL,
     thscode text NOT NULL,
@@ -659,6 +679,8 @@ ALTER TABLE ONLY public.abnormal_monitor
     ADD CONSTRAINT abnormal_monitor_key UNIQUE (thscode, monitor_start_date, monitor_type);
 ALTER TABLE ONLY public.abnormal_monitor
     ADD CONSTRAINT abnormal_monitor_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.auction_snapshot
+    ADD CONSTRAINT auction_snapshot_pkey PRIMARY KEY (trade_date, thscode);
 ALTER TABLE ONLY public.balance_sheet
     ADD CONSTRAINT balance_sheet_code_period_type_key UNIQUE (thscode, report_period, report_type);
 ALTER TABLE ONLY public.balance_sheet
@@ -762,6 +784,7 @@ ALTER TABLE ONLY public.zt_pool
 CREATE INDEX idx_abnormal_monitor_end ON public.abnormal_monitor USING btree (end_date);
 CREATE INDEX idx_abnormal_monitor_start ON public.abnormal_monitor USING btree (monitor_start_date);
 CREATE INDEX idx_abnormal_monitor_thscode ON public.abnormal_monitor USING btree (thscode);
+CREATE INDEX idx_auction_snapshot_ticker ON public.auction_snapshot USING btree (ticker);
 CREATE INDEX idx_balance_sheet_code ON public.balance_sheet USING btree (thscode);
 CREATE INDEX idx_balance_sheet_period ON public.balance_sheet USING btree (report_period);
 CREATE INDEX idx_cash_flow_statement_code ON public.cash_flow_statement USING btree (thscode);

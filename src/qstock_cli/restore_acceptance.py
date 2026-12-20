@@ -25,6 +25,7 @@ from qstock_core.runtime.runtime_policy import is_production_enabled
 
 RESTORE_TABLE_KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "abnormal_monitor": (("thscode", "monitor_start_date", "monitor_type"), "business_key"),
+    "auction_snapshot": (("trade_date", "thscode"), "primary_key"),
     "balance_sheet": (("thscode", "report_period", "report_type"), "business_key"),
     "cash_flow_statement": (("thscode", "report_period", "report_type"), "business_key"),
     "collection_log": (("id",), "primary_key"),

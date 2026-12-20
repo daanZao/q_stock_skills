@@ -152,6 +152,18 @@
                             **池外公司的公告本表没有**；每票游标持久化（无游标不
                             深翻历史），--limit 只截断本轮实发票数并披露
                             partial_run；手册见 docs/stock-notice-cli.md。
+ auction-snapshot --codes A,B | --all-market
+                            集合竞价快照固定入口（issue #328，Spec #309 簇 B 行 B1）：
+                            同花顺官方 fuyao `a-share/auction/snapshot`（**只落
+                            `stage=final`**，live 不落库）→ `auction_snapshot`，
+                            业务键 (trade_date, thscode)。trade_date 取**本地交易日历
+                            判定**；非交易日或未到 09:25 定盘点本轮 `planned_absent`
+                            （不发请求、只落占位台账）。--codes 显式代码列表用于小范围
+                            采集/冒烟（与 --all-market 互斥、必须二选一）；--all-market
+                            读库内 stock_list → 按 thscodes ≤100 分批（全市场 5,500+
+                            = ≥55 请求/轮、串行 0.5s 间隔、单轮 10 分钟量级）；任何
+                            批次失败即停整轮；不做历史回填；手册见
+                            docs/auction-snapshot-cli.md。
   parity [--date D] [--faces LIST] [--window N] [--limit N] [--no-probe]
                              迁移总验收对拍（issue #122，spec #111）：五核心面
                              （boards/snapshot/indices/lhb/zt_pool）逐面对拍 +
@@ -1277,6 +1289,31 @@ def cmd_stock_notice(
     return 0 if result.get("status") == "ok" else 1
 
 
+def cmd_auction_snapshot(codes_arg: str | None = None, all_market: bool = False) -> int:
+    """集合竞价快照固定入口（issue #328，Spec #309 簇 B 行 B1 / §5.2，D2 拍板）。
+
+    同花顺官方 fuyao `GET /api/a-share/auction/snapshot`（**只落 `stage=final`**）→
+    `auction_snapshot`（业务键 `(trade_date, thscode)`）。日期轴 `trade_date` 取
+    **本地交易日历判定**：非交易日或未到 09:25 定盘点本轮按 `planned_absent` 占位
+    （不发请求、不落行）。范围二选一：`--codes A,B`（显式代码列表，小范围采集/
+    冒烟）或 `--all-market`（读库内 `stock_list` → 按 `thscodes ≤100` 分批，
+    全市场 5,500+ = ≥55 请求/轮、串行、单轮 10 分钟量级）。任何批次失败即停整轮；
+    缺 Key / `2003` 配置错误不写行。写路径显式 `ensure_schema`（ADR 0022）；
+    本轮不加 MCP 查询面（固定 13 工具）。手册见 `docs/auction-snapshot-cli.md`。
+    """
+    tool = "auction-snapshot"
+    codes: list[str] | None = None
+    if codes_arg is not None:
+        codes = [part.strip() for part in codes_arg.split(",")]
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_auction import fetch_auction_snapshot
+
+    result = fetch_auction_snapshot(codes=codes, all_market=all_market)
+    _emit({"job": tool, "mode": "snapshot", **result})
+    return 0 if result.get("status") in ("ok", "planned_absent") else 1
+
+
 def cmd_parity(
     date_arg: str | None = None,
     faces_arg: str | None = None,
@@ -1761,6 +1798,17 @@ def _main(argv: list[str] | None = None,
         "--limit", type=int, default=None,
         help="只请求池内按 code 升序前 N 只（显式截断、披露 partial_run；"
              "池快照仍按完整定义落）")
+    p_auction = sub.add_parser(
+        "auction-snapshot",
+        help="集合竞价快照：fuyao a-share/auction/snapshot 只落 stage=final，按 ≤100 代码分批")
+    p_auction.add_argument(
+        "--codes", default=None,
+        help="显式代码列表（逗号分隔 6 位代码或 thscode，如 600519,000001）：小范围采集/冒烟；"
+             "与 --all-market 互斥且必须二选一")
+    p_auction.add_argument(
+        "--all-market", action="store_true",
+        help="全市场：读库内 stock_list 全量代码 → 按 thscodes ≤100 分批（全市场 5,500+ "
+             "= ≥55 请求/轮、串行、单轮 10 分钟量级）")
     p_witness = sub.add_parser(
         "qfq-event-witness",
         help="stock_qfq_event 事后旁证（只读）：比对同期有无分红/送转事件以抓漏登记，"
@@ -1965,6 +2013,8 @@ def _main(argv: list[str] | None = None,
         if args.command == "limitpool":
             return cmd_limitpool(args.date, probe=args.probe,
                                  start_arg=args.start, end_arg=args.end)
+        if args.command == "auction-snapshot":
+            return cmd_auction_snapshot(args.codes, all_market=args.all_market)
         if args.command == "hotpool":
             return cmd_hotpool(args.list)
         if args.command == "ipo-calendar":

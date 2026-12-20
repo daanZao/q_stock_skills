@@ -17,6 +17,7 @@ from psycopg2.extras import execute_values
 from .adapters._num import _decimal
 from qstock_core.domain.fields import (
     ABNORMAL_MONITOR_FIELDS,
+    AUCTION_SNAPSHOT_FIELDS,
     BAR_FIELDS,
     BOARD_FIELDS,
     FINANCIAL_STATEMENTS,
@@ -688,6 +689,61 @@ def upsert_abnormal_monitor_rows(conn, rows: list[dict]) -> int:
             execute_values(
                 cur,
                 statement,
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+            )
+            written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written
+
+
+def upsert_auction_snapshot(
+    conn, trade_date: str, rows: list[dict] | None, source: str = "fuyao"
+) -> int:
+    """集合竞价快照按业务键 `(trade_date, thscode)` UPSERT（issue #328）。
+
+    不可回补语义（ADR 0025 同族）：**只覆盖同码行、绝不删行**——同一天重跑用最新
+    一轮的结果覆盖同码行（同日同一只票的竞价只有一个真值，后跑者可校正），当日
+    其它代码的行原样保留（竞价快照删了补不回来）；跨交易日互不覆盖。
+    - `rows is None`（本轮未确认响应）→ 不写不动、返回 0；空列表 `[]`（上游确认该批
+      无数据）→ 也**不删旧行**、返回 0。
+    - 同 `thscode` 重复行 last-wins 去重（上游脏数据防御）；`source` 一律取入参
+      （行内值不采信）。上游缺失列保持 None 不伪造。
+    """
+    if rows is None:
+        return 0
+    cols = ("trade_date",) + AUCTION_SNAPSHOT_FIELDS + ("source",)
+    deduped: dict[str, list] = {}
+    for row in rows:
+        thscode = str(row.get("thscode") or "").strip().upper()
+        if not thscode:
+            raise ValueError("upsert_auction_snapshot: 行缺 thscode（业务键不可伪造）")
+        deduped[thscode] = (
+            [trade_date] + [row.get(field) for field in AUCTION_SNAPSHOT_FIELDS] + [source]
+        )
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_auction_snapshot: %s 丢弃 %d 行业务键重复行（last-wins）",
+            trade_date, dropped,
+        )
+    if not deduped:
+        return 0
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}"
+        for field in AUCTION_SNAPSHOT_FIELDS
+        if field != "thscode"
+    ) + ", source = EXCLUDED.source"
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            execute_values(
+                cur,
+                f"INSERT INTO auction_snapshot ({', '.join(cols)}) VALUES %s"
+                f" ON CONFLICT (trade_date, thscode) DO UPDATE SET {updates}",
                 list(deduped.values()),
                 template="(" + ", ".join(["%s"] * len(cols)) + ")",
             )

@@ -208,6 +208,173 @@
         ]
       }
     },
+    "auction_snapshot": {
+      "key_columns": [
+        "trade_date",
+        "thscode"
+      ],
+      "key_kind": "primary_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "ticker",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_pct",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_amount",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_unmatched",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_turnover_pct",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_yesterday_ratio_pct",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_volume_ratio",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pre_close_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "open_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "last_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "float_market_cap",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": "'fuyao'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "PRIMARY KEY (trade_date, thscode)",
+            "name": "auction_snapshot_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "auction_snapshot_source_not_null"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "auction_snapshot_thscode_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "auction_snapshot_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX auction_snapshot_pkey ON public.auction_snapshot USING btree (trade_date, thscode)",
+            "name": "auction_snapshot_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_auction_snapshot_ticker ON public.auction_snapshot USING btree (ticker)",
+            "name": "idx_auction_snapshot_ticker"
+          }
+        ]
+      }
+    },
     "balance_sheet": {
       "key_columns": [
         "thscode",
