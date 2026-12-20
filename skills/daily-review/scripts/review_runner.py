@@ -20,8 +20,7 @@
 
 步骤（顺序执行，单点失败降级记 failures 与 data_gaps，不静默吞错）：
     readiness → index_history → market_indices → snapshot → boards_history →
-    lhb → top_daily → top_industry → indicators
-
+    zt_pool → lhb → top_daily → top_industry → indicators
 口径与非目标：不改变任何数据口径、三态语义、历史模式禁写规则或指标公式；
 runner 只调用 MCP 只读查询工具（不调 CLI、不写库、不新增 MCP 工具）；历史日
 与当日走同一批只读调用，缺失由 data_gaps 与就绪台账归因。
@@ -37,6 +36,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import re
 import shlex
 import sys
 import time
@@ -78,6 +78,30 @@ LAST5_TRADING_DAYS = 5
 _TODAY_AS_OF_HISTORY_KEYS = (
     "chg20", "rolling_min20", "rolling_max20", "range_position_pct",
 )
+# 板块轮动排名矩阵（#289 R1–R7）：每日榜单排名矩阵，一级/二级 × 涨幅/跌幅 × 最近 10 个
+# 交易日（含当日，R3）。行 = 排名 1..10，列 = 交易日（新→旧，最左 = 当日）；同值按
+# board_code 升序（R4），不剔负值行；change_percent 取原值不重算（R6）。零新增查询——
+# 复用 step_boards_history 已取的 board_window（11 个交易日 market_boards 行）。
+BOARD_ROTATION_DAYS = 10
+BOARD_ROTATION_TOP_N = 10
+# 三池（#291）：当日三池概览 + 当日板块分布（申万一级，L5）+ 10 日回溯（T-10..T-1，
+# 不含当日，L2）。回溯窗口 10 个交易日 → +10 次 zt_pool 查询；当日三池个股申万归属
+# 逐股查询（与「前 75 归属」同法的 point-in-time，79 次量级）。
+POOL_TYPES = ("zt", "dt", "zb")
+POOL_LABELS = {"zt": "涨停", "dt": "跌停", "zb": "炸板"}
+ZT_LOOKBACK_TRADING_DAYS = 10
+POOL_INDUSTRY_TOP_N = 5
+# 当日池内个股明细（L12）原样透传的列：zt 有 consecutive_boards/reason_type/sealed_amount，
+# dt 只有 limit_up_time/limit_up_type，zb 只有 limit_up_time/zb_info；缺列 → null（不补、不猜）。
+_POOL_DETAIL_KEYS = (
+    "stock_code", "stock_name", "latest_price", "change_percent",
+    "limit_up_time", "limit_up_type", "consecutive_boards", "reason_type",
+    "sealed_amount", "zb_info", "amount", "turnover_rate",
+    "continue_day_text", "last_limit_time", "is_st", "is_new",
+)
+# 缺池判定（L7）：单日单池行数 0 时按台账归因——失败文本只认 detail 的
+# `partial_error=` 段（成功池在 detail 里同样出现 `zt: rows=N`，不能全文匹配）。
+_LEDGER_PARTIAL_ERROR_MARKER = "partial_error="
 # 超时缺省为保守初值（待验证）：唯一观测证据是 issue #255 引用的 20261217 单次
 # 复盘命令段合计 70–80 秒（不含 agent 回合与挂起事故），据此给单步 60s（与 server
 # 侧 socket 60s 超时同量级）与整轮 900s；未做过跨日/跨市场长期样本验证，调整需
@@ -256,6 +280,13 @@ class ReviewRunner:
         self.index_names: dict[str, str] = {}
         self.market_indices: dict[str, dict] = {}
         self.top_rows: list[dict] = []
+        # 板块轮动排名矩阵（#289）：由 board_window 派生，零新增查询
+        self.board_rotation: dict = {}
+        # 三池（#291）：当日三池行（就绪探测已取则复用）、逐股申万归属、10 日回溯与缺口
+        self.zt_pool_today: list[dict] | None = None
+        self.pool_industry: dict[str, dict | None] = {}
+        self.pool_industry_failed: set[str] = set()
+        self.pool_section: dict = {}
         self.prev_trade_date: str | None = None
         self.prev_aggregates: dict | None = None
         self.board_window: dict[str, list[dict]] = {}
@@ -418,6 +449,9 @@ class ReviewRunner:
                     )
                 else:
                     count = int(payload.get("count") or 0)
+                    if table == "zt_pool":
+                        # 当日三池行在就绪探测已取回：三池步骤复用，不重复查询（#291）
+                        self.zt_pool_today = list(payload.get("rows") or [])
             ledger_row = self.ledger_latest.get(section)
             self.readiness[table] = {
                 "rows": count,
@@ -564,6 +598,7 @@ class ReviewRunner:
             _ledger_summary(row) | {"trade_date": row.get("trade_date")}
             for row in ((ledger or {}).get("rows") or [])
             if str(row.get("trade_date") or "") >= window_start
+            and str(row.get("section") or "boards") == "boards"  # 只归因 boards 段
         ]
         bad_days = [
             row["trade_date"]
@@ -573,6 +608,297 @@ class ReviewRunner:
         if bad_days:
             self.gap(f"boards 台账在窗口内采集失败：{', '.join(sorted(bad_days))}")
 
+
+    # ------------------------------------------------------------ 三池（#291）
+
+    def step_zt_pool(self) -> None:
+        """三池（涨停/跌停/炸板）：当日概览 + 当日板块分布 + 10 日回溯（T-10..T-1，不含当日）。
+
+        L1–L7：回溯只做今日三池个股的 10 日轨迹；窗口不含当日（L2）；只列窗口内至少
+        一次入选的今日个股（L3）；`consecutive_boards` 取同花顺源原值不重算（L4）；
+        板块归属只做当日三池个股的申万一级聚合（逐股 point-in-time，L5）；缺池按台账
+        detail 的 `partial_error=` 段判「未采集」，该日该池不补 0、计数为可得日下界（L7）。
+        """
+        day = self.trade_date
+        rows = self.zt_pool_today
+        if rows is None:
+            payload = self.call_ok(
+                "query_board_data", {"table": "zt_pool", "trade_date": day}
+            )
+            rows = list((payload or {}).get("rows") or [])
+            self.zt_pool_today = rows
+        if not rows:
+            self.gap(f"zt_pool 当日无行，三池概览与当日板块分布不可算（{day}）")
+
+        by_pool: dict[str, list[dict]] = {pool: [] for pool in POOL_TYPES}
+        for row in rows:
+            pool = str(row.get("pool_type") or "")
+            if pool in by_pool:
+                by_pool[pool].append(row)
+        counts = {pool: len(by_pool[pool]) for pool in POOL_TYPES}
+        # 当日三池个股去重：代码 → 今日所属池 + 今日 consecutive_boards 原值
+        today: dict[str, dict] = {}
+        for pool in POOL_TYPES:
+            for row in by_pool[pool]:
+                code = str(row.get("stock_code") or "")
+                if not code:
+                    continue
+                entry = today.setdefault(
+                    code,
+                    {
+                        "stock_code": code,
+                        "stock_name": row.get("stock_name"),
+                        "pools": [],
+                        "consecutive_boards": None,
+                    },
+                )
+                if pool not in entry["pools"]:
+                    entry["pools"].append(pool)
+                if pool == "zt":
+                    entry["consecutive_boards"] = _consecutive_boards(row)
+        for entry in today.values():
+            entry["pools"] = [p for p in POOL_TYPES if p in entry["pools"]]
+
+        today_detail = {
+            pool: [
+                _pool_row_entry(row)
+                for row in sorted(by_pool[pool], key=_pool_detail_order(pool))
+            ]
+            for pool in POOL_TYPES
+        }
+        distribution, distribution_missing = _consecutive_distribution(by_pool["zt"])
+        zb_rate = _zb_rate_pct(counts["zt"], counts["zb"])
+        if zb_rate is None:
+            self.gap("zt_pool 当日涨停 + 炸板家数为 0，炸板率不可算（报告标「—」）")
+        overview = {
+            "counts": counts,
+            "total": sum(counts.values()),
+            "unique_stocks": len(today),
+            "zb_rate_pct": zb_rate,
+            "zb_rate_formula": "炸板家数 ÷（涨停家数 + 炸板家数）× 100",
+            "consecutive_boards_distribution": distribution,
+            "max_consecutive_boards": (
+                distribution[0]["consecutive_boards"] if distribution else None
+            ),
+            "missing_consecutive_boards_rows": distribution_missing,
+            "registration_basis": (
+                "当日三池行数（zt/dt/zb 各自计数）；consecutive_boards 为 null 的涨停行"
+                "不计入分布与最高连板（不补 1）；连板梯队与晋级率以 limit_up.close 的"
+                "promote 输出为准"
+            ),
+        }
+
+        # 当日三池个股的申万一级归属（逐股 point-in-time，L5：只做当日，10 日板块矩阵另票）
+        for code in sorted(today):
+            payload = self.call_ok(
+                "query_board_data",
+                {"table": "sw_industry_class", "trade_date": day, "code": code},
+            )
+            if payload is None:
+                self.pool_industry_failed.add(code)
+                self.gap(f"{code} sw_industry_class 归属查询失败（三池），按归属未确认处理")
+                continue
+            industry_rows = payload.get("rows") or []
+            self.pool_industry[code] = industry_rows[0] if industry_rows else None
+        buckets: dict[tuple[str, str], dict] = {}
+        unattributed = {pool: 0 for pool in POOL_TYPES}
+        unattributed_codes: list[str] = []
+        for code, entry in today.items():
+            industry = self.pool_industry.get(code) or {}
+            if not industry.get("level1_name"):
+                unattributed_codes.append(code)
+                for pool in entry["pools"]:
+                    unattributed[pool] += 1
+                continue
+            key = (str(industry.get("level1_code") or ""), str(industry["level1_name"]))
+            bucket = buckets.setdefault(
+                key,
+                {
+                    "level1_code": industry.get("level1_code"),
+                    "level1_name": industry.get("level1_name"),
+                    **{pool: 0 for pool in POOL_TYPES},
+                    "total": 0,
+                },
+            )
+            for pool in entry["pools"]:
+                bucket[pool] += 1
+                bucket["total"] += 1
+        level1 = sorted(
+            buckets.values(),
+            key=lambda b: (-b["zt"], -b["total"], str(b["level1_code"])),
+        )
+        if unattributed_codes:
+            self.gap(
+                f"三池当日个股申万一级归属未确认 {len(unattributed_codes)} 只："
+                f"{', '.join(sorted(unattributed_codes))}"
+            )
+
+        # 10 日回溯（L1–L4）：窗口 T-10..T-1（不含当日），只保留今日三池个股的轨迹
+        window = self._lookback_trading_days(day, ZT_LOOKBACK_TRADING_DAYS)
+        ledger_map = self._zt_pool_ledger_map()
+        history: dict[str, dict] = {}
+        day_entries: list[dict] = []
+        missing_days: list[dict] = []
+        for wday in window:
+            payload = self.call_ok(
+                "query_board_data", {"table": "zt_pool", "trade_date": wday}
+            )
+            wrows = list((payload or {}).get("rows") or [])
+            wcounts = {pool: 0 for pool in POOL_TYPES}
+            for row in wrows:
+                pool = str(row.get("pool_type") or "")
+                if pool not in wcounts:
+                    continue
+                wcounts[pool] += 1
+                code = str(row.get("stock_code") or "")
+                if code not in today:  # L3：非今日三池个股不进回溯表
+                    continue
+                entry = history.setdefault(
+                    code,
+                    {
+                        "zt": 0,
+                        "dt": 0,
+                        "zb": 0,
+                        "max_consecutive_boards": None,
+                        "zt_dates": [],
+                    },
+                )
+                entry[pool] += 1
+                if pool == "zt":
+                    entry["zt_dates"].append(wday)  # 窗口按升序遍历 → 日期串天然升序
+                    boards = _consecutive_boards(row)
+                    if boards is not None:
+                        current = entry["max_consecutive_boards"]
+                        entry["max_consecutive_boards"] = (
+                            boards if current is None else max(current, boards)
+                        )
+            ledger_row = ledger_map.get(wday)
+            verdicts = {
+                pool: _pool_day_verdict(
+                    wcounts[pool], sum(wcounts.values()), pool, ledger_row
+                )
+                for pool in POOL_TYPES
+            }
+            missing = [
+                pool
+                for pool in POOL_TYPES
+                if verdicts[pool] not in ("就绪", "上游确认无数据")
+            ]
+            day_entries.append(
+                {
+                    "trade_date": wday,
+                    "counts": wcounts,
+                    "verdicts": verdicts,
+                    "missing_pools": missing,
+                    "ledger": _ledger_summary(ledger_row),
+                }
+            )
+            if missing:
+                detail = "；".join(f"{pool}={verdicts[pool]}" for pool in missing)
+                missing_days.append(
+                    {"trade_date": wday, "pools": missing, "verdicts": verdicts}
+                )
+                self.gap(
+                    f"zt_pool 回溯窗口 {wday} 缺"
+                    f"{'/'.join(POOL_LABELS[p] for p in missing)}池（{detail}）——"
+                    "该日该池不补 0，回溯次数为可得日下界（L7）"
+                )
+
+        lookback_rows = [
+            {
+                "stock_code": code,
+                "stock_name": today[code]["stock_name"],
+                "today_pools": today[code]["pools"],
+                "today_consecutive_boards": today[code]["consecutive_boards"],
+                "zt_count": entry["zt"],
+                "dt_count": entry["dt"],
+                "zb_count": entry["zb"],
+                "max_consecutive_boards": entry["max_consecutive_boards"],
+                "zt_dates": entry["zt_dates"],
+            }
+            for code, entry in history.items()
+        ]
+        lookback_rows.sort(
+            key=lambda r: (
+                -r["zt_count"],
+                -r["dt_count"],
+                -r["zb_count"],
+                r["stock_code"],
+            )
+        )
+        self.pool_section = {
+            "trade_date": day,
+            "overview": overview,
+            # 当日池内个股明细（L12）：zt 保留 reason_type/连板/封单额等旧块输入；
+            # dt 只有 limit_up_time/limit_up_type（不做连板跌停、不做题材归因）；
+            # zb 给 zb_info 原值 + 首封时间（时间分布由 agent 自行排序，不在 runner 聚合）
+            "today": today_detail,
+            "industry": {
+                "level1": level1,
+                "top_gainers": [b for b in level1 if b["zt"] > 0][:POOL_INDUSTRY_TOP_N],
+                "unattributed": {**unattributed, "total": sum(unattributed.values())},
+                "unattributed_codes": sorted(unattributed_codes),
+                "query_failed": sorted(self.pool_industry_failed),
+                "basis": (
+                    "申万成分字典 point-in-time（sw_industry_class，effective_date ≤ "
+                    "trade_date），逐股查询；只覆盖当日三池个股，不含 10 日窗口"
+                ),
+            },
+            "lookback": {
+                "window": window,
+                "window_start": window[0] if window else None,
+                "window_end": window[-1] if window else None,
+                "excludes_trade_date": True,
+                "days": day_entries,
+                "missing_days": missing_days,
+                "rows": lookback_rows,
+                "total_today_stocks": len(today),
+                "omitted_count": len(today) - len(lookback_rows),
+                "basis": (
+                    "窗口内 pool_type 行数（不含当日）；最高连板取 consecutive_boards "
+                    "同花顺源原值（无涨停行 → null）；缺池日按可得日下界计数"
+                ),
+            },
+        }
+
+    def _zt_pool_ledger_map(self) -> dict[str, dict]:
+        """zt_pool 台账行（trade_date → 该日最新行），回溯窗口缺池归因用（L7）。"""
+        ledger = self.call_ok(
+            "query_collection_log", {"section": "zt_pool", "limit": 500}
+        )
+        mapping: dict[str, dict] = {}
+        for row in (ledger or {}).get("rows") or []:
+            if str(row.get("section") or "zt_pool") != "zt_pool":
+                continue
+            row_day = str(row.get("trade_date") or "")
+            if row_day and row_day not in mapping:  # 完成时间倒序 → 首次即最新
+                mapping[row_day] = row
+        return mapping
+
+    def _lookback_trading_days(self, end_exclusive: str, count: int) -> list[str]:
+        """回溯窗口交易日（T-count..T-1，不含当日，L2，升序）。
+
+        交易日历取九条 `index_daily` 序列日期并集（与第一节同源，零新增查询）；不足
+        count 个时按工作日回溯补齐并记 data_gaps（缺池与否仍由台账判定）。
+        """
+        calendar = [
+            day
+            for day in _trading_calendar(self.index_rows)
+            if day < end_exclusive
+        ]
+        days = calendar[-count:]
+        if len(days) < count:
+            self.gap(
+                f"指数日历仅 {len(days)} 个交易日早于 {end_exclusive}（目标 {count} 个），"
+                "三池回溯窗口按工作日回溯补齐"
+            )
+            cursor = shift_date(end_exclusive, -1)
+            while len(days) < count:
+                if parse_date(cursor).weekday() < 5 and cursor not in days:
+                    days.append(cursor)
+                cursor = shift_date(cursor, -1)
+            days.sort()
+        return days
     def step_lhb(self) -> None:
         day = self.trade_date
         for table in LHB_TABLES:
@@ -645,6 +971,7 @@ class ReviewRunner:
         self._market_vol_price()
         self._top_metrics()
         self._board_chg()
+        self._board_rotation()
 
     # ------------------------------------------------------------ 指标细节
 
@@ -942,6 +1269,56 @@ class ReviewRunner:
                     metrics[key_name] = None
             self.board_metrics.append(metrics)
 
+    def _board_rotation(self) -> None:
+        """板块轮动排名矩阵（#289 R1–R7）：复用 board_window，零新增查询。
+
+        R3 窗口 = 最近 10 个交易日（含当日）；缺日整列「—」并入 data_gaps、不跳过凑窗。
+        R4 每日按 change_percent 降序（涨幅榜）/ 升序（跌幅榜），同值按 board_code 升序，
+        不剔负值行。R6 取逐日 change_percent 原值，不做 `chg` 重算。榜单按日期新→旧。
+        """
+        calendar = sorted(set(_trading_calendar(self.index_rows)) | set(self.board_window))
+        window = calendar[-BOARD_ROTATION_DAYS:]
+        if len(window) < BOARD_ROTATION_DAYS:
+            self.gap(
+                f"板块轮动排名矩阵窗口仅 {len(window)} 个交易日"
+                f"（目标 {BOARD_ROTATION_DAYS}），缺日列标「—」、不跳过凑窗"
+            )
+        ordered = list(reversed(window))  # 新→旧：最左 = 当日（R1）
+        section: dict[str, Any] = {
+            "top_n": BOARD_ROTATION_TOP_N,
+            "window_days": window,
+            "order": "desc_by_date",
+            "basis": (
+                "申万官网口径（current 当日 / trend 历史）；逐日 change_percent 原值，"
+                "不做 chg 重算；同值按 board_code 升序；不剔负值行"
+            ),
+        }
+        missing_dates: list[str] = []
+        for board_type in ("industry_l1", "industry_l2"):
+            gain: list[dict] = []
+            loss: list[dict] = []
+            for day in ordered:
+                rows = [
+                    row
+                    for row in self.board_window.get(day, [])
+                    if str(row.get("board_type")) == board_type
+                ]
+                if not rows and day not in missing_dates:
+                    missing_dates.append(day)
+                gain.append(
+                    {"trade_date": day, "rows": _rank_board_rows(rows, descending=True)}
+                )
+                loss.append(
+                    {"trade_date": day, "rows": _rank_board_rows(rows, descending=False)}
+                )
+            section[board_type] = {"gain": gain, "loss": loss}
+        if missing_dates:
+            self.gap(
+                f"板块轮动排名矩阵缺交易日：{', '.join(sorted(missing_dates))}"
+                "（申万官网无 industry_l1/l2 行）——该日期整列标「—」，不跳过凑窗（R3）"
+            )
+        self.board_rotation = section
+
     # ------------------------------------------------------------ 汇总与渲染
 
     def run(self) -> dict:
@@ -951,6 +1328,7 @@ class ReviewRunner:
             ("market_indices", self.step_market_indices),
             ("snapshot", self.step_snapshot),
             ("boards_history", self.step_boards_history),
+            ("zt_pool", self.step_zt_pool),
             ("lhb", self.step_lhb),
             ("top_daily", self.step_top_daily),
             ("top_industry", self.step_top_industry),
@@ -1035,6 +1413,10 @@ class ReviewRunner:
                 "count": len(self.board_metrics),
                 "rows": self.board_metrics,
             },
+            # 板块轮动排名矩阵（#289 R1–R7）：industry_l1/industry_l2 × gain/loss，按日期新→旧
+            "board_rotation": self.board_rotation,
+            # 三池（#291 L1–L7）：当日概览 + 当日板块分布（申万一级）+ 10 日回溯（不含当日）
+            "zt_pool": self.pool_section,
             "lhb": {
                 table: {
                     "count": len(rows),
@@ -1129,6 +1511,18 @@ def _index_daily_row(rows: list[dict] | None, trade_date: str) -> dict | None:
     return {key: last.get(key) for key in _INDEX_DAILY_ROW_KEYS}
 
 
+def _trading_calendar(index_rows: dict[str, list[dict]]) -> list[str]:
+    """交易日历（升序）：九条 `index_daily` 序列日期的并集（指数共用交易日历）。"""
+    return sorted(
+        {
+            str(row.get("trade_date"))
+            for rows in index_rows.values()
+            for row in rows
+            if row.get("trade_date")
+        }
+    )
+
+
 def _index_trading_dates(
     index_rows: dict[str, list[dict]], n: int = LAST5_TRADING_DAYS
 ) -> list[str]:
@@ -1137,15 +1531,7 @@ def _index_trading_dates(
     近 5 日涨跌序列表头按此对齐（#288 D7）——某指数缺日时该日值记 null、不把更早
     的交易日挤进 5 列（否则 5 列实际跨 6 个交易日）。
     """
-    dates = sorted(
-        {
-            str(row.get("trade_date"))
-            for rows in index_rows.values()
-            for row in rows
-            if row.get("trade_date")
-        }
-    )
-    return dates[-n:]
+    return _trading_calendar(index_rows)[-n:]
 
 
 def _last5_sequence(
@@ -1206,6 +1592,124 @@ def _ma_order_symbol(close: Any, ma5: Any, ma20: Any) -> str | None:
     if len({value for _name, value in ordered}) != 3:
         return None
     return ">".join(name for name, _value in ordered)
+
+
+def _rank_board_rows(
+    rows: list[dict], *, descending: bool, limit: int = BOARD_ROTATION_TOP_N
+) -> list[dict]:
+    """板块每日榜单（#289 R4/R6）：按 change_percent 降序（涨幅榜）/ 升序（跌幅榜），
+    同值按 board_code 升序（稳定可复现），不剔负值行；change_percent 取原值不重算。
+    值缺失的行排在末位（不丢弃，仍在 10 行内）。"""
+    def _key(row: dict) -> tuple:
+        value = _as_float(row.get("change_percent"))
+        code = str(row.get("board_code") or "")
+        number = value if value is not None else 0.0
+        return (value is None, -number if descending else number, code)
+
+    ordered = sorted(rows, key=_key)[:limit]
+    return [
+        {
+            "rank": index + 1,
+            "board_code": row.get("board_code"),
+            "board_name": row.get("board_name"),
+            "change_percent": _as_float(row.get("change_percent")),
+        }
+        for index, row in enumerate(ordered)
+    ]
+
+
+def _pool_row_entry(row: dict) -> dict:
+    """当日池内个股明细（#291 L12）：原样透传池内已有列，缺列 → null。"""
+    return {key: row.get(key) for key in _POOL_DETAIL_KEYS}
+
+
+def _pool_detail_order(pool: str):
+    """明细行序：涨停按连板降序再代码；跌停/炸板按首封时间升序再代码（时间分布可直读）。"""
+    if pool == "zt":
+        return lambda row: (
+            -(_consecutive_boards(row) or 0),
+            str(row.get("stock_code") or ""),
+        )
+    return lambda row: (
+        str(row.get("limit_up_time") or "99:99"),
+        str(row.get("stock_code") or ""),
+    )
+
+
+def _consecutive_boards(row: dict) -> int | None:
+    """`consecutive_boards` 同花顺源原值（L4，不重算）；缺失/null → None（不补 1）。"""
+    value = row.get("consecutive_boards")
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    try:
+        return int(str(value).strip())
+    except ValueError:
+        return None
+
+
+def _consecutive_distribution(rows: list[dict]) -> tuple[list[dict], int]:
+    """当日涨停行 `consecutive_boards` 原值分布（降序）+ 该列为 null 的行数。"""
+    counts: dict[int, int] = {}
+    missing = 0
+    for row in rows:
+        boards = _consecutive_boards(row)
+        if boards is None:
+            missing += 1
+            continue
+        counts[boards] = counts.get(boards, 0) + 1
+    distribution = [
+        {"consecutive_boards": boards, "count": count}
+        for boards, count in sorted(counts.items(), reverse=True)
+    ]
+    return distribution, missing
+
+
+def _zb_rate_pct(zt: int, zb: int) -> float | None:
+    """炸板率 % = 炸板家数 ÷（涨停家数 + 炸板家数）× 100（唯一出处：第三节）。分母 0 → None。"""
+    total = zt + zb
+    if total <= 0:
+        return None
+    return round(zb / total * 100, 2)
+
+
+def _pool_failed_in_ledger(detail: Any, pool: str) -> bool:
+    """台账 detail 的 `partial_error=` 段是否点名该池失败（L7）。
+
+    成功池在 detail 里同样以 `zt: rows=N` 出现，全文匹配会误判，只认 partial_error 段。
+    """
+    text = str(detail or "")
+    index = text.find(_LEDGER_PARTIAL_ERROR_MARKER)
+    if index < 0:
+        return False
+    segment = text[index + len(_LEDGER_PARTIAL_ERROR_MARKER):]
+    return bool(re.search(rf"(?:^|;)\s*{re.escape(pool)}\s*:", segment))
+
+
+def _pool_day_verdict(
+    count: int, day_total: int, pool: str, ledger_row: dict | None
+) -> str:
+    """单日单池判定（L7）：「就绪」/「未采集」/「采集失败」/「上游确认无数据」。
+
+    行数 0 时按台账归因：台账无行（启用前或未采集）按未采集同等；台账 error 为采集
+    失败；detail 的 partial_error 段点名该池为未采集；台账 empty（no_data_for_date）
+    或同日他池有行且无该池失败文本 = 上游确认无数据（正常空池）。
+    """
+    if count > 0:
+        return "就绪"
+    if ledger_row is None:
+        return "未采集"
+    status = str(ledger_row.get("status") or "")
+    if status == "error":
+        return "采集失败"
+    if _pool_failed_in_ledger(ledger_row.get("detail"), pool):
+        return "未采集"
+    if status == "empty" or ledger_row.get("error_kind") == "no_data_for_date":
+        return "上游确认无数据"
+    if day_total > 0:
+        return "上游确认无数据"
+    return "未采集"
 
 
 def _amount_chg_pct(today: dict | None, prev: dict | None) -> float | None:
@@ -1334,6 +1838,231 @@ def _render_index_tables(summary: dict) -> list[str]:
     return lines
 
 
+def _fmt_signed(value: Any, digits: int = 2) -> str:
+    """带符号 2 位小数（+1.05 / -0.32）；缺值 → 「—」。"""
+    number = _as_float(value)
+    if number is None:
+        return "—"
+    return f"{number:+.{digits}f}"
+
+
+def _render_board_rotation(summary: dict) -> list[str]:
+    """板块轮动排名矩阵（#289 R1/R2）：四张表 = 一级/二级 × 涨幅/跌幅，各 10 行。"""
+    lines: list[str] = []
+    rotation = summary.get("board_rotation") or {}
+    if not rotation:
+        return lines
+    titles = (
+        ("industry_l1", "gain", "表 A · 一级行业每日涨幅前 10"),
+        ("industry_l1", "loss", "表 B · 一级行业每日跌幅前 10"),
+        ("industry_l2", "gain", "表 C · 二级行业每日涨幅前 10"),
+        ("industry_l2", "loss", "表 D · 二级行业每日跌幅前 10"),
+    )
+    top_n = int(rotation.get("top_n") or BOARD_ROTATION_TOP_N)
+    for board_type, side, title in titles:
+        block = ((rotation.get(board_type) or {}).get(side)) or []
+        lines.append(f"### {title}")
+        lines.append("")
+        if not block:
+            lines.append("- 无数据（板块窗口缺失，见数据缺口）")
+            lines.append("")
+            continue
+        dates = [str(day.get("trade_date") or "—") for day in block]
+        lines.append("| 排名 | " + " | ".join(dates) + " |")
+        lines.append("|---|" + "---|" * len(dates))
+        for rank in range(1, top_n + 1):
+            cells: list[str] = []
+            for day in block:
+                hit = next(
+                    (r for r in day.get("rows") or [] if r.get("rank") == rank), None
+                )
+                if not hit:
+                    cells.append("—")  # 缺日整列「—」或该日榜单不足 10 行
+                else:
+                    cells.append(
+                        f"{hit.get('board_name')} "
+                        f"{_fmt_signed(hit.get('change_percent'))}"
+                    )
+            lines.append(f"| {rank} | " + " | ".join(cells) + " |")
+        lines.append("")
+    lines.append(
+        "口径：申万官网口径（current 当日 / trend 历史）；逐日 change_percent 原值"
+        "（不做 chg 重算）；同值按 board_code 升序；不剔负值行；缺日整列「—」。"
+    )
+    lines.append("")
+    return lines
+
+
+def _render_pool_section(summary: dict) -> list[str]:
+    """三池（#291）：概览 / 当日板块分布（申万一级）/ 10 日回溯 / 三池缺口。"""
+    lines: list[str] = []
+    pool = summary.get("zt_pool") or {}
+    if not pool:
+        return lines
+    overview = pool.get("overview") or {}
+    counts = overview.get("counts") or {}
+    lines.append("### ① 三池概览")
+    lines.append("")
+    lines.append(
+        "| 涨停家数 | 跌停家数 | 炸板家数 | 炸板率% | 最高连板 |"
+    )
+    lines.append("|---|---|---|---|---|")
+    lines.append(
+        f"| {counts.get('zt', '—')} | {counts.get('dt', '—')} "
+        f"| {counts.get('zb', '—')} | {_fmt(overview.get('zb_rate_pct'))} "
+        f"| {overview.get('max_consecutive_boards', '—')} |"
+    )
+    lines.append("")
+    distribution = overview.get("consecutive_boards_distribution") or []
+    if distribution:
+        lines.append(
+            "- 连板梯队（`consecutive_boards` 原值分布，"
+            + "、".join(
+                f"{item['consecutive_boards']} 板 {item['count']} 只"
+                for item in distribution
+            )
+            + "）"
+        )
+    else:
+        lines.append("- 连板梯队：无涨停行（或 consecutive_boards 全为 null）")
+    lines.append(
+        "- 口径：炸板率 = 炸板家数 ÷（涨停家数 + 炸板家数）× 100（全报告唯一出处）；"
+        "连板梯队与晋级率以 `limit_up.close` 的 promote 输出为准，本表为原值分布。"
+    )
+    lines.append("")
+
+    today = pool.get("today") or {}
+    lines.append("### ①附 · 当日跌停 / 炸板明细（L12）")
+    lines.append("")
+    for key, title, extra_col, extra_attr in (
+        ("dt", "跌停", "limit_up_type", "limit_up_type"),
+        ("zb", "炸板", "zb_info", "zb_info"),
+    ):
+        rows = today.get(key) or []
+        if not rows:
+            lines.append(f"- {title}：当日无行")
+            continue
+        lines.append(f"| {title}代码 | 名称 | 涨跌幅% | 首封时间 | {extra_col} |")
+        lines.append("|---|---|---|---|---|")
+        for row in rows:
+            lines.append(
+                f"| {row.get('stock_code')} | {row.get('stock_name') or '—'} "
+                f"| {_fmt(_as_float(row.get('change_percent')))} "
+                f"| {row.get('limit_up_time') or '—'} "
+                f"| {row.get(extra_attr) or '—'} |"
+            )
+    lines.append("")
+    lines.append(
+        "- 口径：跌停只给家数 + 明细（不做连板跌停、不做跌停题材归因——dt 行无 "
+        "`consecutive_boards`/`reason_type`）；炸板给家数 + `zb_info` 原值；"
+        "`is_st`/`is_new` 等 #270 六列等 prod 迁移后再补规则。"
+    )
+    lines.append("")
+
+    industry = pool.get("industry") or {}
+    lines.append("### ③ 当日板块分布（申万一级，只列有家数的行业）")
+    lines.append("")
+    level1 = industry.get("level1") or []
+    if level1:
+        lines.append("| 一级行业 | 涨停 | 跌停 | 炸板 | 合计 |")
+        lines.append("|---|---|---|---|---|")
+        for bucket in level1:
+            lines.append(
+                f"| {bucket.get('level1_name') or bucket.get('level1_code')} "
+                f"| {bucket.get('zt')} | {bucket.get('dt')} | {bucket.get('zb')} "
+                f"| {bucket.get('total')} |"
+            )
+        lines.append("")
+    else:
+        lines.append("- 无（当日三池无行或归属未确认）")
+        lines.append("")
+    unattributed = industry.get("unattributed") or {}
+    if unattributed.get("total"):
+        lines.append(
+            f"- 归属未确认 {unattributed.get('total')} 只（涨停 {unattributed.get('zt')} / "
+            f"跌停 {unattributed.get('dt')} / 炸板 {unattributed.get('zb')}）："
+            f"{', '.join(industry.get('unattributed_codes') or [])}"
+        )
+        lines.append("")
+    lines.append(
+        "- 口径：归属 = 申万成分字典 point-in-time（`effective_date ≤ trade_date`），"
+        "逐股查询；只覆盖当日三池个股。"
+    )
+    lines.append("")
+
+    lookback = pool.get("lookback") or {}
+    lines.append("### ④ 10 日回溯（今日三池个股的窗口轨迹）")
+    lines.append("")
+    lines.append(
+        f"- 窗口 {lookback.get('window_start') or '—'}–{lookback.get('window_end') or '—'}"
+        f"（T-10..T-1，不含当日）；今日三池 {lookback.get('total_today_stocks')} 只，"
+        f"窗口内至少一次入选 {len(lookback.get('rows') or [])} 只，"
+        f"其余 {lookback.get('omitted_count')} 只不进表。"
+    )
+    lines.append("")
+    rows = lookback.get("rows") or []
+    if rows:
+        lines.append(
+            "| 代码 | 名称 | 今日池 | 今日连板 | 10日涨停 | 10日跌停 | 10日炸板 "
+            "| 最高连板 | 涨停日期串 |"
+        )
+        lines.append("|---|---|---|---|---|---|---|---|---|")
+        for row in rows:
+            pools = "/".join(POOL_LABELS.get(p, p) for p in row.get("today_pools") or [])
+            dates = row.get("zt_dates") or []
+            lines.append(
+                f"| {row.get('stock_code')} | {row.get('stock_name') or '—'} | {pools} "
+                f"| {_fmt(row.get('today_consecutive_boards'), 0)} "
+                f"| {row.get('zt_count')} | {row.get('dt_count')} | {row.get('zb_count')} "
+                f"| {_fmt(row.get('max_consecutive_boards'), 0)} "
+                f"| {', '.join(dates) or '—'} |"
+            )
+        lines.append("")
+    else:
+        lines.append("- 无（窗口内今日三池个股均无入选记录）")
+        lines.append("")
+    lines.append(
+        "- 口径：次数 = 窗口内 `pool_type` 行数（不含当日）；最高连板 = 窗口内涨停行 "
+        "`consecutive_boards` 同花顺源原值（无涨停行 → 「—」）；缺池日不补 0，"
+        "次数为可得日下界。"
+    )
+    lines.append("")
+
+    lines.append("### ⑥ 三池数据缺口（缺池日）")
+    lines.append("")
+    missing_days = lookback.get("missing_days") or []
+    if missing_days:
+        lines.append("| 交易日 | 缺池 | 判定 | 台账 detail |")
+        lines.append("|---|---|---|---|")
+        day_map = {d.get("trade_date"): d for d in lookback.get("days") or []}
+        for item in missing_days:
+            day = item.get("trade_date")
+            verdicts = item.get("verdicts") or {}
+            ledger = (day_map.get(day) or {}).get("ledger") or {}
+            lines.append(
+                f"| {day} | {'/'.join(POOL_LABELS.get(p, p) for p in item.get('pools') or [])} "
+                f"| {'；'.join(f'{p}={verdicts.get(p)}' for p in item.get('pools') or [])} "
+                f"| {(ledger.get('detail') or '—')} |"
+            )
+        lines.append("")
+    else:
+        lines.append("- 无（窗口内三池逐日齐全）")
+        lines.append("")
+    lines.append(
+        "- 判定：单日单池行数 0 且台账 `detail` 的 `partial_error=` 段点名该池 → 「未采集」，"
+        "该日该池标「—」、不补 0；台账无行（启用前）按未采集同等；台账 `empty`（"
+        "no_data_for_date）为上游确认无数据。"
+    )
+    lines.append("")
+    lines.append(
+        "- 换源注记：zt_pool 三池自 20261218 起由同花顺官方 REST（fuyao）单源采集"
+        "（ADR 0024），官方池含 ST，涨跌停家数与炸板率按官方口径解释；换源日前后不作"
+        "同口径跨日比较。"
+    )
+    lines.append("")
+    return lines
+
+
 def render_markdown(summary: dict) -> str:
     lines: list[str] = []
     day = summary["trade_date"]
@@ -1411,10 +2140,21 @@ def render_markdown(summary: dict) -> str:
             f"| {_fmt(row.get('chg10'))} | {_fmt(row.get('amount'))} |"
         )
     lines.append("")
-    lines.append(f"（板块共 {boards['count']} 行，表内仅列当日涨幅前 20；完整数据见 summary.json）")
     lines.append("")
-
-    lines.append("## 三、龙虎榜（预览前 10）")
+    lines.append(
+        f"（板块共 {boards['count']} 行，表内仅列当日涨幅前 20；完整数据见 summary.json）"
+    )
+    lines.append("")
+    lines.append(
+        "口径（本表）：当日涨跌取申万官网 current；5/10 日列为 chg 管道末点（不同源，"
+        "缺日标「—」）。"
+    )
+    lines.append("")
+    lines.extend(_render_board_rotation(summary))
+    lines.append("## 三、涨停/连板（三池 zt/dt/zb）")
+    lines.append("")
+    lines.extend(_render_pool_section(summary))
+    lines.append("## 三附、龙虎榜（独立块，预览前 10；不写与涨停的因果）")
     lines.append("")
     for table, info in summary["lhb"].items():
         lines.append(f"### {table}（count={info['count']}）")
