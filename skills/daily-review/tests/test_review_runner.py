@@ -1069,3 +1069,81 @@ def test_render_rs_one_line_summary_and_appendix(monkeypatch, capsys, tmp_path):
     assert row_cells in tail
     assert "20 点完整序列与斜率见" in tail
 
+
+# ---------------------------------------------------------------- v4 技术状态（#338）
+
+def test_technical_states_close_reuse_existing_rows_without_mcp_calls(
+    monkeypatch, capsys, tmp_path
+):
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "calls.jsonl"))
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    technical = summary["technical"]
+    assert technical["status"] == "ok"
+    assert technical["rule_version"] == "proposal.1"
+    assert technical["observation_bars"] == 10
+    assert len(technical["indices"]) == 9
+    assert len(technical["boards"]) == 10
+    assert len(technical["top75"]) == 75
+    assert technical["summary_counts"]["total"] == 94
+    assert technical["summary_counts"]["error"] == 0
+    # 两个组合指标完全复用 index_history / boards_history / top_daily，不新增 MCP 请求。
+    by_step = {step["step"]: step for step in summary["steps"]}
+    assert by_step["indicators"]["requests"] == 0
+    assert summary["totals"]["requests"] == len([
+        event for event in _call_log(tmp_path) if event["event"] == "tools/call"
+    ])
+    for group in ("indices", "boards", "top75"):
+        entry = next(item for item in technical[group] if item["status"] == "ok")
+        assert len(entry["price_action"]["series"]) == 10
+        assert len(entry["volatility_state"]["series"]) == 10
+        assert entry["price_action"]["latest"]["tags"]
+        assert entry["volatility_state"]["latest"]["background"]["state"]
+        assert "confirmation" in entry["volatility_state"]["latest"]
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "## 六、技术状态（proposal.1，待回测）" in render
+    assert "proposal.1 不提升核心结论强度" in render
+
+
+def test_technical_states_midday_skips_unfinished_daily_candle(capsys, tmp_path):
+    rc, _, out_dir = _run(capsys, tmp_path, "--mode", "midday")
+    assert rc == 0
+    technical = _summary(out_dir)["technical"]
+    assert technical["status"] == "skipped"
+    assert "未完结" in technical["reason"]
+    assert technical["indices"] == technical["boards"] == technical["top75"] == []
+    assert "summary_counts" not in technical
+
+
+def test_technical_states_short_and_missing_history_degrade_per_stock(capsys, tmp_path):
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    entries = {entry["code"]: entry for entry in _summary(out_dir)["technical"]["top75"]}
+    short = entries[SHORT_HISTORY_CODE]
+    assert short["status"] == "insufficient_data"
+    assert short["price_action"]["status"] == "ok"  # 恰好 10 根可做 K 线观察
+    assert short["volatility_state"]["status"] == "insufficient_data"  # 不足 39 根
+    assert entries["600569"]["status"] == "no_data"
+    assert entries["430047"]["status"] == "no_data"
+    assert entries["830799"]["status"] == "no_data"
+
+def test_technical_stock_outputs_keep_qfq_disclosures(capsys, tmp_path):
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    entries = _summary(out_dir)["technical"]["top75"]
+    entry = next(item for item in entries if item["status"] == "ok")
+    for indicator in ("price_action", "volatility_state"):
+        assert entry[indicator]["price_basis"] == "qfq"
+        assert entry[indicator]["disclosures"]["price_basis"] == "qfq"
+
+
+def test_technical_error_takes_precedence_over_insufficient_data(monkeypatch):
+    runner = review_runner.ReviewRunner(
+        object(), trade_date=TRADE_DATE, mode="close", pipeline=object()
+    )
+    responses = iter([{"status": "insufficient_data", "message": "暖机不足"}, None])
+    monkeypatch.setattr(runner, "_indicator", lambda *args: next(responses))
+    rows = [{"trade_date": TRADE_DATE}]
+    entry = runner._technical_entry("stock", "600519", "贵州茅台", rows)
+    assert entry["status"] == "error"

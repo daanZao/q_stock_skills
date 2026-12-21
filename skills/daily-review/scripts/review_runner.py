@@ -100,6 +100,9 @@ RS_WINDOW = 20
 RS_BOARD_SAMPLE = 5
 RS_SAMPLE_OFFSETS = (0, 5, 10, 15, 19)
 RS_EXPLORATORY_LABEL = "探索类指标，口径未经验证"
+# v4 技术分析（#338）：两个组合指标承载全部公式；runner 只编排，零新增 MCP 查询。
+TECHNICAL_RULE_VERSION = "proposal.1"
+TECHNICAL_OBSERVATION_BARS = 10
 # 指数表现三表（#288 票 2，close 模式）：窗口类列统一含当日（D3）——MA5/MA20 与
 # 20 日均额都取 ma 管道末点；近 5 日涨跌序列取最近 5 个交易日（含当日，D7）。
 MA_WINDOWS = (5, 20)
@@ -342,6 +345,9 @@ class ReviewRunner:
         self.top75_30d_meta: dict = {}
         # 相对强弱（RS，探索类，#317）：10 板块 × 9 指数 × 20 点 + 斜率 + 采样点
         self.board_rs: dict = {}
+        # v4：board_series 复用板块窗口重排；technical 只存两个管道的结果，不在此计算公式。
+        self.board_series: dict[tuple[str, str], list[dict]] = {}
+        self.technical: dict = {}
 
     # ------------------------------------------------------------ 基础设施
 
@@ -1069,6 +1075,7 @@ class ReviewRunner:
         self._board_chg()
         self._board_rotation()
         self._board_rs()
+        self._technical_states()
 
     # ------------------------------------------------------------ 指标细节
 
@@ -1408,6 +1415,7 @@ class ReviewRunner:
                         "change_percent": row.get("change_percent"),
                     }
                 )
+        self.board_series = series_by_board
         for row in today_rows:
             key = (str(row.get("board_type")), str(row.get("board_name")))
             metrics: dict[str, Any] = {
@@ -1729,6 +1737,112 @@ class ReviewRunner:
             return None
         return _point_last_value(out.get("series") or [])
 
+    # ------------------------------------------------------------ v4 技术状态（#338）
+
+    def _technical_states(self) -> None:
+        """复用已取日线运行 price_action / volatility_state；零新增 MCP 查询。
+
+        关注池 = 9 指数 + RS 已有的板块极值样本 + 成交额前 75。midday 不计算未完结
+        当日 K 线。所有形态、阈值和状态标签均由 indicator-tools 输出。
+        """
+        section: dict[str, Any] = {
+            "status": "ok" if self.mode == "close" else "skipped",
+            "rule_version": TECHNICAL_RULE_VERSION,
+            "observation_bars": TECHNICAL_OBSERVATION_BARS,
+            "basis": (
+                "BOLL(20,2) / ATR(14) / MACD(12,26,9) 使用完整已有序列；最近 10 根仅为"
+                "观察窗；amount 为统一量能口径；proposal.1 不提升核心结论强度"
+            ),
+            "indices": [],
+            "boards": [],
+            "top75": [],
+        }
+        if self.mode != "close":
+            section["reason"] = "midday 当日 K 线未完结，首期仅 close 输出技术状态"
+            self.technical = section
+            return
+
+        for code in MAJOR_INDICES:
+            name = self.index_names.get(code) or (
+                self.market_indices.get(code) or {}
+            ).get("index_name")
+            section["indices"].append(
+                self._technical_entry("index", code, name or code, self.index_rows.get(code) or [])
+            )
+        for item in self.board_rs.get("boards") or []:
+            name = str(item.get("board_name") or "")
+            code = str(item.get("board_code") or name)
+            rows = self.board_series.get(("industry_l2", name), [])
+            section["boards"].append(
+                self._technical_entry("board", code, name, rows)
+            )
+        for row in self.top_rows:
+            code = str(row.get("stock_code") or "")
+            if not code:
+                continue
+            section["top75"].append(
+                self._technical_entry(
+                    "stock", code, row.get("stock_name") or code, self.daily.get(code) or []
+                )
+            )
+        entries = section["indices"] + section["boards"] + section["top75"]
+        section["summary_counts"] = {
+            "total": len(entries),
+            "ok": sum(entry["status"] == "ok" for entry in entries),
+            "insufficient_data": sum(
+                entry["status"] == "insufficient_data" for entry in entries
+            ),
+            "no_data": sum(entry["status"] == "no_data" for entry in entries),
+            "error": sum(entry["status"] == "error" for entry in entries),
+        }
+        self.technical = section
+
+    def _technical_entry(
+        self, kind: str, code: str, name: str, rows: list[dict]
+    ) -> dict:
+        entry: dict[str, Any] = {
+            "kind": kind,
+            "code": code,
+            "name": name,
+            "rows": len(rows),
+            "status": "no_data",
+            "price_action": None,
+            "volatility_state": None,
+        }
+        if not rows:
+            return entry
+        payload = {
+            "status": "ok",
+            "params": {"code": code, f"{kind}_code": code},
+            "rows": rows,
+        }
+        if kind == "stock":
+            payload.update(self.daily_meta.get(code) or {})
+        outputs: dict[str, dict | None] = {}
+        for indicator in ("price_action", "volatility_state"):
+            out = self._indicator(
+                [indicator, "--tail", str(TECHNICAL_OBSERVATION_BARS)],
+                payload,
+                f"technical:{kind}:{code}:{indicator}",
+            )
+            outputs[indicator] = out
+            entry[indicator] = out
+            if out is not None and out.get("status") == "insufficient_data":
+                self.gap(
+                    f"技术状态 {kind} {code} {indicator} 数据不足："
+                    f"{out.get('message') or '有效历史不足'}"
+                )
+        statuses = [(out or {}).get("status") for out in outputs.values()]
+        if all(status == "ok" for status in statuses):
+            entry["status"] = "ok"
+        elif any(status not in ("ok", "insufficient_data") for status in statuses):
+            entry["status"] = "error"
+        elif any(status == "insufficient_data" for status in statuses):
+            entry["status"] = "insufficient_data"
+        else:
+            entry["status"] = "error"
+        return entry
+
     # ------------------------------------------------------------ 汇总与渲染
 
     def run(self) -> dict:
@@ -1828,6 +1942,8 @@ class ReviewRunner:
             "board_rotation": self.board_rotation,
             # 相对强弱曲线（#317 V4–V12，探索类）：10 板块 × 9 指数 × 20 点 + 斜率 + 采样点
             "board_rs": self.board_rs,
+            # v4 技术状态（#338）：两个组合管道结果；midday status=skipped。
+            "technical": self.technical,
             # 三池（#291 L1–L7）：当日概览 + 当日板块分布（申万一级）+ 10 日回溯（不含当日）
             "zt_pool": self.pool_section,
             "lhb": {
@@ -2782,6 +2898,60 @@ def _render_board_rs_appendix(summary: dict) -> list[str]:
     return lines
 
 
+def _render_technical(summary: dict) -> list[str]:
+    """v4 技术状态末点表；最近 10 根完整序列留在 summary.json，由报告附录选摘。"""
+    section = summary.get("technical") or {}
+    lines = ["## 六、技术状态（proposal.1，待回测）", ""]
+    if section.get("status") == "skipped":
+        lines.append(f"- {section.get('reason') or '当前模式不计算技术状态'}")
+        lines.append("")
+        return lines
+    lines.append(
+        "| 对象 | 类别 | 当日 K 线 | 额5/20 | %b | ATR% | 背景 | MACD | 触发 | 前触发确认 |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|---|")
+    kind_labels = {"index": "指数", "board": "板块", "stock": "个股"}
+    for group in ("indices", "boards", "top75"):
+        for entry in section.get(group) or []:
+            if entry.get("status") != "ok":
+                continue
+            price = (entry.get("price_action") or {}).get("latest") or {}
+            amount = ((entry.get("price_action") or {}).get("amount") or {}).get("latest") or {}
+            latest = (entry.get("volatility_state") or {}).get("latest") or {}
+            boll = latest.get("boll") or {}
+            atr = latest.get("atr") or {}
+            background = latest.get("background") or {}
+            macd = latest.get("macd") or {}
+            trigger = latest.get("trigger") or {}
+            confirmation = latest.get("confirmation") or {}
+            if macd.get("bias") != "neutral" or macd.get("cross_type"):
+                macd_text = "/".join(
+                    str(value)
+                    for value in (macd.get("bias"), macd.get("cross_type"))
+                    if value
+                )
+            else:
+                macd_text = macd.get("arrangement") or "neutral"
+            lines.append(
+                f"| {entry.get('name')} | {kind_labels.get(entry.get('kind'), entry.get('kind'))} "
+                f"| {'/'.join(price.get('tags') or []) or '—'} "
+                f"| {_fmt(amount.get('amount_ratio_5_20'))} "
+                f"| {_fmt(boll.get('percent_b'))} | {_fmt(atr.get('atr_pct'))} "
+                f"| {background.get('state') or '—'} | {macd_text} "
+                f"| {trigger.get('direction') or '—'} | {confirmation.get('result') or '—'} |"
+            )
+    counts = section.get("summary_counts") or {}
+    lines.append("")
+    lines.append(
+        f"- 覆盖 {counts.get('ok', 0)}/{counts.get('total', 0)}；"
+        f"数据不足 {counts.get('insufficient_data', 0)}，无序列 {counts.get('no_data', 0)}，"
+        f"错误 {counts.get('error', 0)}。最近 10 根完整 K 线、BOLL/ATR/MACD 与触发条件见 "
+        "`summary.json.technical`；proposal.1 不提升核心结论强度。"
+    )
+    lines.append("")
+    return lines
+
+
 def render_markdown(summary: dict) -> str:
     lines: list[str] = []
     day = summary["trade_date"]
@@ -2944,6 +3114,7 @@ def render_markdown(summary: dict) -> str:
     lines.append(f"- 异常放量（amount_chg ≥ +{ABNORMAL_AMOUNT_CHG_PCT:.0f}%）：{', '.join(abnormal) or '无'}")
     lines.append("")
 
+    lines.extend(_render_technical(summary))
     lines.extend(_render_board_rs_appendix(summary))
     lines.append("## 数据缺口")
     lines.append("")

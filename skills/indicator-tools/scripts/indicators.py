@@ -13,6 +13,8 @@ min_periods=窗口、MACD EMA(12/26,9) adjust=False、RSI Wilder 平滑、BOLL(2
     <query_daily_qfq JSON> | python indicators.py --indicator window_median --window 250
     <query_daily_qfq JSON> | python indicators.py --indicator pct_rank --window 250
     <query_daily_qfq JSON> | python indicators.py --indicator slope --window 20
+    <query_daily_qfq JSON> | python indicators.py --indicator price_action [--tail 10]
+    <query_daily_qfq JSON> | python indicators.py --indicator volatility_state [--tail 10]
 
 corr 输入为多标的：{"status":"ok","series":{代码: query_daily_qfq 输出}}；
 --on 可用 change_percent（涨跌幅序列，仅 corr 支持，null 点从对齐交集中剔除）。
@@ -24,6 +26,14 @@ deviation 输入为个股/基准双腿：{"status":"ok","stock":<query_daily_qfq
 剔除任一侧 change_percent 为 null 的交易日，逐日偏离值 = 个股涨跌幅 − 基准
 涨跌幅，按 --windows（默认 10,30）滚动累计；--skip-leading N 剔除个股序列
 前 N 个交易日（新股上市无涨跌幅限制期不计入，调用方负责让序列从上市首日起）。
+
+price_action / volatility_state 为 #338 新增的两个组合管道（规则版本 proposal.1，
+输入同为 query_daily_qfq 单标的 rows）：窗口与阈值全部固定（price_action 至少 10 根、
+volatility_state 至少 39 根），不接受改变窗口/阈值的 CLI 参数（--on/--window/
+--threshold/--period/--k/--fast/--slow/--signal/--periods 传非默认值即 exit 2）；
+只输出确定性状态、阈值与基准数值，不输出买卖建议、概率或胜率。--tail 默认 10
+（最近 10 根观察序列），`--tail 0` 输出全部。口径与研究背景见
+docs/research/2026-12-21-daily-review-candle-boll-atr-macd.md。
 
 停牌占位行（query_daily_qfq 输出的 suspended=true / tradestatus=0 行，或无标注的
 OHLC 全等且 volume/change_percent 为 null 的行）在 parse_cols 入口按
@@ -63,6 +73,10 @@ def required_length(indicator: str, params: dict) -> int:
         return params["window"] + 1
     if indicator == "vol_price":
         return 2  # 需前一日环比
+    if indicator == "price_action":
+        return 10  # 至少 10 根有效 K 线
+    if indicator == "volatility_state":
+        return 39  # BOLL 20 + 带宽 20 点分位基线（前 38 根为暖机）
     raise ValueError(f"未知指标: {indicator}")
 
 
@@ -366,6 +380,841 @@ def build_series(cols: dict, indicator: str, params: dict) -> dict:
     raise ValueError(f"未知指标: {indicator}")
 
 
+# ---------------------------------------------------------------- 组合指标（#338，proposal.1）
+#
+# 两个组合管道 price_action / volatility_state 属 proposal.1 待验证方案：阈值与窗口
+# 全部固定、可复现，输出确定性标签与基准数值，不输出胜率、概率或买卖建议。
+# 突破/成交额/ATR 基准一律不含当日（防自参照），当根只参与自身指标计算。
+
+RULE_VERSION = "proposal.1"
+
+# K 线几何阈值（占单根全幅 = high - low 的百分比）
+PRICE_ACTION_THRESHOLDS = {
+    "doji_body_pct_max": 10.0,        # 十字星：|body| / 全幅 <= 10%
+    "long_shadow_pct_min": 40.0,      # 长影线：影线 / 全幅 >= 40%
+    "long_shadow_to_body_min": 2.0,   # 长影线：影线 >= 2 × |body|
+    "large_body_pct_min": 60.0,       # 大实体：|body| / 全幅 >= 60%
+    "consecutive_min": 3,             # 连阳/连阴：连续 >= 3 根
+}
+
+PRICE_ACTION_WINDOWS = {
+    "structure_bars": 10,        # 前 10 日高低点结构（区间含当日）
+    "breakout_basis_bars": 10,   # 区间位置/突破基准 = 前 10 根（不含当日）
+    "amount_avg_short": 5,
+    "amount_avg_long": 20,
+    "direction_bars": 10,        # 成交额 10 根方向（OLS 斜率符号，复用 slope 口径）
+    "series_tail": 10,
+}
+
+VOLATILITY_WINDOWS = {
+    "boll": {"period": 20, "k": 2.0},
+    "macd": {"fast": 12, "slow": 26, "signal": 9},
+    "atr_period": 14,
+    "pct_rank_window": 20,           # BandWidth / ATR% 压缩分位的 20 点基线
+    "trigger_price_basis_bars": 10,  # T-1 可见前 10 日高低点（不含当日）
+    "amount_avg_short": 5,
+    "amount_avg_long": 20,
+    "compression_lookback_bars": 5,  # T-5..T-1 出现过 compressed
+    "direction_bars": 10,
+    "series_tail": 10,
+}
+
+VOLATILITY_THRESHOLDS = {
+    "pct_rank_compressed_max": 20.0,   # 分位 <= 20 压缩
+    "pct_rank_expanded_min": 80.0,     # 分位 >= 80 扩张
+    "amount_contracted_ratio_max": 0.8,  # 5 日均额 / 20 日均额 <= 0.8 额缩
+    "trigger_body_atr_multiple": 1.0,    # 当根实体 >= T-1 ATR × 1
+    "trigger_amount_multiple": 1.5,      # 当根成交额 >= 此前 20 日均额 × 1.5
+    "macd_cross_lookback_bars": 3,       # 最近 3 根内相邻两点交叉
+}
+
+
+def _round_deep(obj):
+    """递归保留 4 位小数（布尔/字符串/None/整数原样）。"""
+    if isinstance(obj, dict):
+        return {k: _round_deep(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_round_deep(v) for v in obj]
+    if obj is None or isinstance(obj, (bool, str)):
+        return obj
+    if isinstance(obj, int):
+        return obj
+    if isinstance(obj, float):
+        return round(obj, 4)
+    return obj
+
+
+def _pct(numerator: Optional[float], denominator: Optional[float]) -> Optional[float]:
+    """numerator / denominator * 100；分子/分母为 None 或分母为 0 时 None（零分母安全）。"""
+    if numerator is None or denominator is None or denominator == 0:
+        return None
+    return numerator / denominator * 100
+
+
+def _trend_direction(xs: Series, i: int, window: int) -> tuple[Optional[str], Optional[float]]:
+    """最近 window 个有效点（含 i）的 OLS 斜率符号 → (方向标签, 斜率)。
+    有效点不足 window 时 (None, None)；斜率复用 slope 指标的 _ols_slope 口径。"""
+    chunk = [x for x in xs[max(0, i - window + 1): i + 1] if x is not None]
+    if len(chunk) < window:
+        return None, None
+    slope = _ols_slope(chunk)
+    if slope > 0:
+        return "上升", slope
+    if slope < 0:
+        return "下降", slope
+    return "持平", slope
+
+
+# ---------------------------------------------------------------- price_action 纯函数
+
+def candle_geometry(o: float, h: float, l: float, c: float) -> dict:
+    """单根 K 线几何 + 单根标签（proposal.1 固定阈值，允许多标签）。
+
+    占比分母为全幅 = high - low；全幅 <= 0（一字/无波幅）时占比全部 null 且不出
+    几何标签，避免除零。阳线/阴线按 close / open 严格比较。
+    """
+    full = h - l
+    body = c - o
+    upper = h - max(o, c)
+    lower = min(o, c) - l
+    if c > o:
+        direction = "bull"
+    elif c < o:
+        direction = "bear"
+    else:
+        direction = "flat"
+    if full <= 0:
+        return {"body": body, "body_pct_of_range": None,
+                "upper_shadow": upper, "lower_shadow": lower,
+                "upper_shadow_pct_of_range": None,
+                "lower_shadow_pct_of_range": None,
+                "direction": direction, "tags": []}
+    body_pct = abs(body) / full * 100
+    up_pct = upper / full * 100
+    lo_pct = lower / full * 100
+    t = PRICE_ACTION_THRESHOLDS
+    eps = 1e-9
+    tags = []
+    if direction == "bull":
+        tags.append("阳线")
+    elif direction == "bear":
+        tags.append("阴线")
+    if body_pct <= t["doji_body_pct_max"] + eps:
+        tags.append("十字星")
+    if body_pct + eps >= t["large_body_pct_min"]:
+        tags.append("大实体")
+    if up_pct + eps >= t["long_shadow_pct_min"] and upper + eps >= t["long_shadow_to_body_min"] * abs(body):
+        tags.append("长上影")
+    if lo_pct + eps >= t["long_shadow_pct_min"] and lower + eps >= t["long_shadow_to_body_min"] * abs(body):
+        tags.append("长下影")
+    return {"body": body, "body_pct_of_range": body_pct,
+            "upper_shadow": upper, "lower_shadow": lower,
+            "upper_shadow_pct_of_range": up_pct,
+            "lower_shadow_pct_of_range": lo_pct,
+            "direction": direction, "tags": tags}
+
+
+def _engulfing(prev_o: float, prev_c: float, cur_o: float, cur_c: float) -> Optional[str]:
+    """相邻两根严格吞没：颜色相反、当日实体完全覆盖前日实体、且实体严格更大。"""
+    p_body = abs(prev_c - prev_o)
+    c_body = abs(cur_c - cur_o)
+    if p_body <= 0 or c_body <= p_body:
+        return None
+    if prev_c < prev_o and cur_c > cur_o and cur_o <= prev_c and cur_c >= prev_o:
+        return "看涨吞没"
+    if prev_c > prev_o and cur_c < cur_o and cur_o >= prev_c and cur_c <= prev_o:
+        return "看跌吞没"
+    return None
+
+
+def build_price_action(dates: list, cols: dict, tail: int = 10) -> dict:
+    """price_action 输出体（不含 status/stock_code/披露）：单根几何 + 多根形态 +
+    前 10 日高低点结构/前 10 根突破基准 + 成交额元数据。"""
+    o_, h_, l_, c_, amt = (cols[k] for k in ("open", "high", "low", "close", "amount"))
+    n = len(dates)
+    w = PRICE_ACTION_WINDOWS
+    t = PRICE_ACTION_THRESHOLDS
+    avg5 = sma(amt, w["amount_avg_short"])
+    avg20 = sma(amt, w["amount_avg_long"])
+
+    # 连阳/连阴（close>open / close<open 严格比较，平盘断开）
+    streak_dir: list = [None] * n
+    streak_n = [0] * n
+    for i in range(n):
+        d = "up" if c_[i] > o_[i] else ("down" if c_[i] < o_[i] else None)
+        if d is None:
+            streak_dir[i], streak_n[i] = None, 0
+        elif i >= 1 and streak_dir[i - 1] == d:
+            streak_dir[i], streak_n[i] = d, streak_n[i - 1] + 1
+        else:
+            streak_dir[i], streak_n[i] = d, 1
+
+    points = []
+    for i in range(n):
+        geo = candle_geometry(o_[i], h_[i], l_[i], c_[i])
+        tags = list(geo["tags"])
+        engulfing = _engulfing(o_[i - 1], c_[i - 1], o_[i], c_[i]) if i >= 1 else None
+        if engulfing:
+            tags.append(engulfing)
+        if streak_n[i] >= t["consecutive_min"] and streak_dir[i] is not None:
+            tags.append("连阳" if streak_dir[i] == "up" else "连阴")
+
+        # 前 10 根（不含当日）区间位置与突破；基准不足 10 根时不出突破标签。
+        prior_high = prior_low = prior_pos = breakout = None
+        basis_used = 0
+        if i >= 1:
+            basis_start = max(0, i - w["breakout_basis_bars"])
+            basis_used = i - basis_start
+            prior_high = max(h_[basis_start:i])
+            prior_low = min(l_[basis_start:i])
+            prior_pos = _pct(c_[i] - prior_low, prior_high - prior_low)
+            if basis_used >= w["breakout_basis_bars"]:
+                if c_[i] > prior_high:
+                    breakout = "up"
+                elif c_[i] < prior_low:
+                    breakout = "down"
+            if breakout == "up":
+                tags.append("前10日区间上破")
+            elif breakout == "down":
+                tags.append("前10日区间下破")
+
+        # 前 10 日高低点结构（区间含当日）
+        r_start = max(0, i - (w["structure_bars"] - 1))
+        r_high = max(h_[r_start:i + 1])
+        r_low = min(l_[r_start:i + 1])
+
+        amt_chg = None if i < 1 else _pct(amt[i] - amt[i - 1], amt[i - 1])
+        ratio_5_20 = None
+        if avg5[i] is not None and avg20[i] not in (None, 0):
+            ratio_5_20 = avg5[i] / avg20[i]
+
+        points.append({
+            "trade_date": dates[i],
+            "open": o_[i], "high": h_[i], "low": l_[i], "close": c_[i],
+            "amount": amt[i],
+            "body": geo["body"],
+            "body_pct_of_range": geo["body_pct_of_range"],
+            "upper_shadow_pct_of_range": geo["upper_shadow_pct_of_range"],
+            "lower_shadow_pct_of_range": geo["lower_shadow_pct_of_range"],
+            "direction": geo["direction"],
+            "tags": tags,
+            "engulfing": engulfing,
+            "consecutive": {"direction": streak_dir[i], "count": streak_n[i]},
+            "breakout": breakout,
+            "breakout_basis": {"bars": basis_used, "high": prior_high, "low": prior_low},
+            "prior_range_position_pct": prior_pos,
+            "range10": {"bars": i - r_start + 1, "high": r_high, "low": r_low,
+                        "position_pct": _pct(c_[i] - r_low, r_high - r_low)},
+            "amount_chg_pct": amt_chg,
+            "amount_avg5": avg5[i],
+            "amount_avg20": avg20[i],
+            "amount_ratio_5_20": ratio_5_20,
+        })
+
+    start = max(0, n - tail) if tail > 0 else 0
+    amount_rows = [{
+        "trade_date": p["trade_date"],
+        "amount": p["amount"],
+        "amount_chg_pct": p["amount_chg_pct"],
+        "amount_avg5": p["amount_avg5"],
+        "amount_avg20": p["amount_avg20"],
+        "amount_ratio_5_20": p["amount_ratio_5_20"],
+    } for p in points[start:]]
+    amt_dir, amt_slope = _trend_direction(amt, n - 1, w["direction_bars"])
+    last = points[-1]
+    degraded = []
+    if n < w["amount_avg_long"]:
+        degraded.append(
+            f"amount_avg20/amount_ratio_5_20 为 null：输入仅 {n} 根，"
+            f"未满足 {w['amount_avg_long']} 日均额窗口（min_periods="
+            f"{w['amount_avg_long']}）；K 线形态与前 {w['breakout_basis_bars']} 根基准不受影响")
+    return {
+        "rule_version": RULE_VERSION,
+        "windows": w,
+        "thresholds": t,
+        "boundary_rule": (
+            "单根占比分母为全幅=high-low，全幅<=0 时占比为 null 且不出几何标签；"
+            f"成交额均额 min_periods=窗口（avg{w['amount_avg_long']} 前 "
+            f"{w['amount_avg_long'] - 1} 根 null）；区间位置/突破基准为前 "
+            f"{w['breakout_basis_bars']} 根（不含当日），前 {w['structure_bars']} 日"
+            "高低点结构含当日；首根无基准；series 默认输出最近 10 根"),
+        "series": points[start:],
+        "latest": dict(last),
+        "multi_pattern": {
+            "trade_date": last["trade_date"],
+            "engulfing": last["engulfing"],
+            "consecutive": last["consecutive"],
+            "is_consecutive": (last["consecutive"]["direction"] is not None
+                               and last["consecutive"]["count"] >= t["consecutive_min"]),
+            "breakout": last["breakout"],
+            "breakout_basis": last["breakout_basis"],
+            "prior_range_position_pct": last["prior_range_position_pct"],
+            "range10": last["range10"],
+        },
+        "amount": {
+            "windows": {"avg_short": w["amount_avg_short"],
+                        "avg_long": w["amount_avg_long"],
+                        "direction_bars": w["direction_bars"]},
+            "series": amount_rows,
+            "latest": amount_rows[-1],
+            "direction_10": amt_dir,
+            "slope10": amt_slope,
+        },
+        "disclosures": {"degraded": degraded},
+    }
+
+
+# ---------------------------------------------------------------- volatility_state 纯函数
+
+def wilder_atr(high: Series, low: Series, close: Series, period: int = 14) -> Series:
+    """Wilder ATR（proposal.1 本地契约，非原书引证）。
+
+    TR[i] = max(high-low, |high - prev_close|, |low - prev_close|)，i >= 1；
+    首根无 prev close 的 TR 不入样。首个 ATR = TR[1..period] 简单均值（位于 index
+    period），之后 RMA：alpha = 1/period。暖机期一律 null，不补 0。
+    """
+    n = len(close)
+    out: Series = [None] * n
+    tr: Series = [None] * n
+    for i in range(1, n):
+        tr[i] = max(high[i] - low[i],
+                    abs(high[i] - close[i - 1]),
+                    abs(low[i] - close[i - 1]))
+    if n <= period:
+        return out
+    prev = sum(tr[1:period + 1]) / period  # type: ignore[arg-type]
+    out[period] = prev
+    alpha = 1.0 / period
+    for i in range(period + 1, n):
+        prev = alpha * tr[i] + (1 - alpha) * prev  # type: ignore[operator]
+        out[i] = prev
+    return out
+
+
+def percent_b_and_bandwidth(close: Series, mid: Series, upper: Series,
+                            lower: Series) -> tuple[Series, Series]:
+    """%b = (close-lower)/(upper-lower)；BandWidth = (upper-lower)/mid。
+    两者均为标准比值（不乘 100）；任一输入 None 或分母为 0 时该点 null。"""
+    n = len(close)
+    pct_b: Series = [None] * n
+    bandwidth: Series = [None] * n
+    for i in range(n):
+        m, u, lo, c = mid[i], upper[i], lower[i], close[i]
+        if m is None or u is None or lo is None or c is None:
+            continue
+        pct_b[i] = None if u - lo == 0 else (c - lo) / (u - lo)
+        bandwidth[i] = None if m == 0 else (u - lo) / m
+    return pct_b, bandwidth
+
+
+def pct_rank_state(rank: Optional[float], constant_window: bool = False) -> Optional[str]:
+    """20 点分位 → 压缩/中性/扩张；恒定窗口不解读为扩张，统一标中性。"""
+    if rank is None:
+        return None
+    if constant_window:
+        return "neutral"
+    if rank <= VOLATILITY_THRESHOLDS["pct_rank_compressed_max"]:
+        return "compressed"
+    if rank >= VOLATILITY_THRESHOLDS["pct_rank_expanded_min"]:
+        return "expanded"
+    return "neutral"
+
+
+def constant_pct_rank_window(values: Series, i: int, window: int = 20) -> bool:
+    """当前分位窗是否有完整 window 个有效点且全部相等。"""
+    chunk = [x for x in values[max(0, i - window + 1):i + 1] if x is not None]
+    return len(chunk) == window and max(chunk) == min(chunk)
+
+
+def background_state(bw_state: Optional[str], atr_state: Optional[str],
+                     amount_contracted: Optional[bool], bw_direction: Optional[str] = None,
+                     atr_direction: Optional[str] = None) -> Optional[str]:
+    """压缩需三轴同低；扩张需带宽+ATR 高分位且 10 根方向均上升。"""
+    if bw_state is None or atr_state is None or amount_contracted is None:
+        return None
+    if bw_state == "compressed" and atr_state == "compressed" and amount_contracted:
+        return "compressed"
+    if (bw_state == "expanded" and atr_state == "expanded"
+            and bw_direction == "上升" and atr_direction == "上升"):
+        return "expanding"
+    return "neutral"
+
+
+def _zero_axis(dif_value: Optional[float]) -> Optional[str]:
+    if dif_value is None:
+        return None
+    if dif_value > 0:
+        return "above"
+    if dif_value < 0:
+        return "below"
+    return "at"
+
+
+def macd_state(dif: Series, dea: Series, bar: Series, lookback: int = 3) -> list:
+    """逐点 MACD 状态（proposal.1 本地四象限口径，非官方定律）。
+
+    交叉 = 相邻两点严格穿越（dif 由 <= 转 > 为金叉，由 >= 转 < 为死叉），只取最近
+    lookback 根内（含当根）最新一次；零轴用当根 DIF 符号。bias：轴上金叉 =
+    bull_continuation、轴下金叉 = rebound、轴上死叉 = pullback、轴下死叉 =
+    bear_continuation；无新交叉（或 DIF 恰为 0）恒为 neutral，只给排列/零轴状态。
+    DIF 绝对值为价格量纲，不跨标的比较。
+    """
+    n = len(dif)
+    out = []
+    for i in range(n):
+        cross_type = None
+        cross_j = None
+        for j in range(i, max(0, i - lookback), -1):
+            if j < 1:
+                continue
+            d0, e0, d1, e1 = dif[j - 1], dea[j - 1], dif[j], dea[j]
+            if d0 is None or e0 is None or d1 is None or e1 is None:
+                continue
+            if d0 <= e0 and d1 > e1:
+                cross_type, cross_j = "golden", j
+                break
+            if d0 >= e0 and d1 < e1:
+                cross_type, cross_j = "death", j
+                break
+        cur_dif, cur_dea = dif[i], dea[i]
+        zero_axis = _zero_axis(cur_dif)
+        if cur_dif is None or cur_dea is None:
+            arrangement = None
+        elif cur_dif > cur_dea:
+            arrangement = "dif_above_dea"
+        elif cur_dif < cur_dea:
+            arrangement = "dif_below_dea"
+        else:
+            arrangement = "equal"
+        bias = "neutral"
+        if cross_type is not None and zero_axis in ("above", "below"):
+            if cross_type == "golden":
+                bias = "bull_continuation" if zero_axis == "above" else "rebound"
+            else:
+                bias = "pullback" if zero_axis == "above" else "bear_continuation"
+        out.append({
+            "dif": cur_dif, "dea": cur_dea, "bar": bar[i],
+            "arrangement": arrangement,
+            "zero_axis": zero_axis,
+            "cross_type": cross_type,
+            "cross_bars_since": None if cross_j is None else i - cross_j,
+            "cross_zero_axis": None if cross_j is None else _zero_axis(dif[cross_j]),
+            "bias": bias,
+        })
+    return out
+
+
+# 触发评估最小下标：前 10 日高低点基准（10）与此前 20 日均额（20）取大者
+TRIGGER_MIN_INDEX = max(VOLATILITY_WINDOWS["trigger_price_basis_bars"],
+                        VOLATILITY_WINDOWS["amount_avg_long"])
+
+
+def trigger_eval(i: int, cols: dict, upper: Series, lower: Series,
+                 bandwidth: Series, atr: Series) -> Optional[dict]:
+    """第 i 根的多/空触发候选（proposal.1）。全部基准不含当日：
+    前 10 日高低点 = high/low[i-10:i]；布林轨 = upper/lower[i-1]；ATR = atr[i-1]；
+    成交额基准 = mean(amount[i-20:i])。基准不足（历史不够或前日指标为 null）返回 None。
+    """
+    if i < TRIGGER_MIN_INDEX:
+        return None
+    basis_bars = VOLATILITY_WINDOWS["trigger_price_basis_bars"]
+    avg_bars = VOLATILITY_WINDOWS["amount_avg_long"]
+    t = VOLATILITY_THRESHOLDS
+    o, c, a = cols["open"][i], cols["close"][i], cols["amount"][i]
+    prior_high = max(cols["high"][i - basis_bars:i])
+    prior_low = min(cols["low"][i - basis_bars:i])
+    prev_upper, prev_lower = upper[i - 1], lower[i - 1]
+    prev_atr = atr[i - 1]
+    prev_bw = bandwidth[i - 1]
+    cur_bw, cur_atr = bandwidth[i], atr[i]
+    if prev_upper is None or prev_lower is None or prev_atr is None:
+        return None
+    if prev_bw is None or cur_bw is None or cur_atr is None:
+        return None
+    if prev_atr <= 0:
+        return None
+    prev_avg = sum(cols["amount"][i - avg_bars:i]) / avg_bars
+    if prev_avg <= 0:
+        return None
+
+    body = c - o
+    above_high, above_upper = c > prior_high, c > prev_upper
+    below_low, below_lower = c < prior_low, c < prev_lower
+    amount_ok = a >= prev_avg * t["trigger_amount_multiple"]
+    bw_rising = cur_bw > prev_bw
+    atr_rising = cur_atr > prev_atr
+    bull_body = body >= t["trigger_body_atr_multiple"] * prev_atr
+    bear_body = -body >= t["trigger_body_atr_multiple"] * prev_atr
+    upside = (above_high or above_upper) and bull_body and amount_ok and bw_rising and atr_rising
+    downside = (below_low or below_lower) and bear_body and amount_ok \
+        and bw_rising and atr_rising
+    direction = "upside" if upside else ("downside" if downside else None)
+    breakout_level = None
+    if direction == "upside":
+        breakout_level = max(x for x, hit in ((prior_high, above_high),
+                                              (prev_upper, above_upper)) if hit)
+    elif direction == "downside":
+        breakout_level = min(x for x, hit in ((prior_low, below_low),
+                                              (prev_lower, below_lower)) if hit)
+    return {
+        "evaluable": True,
+        "direction": direction,
+        "breakout_level": breakout_level,
+        "conditions": {
+            "close_above_prior_10d_high": above_high,
+            "close_above_prev_upper": above_upper,
+            "close_below_prior_10d_low": below_low,
+            "close_below_prev_lower": below_lower,
+            "price_break_up": above_high or above_upper,
+            "price_break_down": below_low or below_lower,
+            "bull_body_gte_prev_atr": bull_body,
+            "bear_body_gte_prev_atr": bear_body,
+            "amount_gte_prev_avg20_x_multiple": amount_ok,
+            "bandwidth_rising": bw_rising,
+            "atr_rising": atr_rising,
+            "upside_all": upside,
+            "downside_all": downside,
+        },
+        "basis": {
+            "prior_10d_high": prior_high,
+            "prior_10d_low": prior_low,
+            "prev_upper": prev_upper,
+            "prev_lower": prev_lower,
+            "prev_atr14": prev_atr,
+            "prev_avg_amount20": prev_avg,
+            "amount_threshold": prev_avg * t["trigger_amount_multiple"],
+            "prev_bandwidth": prev_bw,
+            "bandwidth": cur_bw,
+            "atr14": cur_atr,
+            "body": body,
+            "close": c,
+            "amount": a,
+        },
+    }
+
+
+def trigger_unavailable_reason(
+    i: int, cols: dict, upper: Series, lower: Series, bandwidth: Series, atr: Series
+) -> str:
+    """区分历史长度不足与零/缺失指标，避免把零 ATR 错报成历史不足。"""
+    if i < TRIGGER_MIN_INDEX:
+        return (
+            f"历史长度不足：触发至少需要 {TRIGGER_MIN_INDEX} 根历史"
+            "（前 10 日高低点与此前 20 日均额，均不含当日）"
+        )
+    prev_atr = atr[i - 1]
+    if prev_atr is not None and prev_atr <= 0:
+        return "前一日 ATR 为非正值，无法评估实体/ATR 触发条件"
+    prev_avg = sum(cols["amount"][i - 20:i]) / 20
+    if prev_avg <= 0:
+        return "此前 20 日均额为 0，无法评估成交额放大触发条件"
+    if (
+        upper[i - 1] is None or lower[i - 1] is None or prev_atr is None
+        or bandwidth[i - 1] is None or bandwidth[i] is None or atr[i] is None
+    ):
+        return "前一日布林轨/ATR 或当根带宽、ATR 缺失，无法评估触发条件"
+    return "触发基准不可用"
+
+
+def compressed_lookback(backgrounds: list, i: int,
+                        lookback: int = 5) -> bool:
+    """T-lookback..T-1（不含当根 i）是否出现过 compressed 背景。"""
+    return any(backgrounds[j] == "compressed"
+               for j in range(max(0, i - lookback), i))
+
+
+def confirmation_eval(dates: list, cols: dict, upper: Series, lower: Series,
+                      bandwidth: Series, atr: Series) -> dict:
+    """评估前一根（T-1）触发在本根（T）的确认/失效（proposal.1 观察规则，非收益结论）：
+    收盘仍在被突破的最紧基准外 = confirmed，收回 = failed；前一根未触发或基准
+    不足时 result 为 null 并给 reason，不伪造。"""
+    i = len(dates) - 1
+    base = {
+        "prior_trade_date": dates[i - 1] if i >= 1 else None,
+        "prior_trigger_direction": None,
+        "breakout_level": None,
+        "close": cols["close"][i],
+        "result": None,
+        "reason": None,
+        "basis": ("breakout_level 为前一根触发中被突破的最紧价位（多头取两者最高、"
+                  "空头取两者最低），不含当日；收盘仍在区间外=confirmed，收回=failed"),
+    }
+    if i < 1:
+        base["reason"] = "无前一根交易日，不评估确认/失效"
+        return base
+    prev = trigger_eval(i - 1, cols, upper, lower, bandwidth, atr)
+    if prev is None:
+        base["reason"] = "前一根" + trigger_unavailable_reason(
+            i - 1, cols, upper, lower, bandwidth, atr
+        ) + "，不评估确认/失效"
+        return base
+    base["prior_trigger_direction"] = prev["direction"]
+    base["breakout_level"] = prev["breakout_level"]
+    if prev["direction"] is None:
+        base["reason"] = "前一根未满足全部触发条件，无突破基准可确认"
+        return base
+    close = cols["close"][i]
+    level = prev["breakout_level"]
+    ok = close > level if prev["direction"] == "upside" else close < level
+    base["result"] = "confirmed" if ok else "failed"
+    return base
+
+
+def build_volatility_state(dates: list, cols: dict, tail: int = 10) -> dict:
+    """volatility_state 输出体：BOLL(20,2)/MACD(12,26,9) 复用既有口径 + Wilder
+    ATR(14) + 20 点分位三轴背景 + MACD 四象限 + 触发/确认（proposal.1）。"""
+    n = len(dates)
+    close = cols["close"]
+    w = VOLATILITY_WINDOWS
+    t = VOLATILITY_THRESHOLDS
+    boll = calc_boll(close, w["boll"]["period"], w["boll"]["k"])
+    mid, upper, lower = boll["mid"], boll["upper"], boll["lower"]
+    pct_b, bw = percent_b_and_bandwidth(close, mid, upper, lower)
+    macd = calc_macd(close, w["macd"]["fast"], w["macd"]["slow"], w["macd"]["signal"])
+    atr = wilder_atr(cols["high"], cols["low"], close, w["atr_period"])
+    atr_pct: Series = [_pct(atr[i], close[i]) for i in range(n)]
+    bw_rank = rolling_pct_rank(bw, w["pct_rank_window"])
+    atr_rank = rolling_pct_rank(atr_pct, w["pct_rank_window"])
+    avg5 = sma(cols["amount"], w["amount_avg_short"])
+    avg20 = sma(cols["amount"], w["amount_avg_long"])
+    ratio: Series = [None] * n
+    for i in range(n):
+        if avg5[i] is not None and avg20[i] not in (None, 0):
+            ratio[i] = avg5[i] / avg20[i]
+    amount_contracted: list = [
+        None if ratio[i] is None
+        else ratio[i] <= t["amount_contracted_ratio_max"] for i in range(n)]
+    bw_dir = [_trend_direction(bw, i, w["direction_bars"])[0] for i in range(n)]
+    atr_dir = [_trend_direction(atr_pct, i, w["direction_bars"])[0] for i in range(n)]
+    amt_dir = [_trend_direction(cols["amount"], i, w["direction_bars"])[0]
+               for i in range(n)]
+    bw_state = [
+        pct_rank_state(
+            bw_rank[i], constant_pct_rank_window(bw, i, w["pct_rank_window"])
+        )
+        for i in range(n)
+    ]
+    atr_state = [
+        pct_rank_state(
+            atr_rank[i], constant_pct_rank_window(atr_pct, i, w["pct_rank_window"])
+        )
+        for i in range(n)
+    ]
+    backgrounds = [
+        background_state(
+            bw_state[i], atr_state[i], amount_contracted[i], bw_dir[i], atr_dir[i]
+        )
+        for i in range(n)
+    ]
+    macd_states = macd_state(macd["dif"], macd["dea"], macd["bar"],
+                             t["macd_cross_lookback_bars"])
+    compress_prior = [
+        compressed_lookback(backgrounds, i, w["compression_lookback_bars"])
+        for i in range(n)]
+    triggers = [trigger_eval(i, cols, upper, lower, bw, atr) for i in range(n)]
+
+    last = n - 1
+    start = max(0, n - tail) if tail > 0 else 0
+    points = []
+    for i in range(start, n):
+        points.append({
+            "trade_date": dates[i],
+            "close": close[i],
+            "boll_mid": mid[i], "boll_upper": upper[i], "boll_lower": lower[i],
+            "percent_b": pct_b[i],
+            "bandwidth": bw[i],
+            "bandwidth_pct_rank": bw_rank[i],
+            "bandwidth_state": bw_state[i],
+            "bandwidth_direction_10": bw_dir[i],
+            "atr14": atr[i],
+            "atr_pct": atr_pct[i],
+            "atr_pct_rank": atr_rank[i],
+            "atr_pct_state": atr_state[i],
+            "atr_pct_direction_10": atr_dir[i],
+            "amount_avg5": avg5[i],
+            "amount_avg20": avg20[i],
+            "amount_ratio_5_20": ratio[i],
+            "amount_contracted": amount_contracted[i],
+            "amount_direction_10": amt_dir[i],
+            "background": backgrounds[i],
+            "dif": macd["dif"][i], "dea": macd["dea"][i], "bar": macd["bar"][i],
+            "macd_bias": macd_states[i]["bias"],
+            "macd_cross_type": macd_states[i]["cross_type"],
+            "macd_cross_bars_since": macd_states[i]["cross_bars_since"],
+            "trigger_direction": None if triggers[i] is None else triggers[i]["direction"],
+            "compressed_prior5": compress_prior[i],
+        })
+
+    trig = triggers[last]
+    if trig is None:
+        trigger_latest = {
+            "evaluable": False,
+            "direction": None,
+            "breakout_level": None,
+            "compressed_prior5": compress_prior[last],
+            "compressed_trigger": False,
+            "conditions": None,
+            "basis": None,
+            "reason": trigger_unavailable_reason(
+                last, cols, upper, lower, bw, atr
+            ),
+        }
+    else:
+        trigger_latest = dict(trig)
+        trigger_latest["compressed_prior5"] = compress_prior[last]
+        trigger_latest["compressed_trigger"] = (
+            trig["direction"] is not None and compress_prior[last])
+
+    three_way = (bw_state[last] == "compressed" and atr_state[last] == "compressed"
+                 and amount_contracted[last] is True)
+    both_expanding = (
+        bw_state[last] == "expanded" and atr_state[last] == "expanded"
+        and bw_dir[last] == "上升" and atr_dir[last] == "上升"
+    )
+    degraded = []
+    if bandwidth_pct_rank_null_tail(bw_rank, n):
+        degraded.append(
+            f"偶发缺失：最近一根 bandwidth_pct_rank 为 null（BOLL({w['boll']['period']},"
+            f"{w['boll']['k']}) 后需 {w['pct_rank_window']} 个有效带宽点）")
+    return {
+        "rule_version": RULE_VERSION,
+        "windows": w,
+        "thresholds": t,
+        "boundary_rule": (
+            f"BOLL({w['boll']['period']},{w['boll']['k']}) 前 "
+            f"{w['boll']['period'] - 1} 点 null；ATR({w['atr_period']}) 首值在 index "
+            f"{w['atr_period']}（TR[1..{w['atr_period']}] 均值，首根无前收的 TR 不入样），"
+            "之后 RMA alpha=1/period；%b 与 BandWidth 零分母为 null；pct_rank 窗口 "
+            f"{w['pct_rank_window']} 需 {w['pct_rank_window']} 个有效点（bandwidth_pct_rank "
+            "自 index 38、atr_pct_rank 自 index 33 起非 null）；触发基准（前 10 日高低点、"
+            "前一日布林轨、T-1 ATR、此前 20 日均额）全部不含当日；"
+            "series 默认输出最近 10 根"),
+        "series": points,
+        "latest": {
+            "trade_date": dates[last],
+            "close": close[last],
+            "boll": {
+                "mid": mid[last], "upper": upper[last], "lower": lower[last],
+                "percent_b": pct_b[last],
+                "bandwidth": bw[last],
+                "bandwidth_pct_rank": bw_rank[last],
+                "bandwidth_state": bw_state[last],
+                "bandwidth_direction_10": bw_dir[last],
+            },
+            "atr": {
+                "atr14": atr[last], "atr_pct": atr_pct[last],
+                "atr_pct_rank": atr_rank[last], "atr_pct_state": atr_state[last],
+                "atr_pct_direction_10": atr_dir[last],
+            },
+            "background": {
+                "state": backgrounds[last],
+                "bandwidth_pct_rank": bw_rank[last],
+                "bandwidth_state": bw_state[last],
+                "atr_pct_rank": atr_rank[last],
+                "atr_pct_state": atr_state[last],
+                "amount_ratio_5_20": ratio[last],
+                "amount_contracted": amount_contracted[last],
+                "bandwidth_direction_10": bw_dir[last],
+                "atr_pct_direction_10": atr_dir[last],
+                "amount_direction_10": amt_dir[last],
+                "three_way_squeeze": three_way,
+                "bandwidth_and_atr_expanding": both_expanding,
+                "note": ("压缩只描述波动收缩，方向未知；带宽/ATR/成交额同向收缩是共振"
+                         "状态，不是三份独立证据"),
+            },
+            "macd": {
+                "dif": macd["dif"][last],
+                "dea": macd["dea"][last],
+                "bar": macd["bar"][last],
+                "arrangement": macd_states[last]["arrangement"],
+                "zero_axis": macd_states[last]["zero_axis"],
+                "cross_type": macd_states[last]["cross_type"],
+                "cross_bars_since": macd_states[last]["cross_bars_since"],
+                "cross_zero_axis": macd_states[last]["cross_zero_axis"],
+                "bias": macd_states[last]["bias"],
+            },
+            "trigger": trigger_latest,
+            "confirmation": confirmation_eval(dates, cols, upper, lower, bw, atr),
+        },
+        "disclosures": {"degraded": degraded},
+    }
+
+
+def bandwidth_pct_rank_null_tail(ranks: Series, n: int) -> bool:
+    """最近一根的 bandwidth_pct_rank 是否缺失（暖机/异常时降级披露）。"""
+    return n >= 1 and ranks[n - 1] is None
+
+
+COMPOSITE_FIXED_CLI = {"period": 20, "k": 2.0, "fast": 12, "slow": 26, "signal": 9,
+                       "window": 250, "threshold": 0.2, "on": "close"}
+
+
+def resolve_tail(args, default: int, total: int) -> int:
+    """--tail 解析：未给用指标默认值；<=0 表示输出全部（沿用既有 --tail 0 语义）。"""
+    raw = args.tail if args.tail is not None else default
+    return raw if raw > 0 else total
+
+
+def _composite_param_error(args, params: dict) -> Optional[str]:
+    """两个组合指标固定 proposal.1 口径：改变窗口/阈值的 CLI 参数即 exit 2。"""
+    bad = [k for k, want in COMPOSITE_FIXED_CLI.items() if getattr(args, k) != want]
+    if params.get("periods"):
+        bad.append("periods")
+    if not bad:
+        return None
+    return (f"{args.indicator} 固定 {RULE_VERSION} 口径，不接受改变窗口/阈值的参数: "
+            + ", ".join(f"--{b}" for b in bad))
+
+
+def run_composite(args, params: dict) -> int:
+    """price_action / volatility_state 入口：复用 stdin 校验、停牌行剔除、
+    披露透传、insufficient_data（exit 0）与 0/1/2 退出码语义。"""
+    indicator = args.indicator
+    try:
+        payload = load_stdin()
+        dates, cols, excl = parse_cols(payload["rows"])
+    except (ValueError, TypeError, AttributeError) as e:
+        emit(_input_error(e))
+        return 1
+    stock_code = (payload.get("params") or {}).get("stock_code")
+    have = len(dates)
+    need = required_length(indicator, params)
+    if have < need:
+        out = {"status": "insufficient_data", "stock_code": stock_code,
+               "indicator": indicator,
+               "params": {"rule_version": RULE_VERSION},
+               "required_length": need, "available_length": have,
+               "message": f"计算 {indicator} 至少需要 {need} 根日线，输入仅 {have} 根"}
+        if excl:
+            out["excluded_suspended"] = _excluded_field(excl)
+        _attach_qfq_disclosure(out, payload)
+        emit(out)
+        return 0
+    tail = args.tail if args.tail is not None else 10
+    try:
+        body = (build_price_action(dates, cols, tail) if indicator == "price_action"
+                else build_volatility_state(dates, cols, tail))
+    except ValueError as e:
+        emit({"status": "error", "error": str(e)})
+        return 2
+    out = {
+        "status": "ok",
+        "stock_code": stock_code,
+        "indicator": indicator,
+        "params": {"rule_version": RULE_VERSION, "tail": tail},
+        "required_length": need,
+        "available_length": have,
+        "data_range": {"start": dates[0], "end": dates[-1]},
+    }
+    out.update(_round_deep(body))
+    out["disclosures"] = {**_qfq_disclosure(payload), **(out.get("disclosures") or {})}
+    if excl:
+        out["excluded_suspended"] = _excluded_field(excl)
+    _attach_qfq_disclosure(out, payload)
+    emit(out)
+    return 0
+
+
 # ---------------------------------------------------------------- CLI
 
 def boundary_rule(indicator: str, params: dict) -> str:
@@ -643,7 +1492,7 @@ def run_deviation(args, windows: list) -> int:
     devs = [stock_by_date[d] - bench_by_date[d] for d in aligned]
     series = {f"dev{w}": _rolling(devs, w, sum, w) for w in windows}
 
-    tail = args.tail if args.tail > 0 else len(aligned)
+    tail = resolve_tail(args, 60, len(aligned))
     points = []
     for i in range(max(0, len(aligned) - tail), len(aligned)):
         point = {"trade_date": aligned[i]}
@@ -748,7 +1597,8 @@ def main() -> int:
                     choices=["ma", "macd", "boll", "rsi", "diff1", "diff2",
                              "rolling_max", "rolling_min", "maxdd", "chg",
                              "window_median", "pct_rank", "slope",
-                             "corr", "vol_price", "promote", "deviation"])
+                             "corr", "vol_price", "promote", "deviation",
+                             "price_action", "volatility_state"])
     ap.add_argument("--periods", default=None, help="ma/rsi 周期列表，逗号分隔")
     ap.add_argument("--period", type=int, default=20, help="boll 周期")
     ap.add_argument("--k", type=float, default=2.0, help="boll 标准差倍数")
@@ -769,7 +1619,9 @@ def main() -> int:
                     help="deviation 累计窗口列表，逗号分隔（默认 10,30）")
     ap.add_argument("--skip-leading", type=int, default=0,
                     help="deviation 剔除个股序列前 N 个交易日（新股无涨跌幅限制期）")
-    ap.add_argument("--tail", type=int, default=60, help="输出末尾 N 个点；0=全部")
+    ap.add_argument("--tail", type=int, default=None,
+                    help="输出末尾 N 个点；0=全部（price_action/volatility_state "
+                         "默认 10，其余默认 60）")
     args = ap.parse_args()  # 参数错误由 argparse 以退出码 2 终止
 
     default_periods = {"ma": [5, 10, 20, 60], "rsi": [6, 12, 24]}
@@ -827,6 +1679,13 @@ def main() -> int:
         return run_corr(args, params)
     if args.indicator == "promote":
         return run_promote(args, params)
+    if args.indicator in ("price_action", "volatility_state"):
+        # 组合指标固定 proposal.1 口径：改变窗口/阈值的参数为参数错误（exit 2）
+        err = _composite_param_error(args, params)
+        if err:
+            emit({"status": "error", "error": err})
+            return 2
+        return run_composite(args, params)
 
     try:
         payload = load_stdin()
@@ -855,7 +1714,7 @@ def main() -> int:
         emit({"status": "error", "error": str(e)})
         return 2
 
-    tail = args.tail if args.tail > 0 else have
+    tail = resolve_tail(args, 60, have)
     points = []
     for i in range(max(0, have - tail), have):
         point = {"trade_date": dates[i]}
