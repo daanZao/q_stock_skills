@@ -345,7 +345,7 @@ class TestArgumentGuards:
         _adapter().fetch_batch("income", "quarterly", codes)
         assert len(scripted.queries()[0]["thscodes"].split(",")) == MAX_BATCH_CODES
 
-    @pytest.mark.parametrize("limit", [0, -1, MAX_LIMIT + 1, True, "4", None])
+    @pytest.mark.parametrize("limit", [0, -1, MAX_LIMIT + 1, True, "4"])
     def test_limit_out_of_range_rejected(self, monkeypatch, limit):
         scripted = _install(monkeypatch, [])
         with pytest.raises(FetchError):
@@ -443,3 +443,70 @@ def test_batch_paths_are_derived_from_core_statement_paths():
         key: f"{path}-batch" for key, path in FUYAO_STATEMENT_PATHS.items()
     }
     assert tuple(STATEMENT_BATCH_PATHS) == tuple(STATEMENTS)
+
+
+class TestWindowMode:
+    """区间模式（issue #342）：start/end 毫秒戳、互斥与跨度校验。"""
+
+    def test_window_bounds_ms_match_probe_values(self):
+        from qstock_cli.adapters.fuyao_financials_adapter import window_bounds_ms
+
+        assert window_bounds_ms("20250101", "20251231") == (
+            1735660800000, 1767196799000,
+        )
+
+    def test_window_mode_sends_start_end_without_limit(self, monkeypatch):
+        scripted = _install(monkeypatch, [_ok("income")])
+        start_ms, end_ms = 1735660800000, 1767196799000
+        _adapter().fetch_batch(
+            "income", "quarterly", CODES, start_ms=start_ms, end_ms=end_ms
+        )
+        query = scripted.queries()[0]
+        assert query["start"] == str(start_ms)
+        assert query["end"] == str(end_ms)
+        assert "limit" not in query
+        assert query["period"] == "quarterly"
+        assert query["thscodes"] == THSCODE
+
+    def test_limit_and_window_are_mutually_exclusive(self, monkeypatch):
+        scripted = _install(monkeypatch, [])
+        with pytest.raises(FetchError, match="互斥"):
+            _adapter().fetch_batch(
+                "income", "quarterly", CODES, limit=4, start_ms=1, end_ms=2
+            )
+        assert scripted.requests == []
+
+    def test_window_requires_both_bounds(self, monkeypatch):
+        scripted = _install(monkeypatch, [])
+        with pytest.raises(FetchError, match="成对"):
+            _adapter().fetch_batch("income", "quarterly", CODES, start_ms=1)
+        assert scripted.requests == []
+
+    def test_window_span_over_ten_natural_years_rejected(self, monkeypatch):
+        from qstock_cli.adapters.fuyao_financials_adapter import window_bounds_ms
+
+        scripted = _install(monkeypatch, [])
+        start_ms, end_ms = window_bounds_ms("20150101", "20251231")  # 11 自然年
+        with pytest.raises(FetchError, match="自然年"):
+            _adapter().fetch_batch(
+                "income", "quarterly", CODES, start_ms=start_ms, end_ms=end_ms
+            )
+        assert scripted.requests == []
+
+    def test_window_end_before_start_rejected(self, monkeypatch):
+        scripted = _install(monkeypatch, [])
+        with pytest.raises(FetchError, match="早于"):
+            _adapter().fetch_batch(
+                "income", "quarterly", CODES,
+                start_ms=1767196799000, end_ms=1735660800000,
+            )
+        assert scripted.requests == []
+
+    def test_window_non_millisecond_values_rejected(self, monkeypatch):
+        scripted = _install(monkeypatch, [])
+        with pytest.raises(FetchError, match="毫秒戳"):
+            _adapter().fetch_batch(
+                "income", "quarterly", CODES,
+                start_ms="20250101", end_ms=1767196799000,
+            )
+        assert scripted.requests == []

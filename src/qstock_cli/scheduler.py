@@ -1231,8 +1231,10 @@ def cmd_abnormal_monitor(state: str = "current") -> int:
 def cmd_financials_store(
     codes_arg: str | None = None,
     period_arg: str = "both",
-    limit: int = 4,
+    limit: int | None = None,
     statements_arg: str | None = None,
+    start_arg: str | None = None,
+    end_arg: str | None = None,
 ) -> int:
     """三大报表落库固定入口（issue #331，Spec #309 D8）：fuyao 三报表 → 三张事实表。
 
@@ -1256,6 +1258,36 @@ def cmd_financials_store(
     statements: list[str] | None = None
     if statements_arg:
         statements = [part.strip() for part in statements_arg.split(",") if part.strip()]
+    window: tuple[int, int] | None = None
+    if start_arg or end_arg:
+        if not (start_arg and end_arg):
+            _emit({"status": "error", "job": tool,
+                   "error": "--start 与 --end 必须成对给出（区间是闭区间）"})
+            return 1
+        if limit is not None:
+            _emit({"status": "error", "job": tool,
+                   "error": "--limit 与 --start/--end 互斥：一次执行只能选一种窗口"})
+            return 1
+        try:
+            start_date = normalize_date(start_arg)
+            end_date = normalize_date(end_arg)
+        except ValueError as exc:
+            _emit({"status": "error", "job": tool, "error": str(exc)})
+            return 1
+        if end_date < start_date:
+            _emit({"status": "error", "job": tool,
+                   "error": f"--end {end_date} 早于 --start {start_date}"})
+            return 1
+        from .adapters.fuyao_financials_adapter import (
+            window_bounds_ms, validate_window_ms,
+        )
+        try:
+            window = validate_window_ms(*window_bounds_ms(start_date, end_date))
+        except Exception as exc:  # noqa: BLE001 - 区间参数非法：结构化错误不试探上游
+            _emit({"status": "error", "job": tool, "error": str(exc)})
+            return 1
+    elif limit is None:
+        limit = 4
     if not _ensure_schema_for_write(tool):
         return 1
     from .tools_financials import fetch_financial_statements
@@ -1265,6 +1297,8 @@ def cmd_financials_store(
         report_types=report_types,
         limit=limit,
         statements=statements,
+        start_ms=window[0] if window else None,
+        end_ms=window[1] if window else None,
     )
     _emit({"job": tool, "mode": "store", **result})
     return 0 if result.get("status") == "ok" else 1
@@ -1815,8 +1849,16 @@ def _main(argv: list[str] | None = None,
         help="报告类型：annual（年度累计，仅 FY）/ quarterly（年累计到该季）/ "
              "both（缺省，两批都取）；同一报告期末两类型口径不同，是两行")
     p_fin.add_argument(
-        "--limit", type=int, default=4,
-        help="每个（报表×报告类型×批次）取最近 N 期，官方 1..20、缺省 4")
+        "--limit", type=int, default=None,
+        help="每个（报表×报告类型×批次）取最近 N 期，官方 1..20、缺省 4；"
+             "与 --start/--end 互斥")
+    p_fin.add_argument(
+        "--start", default=None,
+        help="区间模式起点交易日 yyyymmdd（issue #342；与 --end 成对、与 --limit 互斥；"
+             "转东八区 00:00:00 毫秒戳；10 年季报 40 期 + 年报 10 期实测可，跨度 ≤10 自然年）")
+    p_fin.add_argument(
+        "--end", default=None,
+        help="区间模式终点交易日 yyyymmdd（含当日，转东八区 23:59:59 毫秒戳）")
     p_fin.add_argument(
         "--statements", default=None,
         help="只取指定报表（逗号分隔）：income,balance,cash_flow；缺省三张都取")
@@ -2074,6 +2116,8 @@ def _main(argv: list[str] | None = None,
                 period_arg=args.period,
                 limit=args.limit,
                 statements_arg=args.statements,
+                start_arg=args.start,
+                end_arg=args.end,
             )
         if args.command == "stock-notice":
             return cmd_stock_notice(args.date, args.limit)

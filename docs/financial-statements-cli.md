@@ -11,7 +11,8 @@
 
 **适用**
 
-- 给某 1..N 只 A 股（`--codes`）按 `annual`/`quarterly` 落最近 `limit` 期的三张报表。
+- 给某 1..N 只 A 股（`--codes`）按 `annual`/`quarterly` 落最近 `limit` 期，或按
+  `--start`/`--end` 取**指定 ≤10 自然年区间**（毫秒戳东八区闭区间）的三张报表（issue #342）。
 - 需要可回源核对的自有财务事实：科目名逐字照上游、金额单位统一万元、报告期末与披露日
   保留上游毫秒戳原值。
 - 受控重跑：重跑同命令按业务键 `(thscode, report_period, report_type)` 幂等覆盖上游最新值，
@@ -26,7 +27,8 @@
 - 不做估值落库（fuyao 只有 `valuations/snapshot` 最新，历史估值日序列仍留百度 —— #300 D3）。
 - **不改动 `get_fundamentals` 的透传契约**（ADR 0005/0022 §5）：落库是另一条 CLI 路径，
   与 #312 透传面只在「同一批端点路径」上共享常量。
-- 不接 `start`/`end` 区间模式（原因见 §4「一手核对」）。
+- 不做全市场批量回补（5,500 只 ≈ 550 批 × 3 报表 × 2 类型 ≈ 3,300 请求，日额度未公布）；
+  先白名单 5–20 只跑通再按 AGENTS.md 分级放量，全市场另立票。
 
 ## 2. 执行命令
 
@@ -42,13 +44,17 @@ qstock-scheduler financials-store --codes 600519 --period annual --limit 10
 
 # 只取一张报表（冒烟/配额紧张时）
 qstock-scheduler financials-store --codes 600519,000001 --statements income
+
+# 区间模式（issue #342）：10 年起止（yyyymmdd）→ 转东八区 00:00:00/23:59:59 毫秒戳闭区间
+qstock-scheduler financials-store --codes 600519 --start 20160101 --end 20251231
 ```
 
 | 参数 | 取值 | 说明 |
 | --- | --- | --- |
 | `--codes` | 必填，逗号分隔 | 6 位 A 股代码（`000001`/`600519`/`920xxx` 新码）；先**去重**再**按 10 个一批**分批（官方 `thscodes` ≤10，重复代码占额度）；非 A 股代码（如 `900xxx` 沪 B）发请求前拒 |
 | `--period` | `annual` \| `quarterly` \| `both`（缺省 `both`） | `annual` 只有 Q4/FY 的**年度累计**值；`quarterly` 是**年累计到该季**的值。同一报告期末两类型是**两行**（口径不同，不可互换） |
-| `--limit` | 1..20（缺省 4） | 每个（报表 × 报告类型 × 批次）取最近 N 期（上游按 `period_end` 降序） |
+| `--limit` | 1..20（缺省 4） | 每个（报表 × 报告类型 × 批次）取最近 N 期（上游按 `period_end` 降序）；**与 `--start`/`--end` 互斥** |
+| `--start` / `--end` | `yyyymmdd`，**成对** | 区间模式（issue #342）：转东八区 00:00:00 / 23:59:59 毫秒戳闭区间；`end >= start`、跨度 ≤10 自然年（超限发请求前直接拒，不试探上游 `1003`）；台账 `detail` 记 `window=20160101-20251231` |
 | `--statements` | 逗号分隔，缺省三张都取 | `income`（利润表）/ `balance`（资产负债表）/ `cash_flow`（现金流量表） |
 
 **退出码**：0 = 全部所选报表成功（含三表皆空 `empty_kind=no_data_for_date`，语义正常）；
@@ -145,15 +151,21 @@ JSON）；2 = 参数错误（argparse）。
 | 1 | `financials/income-statements`（单只） | `thscode=600519.SH&period=annual&limit=2` | HTTP 200 / `code=0`，`data={timestamp, item[2]}`：`2025 FY` 与 `2024 FY` 两条，业务字段 13 个 + 元信息 8 个；金额为**原币元**（`operating_income=168,838,102,514.79`）、`basic_eps=65.66`、`currency=CNY`；`period_end_ms=1767110400000` → 2025-12-31、`report_date_ms` → 2026-04-17；`data.timestamp` = 最新一期 `period_end_ms` |
 | 2 | `financials/cash-flow-statements-batch` | `thscodes=600519.SH&period=quarterly&limit=2` | HTTP 200 / `code=0`，`data={item[{thscode, timestamp, item[2]}]}`：**批量信封是逐代码块**，块内 `item[]` 是记录（2026 Q3、2026 Q2） |
 | 3 | `financials/balance-sheets-batch` | `thscodes=600519.SH,000001.SZ&period=annual&limit=1` | HTTP 200 / `code=0`，两块（各 1 条）；`000001.SZ` 的 `total_current_assets`/`non_current_nets_total`/`cash`/`accounts_receivable` 为 `null` → NULL 不补零 |
-| 4 | `financials/income-statements`（单只，**区间形态**） | `thscode=600519.SH&period=annual&start=2024&end=2025` | HTTP 200 / `code=0` 但 **`data.item=[]`**（年份形态既不报错也不返回行）→ 区间参数取值格式**未验证**，本票**不接 `start`/`end`**，不猜格式；历史深度由 `limit` 上限 20 期覆盖 |
+| 4 | `financials/income-statements`（单只，**区间形态**） | 2026-12-20 按年份形态传 `start=2024&end=2025` | HTTP 200 / `code=0` 但 **`data.item=[]`**（8 位年份形态既不报错也不返回行）→ 当时判定「取值格式未验证、不接区间」 |
+| 5 | 区间形态（**2026-12-21 探针核实**，issue #342） | `start`/`end` = **毫秒戳（东八区）闭区间** | 连字符 `2025-01-01` → `code=1002 Invalid parameter format: start`（显式报错）；8 位 `20250101` → `code=0` + **静默空 item**（别误读成「区间无数据」）；毫秒戳 `1735660800000`..`1767196799000`（2025-01-01 00:00 → 2025-12-31 23:59:59 CST）→ `code=0` 4 行（2025 Q1–Q4）；**10 年实测（600519.SH）**：`quarterly` 2016-01-01→2025-12-31 → **40 行**、`annual` 同窗口 → **10 行**（FY）；**区间不受 `limit ≤20` 约束**；`-batch` 端点同样接受毫秒戳 |
 
-- **因此本命令只用 `-batch` 端点 + `thscodes`/`period`/`limit` 三个参数**：`thscodes` 传 1 个
-  代码走同一条路径（#1/#2/#3 对照可见两种代码数都是同一信封），少一条未走真实流量的分支；
-  单只端点（`thscode=`）仍是 #312 透传面用的形态。
+- **本命令只用 `-batch` 端点 + `thscodes`/`period` 与窗口参数（`limit` 或 `start`+`end` 二选一）**：
+  `thscodes` 传 1 个代码走同一条路径（#1/#2/#3 对照可见两种代码数都是同一信封）；单只端点
+  （`thscode=`）仍是 #312 透传面用的形态。
 - **官方参数级上限**（文档，非实测结论）：批量 `thscodes` ≤10、`limit` 1..20（默认 4）、
-  区间跨度 ≤10 自然年且与 `limit` 互斥（混用/半开 → `code=1004`）。
-- 本地未验证项：**真实长期稳定性、刷新时点、限流数值一律待验证**（V1，见 ADR 0026 §7）。
-  上述 4 次请求只是单轮样本，不外推。
+  区间跨度 ≤10 自然年且与 `limit` 互斥（混用/半开 → `code=1004`）。本地校验全部在发请求
+  之前完成：`--start`/`--end` 必须成对、与 `--limit` 互斥、`end >= start`、跨度 ≤10 自然年
+  （超限直接拒，**不试探上游 `1003`**）。
+- **区间落库幂等**：业务键仍是 `(thscode, report_period, report_type)`，不删旧键，分批补
+  历史安全；库里**无覆盖水位**，最深层只能 `SELECT min(report_period)` 读表得出。
+- 本地未验证项：**真实长期稳定性、刷新时点、限流数值一律待验证**（V1，见 ADR 0026 §7）；
+  「10 年区间可回补」与「全市场 ≈3,300 请求」只是单轮样本/推算，**日额度未公布** → 先白名单
+  5–20 只跑通再分级放量。上述 4 次 + 2026-12-21 区间探针只是单轮样本，不外推。
 
 ## 6. 采集节奏与限流（未验证缺省，待验证）
 

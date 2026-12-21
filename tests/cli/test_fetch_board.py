@@ -48,6 +48,8 @@ def test_fetch_all_sections_land_and_report(pg_test):
         "indices": len(INDEX_ROWS),
         "boards": len(BOARD_ROWS),
         "zt_pool": len(ZT_POOL_ROWS),
+        "auction_snapshot": 1,
+        "auction_opportunity": 1,
         "strong_stocks": len(STRONG_ROWS),
         # lhb rows 保持 basic/yyb/statistic 口径，详情由 detail_rows 单列
         "lhb": sum(
@@ -55,6 +57,12 @@ def test_fetch_all_sections_land_and_report(pg_test):
         ) + 1,
     }
     for section, n in expected_rows.items():
+        if section in ("auction_snapshot", "auction_opportunity"):
+            got = result["sections"][section]
+            assert got["status"] == "ok"
+            assert got["rows"] == n
+            assert got["source"] == "akshare"
+            continue
         expected = {
             "rows": n,
             "source": "akshare",
@@ -143,7 +151,7 @@ def test_fetch_section_failure_is_isolated(pg_test):
     _init(pg_test)
     ef = FakeBoardAdapter("tencent", fail_sections=("zt_pool", "lhb"))
     ak = FakeBoardAdapter("akshare", fail_sections=("zt_pool", "lhb"))
-    result = fetch_board_snapshot(trade_date=TODAY, adapters=[ef, ak])
+    result = fetch_board_snapshot(trade_date=TODAY, sections="indices,boards,zt_pool,strong_stocks,lhb", adapters=[ef, ak])
     assert result["status"] == "ok"  # 单 section 失败不拖垮其他
     assert sorted(result["failed_sections"]) == ["lhb", "zt_pool"]
     assert result["sections"]["zt_pool"]["status"] == "error"
@@ -162,7 +170,7 @@ def test_fetch_section_failure_is_isolated(pg_test):
 def test_fetch_all_sections_failed_returns_error(pg_test):
     _init(pg_test)
     ak = FakeBoardAdapter("akshare", fail_times=99)
-    result = fetch_board_snapshot(trade_date=TODAY, adapters=[ak])
+    result = fetch_board_snapshot(trade_date=TODAY, sections="indices,boards,zt_pool,strong_stocks,lhb", adapters=[ak])
     assert result["status"] == "error"
     assert sorted(result["failed_sections"]) == sorted(
         ["indices", "boards", "zt_pool", "strong_stocks", "lhb"]

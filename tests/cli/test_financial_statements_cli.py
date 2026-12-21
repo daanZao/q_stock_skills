@@ -105,9 +105,22 @@ class FakeFinancialsAdapter:
         self._exc_by = dict(exc_by or {})
         self._prefix = request_id_prefix
         self.calls: list[tuple[str, str, tuple[str, ...], int]] = []
+        self.window_calls: list[tuple[str, str, tuple[str, ...], object, object]] = []
 
-    def fetch_batch(self, statement, report_type, codes, *, limit=4):
-        self.calls.append((statement, report_type, tuple(codes), limit))
+    def fetch_batch(
+        self, statement, report_type, codes, *, limit=None,
+        start_ms=None, end_ms=None,
+    ):
+        if start_ms is not None or end_ms is not None:
+            # 区间模式（issue #342）：limit 必须为 None（互斥）
+            self.window_calls.append(
+                (statement, report_type, tuple(codes), start_ms, end_ms)
+            )
+        else:
+            self.calls.append(
+                (statement, report_type, tuple(codes),
+                 4 if limit is None else limit)
+            )
         if statement in self._exc_by:
             raise self._exc_by[statement]
         if report_type in self._exc_by:
@@ -631,3 +644,143 @@ class TestRepository:
 
         assert fetch_failure_kind(urllib.error.URLError("x")) == "connection"
         assert fetch_failure_kind(FetchError("biz")) == "other"
+
+
+class TestWindowMode:
+    """区间模式（issue #342）：start/end 毫秒戳、互斥/跨度校验、台账窗口披露。"""
+
+    def _init(self, pg_test):
+        from qstock_cli.ddl import ensure_schema
+
+        conn = psycopg2.connect(pg_test)
+        ensure_schema(conn)
+        conn.close()
+
+    def test_window_mode_passes_ms_and_ledger_detail(self, pg_test):
+        self._init(pg_test)
+        from qstock_cli.adapters.fuyao_financials_adapter import window_bounds_ms
+        from qstock_cli.tools_financials import fetch_financial_statements
+        from qstock_core.read_model.ledger import select_collection_log
+
+        start_ms, end_ms = window_bounds_ms("20160101", "20251231")
+        assert (start_ms, end_ms) == window_bounds_ms("20160101", "20251231")
+        fake = FakeFinancialsAdapter()
+        result = fetch_financial_statements(
+            ["600519"], limit=None, start_ms=start_ms, end_ms=end_ms,
+            adapter=fake,
+        )
+        assert result["status"] == "ok"
+        # 请求数 = 3 报表 × 2 报告类型 × 1 批 = 6（区间不改变请求数公式）
+        assert len(fake.window_calls) == 6
+        assert fake.calls == []  # 没有 limit 模式请求
+        assert all(c[3] == start_ms and c[4] == end_ms for c in fake.window_calls)
+        conn = psycopg2.connect(pg_test)
+        try:
+            rows = select_collection_log(conn, section="income_statement", limit=5)
+        finally:
+            conn.close()
+        assert rows
+        detail = rows[0]["detail"]
+        assert "window=20160101-20251231" in detail
+        assert "limit=" not in detail
+        assert "requests=2" in detail  # 单表：2 报告类型 × 1 批
+        assert result["requests"] == 6  # 三表合计
+
+    def test_window_and_limit_are_mutually_exclusive(self):
+        from qstock_cli.adapters.fuyao_financials_adapter import window_bounds_ms
+        from qstock_cli.tools_financials import fetch_financial_statements
+
+        start_ms, end_ms = window_bounds_ms("20160101", "20251231")
+        res = fetch_financial_statements(
+            ["600519"], limit=4, start_ms=start_ms, end_ms=end_ms
+        )
+        assert res["status"] == "error"
+        assert "互斥" in res["error"]
+
+    def test_window_requires_both_bounds(self):
+        from qstock_cli.adapters.fuyao_financials_adapter import window_bounds_ms
+        from qstock_cli.tools_financials import fetch_financial_statements
+
+        start_ms, _ = window_bounds_ms("20160101", "20251231")
+        res = fetch_financial_statements(["600519"], start_ms=start_ms)
+        assert res["status"] == "error"
+        assert "成对" in res["error"]
+
+    def test_window_span_over_ten_years_rejected(self):
+        from qstock_cli.adapters.fuyao_financials_adapter import window_bounds_ms
+        from qstock_cli.tools_financials import fetch_financial_statements
+
+        start_ms, end_ms = window_bounds_ms("20150101", "20251231")  # 11 自然年
+        res = fetch_financial_statements(["600519"], start_ms=start_ms, end_ms=end_ms)
+        assert res["status"] == "error"
+        assert "自然年" in res["error"]
+
+    def _cli(self, monkeypatch, capsys, argv):
+        fake = FakeFinancialsAdapter()
+        monkeypatch.setattr(
+            fuyao_financials_adapter, "FuyaoFinancialsAdapter",
+            lambda *a, **k: fake,
+        )
+        rc = scheduler.main(argv)
+        out = json.loads(capsys.readouterr().out)
+        return rc, out, fake
+
+    def test_cli_window_happy_path(self, pg_test, monkeypatch, capsys):
+        self._init(pg_test)
+        rc, out, fake = self._cli(
+            monkeypatch, capsys,
+            ["financials-store", "--codes", "600519",
+             "--start", "20160101", "--end", "20251231"],
+        )
+        assert rc == 0
+        assert out["status"] == "ok"
+        assert out["params"]["start_ms"] == 1451577600000
+        assert out["params"]["end_ms"] == 1767196799000
+        assert out["params"]["limit"] is None
+        assert len(fake.window_calls) == 6
+        assert fake.calls == []
+
+    def test_cli_window_requires_pair(self, pg_test, monkeypatch, capsys):
+        self._init(pg_test)
+        rc, out, fake = self._cli(
+            monkeypatch, capsys,
+            ["financials-store", "--codes", "600519", "--start", "20160101"],
+        )
+        assert rc == 1
+        assert "成对" in out["error"]
+        assert fake.calls == [] and fake.window_calls == []
+
+    def test_cli_limit_and_window_mutually_exclusive(self, pg_test, monkeypatch, capsys):
+        self._init(pg_test)
+        rc, out, fake = self._cli(
+            monkeypatch, capsys,
+            ["financials-store", "--codes", "600519", "--limit", "4",
+             "--start", "20160101", "--end", "20251231"],
+        )
+        assert rc == 1
+        assert "互斥" in out["error"]
+        assert fake.window_calls == []
+
+    def test_cli_end_before_start_rejected(self, pg_test, monkeypatch, capsys):
+        self._init(pg_test)
+        rc, out, fake = self._cli(
+            monkeypatch, capsys,
+            ["financials-store", "--codes", "600519",
+             "--start", "20251231", "--end", "20160101"],
+        )
+        assert rc == 1
+        assert "早于" in out["error"]
+        assert fake.window_calls == []
+
+    def test_cli_span_over_ten_years_rejected_before_request(
+        self, pg_test, monkeypatch, capsys
+    ):
+        self._init(pg_test)
+        rc, out, fake = self._cli(
+            monkeypatch, capsys,
+            ["financials-store", "--codes", "600519",
+             "--start", "20150101", "--end", "20251231"],
+        )
+        assert rc == 1
+        assert "自然年" in out["error"]
+        assert fake.window_calls == []
