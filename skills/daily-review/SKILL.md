@@ -21,7 +21,15 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 
 ## 当日补采固定入口（仅当日收盘后；历史模式与盘中禁用）
 
-历史模式（`trade_date` < 今日）与交易时段（含午市/盘中）**禁用一切采集/写 CLI**。本表只用于当日收盘后的缺失补采：CLI 只写库，每次补采后按对应 MCP 查询重查。
+历史模式（`trade_date` < 今日）与交易时段（含午市/盘中）**禁用一切采集/写 CLI**。本节只用于当日收盘后的缺失补采：CLI 只写库，每次补采后按对应 MCP 查询重查。
+
+**目标态（ADR 0029，#355 文档 / #356 CLI 实施）——实施前仍按下文「实施前旧映射」逐段调：**
+
+1. **逐面经 MCP 探测当日有没有行**（只看有无，不在这一步读数值）：`query_board_data`（`market_boards` / `zt_pool` / `strong_stocks`；`market_indices` 必超预算，用 `code="000001"` 单点探测）、`query_snapshot(trade_date=<D>, aggregate="breadth,amount")`（上涨+下跌+平盘家数 > 0 即就绪）、`query_index_daily(index_code, limit=60)`（`count<60` 的指数逐个记缺口）；需要归因时加 `query_collection_log(trade_date=<D>, section=<台账 section>)`。
+2. **缺任一核心面 → `qstock-scheduler close --date <D>` 一次**。收盘后批一次覆盖盘面五 section（boards / zt_pool / strong_stocks / lhb / indices）+ 全市场快照 + 9 大指数当日行 + 当日 raw/qfq 增量，内部顺序 raw/qfq → `strong_stocks` 自算（后者的输入就是当日 qfq 行）。
+3. **仍缺 → `qstock-scheduler close --date <D> --sections <缺的面>` 逐段重试**（面名：`snapshot` / `index_daily` / `stock_daily` / `boards` / `zt_pool` / `strong_stocks` / `indices` / `lhb`）。已落库 section 按业务键幂等保留。
+
+**实施前旧映射（#356 落地后删除）：**
 
 | 缺失对象 | 固定 CLI（`<D>`＝复盘日 `yyyymmdd`） | 完成条件（MCP 重查） |
 | --- | --- | --- |
@@ -36,6 +44,7 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 - 优先用对应单段 CLI 重试缺失分段；仅 `indices` 盘面缺失使用固定五 section 的 `close`，接受其幂等整批执行。已落库 section 按业务键幂等保留。
 - `snapshot --date` 依赖主源日期时间戳；主源失败走无日期兜底源会被 `date_mismatch` 拒收，改用无参 `qstock-scheduler snapshot`（仅当日）按 `docs/snapshot-source-cli.md` 重试。
 - **退出码不作为单独中止依据**：按 CLI 输出 JSON 的 section 状态与采集台账判定；`close` 可因可选 `lhb` 段 error 返回 exit 1，核心 sections（`indices`/`boards`/`zt_pool`/`strong_stocks`）与所需段正常即继续；`lhb` error 仅记 `data_gaps`，不触发核心中止线。
+- **核心集的边界**：`close` 新增的三个面（`snapshot` / `index_daily` / `stock_daily`）是非核心部分，`upstream_unreachable` 只落该部分台账、不触发核心 fail-fast；`market_snapshot` 与 `index_daily` 缺失仍按「数据缺失红线」降级并记 `data_gaps`。
 - **昨日 `zt_pool` 缺口的补采**：`limit-up-analysis` 的昨日晋级率与强势股并集依赖前一交易日 `zt_pool`；close 当日模式下若上日台账为"未采集/采集失败"，允许按上表对**前一交易日**调一次 `qstock-scheduler limitpool --date <前一交易日>` 后由 MCP 重查。**一次为限**：仍缺即按缺口披露（不循环重试、不改用其他口径填晋级率）；**历史模式与盘中一律禁止**；`strong_stocks` 因输入不完整跳过自算时，就绪台账按「未采集」+ 归因「输入不完整跳过自算（gap）」记录（**不是**"上游确认无数据"）。
 
 ## 批量 runner（单 MCP 会话，issue #255）
