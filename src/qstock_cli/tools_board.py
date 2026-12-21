@@ -3,7 +3,7 @@
 
 工具函数层（server.py）只做薄包装；本层是测试接缝：注入 fake 适配器 +
 真实 PG 测试库（见 tests/）。盘面快照契约（issue #5）：按 section
-盘面快照契约（issue #5）：按 section（indices/boards/zt_pool/auction_snapshot/strong_stocks/lhb）
+盘面快照契约（issue #5）：按 section（indices/boards/zt_pool/auction_snapshot/auction_opportunity/strong_stocks/lhb）
 各表按业务键 upsert，重复执行幂等。核心 section fail-fast（issue #47，
 ADR 0007）：CORE_SECTIONS 显式声明核心 section 集，任一核心 section 因
 upstream_unreachable（连接级故障）失败 → 工具整体 error，响应携带

@@ -29,11 +29,11 @@ description: 每日复盘编排（午市/全天），市场级总结。当用户
 | `boards`（`market_boards`） | `qstock-scheduler sw-boards --date <D>` | `query_board_data("market_boards", trade_date=<D>)` `count>0` |
 | `zt_pool` + `strong_stocks` | `qstock-scheduler limitpool --date <D>`（同花顺官方 REST fuyao：zt/dt/zb 三池各自独立成败，当日已采集自动跳过；限流/网络有界退避，无封禁语义） | `query_board_data("zt_pool", <D>)` / `query_board_data("strong_stocks", <D>)` `count>0` |
 | `zt_pool`（**前一交易日**，仅 close 当日模式） | `qstock-scheduler limitpool --date <前一交易日>`（仅当该日台账为"未采集/采集失败"时调**一次**；该日已就绪不调） | `query_board_data("zt_pool", <前一交易日>)` `count>0` |
-| `indices`（`market_indices`） | `qstock-scheduler close --date <D>`（固定重跑五 section；按业务键幂等，其他段也会执行并保留结果） | `query_board_data("market_indices", <D>, code="000001")` `count>0` |
+| `indices`（`market_indices`） | `qstock-scheduler close --date <D>`（固定重跑七 section；按业务键幂等，其他段也会执行并保留结果） | `query_board_data("market_indices", <D>, code="000001")` `count>0` |
 | `lhb`（可选，非核心） | `qstock-scheduler lhb --date <D>` | `query_board_data("lhb_basic", <D>)` 有行即用，缺失不阻断 |
 | 指数历史 `index_daily` | `qstock-scheduler index --date <D>`（缺更早窗口时 `--codes <code> --start <首缺日> --end <D>`） | 逐指数 `query_index_daily(index_code, limit=60)` 重查、缺口收敛即完成；仍缺按缺失降级 |
 
-- 优先用对应单段 CLI 重试缺失分段；仅 `indices` 盘面缺失使用固定五 section 的 `close`，接受其幂等整批执行。已落库 section 按业务键幂等保留。
+- 优先用对应单段 CLI 重试缺失分段；仅 `indices` 盘面缺失使用固定七 section 的 `close`，接受其幂等整批执行。已落库 section 按业务键幂等保留。
 - `snapshot --date` 依赖主源日期时间戳；主源失败走无日期兜底源会被 `date_mismatch` 拒收，改用无参 `qstock-scheduler snapshot`（仅当日）按 `docs/snapshot-source-cli.md` 重试。
 - **退出码不作为单独中止依据**：按 CLI 输出 JSON 的 section 状态与采集台账判定；`close` 可因可选 `lhb` 段 error 返回 exit 1，核心 sections（`indices`/`boards`/`zt_pool`/`strong_stocks`）与所需段正常即继续；`lhb` error 仅记 `data_gaps`，不触发核心中止线。
 - **昨日 `zt_pool` 缺口的补采**：`limit-up-analysis` 的昨日晋级率与强势股并集依赖前一交易日 `zt_pool`；close 当日模式下若上日台账为"未采集/采集失败"，允许按上表对**前一交易日**调一次 `qstock-scheduler limitpool --date <前一交易日>` 后由 MCP 重查。**一次为限**：仍缺即按缺口披露（不循环重试、不改用其他口径填晋级率）；**历史模式与盘中一律禁止**；`strong_stocks` 因输入不完整跳过自算时，就绪台账按「未采集」+ 归因「输入不完整跳过自算（gap）」记录（**不是**"上游确认无数据"）。
@@ -71,7 +71,7 @@ python skills/daily-review/scripts/review_runner.py --trade-date <yyyymmdd> --mo
    - 可选：`lhb_basic` 经 `query_board_data("lhb_basic", trade_date)`。
    - 核心缺失先补采后重查（**仅当日模式**）：按"当日补采固定入口"选择对应 CLI，写入后用 MCP 重查；历史模式禁一切采集/写 CLI、盘中禁写，见步骤 1。
    - **防竞态轮询**：CLI 补采调用超时或报错后不得立即以 `count=0` 判缺失——CLI/服务端可能仍在落库（20261014 取证：超时调用约两分钟后同表 0→71 行）。按默认 **5s × 6 次**轮询重查缺失表，期间转正即继续；轮询结束仍为 0 才判缺失，区分"0 行"与"抓取进行中"。
-   - **分段重试**：优先用"当日补采固定入口"中对应缺失 section 的单段 CLI，避免整把重抓；`indices` 盘面缺失例外，只能经固定五 section 的 `close` 幂等整批执行。分段重试后仍 `status=error`（按 CLI 输出 JSON/台账）→ 按三态中止线处理（可选 lhb 除外）。
+   - **分段重试**：优先用"当日补采固定入口"中对应缺失 section 的单段 CLI，避免整把重抓；`indices` 盘面缺失例外，只能经固定七 section 的 `close` 幂等整批执行。分段重试后仍 `status=error`（按 CLI 输出 JSON/台账）→ 按三态中止线处理（可选 lhb 除外）。
    - **boards 当日缺失判定线**：`market_boards` 经 `sw-boards` 补采、防竞态轮询与分段重试后仍 `count=0`，且 boards 段非 `status=error`（error 走下方三态中止线）→ 判「boards 当日缺失」，板块轮动节按官网 current 缺口披露，见"板块节缺口：申万官网行情"节；不得切换申万自算口径。
    - **三态判定与中止线**（三态契约见 ADR 0007）：补采/分段重试后，CLI 输出 JSON 或采集台账中任一核心 section `status=error`（`error_kind` 为 `upstream_unreachable` 或 `fetch_failed`），或 `snapshot` 结果 `status=error` → 进入"故障中止分支"（见下节），落异常报告、今日无复盘。**不单独以 CLI 退出码判定**：`close` 可因可选 `lhb` 段 error 返回 exit 1，核心 sections 正常时继续，lhb error 只记 `data_gaps`。`no_data_for_date`（上游正常响应但当日无数据，如非交易日/盘后未发布）与 `empty_ok`（查询条件合理的空集）为正常语义非失败，按"数据缺失红线"的降级规则继续，绝不触发中止。
    - **第四态 `planned_absent`（计划缺席，非故障非空数据）**：CLI 响应或采集台账中某 section `status="planned_absent"`（`note` 含缺席原因）= 该 section 已定方向待接线、迁移占位——**不触发中止线、不进异常报告、不按缺失红线降级**：对应维度按"计划缺席"出报（报告"数据就绪台账"节判定列记「计划缺席」、`data_gaps` 注明占位原因与已定方向，不记"未采集/采集失败"）；分段重试**跳过** planned_absent 的 section（重试只会得到同样的占位响应）。当前 planned_absent 清单以 CLI 响应（`close`/`sw-boards` 等 sections）与采集台账（`status=planned_absent` 行）为准。
@@ -148,7 +148,7 @@ python skills/daily-review/scripts/review_runner.py --trade-date <yyyymmdd> --mo
 ## 关键证据
 
 - 工具返回：`error_kind` / `retry_advice` / `attempted_sources` 逐源明细（含逐源 failure_kind）原样摘录，区分单源问题与集群性故障。
-- 主机侧可达性复测（在主机执行并附结果；探针覆盖收盘后批五 section 的承载源与 fallback 链，issue #121 定稿——不再探测东财）：
+- 主机侧可达性复测（在主机执行并附结果；探针覆盖收盘后批七 section 的承载源与 fallback 链，issue #121 定稿——不再探测东财）：
   ```bash
   # 腾讯（快照/指数/个股日线主源；200 即通）
   curl -s -m 8 -o /dev/null -w "%{http_code}\n" "https://qt.gtimg.cn/q=sh000001"

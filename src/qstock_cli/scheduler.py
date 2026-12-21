@@ -2,8 +2,8 @@
 
 子命令：
   close [--date YYYYMMDD] [--sections A,B] [--fallback fuyao]
-                             收盘后批：盘面六 section（indices/boards/zt_pool/
-                             auction_snapshot/strong_stocks/lhb）快照采集，各 section
+                             收盘后批：盘面七 section（indices/boards/zt_pool/
+                             auction_snapshot/auction_opportunity/strong_stocks/lhb）快照采集，各 section
                              独立成败报告、逐 section 落采集台账（台账由
                              tools_board 内联记录，本层不重复落账）。
                              boards 行业段走申万官网单源链（issue #118，
@@ -300,7 +300,7 @@ def cmd_close(date_arg: str | None,
               lhb_adapters: Sequence[BoardAdapter] | None = None,
               sections_arg: str | None = None,
               fallback: str | None = None) -> int:
-    """收盘后批：六 section 盘面快照（含 auction_snapshot 集合竞价快照段）。任一 section 失败 exit 1。
+    """收盘后批：七 section 盘面快照（含 auction_snapshot / auction_opportunity 竞价段）。任一 section 失败 exit 1。
 
     `--sections` 只抓指定段（缺省 CLOSE_SECTIONS 全部，行为不变）；
     `--fallback fuyao`＝显式灾备开关（ADR 0026 §5，默认关闭）：只对 indices
@@ -1563,7 +1563,7 @@ def _main(argv: list[str] | None = None,
     sub.add_parser(
         "init", help="首次安装与轻量初始化：schema、股票清单、快照和主要指数日线")
     p_close = sub.add_parser(
-        "close", help="收盘后批：盘面五 section 快照采集并落台账")
+        "close", help="收盘后批：盘面七 section 快照采集并落台账")
     p_close.add_argument("--date", default=None,
                          help="交易日 yyyymmdd，缺省当日")
     p_close.add_argument(
