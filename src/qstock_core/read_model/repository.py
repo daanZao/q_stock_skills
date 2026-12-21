@@ -613,11 +613,14 @@ def select_sw_dict_as_of(conn) -> str | None:
 SW_INDUSTRY_CLASS_TABLE = "sw_industry_class"
 
 
+# auction_snapshot（issue #340）：日期列 trade_date、代码列 thscode（值带交易所后缀，
+# 如 600519.SH）；只读面，写方仍是 `qstock-scheduler close` / `auction-snapshot`。
 BOARD_QUERY_TABLES: dict[str, tuple[str, str]] = {
     "market_indices": ("trade_date", "index_code"),
     "market_boards": ("trade_date", "board_name"),
     "sw_board_valuation": ("trade_date", "board_code"),
     "zt_pool": ("trade_date", "stock_code"),
+    "auction_snapshot": ("trade_date", "thscode"),
     "strong_stocks": ("trade_date", "stock_code"),
     "lhb_basic": ("trade_date", "stock_code"),
     "lhb_stock_detail": ("trade_date", "stock_code"),

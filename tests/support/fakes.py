@@ -306,6 +306,7 @@ class FakeBoardAdapter:
         self._spot_rows = spot_rows
         self._spot_exc = spot_exc
         self.calls = []
+        self.auction_batches = []
         self.spot_calls = []
 
     def _get(self, section):
@@ -340,6 +341,42 @@ class FakeBoardAdapter:
     def fetch_lhb(self, trade_date):
         return self._get("lhb")
 
+    def fetch_auction_snapshot(self, thscodes, stage="final"):
+        """集合竞价快照（issue #340）：按传入 thscodes 返回逐码一行（offline）。"""
+        self.calls.append("auction_snapshot")
+        self.auction_batches.append(list(thscodes))
+        if (
+            "auction_snapshot" in self._fail_sections
+            or len(self.calls) <= self._fail_times
+        ):
+            if self._exc is not None:
+                raise self._exc
+            raise FetchError(f"{self.name} auction_snapshot boom")
+        rows = self._rows.get("auction_snapshot")
+        if rows is None:
+            rows = [
+                {
+                    "thscode": token,
+                    "ticker": str(token).split(".")[0],
+                    "name": "竞价样本",
+                    "auction_price": 10.0,
+                    "auction_pct": 1.0,
+                    "auction_volume": 100000,
+                    "auction_amount": 100.0,
+                }
+                for token in thscodes
+            ]
+        return {
+            "rows": [dict(row) for row in rows],
+            "tokens": len(thscodes),
+            "meta": {
+                "auction_phase": "closed",
+                "data_status": "final",
+                "total": len(rows),
+                "timestamp": 1797746302857,
+                "volume_unit_anomalies": 0,
+            },
+        }
 
 # ---------------------------------------------------------------- 基本面透传（issue #6）
 

@@ -280,9 +280,9 @@ def test_cli_close_sections_and_fallback(pg_test, capsys, fuyao):
 
 
 def test_cli_close_default_sections_unchanged():
-    """不传 --sections 时仍是 CLOSE_SECTIONS 五段（零漂移）。"""
+    """不传 --sections 时仍是 CLOSE_SECTIONS 六段（#340 起含 auction_snapshot）。"""
     from qstock_cli.scheduler import CLOSE_SECTIONS
 
     assert CLOSE_SECTIONS == (
-        "indices", "boards", "zt_pool", "strong_stocks", "lhb"
+        "indices", "boards", "zt_pool", "auction_snapshot", "strong_stocks", "lhb"
     )

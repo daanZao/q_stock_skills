@@ -9,7 +9,7 @@ tools_* 核心层、不经 MCP 协议层）。本文件给出 macOS launchd 的�
 | 子命令 | 用途 | 建议执行时机 |
 | --- | --- | --- |
 | `init` | 首次安装与轻量初始化：幂等建表、股票清单、全市场快照和 9 大指数历史日线；MCP 不执行 DDL 或初始化写入 | 首次安装与 schema 迁移时手动执行 |
-| `close [--date YYYYMMDD]` | 收盘后批：盘面五 section（boards/zt_pool/strong_stocks/lhb/indices）快照采集，逐 section 落采集台账；另只读汇总 qfq pending 的数量、代码、事件日期和状态原因（`adjustment_pending`，零上游请求，不因此改变退出码）；boards 行业段走申万官网单源链（issue #118，三字段 planned_absent_fields 声明）；概念成分积累已随概念维度退役摘除（issue #119，准入闸未过） | 交易日 15:30 之后（收盘数据就绪后） |
+| `close [--date YYYYMMDD]` | 收盘后批：盘面六 section（boards/zt_pool/auction_snapshot/strong_stocks/lhb/indices）快照采集，逐 section 落采集台账；另只读汇总 qfq pending 的数量、代码、事件日期和状态原因（`adjustment_pending`，零上游请求，不因此改变退出码）；boards 行业段走申万官网单源链（issue #118，三字段 planned_absent_fields 声明）；概念成分积累已随概念维度退役摘除（issue #119，准入闸未过） | 交易日 15:30 之后（收盘数据就绪后） |
 | `morning [--date YYYYMMDD]` | 次晨批：baostock 一把抓前一交易日全市场内部 raw（volume 股、amount 万元），为已初始化股票追加 qfq、处理前向事件并初始化新增股票。另含 9 大指数尾行补采与申万板块分析报表估值维度（issue #118，sw_board_valuation part，T+1），逐部分落采集台账 | 交易日开盘前（如 08:30）；baostock 当日 bar 发布较晚，不要用于当日 |
 | `backfill [--start D] [--end D] [--source sw]` | 板块历史回补（issue #121 定稿申万单源）：申万官网 trend 全历史回补申万双级口径行（issue #118，默认 19990101 起、深至 1999，回补行 source='swsresearch'）；东财 push2his 回补已随 issue #121 摘除 | 手动/灾难恢复；非定时任务。手册见 [`sw-boards-cli.md`](sw-boards-cli.md) |
 | `sw-boards [--date D] [--check] [--valuation] [--level 1\|2\|all] [--limit N]` | 申万板块固定入口（issue #118）：双级实时快照落库（收盘后=当日收盘截面）；`--check` 官网 vs 库内 vs 自算三方位对拍（不落库）；`--valuation` 申万每日分析报表（T+1 估值维度）**单日**落 `sw_board_valuation` + 台账（issue #274） | 收盘后；对拍/估值按需。手册见 [`sw-boards-cli.md`](sw-boards-cli.md) |

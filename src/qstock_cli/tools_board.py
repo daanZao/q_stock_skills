@@ -3,7 +3,7 @@
 
 工具函数层（server.py）只做薄包装；本层是测试接缝：注入 fake 适配器 +
 真实 PG 测试库（见 tests/）。盘面快照契约（issue #5）：按 section
-（indices/boards/zt_pool/strong_stocks/lhb）独立 fallback 重试、独立成败报告，
+盘面快照契约（issue #5）：按 section（indices/boards/zt_pool/auction_snapshot/strong_stocks/lhb）
 各表按业务键 upsert，重复执行幂等。核心 section fail-fast（issue #47，
 ADR 0007）：CORE_SECTIONS 显式声明核心 section 集，任一核心 section 因
 upstream_unreachable（连接级故障）失败 → 工具整体 error，响应携带
@@ -42,8 +42,8 @@ indices section 在**主源链（腾讯 → 新浪）全败之后**才按显式�
 行为与现役完全一致，fuyao 不进任何 `default_*` 自动链；实时 section 的历史日期
 防线不解除（ADR 0007 §3）。
 
-服务端防线（issue #78，ADR 0007 补记）：boards/indices 为实时语义 section
-（REALTIME_SECTIONS），对历史日期调用返回 section 级 unsupported
+服务端防线（issue #78，ADR 0007 补记）：boards/indices/auction_snapshot 为实时语义
+section（REALTIME_SECTIONS），对历史日期调用返回 section 级 unsupported
 （detail=realtime_section_no_backfill）零落库；indices 段落库前校验行级日期
 ==请求日期（不符 detail=date_mismatch 零落库）。防线拒收同样落采集台账
 （issue #77：被拒的污染尝试最值得审计）。
@@ -135,7 +135,7 @@ from qstock_core.domain.indices import MAJOR_INDICES
 
 log = logging.getLogger(__name__)
 
-ALL_SECTIONS = ("indices", "boards", "zt_pool", "strong_stocks", "lhb")
+ALL_SECTIONS = ("indices", "boards", "zt_pool", "auction_snapshot", "strong_stocks", "lhb")
 
 # 核心 section 集（issue #47）：任一核心 section 因 upstream_unreachable 失败
 # 即整体 error。lhb 永不进核心集（盘中"未发布"是常态）；新增 section 默认非核心，
@@ -144,7 +144,7 @@ CORE_SECTIONS = ("indices", "boards", "zt_pool", "strong_stocks")
 
 # 实时语义 section（issue #78，ADR 0007 补记）：上游接口只有当日实时口径，
 # 历史日期回补不支持——对历史日期调用返回 unsupported + detail，零落库。
-REALTIME_SECTIONS = ("indices", "boards")
+REALTIME_SECTIONS = ("indices", "boards", "auction_snapshot")
 REALTIME_NO_BACKFILL = "realtime_section_no_backfill"
 
 # 第四态登记处（issue #113，spec #111/#102）：已定方向待接线的
@@ -546,6 +546,96 @@ def _strong_stocks_section(conn, trade_date: str, started) -> dict:
     return res
 
 
+def _auction_snapshot_section(
+    conn, trade_date: str, started, adapter: Any = None
+) -> dict:
+    """auction_snapshot 段（issue #340，Spec #309 簇 B 行 B1 续）：集合竞价快照按
+    「当日采集池」落库。
+
+    生产路径走 `tools_auction.fetch_auction_snapshot(pool=True, trade_date=...)`
+    ——池 = 当日 `zt_pool` 三池 ∪ 当日成交额前 75（`stock_daily_qfq`，**不含指数**；
+    2026-12-21 探针实测 `auction/snapshot` 对指数代码返回 `3001 Target not found`），
+    定义只写一份（`auction_pool.compute_auction_pool`），与
+    `qstock-scheduler auction-snapshot --pool` 共用；`--codes` / `--all-market`
+    语义不变。
+
+    - **台账**：段名与 `collection_log.section` 同为 `auction_snapshot`，行由
+      `fetch_auction_snapshot` 自己落（`ok`/`empty`/`error`/`planned_absent`），
+      本段不重复记账。
+    - **实时防线**：本段在 `REALTIME_SECTIONS` 内，历史日期在进入本函数前即被
+      拒收（`unsupported` + `realtime_section_no_backfill`，零请求零落库）；
+      未来日期同样拒收（同一 detail），不把今天的竞价盖到未来日期上。
+    - **缺源策略**（2026-12-21 grilling 拍板）：按已有源建池照落，漏了哪些源
+      进 `pool.missing_sources` 与台账 `detail` 披露；**只有全源无池**才按
+      `error` 上报（`error_kind=fetch_failed`，零请求零落行，不改口径）。
+    - **不进 `CORE_SECTIONS`**：与 lhb 同族可选段（缺失不触发核心中止线）。
+    - `adapter` 是测试注入接缝（显式传 adapters 时用注入的第一个，缺省
+      `FuyaoAdapter()`）。
+    """
+    from .tools_auction import fetch_auction_snapshot
+
+    if trade_date > today_str():
+        record_collection(
+            conn,
+            trade_date=trade_date,
+            section="auction_snapshot",
+            status="error",
+            error_kind="unsupported",
+            detail=(
+                f"guard_reject: auction_snapshot 为实时语义 section，"
+                f"拒绝未来日期采集（{trade_date}）"
+            ),
+            started_at=started,
+        )
+        return {
+            "rows": 0,
+            "status": "error",
+            "error": f"auction_snapshot 为实时语义 section，不支持未来日期（{trade_date}）",
+            "error_kind": "unsupported",
+            "detail": REALTIME_NO_BACKFILL,
+        }
+    result = fetch_auction_snapshot(
+        pool=True, trade_date=trade_date, adapter=adapter
+    )
+    status = result.get("status")
+    pool_block = result.get("pool")
+    if status == "planned_absent":
+        return {
+            "rows": 0,
+            "status": "planned_absent",
+            "planned_absent_reason": result.get("planned_absent_reason"),
+            "note": result.get("note"),
+        }
+    if status != "ok":
+        entry: dict = {
+            "rows": 0,
+            "status": "error",
+            "error": result.get("error"),
+            "error_kind": result.get("error_kind"),
+        }
+        if result.get("attempted_sources"):
+            entry["attempted_sources"] = result["attempted_sources"]
+        if result.get("retry_advice"):
+            entry["retry_advice"] = result["retry_advice"]
+        if pool_block is not None:
+            entry["pool"] = pool_block
+        return entry
+    res: dict = {
+        "rows": result.get("rows", 0),
+        "source": result.get("source"),
+        "status": "ok",
+        "batches": result.get("batches"),
+        "response": result.get("response"),
+    }
+    if pool_block is not None:
+        res["pool"] = pool_block
+    if result.get("partial_error"):
+        res["partial_error"] = result["partial_error"]
+    if result.get("empty_kind"):
+        res["empty_kind"] = result["empty_kind"]
+        res["note"] = result.get("note")
+    return res
+
 def _parse_sections(sections) -> list[str]:
     """None → 全部；CSV 字符串或列表 → 子集。未知 section 抛 ValueError。"""
     if sections is None:
@@ -923,6 +1013,16 @@ def fetch_board_snapshot(
             if name == "strong_stocks" and not injected:
                 # 生产路径：库内自算（issue #120）
                 results[name] = _strong_stocks_section(conn, effective, started)
+                continue
+            if name == "auction_snapshot":
+                # 集合竞价快照按当日采集池落库（issue #340）：池=zt_pool 三池 ∪
+                # 成交额前 75；注入适配器（测试）时用注入的第一个当上游接缝
+                results[name] = _auction_snapshot_section(
+                    conn,
+                    effective,
+                    started,
+                    adapter=adapters[0] if injected and adapters else None,
+                )
                 continue
             chain: Sequence[Any]
             if adapters is not None:

@@ -8,16 +8,17 @@ failed_sections、不触发核心 section fail-fast、不进异常报告；收�
 只测外部行为。
 
 日期口径（issue #78 服务端防线）：boards/indices 为实时语义 section，本文件
-一律用当日日期。
+日期口径（issue #78 服务端防线）：boards/indices/auction_snapshot 为实时语义
+section，本文件一律用当日日期；auction_snapshot 段时点门钉在定盘前（见下方夹具）。
 """
 
 import json
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import psycopg2
 import pytest
 
-from qstock_cli import scheduler, tools_board
+from qstock_cli import scheduler, tools_auction, tools_board
 from qstock_core.domain.errors import FetchError
 from qstock_cli.ddl import ensure_schema
 from qstock_cli.ledger import record_collection
@@ -28,6 +29,20 @@ from tests.support.pg import reset_test_schema
 from tests.support.fakes import FakeBoardAdapter, INDEX_ROWS
 
 TODAY = date.today().strftime("%Y%m%d")
+_TZ8 = timezone(timedelta(hours=8))
+
+
+@pytest.fixture(autouse=True)
+def _auction_gate_before_final(monkeypatch):
+    """auction_snapshot（issue #340）段时点门固定为「09:25 前」→ 走 planned_absent。
+
+    本文件测的是第四态占位编排契约，`close` 全套 section 都会跑：把竞价段的时点门
+    钉在定盘前（零请求、占位台账），结果不随墙钟漂移；该段自身的 ok/error 语义见
+    tests/cli/test_auction_snapshot_close.py。
+    """
+    now = datetime.now(_TZ8).replace(hour=9, minute=0, second=0, microsecond=0)
+    monkeypatch.setattr(tools_auction, "_local_now", lambda: now)
+    monkeypatch.setattr(tools_auction, "is_trading_day", lambda day: True)
 
 REASON_ZT = "已定 THS 涨停揭秘承载（spec #111），接线中"
 
@@ -115,7 +130,9 @@ def test_planned_absent_ledgers_placeholder_row(pg_test, monkeypatch):
     assert error_kind is None  # 非故障
     assert REASON_ZT in detail
 
-    out = query_collection_log(trade_date=TODAY, status="planned_absent")
+    out = query_collection_log(
+        trade_date=TODAY, status="planned_absent", section="zt_pool"
+    )
     assert out["status"] == "ok"
     assert out["count"] == 1
     assert out["rows"][0]["section"] == "zt_pool"
