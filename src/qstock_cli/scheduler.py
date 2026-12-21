@@ -244,7 +244,8 @@ from .tools_morning import fetch_morning_batch
 from .tools_snapshot import fetch_market_snapshot
 
 CLOSE_SECTIONS = (
-    "indices", "boards", "zt_pool", "auction_snapshot", "strong_stocks", "lhb"
+    "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
+    "strong_stocks", "lhb",
 )
 
 cli_output = CliOutput()
@@ -1324,6 +1325,28 @@ def cmd_auction_snapshot(
     return 0 if result.get("status") in ("ok", "planned_absent") else 1
 
 
+def cmd_auction_opportunity() -> int:
+    """集合竞价个股机会固定入口（issue #341，Spec #309 簇 B 续）。
+
+    同花顺官方 fuyao `GET /api/a-share/special-data/auction-stock-opportunities`
+    按**当日**串行翻页（`size` 上限 20 → 单日 840 条约 **42 请求/轮**，用户
+    2026-12-21 决策接受；日额度/秒限额未公布 → **不是已验证结论**）→
+    `auction_opportunity`（业务键 `(trade_date, thscode, warn_type, warn_timestamp)`，
+    按业务键 upsert 覆盖上游最新值、不删旧行）。术语是**集合竞价个股机会**（上游
+    O3 归类，逐字落库不二次分类；与 `abnormal_monitor` 禁止互称）。非交易日或
+    09:25 前 → `planned_absent`（零请求、占位台账）；不做历史回补；写路径显式
+    `ensure_schema`。手册见 `docs/auction-opportunity-cli.md`。
+    """
+    tool = "auction-opportunity"
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_opportunity import fetch_auction_opportunity
+
+    result = fetch_auction_opportunity()
+    _emit({"job": tool, "mode": "daily", **result})
+    return 0 if result.get("status") in ("ok", "planned_absent") else 1
+
+
 def cmd_parity(
     date_arg: str | None = None,
     faces_arg: str | None = None,
@@ -1824,6 +1847,11 @@ def _main(argv: list[str] | None = None,
         help="当日采集池（issue #340）：当日 zt_pool 三池 ∪ 当日成交额前 75"
              "（stock_daily_qfq，不含指数）；与 close 的 auction_snapshot 段同一份定义，"
              "缺源按已有源照落并披露，全源无池才落 error")
+    sub.add_parser(
+        "auction-opportunity",
+        help="集合竞价个股机会（issue #341）：fuyao special-data/auction-stock-opportunities "
+             "按当日串行翻页落 auction_opportunity（size 上限 20 → ≈42 请求/轮，用户接受、"
+             "非已验证结论；非交易日/09:25 前 planned_absent；不做历史回补）")
     p_witness = sub.add_parser(
         "qfq-event-witness",
         help="stock_qfq_event 事后旁证（只读）：比对同期有无分红/送转事件以抓漏登记，"
@@ -2032,6 +2060,8 @@ def _main(argv: list[str] | None = None,
             return cmd_auction_snapshot(
                 args.codes, all_market=args.all_market, pool=args.pool
             )
+        if args.command == "auction-opportunity":
+            return cmd_auction_opportunity()
         if args.command == "hotpool":
             return cmd_hotpool(args.list)
         if args.command == "ipo-calendar":

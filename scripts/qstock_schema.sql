@@ -24,6 +24,34 @@ CREATE SEQUENCE public.abnormal_monitor_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.abnormal_monitor_id_seq OWNED BY public.abnormal_monitor.id;
+CREATE TABLE public.auction_opportunity (
+    id bigint NOT NULL,
+    trade_date text NOT NULL,
+    thscode text NOT NULL,
+    ticker text,
+    name text,
+    warn_type text NOT NULL,
+    warn_name text,
+    warn_timestamp bigint NOT NULL,
+    bid_price real,
+    bid_change_ratio real,
+    bid_amount double precision,
+    previous_amount double precision,
+    bid_volume bigint,
+    previous_volume bigint,
+    explain text,
+    grade text,
+    related_block text,
+    source text DEFAULT 'fuyao'::text NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.auction_opportunity_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.auction_opportunity_id_seq OWNED BY public.auction_opportunity.id;
 CREATE TABLE public.auction_snapshot (
     trade_date text NOT NULL,
     thscode text NOT NULL,
@@ -654,6 +682,7 @@ CREATE SEQUENCE public.zt_pool_id_seq
     CACHE 1;
 ALTER SEQUENCE public.zt_pool_id_seq OWNED BY public.zt_pool.id;
 ALTER TABLE ONLY public.abnormal_monitor ALTER COLUMN id SET DEFAULT nextval('public.abnormal_monitor_id_seq'::regclass);
+ALTER TABLE ONLY public.auction_opportunity ALTER COLUMN id SET DEFAULT nextval('public.auction_opportunity_id_seq'::regclass);
 ALTER TABLE ONLY public.balance_sheet ALTER COLUMN id SET DEFAULT nextval('public.balance_sheet_id_seq'::regclass);
 ALTER TABLE ONLY public.cash_flow_statement ALTER COLUMN id SET DEFAULT nextval('public.cash_flow_statement_id_seq'::regclass);
 ALTER TABLE ONLY public.collection_log ALTER COLUMN id SET DEFAULT nextval('public.collection_log_id_seq'::regclass);
@@ -679,6 +708,10 @@ ALTER TABLE ONLY public.abnormal_monitor
     ADD CONSTRAINT abnormal_monitor_key UNIQUE (thscode, monitor_start_date, monitor_type);
 ALTER TABLE ONLY public.abnormal_monitor
     ADD CONSTRAINT abnormal_monitor_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.auction_opportunity
+    ADD CONSTRAINT auction_opportunity_key UNIQUE (trade_date, thscode, warn_type, warn_timestamp);
+ALTER TABLE ONLY public.auction_opportunity
+    ADD CONSTRAINT auction_opportunity_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.auction_snapshot
     ADD CONSTRAINT auction_snapshot_pkey PRIMARY KEY (trade_date, thscode);
 ALTER TABLE ONLY public.balance_sheet
@@ -784,6 +817,8 @@ ALTER TABLE ONLY public.zt_pool
 CREATE INDEX idx_abnormal_monitor_end ON public.abnormal_monitor USING btree (end_date);
 CREATE INDEX idx_abnormal_monitor_start ON public.abnormal_monitor USING btree (monitor_start_date);
 CREATE INDEX idx_abnormal_monitor_thscode ON public.abnormal_monitor USING btree (thscode);
+CREATE INDEX idx_auction_opportunity_thscode ON public.auction_opportunity USING btree (thscode);
+CREATE INDEX idx_auction_opportunity_warn_type ON public.auction_opportunity USING btree (warn_type);
 CREATE INDEX idx_auction_snapshot_ticker ON public.auction_snapshot USING btree (ticker);
 CREATE INDEX idx_balance_sheet_code ON public.balance_sheet USING btree (thscode);
 CREATE INDEX idx_balance_sheet_period ON public.balance_sheet USING btree (report_period);

@@ -238,12 +238,15 @@ def query_board_data(
     """库内盘面/成分数据查询：按表/日期/代码过滤；日期缺省取该表库内最新日期。
 
     table 可选：market_indices/market_boards/sw_board_valuation/zt_pool/auction_snapshot/
-    strong_stocks/lhb_basic/lhb_stock_detail/lhb_stock_statistic/lhb_yyb_capital/
-    lhb_yyb_most/sw_industry_class。code 为各表业务代码（指数代码/板块名称/股票代码/
-    营业部名称）；auction_snapshot 的 code 是带交易所后缀的 thscode（如 600519.SH），
-    返回集合竞价快照列（竞价价格/量/额、未匹配量、竞价换手率、量比、昨收/今开/最新价、
-    流通市值），写方是 `qstock-scheduler close` / `auction-snapshot`（只读面，不改工具
-    数）。sw_industry_class 为申万成分字典（只读 'sw' 体系）：trade_date 为
+    auction_opportunity/strong_stocks/lhb_basic/lhb_stock_detail/lhb_stock_statistic/
+    lhb_yyb_capital/lhb_yyb_most/sw_industry_class。code 为各表业务代码（指数代码/
+    板块名称/股票代码/营业部名称）；auction_snapshot 与 auction_opportunity 的 code 是
+    带交易所后缀的 thscode（如 600519.SH），auction_opportunity 为集合竞价个股机会
+    （warn_type/warn_name/grade/explain 逐字落库、不二次分类；与严重异动 abnormal_monitor
+    不是同一件事，该表不在本查询面）。auction_snapshot 返回集合竞价快照列（竞价价格/
+    量/额、未匹配量、竞价换手率、量比、昨收/今开/最新价、流通市值），写方是
+    `qstock-scheduler close` / `auction-snapshot`（只读面，不改工具数）。
+    sw_industry_class 为申万成分字典（只读 'sw' 体系）：trade_date 为
     point-in-time 生效日上限（effective_date <= trade_date 取每股最新归属，缺省取字典
     最新生效日），code 为 stock_code；返回 stock_code/board_code/effective_date 与一级
     （行业码前 2 位）二级（前 4 位）行业代码/名称，名称取自 sw_industry_meta，缺码为

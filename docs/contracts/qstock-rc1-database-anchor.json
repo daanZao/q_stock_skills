@@ -208,6 +208,206 @@
         ]
       }
     },
+    "auction_opportunity": {
+      "key_columns": [
+        "trade_date",
+        "thscode",
+        "warn_type",
+        "warn_timestamp"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('auction_opportunity_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "ticker",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "warn_type",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "warn_name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "warn_timestamp",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "bid_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "bid_change_ratio",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "bid_amount",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "previous_amount",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "bid_volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "previous_volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "explain",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "grade",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "related_block",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "'fuyao'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL id",
+            "name": "auction_opportunity_id_not_null"
+          },
+          {
+            "definition": "UNIQUE (trade_date, thscode, warn_type, warn_timestamp)",
+            "name": "auction_opportunity_key"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "auction_opportunity_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "auction_opportunity_source_not_null"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "auction_opportunity_thscode_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "auction_opportunity_trade_date_not_null"
+          },
+          {
+            "definition": "NOT NULL warn_timestamp",
+            "name": "auction_opportunity_warn_timestamp_not_null"
+          },
+          {
+            "definition": "NOT NULL warn_type",
+            "name": "auction_opportunity_warn_type_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX auction_opportunity_key ON public.auction_opportunity USING btree (trade_date, thscode, warn_type, warn_timestamp)",
+            "name": "auction_opportunity_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX auction_opportunity_pkey ON public.auction_opportunity USING btree (id)",
+            "name": "auction_opportunity_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_auction_opportunity_thscode ON public.auction_opportunity USING btree (thscode)",
+            "name": "idx_auction_opportunity_thscode"
+          },
+          {
+            "definition": "CREATE INDEX idx_auction_opportunity_warn_type ON public.auction_opportunity USING btree (warn_type)",
+            "name": "idx_auction_opportunity_warn_type"
+          }
+        ]
+      }
+    },
     "auction_snapshot": {
       "key_columns": [
         "trade_date",

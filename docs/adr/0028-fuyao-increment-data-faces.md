@@ -21,8 +21,12 @@ Spec #309（2026-12-20 完工）在既有 `zt_pool`（ADR 0024）、`hot_pool`�
 ## Decision
 
 1. **只写客观面，不把上游生成解读当本地事实**：
-   - 集合竞价快照只落 `stage=final`；`stage=live` 不发请求也不落库。竞价机会
-     （`auction-stock-opportunities`）与短线风向标 `tags[]` 属主观/解读面（O4），不抓不落库。
+   - 集合竞价快照只落 `stage=final`；`stage=live` 不发请求也不落库。短线风向标 `tags[]`
+     属主观/解读面（O4），不抓不落库。~~竞价机会（`auction-stock-opportunities`）属 O4~~
+     **【2026-12-21 改判 → [ADR 0029](0029-auction-opportunity-o3-verbatim.md)】**
+     `auction-stock-opportunities` 改判为 **O3**（枚举码 + 中文名 + 客观数值支撑，非解读
+     文本）→ 独立表 `auction_opportunity`、逐字落库不二次分类（issue #341）；**本 ADR 的
+     「O4 不落库」规则本身不变，不为 O4 留档开任何例外**。
    - 个股公告只落公告列表元数据 + 原文链接。`notice/detail` 的 `summary.items[]` 与
      `monthly_report_interpretation...` 是上游生成解读（O4）→ 不请求、不落库；不做公告全文
      NLP、事件抽取或公告→事件库映射。

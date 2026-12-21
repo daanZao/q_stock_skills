@@ -307,6 +307,7 @@ class FakeBoardAdapter:
         self._spot_exc = spot_exc
         self.calls = []
         self.auction_batches = []
+        self.opportunity_calls = []
         self.spot_calls = []
 
     def _get(self, section):
@@ -376,6 +377,47 @@ class FakeBoardAdapter:
                 "timestamp": 1797746302857,
                 "volume_unit_anomalies": 0,
             },
+        }
+
+    def fetch_auction_opportunities(self, trade_date):
+        """集合竞价个股机会（issue #341）：离线 fake，返回一条样本行（1 页）。"""
+        self.calls.append("auction_opportunity")
+        self.opportunity_calls.append(trade_date)
+        if (
+            "auction_opportunity" in self._fail_sections
+            or len(self.calls) <= self._fail_times
+        ):
+            if self._exc is not None:
+                raise self._exc
+            raise FetchError(f"{self.name} auction_opportunity boom")
+        rows = self._rows.get("auction_opportunity")
+        if rows is None:
+            rows = [
+                {
+                    "trade_date": trade_date,
+                    "thscode": "600519.SH",
+                    "ticker": "600519",
+                    "name": "贵州茅台",
+                    "warn_type": "68713",
+                    "warn_name": "竞价抢筹",
+                    "warn_timestamp": 1766366704000,
+                    "bid_price": 3.29,
+                    "bid_change_ratio": -0.00303,
+                    "bid_amount": 841.9768,
+                    "previous_amount": 50477.411,
+                    "bid_volume": 2559200,
+                    "previous_volume": 157505500,
+                    "explain": "-0.099",
+                    "grade": "2",
+                    "related_block": None,
+                }
+            ]
+        return {
+            "rows": [dict(row) for row in rows],
+            "pages": 1,
+            "total": len(rows),
+            "mode": "real_time",
+            "trade_date": trade_date,
         }
 
 # ---------------------------------------------------------------- 基本面透传（issue #6）

@@ -258,6 +258,9 @@ _Avoid_: 把 `snap_date` 当交易日、把当前榜当 history 当日日榜、�
 **三大报表落库（三张财务事实表）**:
 同花顺官方 fuyao 的利润表／资产负债表／现金流量表分别落 `income_statement`／`balance_sheet`／`cash_flow_statement` 三张自有事实表（Spec #309 D8，issue #331，CLI `financials-store`）：业务键 `(thscode, report_period, report_type)`，科目名逐字照上游落列、金额原币元 ÷10000 落万元（ADR 0006，`basic_eps` 元/股不套万元），换算只在适配器映射层；`report_period` 由 `period_end_ms` 按 Asia/Shanghai 折算，上游 `null` 保持 NULL 不补零。**`financials/indicators` 不落库**（加权/扣非/同比基期公式未给，继续只走透传）。
 
+**集合竞价个股机会（`auction_opportunity`）**:
+同花顺官方 fuyao `special-data/auction-stock-opportunities` 的逐字落库表（Spec #309 簇 B 续，issue #341，CLI `auction-opportunity` + `close` 的 `auction_opportunity` 段）：业务键 `(trade_date, thscode, warn_type, warn_timestamp)`；上游归类 **O3**（`warn_type` 枚举码 + `warn_name` 中文 + 客观数值支撑）→ **逐字落库、不二次分类、不翻译标签**（ADR 0029，改判 ADR 0028 决策 1 的 O4 举例）。术语按上游叙述「集合竞价个股机会」；_Avoid_：竞价机会 / 异动股 / 异动列表；与 `abnormal_monitor`（严重异动 / 重点监控）**禁止互称**。单位：额万元、量股、`bid_change_ratio` 比率原值。约 42 请求/轮（用户 2026-12-21 决策接受、**不是已验证结论**）；不做历史回补。
+
 **集合竞价快照（`auction_snapshot`）**:
 同花顺官方 fuyao `a-share/auction/snapshot` 的集合竞价快照事实表（Spec #309 §5.2，issue #328，CLI `auction-snapshot`）：业务键 `(trade_date, thscode)`，**只落 `stage=final`**（`live` 不请求也不落库）。响应无日期字段、`data.timestamp` 是响应组装时刻 → `trade_date` 取本地交易日历判定且门设在发请求之前；非交易日或交易日 09:25 前只落 `planned_absent` 占位台账（零请求、零业务行、不算失败）。`auction_volume` 上游是手且可带小数 → ×100 落股；`auction_amount`/`float_market_cap` 元 → 万元；按 `(trade_date, thscode)` upsert 覆盖同码行、绝不删行；**错过竞价时点不可回补**，不做历史回填。
 

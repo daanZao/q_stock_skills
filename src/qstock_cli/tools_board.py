@@ -135,7 +135,7 @@ from qstock_core.domain.indices import MAJOR_INDICES
 
 log = logging.getLogger(__name__)
 
-ALL_SECTIONS = ("indices", "boards", "zt_pool", "auction_snapshot", "strong_stocks", "lhb")
+ALL_SECTIONS = ("indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity", "strong_stocks", "lhb")
 
 # 核心 section 集（issue #47）：任一核心 section 因 upstream_unreachable 失败
 # 即整体 error。lhb 永不进核心集（盘中"未发布"是常态）；新增 section 默认非核心，
@@ -144,7 +144,7 @@ CORE_SECTIONS = ("indices", "boards", "zt_pool", "strong_stocks")
 
 # 实时语义 section（issue #78，ADR 0007 补记）：上游接口只有当日实时口径，
 # 历史日期回补不支持——对历史日期调用返回 unsupported + detail，零落库。
-REALTIME_SECTIONS = ("indices", "boards", "auction_snapshot")
+REALTIME_SECTIONS = ("indices", "boards", "auction_snapshot", "auction_opportunity")
 REALTIME_NO_BACKFILL = "realtime_section_no_backfill"
 
 # 第四态登记处（issue #113，spec #111/#102）：已定方向待接线的
@@ -636,6 +636,89 @@ def _auction_snapshot_section(
         res["note"] = result.get("note")
     return res
 
+def _auction_opportunity_section(
+    conn, trade_date: str, started, adapter: Any = None
+) -> dict:
+    """auction_opportunity 段（issue #341）：当日**集合竞价个股机会**落库。
+
+    生产路径走 `tools_opportunity.fetch_auction_opportunity(adapter=...)`
+    （fuyao `special-data/auction-stock-opportunities`，串行翻页到
+    `pagination.has_next=false`；单日 840 条 ÷ size 上限 20 → **约 42 请求/轮**，用户
+    2026-12-21 决策接受，不做截断、**不是已验证结论**）。术语按上游叙述「集合竞价
+    个股机会」，与 `abnormal_monitor`（严重异动/重点监控）是两回事、禁止互称。
+    - **口径**：上游归类 = O3（`warn_type`/`warn_name`/`grade`/`explain`/
+      `related_block` 逐字落库、不二次分类、不翻译标签；ADR 0029）。
+    - **台账**：段名与 `collection_log.section` 同为 `auction_opportunity`，行由
+      `fetch_auction_opportunity` 自己落（`ok`/`empty`/`error`/`planned_absent`），
+      本段不重复记账；`detail` 披露 `mode`/`requests=N`/`rows_fetched`/`written`/
+      `upstream_total`/`duplicates`。
+    - **实时防线**：本段在 `REALTIME_SECTIONS` 内，历史日期在进入本函数前即被拒收
+      （`unsupported` + `realtime_section_no_backfill`，零请求零落库）；未来日期同样
+      拒收（同一 detail）。
+    - **时点门**：非交易日 / 交易日 09:25 前 → `planned_absent`（零请求、占位台账，
+      段 status=planned_absent，不计失败）。
+    - **不进 `CORE_SECTIONS`**：与 lhb / auction_snapshot 同族可选段。
+    - `adapter` 是测试注入接缝（显式传 adapters 时用注入的第一个，缺省
+      `FuyaoOpportunityAdapter()`）。
+    """
+    from .tools_opportunity import fetch_auction_opportunity
+
+    if trade_date > today_str():
+        record_collection(
+            conn,
+            trade_date=trade_date,
+            section="auction_opportunity",
+            status="error",
+            error_kind="unsupported",
+            detail=(
+                f"guard_reject: auction_opportunity 为实时语义 section，"
+                f"拒绝未来日期采集（{trade_date}）"
+            ),
+            started_at=started,
+        )
+        return {
+            "rows": 0,
+            "status": "error",
+            "error": f"auction_opportunity 为实时语义 section，不支持未来日期（{trade_date}）",
+            "error_kind": "unsupported",
+            "detail": REALTIME_NO_BACKFILL,
+        }
+    result = fetch_auction_opportunity(adapter=adapter)
+    status = result.get("status")
+    if status == "planned_absent":
+        return {
+            "rows": 0,
+            "status": "planned_absent",
+            "planned_absent_reason": result.get("planned_absent_reason"),
+            "note": result.get("note"),
+        }
+    if status != "ok":
+        entry: dict = {
+            "rows": 0,
+            "status": "error",
+            "error": result.get("error"),
+            "error_kind": result.get("error_kind"),
+        }
+        if result.get("attempted_sources"):
+            entry["attempted_sources"] = result["attempted_sources"]
+        if result.get("retry_advice"):
+            entry["retry_advice"] = result["retry_advice"]
+        return entry
+    res: dict = {
+        "rows": result.get("rows", 0),
+        "source": result.get("source"),
+        "status": "ok",
+        "mode": result.get("mode"),
+        "requests": result.get("requests"),
+        "duplicates": result.get("duplicates"),
+        "upstream_total": result.get("upstream_total"),
+        "disclosure": result.get("disclosure"),
+    }
+    if result.get("empty_kind"):
+        res["empty_kind"] = result["empty_kind"]
+    return res
+
+
 def _parse_sections(sections) -> list[str]:
     """None → 全部；CSV 字符串或列表 → 子集。未知 section 抛 ValueError。"""
     if sections is None:
@@ -1018,6 +1101,16 @@ def fetch_board_snapshot(
                 # 集合竞价快照按当日采集池落库（issue #340）：池=zt_pool 三池 ∪
                 # 成交额前 75；注入适配器（测试）时用注入的第一个当上游接缝
                 results[name] = _auction_snapshot_section(
+                    conn,
+                    effective,
+                    started,
+                    adapter=adapters[0] if injected and adapters else None,
+                )
+                continue
+            if name == "auction_opportunity":
+                # 集合竞价个股机会（issue #341）：同日实时口径，进 REALTIME_SECTIONS；
+                # 注入适配器（测试）时用注入的第一个当上游接缝
+                results[name] = _auction_opportunity_section(
                     conn,
                     effective,
                     started,

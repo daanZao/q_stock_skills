@@ -12,6 +12,7 @@ DECLARE
     target_oid oid;
     required_tables text[] := ARRAY[
         'auction_snapshot',
+        'auction_opportunity',
         'stock_daily_qfq',
         'qfq_backfill_commit',
         'index_daily',
@@ -244,9 +245,10 @@ END $$;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM qstock_mcp;
 GRANT USAGE ON SCHEMA public TO qstock_mcp;
 
--- 显式白名单：27 张只读表仅 SELECT（#328 起含 auction_snapshot）。
+-- 显式白名单：28 张只读表仅 SELECT（#328 起含 auction_snapshot；#341 起含 auction_opportunity）。
 GRANT SELECT ON TABLE
     public.auction_snapshot,
+    public.auction_opportunity,
     public.stock_daily_qfq,
     public.qfq_backfill_commit,
     public.index_daily,
@@ -331,6 +333,7 @@ BEGIN
             'sw_board_valuation', 'zt_pool', 'hot_pool', 'ipo_calendar', 'strong_stocks',
             'lhb_basic', 'income_statement', 'balance_sheet', 'cash_flow_statement',
             'auction_snapshot',
+            'auction_opportunity',
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
             'collection_log', 'news_items', 'conclusions', 'abnormal_monitor',
@@ -415,6 +418,7 @@ BEGIN
             'sw_board_valuation', 'zt_pool', 'hot_pool', 'ipo_calendar', 'strong_stocks',
             'lhb_basic', 'income_statement', 'balance_sheet', 'cash_flow_statement',
             'auction_snapshot',
+            'auction_opportunity',
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
             'collection_log', 'news_items', 'conclusions', 'abnormal_monitor',

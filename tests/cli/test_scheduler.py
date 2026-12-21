@@ -93,7 +93,8 @@ class TestCloseHappyPath:
         assert out["job"] == "close"
         assert out["trade_date"] == TODAY
         assert set(out["sections"]) == {
-            "indices", "boards", "zt_pool", "auction_snapshot", "strong_stocks", "lhb"}
+            "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
+            "strong_stocks", "lhb"}
         assert out["failed_sections"] == []
         assert all(s["status"] == "ok" for s in out["sections"].values())
         assert out["adjustment_pending"] == {"count": 0, "items": []}
@@ -169,10 +170,10 @@ class TestCloseHappyPath:
         _run(capsys, ["close"], adapters=[FakeBoardAdapter("fake")])
         rows = [r for r in _ledger_rows(pg_ready)
                 if r[1] in ("indices", "boards", "zt_pool", "auction_snapshot",
-                            "strong_stocks", "lhb")]
+                            "auction_opportunity", "strong_stocks", "lhb")]
         sections = {r[1] for r in rows}
         assert sections == {"indices", "boards", "zt_pool", "auction_snapshot",
-                            "strong_stocks", "lhb"}
+                            "auction_opportunity", "strong_stocks", "lhb"}
         assert all(r[0] == TODAY for r in rows)
         assert all(r[2] == "ok" for r in rows)
         assert all(r[3] == "fake" for r in rows)
@@ -184,8 +185,8 @@ class TestCloseHappyPath:
         _run(capsys, ["close"], adapters=[FakeBoardAdapter("fake")])
         rows = [r for r in _ledger_rows(pg_ready)
                 if r[1] in ("indices", "boards", "zt_pool", "auction_snapshot",
-                            "strong_stocks", "lhb")]
-        assert len(rows) == 12  # 两轮各 6 行台账
+                            "auction_opportunity", "strong_stocks", "lhb")]
+        assert len(rows) == 14  # 两轮各 7 行台账
         conn = psycopg2.connect(pg_ready)
         try:
             with conn.cursor() as cur:
@@ -254,12 +255,14 @@ class TestClosePartialFailure:
         assert rows[0][5] is not None  # error_kind
 
     def test_historical_date_realtime_sections_rejected(self, pg_ready, capsys):
-        """历史日期：实时语义 section（indices/boards/auction_snapshot）被防线拒收，其余正常。"""
+        """历史日期：实时语义 section（indices/boards/auction_snapshot/auction_opportunity）
+        被防线拒收，其余正常。"""
         rc, out = _run(capsys, ["close", "--date", "20260105"],
                        adapters=[FakeBoardAdapter("fake")])
         assert rc == 1
         assert out["trade_date"] == "20260105"
-        assert set(out["failed_sections"]) == {"indices", "boards", "auction_snapshot"}
+        assert set(out["failed_sections"]) == {
+            "indices", "boards", "auction_snapshot", "auction_opportunity"}
         assert out["sections"]["indices"]["error_kind"] == "unsupported"
         assert out["sections"]["auction_snapshot"]["error_kind"] == "unsupported"
         assert out["sections"]["zt_pool"]["status"] == "ok"

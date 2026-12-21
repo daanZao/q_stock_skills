@@ -269,6 +269,15 @@
 - **fuyao 分级**：**C（唯一源，新表）**——本表唯一承载源就是 fuyao 官方 REST（没有「替换」问题）；异动原因/解读（`anomaly-analysis-*`，O4）按 D5 拍板不抓不落库。
 - **时点证据（2026-12-20 13:52–13:54 CST，隔离测试库，单轮样本）**：`qstock-scheduler abnormal-monitor` 与 `--state history` 两次真实执行，落 770 行（13 `current` + 757 `history`，**两轮无重叠**）、570 个不同 `thscode`、138 行 `stock_name IS NULL`、12 行可转债（`thscode` 以 `11`/`12` 开头）、`monitor_type` 1:634 / 2:136、`monitor_label` 全为「严重异动」、`monitor_start_date` 范围 `20230309`–`20261221`、`end_date` 范围 `20230322`–`20270104`、业务键重复 0 行；台账 2 行（`trade_date=20261220`、section `abnormal_monitor`、status `ok`、source `fuyao`、rows 13/757，`detail` 分别含 `pages=1 … coverage=20261209..20261221 upstream_total=13` 与 `pages=26 … coverage=20230309..20261207 upstream_total=757`）；`history` 第 5 页遇到 1 次 `SSL handshake timed out`，1.0 秒退避后第 1 次重试成功（`current` 0 次失败）；public 表 23→24，仅新建 `abnormal_monitor` 表/序列/索引。**未向 `qstock_prod` 写入任何行**（生产首采由操作者按手册独立执行）。离线 fixture `tests/fixtures/fuyao/abnormal_monitor_{current,history}.json` 按本次实测字段形状手写（非录制）。
 
+#### `auction_opportunity`
+
+- **含义/键**：同花顺官方 fuyao **集合竞价个股机会**（issue #341，ADR 0029）逐字落库表；业务键 `(trade_date, thscode, warn_type, warn_timestamp)`（UNIQUE 约束），表另有 `id` 主键；`warn_type`/`warn_name`/`grade`/`explain`/`related_block` 逐字落库、不二次分类、不翻译（O3）。
+- **日期轴**：`trade_date` 取**信封** `trade_date` 的 `YYYY-MM-DD` 去连字符（缺失/非法、与请求日不符 → 拒收不落库）。
+- **何时写/来源**：`qstock-scheduler auction-opportunity` 与 `close` 的 `auction_opportunity` 段（`tools_opportunity.fetch_auction_opportunity` → `FuyaoOpportunityAdapter`）；按业务键 upsert 覆盖、不删旧行；同批同键重复计数披露（`duplicates=N`）；业务键缺/非法整批拒绝。台帐 section `auction_opportunity`；时点门非交易日/09:25 前 → `planned_absent`。
+- **读方**：`query_board_data("auction_opportunity", trade_date, code=<thscode>)`。
+- **单位**：`bid_amount`/`previous_amount` 万元（元÷10000，ADR 0006）；`bid_volume`/`previous_volume` 股；`bid_change_ratio` 比率原值；`bid_price` 元。
+- **获取边界**：不做历史回补；约 42 请求/轮为用户 2026-12-21 决策接受（**待验证**：日额度/秒限额未公布）。手册 `docs/auction-opportunity-cli.md`。
+
 #### `auction_snapshot`
 
 - **含义/键**：同花顺官方数据服务（fuyao）**集合竞价快照**，业务键 `(trade_date, thscode)`（即表主键，表无 `id` 序列）；`thscode` 形如 `600519.SH`（规范大写），`ticker` 为 6 位纯代码，`name` 为上游展位名原值（`XD`/`ST` 前缀不剥离）。15 个字段逐字取上游 `item[]`：`thscode`/`ticker`/`name`/`auction_price`/`auction_pct`/`auction_volume`/`auction_amount`/`auction_unmatched`/`auction_turnover_pct`/`auction_yesterday_ratio_pct`/`auction_volume_ratio`/`pre_close_price`/`open_price`/`last_price`/`float_market_cap`（#328，Spec #309 簇 B 行 B1 与 §5.2；枚举 `AUCTION_SNAPSHOT_FIELDS`），另带 `source`（恒 `fuyao`）与 `created_at`。

@@ -621,6 +621,9 @@ BOARD_QUERY_TABLES: dict[str, tuple[str, str]] = {
     "sw_board_valuation": ("trade_date", "board_code"),
     "zt_pool": ("trade_date", "stock_code"),
     "auction_snapshot": ("trade_date", "thscode"),
+    # auction_opportunity（issue #341）：日期列 trade_date、代码列 thscode（值带交易所
+    # 后缀）；只读面，写方仍是 `qstock-scheduler auction-opportunity` / `close`。
+    "auction_opportunity": ("trade_date", "thscode"),
     "strong_stocks": ("trade_date", "stock_code"),
     "lhb_basic": ("trade_date", "stock_code"),
     "lhb_stock_detail": ("trade_date", "stock_code"),
