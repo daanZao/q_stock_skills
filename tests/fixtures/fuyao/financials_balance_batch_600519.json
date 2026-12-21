@@ -1,0 +1,60 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "5b6c7d8e9f0011a2b3c4d5e6f7081920",
+  "data": {
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "timestamp": 1759161600000,
+        "item": [
+          {
+            "thscode": "600519.SH",
+            "ticker": "600519",
+            "period": "quarterly",
+            "fiscal_year": 2025,
+            "fiscal_period": "Q3",
+            "report_date_ms": 1761840000000,
+            "period_end_ms": 1759161600000,
+            "currency": "CNY",
+            "assets_total": 310000000000.0,
+            "total_current_assets": 250000000000.0,
+            "non_current_nets_total": 60000000000.0,
+            "cash": 165000000000.0,
+            "accounts_receivable": 1200000000.0,
+            "total_debt": 56700000000.0,
+            "holder_equity_total": 253000000000.0
+          }
+        ]
+      },
+      {
+        "thscode": "000001.SZ",
+        "timestamp": 1759161600000,
+        "item": [
+          {
+            "thscode": "000001.SZ",
+            "ticker": "000001",
+            "period": "quarterly",
+            "fiscal_year": 2025,
+            "fiscal_period": "Q3",
+            "report_date_ms": 1761840000000,
+            "period_end_ms": 1759161600000,
+            "currency": "CNY",
+            "assets_total": 5925777000000.0,
+            "total_current_assets": null,
+            "non_current_nets_total": null,
+            "cash": null,
+            "accounts_receivable": null,
+            "total_debt": 5374593000000.0,
+            "holder_equity_total": 551184000000.0
+          }
+        ]
+      },
+      {
+        "thscode": "301639.SZ",
+        "timestamp": 1759161600000,
+        "item": []
+      }
+    ]
+  }
+}

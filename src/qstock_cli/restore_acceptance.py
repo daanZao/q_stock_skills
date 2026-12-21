@@ -24,10 +24,16 @@ from .qfq_backfill import _is_test_database, _write_json, database_name, db_iden
 from qstock_core.runtime.runtime_policy import is_production_enabled
 
 RESTORE_TABLE_KEYS: dict[str, tuple[tuple[str, ...], str]] = {
+    "abnormal_monitor": (("thscode", "monitor_start_date", "monitor_type"), "business_key"),
+    "auction_snapshot": (("trade_date", "thscode"), "primary_key"),
+    "balance_sheet": (("thscode", "report_period", "report_type"), "business_key"),
+    "cash_flow_statement": (("thscode", "report_period", "report_type"), "business_key"),
     "collection_log": (("id",), "primary_key"),
     "conclusions": (("subject_type", "subject_code", "trade_date", "conclusion_type"), "business_key"),
     "hot_pool": (("snap_date", "list_type", "stock_code"), "business_key"),
+    "income_statement": (("thscode", "report_period", "report_type"), "business_key"),
     "index_daily": (("index_code", "trade_date"), "business_key"),
+    "ipo_calendar": (("market", "thscode", "subscription_date"), "business_key"),
     "lhb_basic": (("trade_date", "stock_code", "lhb_reason"), "business_key"),
     "lhb_stock_detail": (("id",), "primary_key"),
     "lhb_stock_statistic": (("trade_date", "stock_code"), "business_key"),
@@ -41,6 +47,9 @@ RESTORE_TABLE_KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "stock_daily_qfq": (("stock_code", "trade_date"), "business_key"),
     "stock_daily_raw": (("stock_code", "trade_date"), "business_key"),
     "stock_list": (("stock_code",), "business_key"),
+    "stock_notice": (("thscode", "seq"), "business_key"),
+    "stock_notice_cursor": (("thscode",), "primary_key"),
+    "stock_notice_pool": (("pool_date", "stock_code"), "business_key"),
     "stock_qfq_event": (("stock_code", "ex_date"), "business_key"),
     "strong_stocks": (("trade_date", "stock_code"), "business_key"),
     "sw_board_valuation": (("trade_date", "board_code"), "business_key"),

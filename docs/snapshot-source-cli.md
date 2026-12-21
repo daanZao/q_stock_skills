@@ -73,7 +73,7 @@ qstock-scheduler snapshot --check --limit 50
   （`tencent` / `tencent_rank` / `sina`）。
 - 采集台账落 `market_snapshot` 一行（status ok/empty/error + error_kind +
   逐源 attempted_sources 明细），与核心函数 `tools_snapshot.fetch_market_snapshot` 同路径同语义；
-  写方为固定 CLI 入口（`qstock-scheduler snapshot` / `close`）；MCP 已固定 13 工具、
+  写方为固定 CLI 入口（`qstock-scheduler snapshot` / `close`）；MCP 已固定 14 工具、
   只做查询（ADR 0022），原 MCP 写工具 `fetch_market_snapshot` 已于 #238 退出。
 - 全失败按三态契约分类：`upstream_unreachable`（连接级）/ `fetch_failed`，
   exit 1；上游正常响应空结果为 `no_data_for_date`（exit 0，非故障）。

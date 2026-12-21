@@ -6,6 +6,97 @@
 BEGIN;
 SET LOCAL search_path = public;
 
+CREATE TABLE public.abnormal_monitor (
+    id bigint NOT NULL,
+    thscode text,
+    stock_name text,
+    monitor_start_date text NOT NULL,
+    end_date text,
+    monitor_type integer NOT NULL,
+    monitor_label text,
+    source text DEFAULT 'fuyao'::text NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.abnormal_monitor_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.abnormal_monitor_id_seq OWNED BY public.abnormal_monitor.id;
+CREATE TABLE public.auction_snapshot (
+    trade_date text NOT NULL,
+    thscode text NOT NULL,
+    ticker text,
+    name text,
+    auction_price real,
+    auction_pct real,
+    auction_volume bigint,
+    auction_amount double precision,
+    auction_unmatched double precision,
+    auction_turnover_pct real,
+    auction_yesterday_ratio_pct real,
+    auction_volume_ratio real,
+    pre_close_price real,
+    open_price real,
+    last_price real,
+    float_market_cap double precision,
+    source text DEFAULT 'fuyao'::text NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE public.balance_sheet (
+    id bigint NOT NULL,
+    thscode text NOT NULL,
+    report_period text NOT NULL,
+    report_type text NOT NULL,
+    fiscal_year integer,
+    fiscal_period text,
+    period_end_ms bigint,
+    report_date_ms bigint,
+    currency text,
+    assets_total double precision,
+    total_current_assets double precision,
+    non_current_nets_total double precision,
+    cash double precision,
+    accounts_receivable double precision,
+    total_debt double precision,
+    holder_equity_total double precision,
+    source text DEFAULT 'fuyao'::text NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.balance_sheet_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.balance_sheet_id_seq OWNED BY public.balance_sheet.id;
+CREATE TABLE public.cash_flow_statement (
+    id bigint NOT NULL,
+    thscode text NOT NULL,
+    report_period text NOT NULL,
+    report_type text NOT NULL,
+    fiscal_year integer,
+    fiscal_period text,
+    period_end_ms bigint,
+    report_date_ms bigint,
+    currency text,
+    act_cash_flow_net double precision,
+    invest_cash_flow_net double precision,
+    financing_cash_flow_net double precision,
+    pay_fixed_assets_etc_cash double precision,
+    pay_dividends_profits_interest_cash double precision,
+    cash_equivalents_net_addition double precision,
+    source text DEFAULT 'fuyao'::text NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.cash_flow_statement_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.cash_flow_statement_id_seq OWNED BY public.cash_flow_statement.id;
 CREATE TABLE public.collection_log (
     id bigint NOT NULL,
     trade_date character(8) NOT NULL,
@@ -63,6 +154,39 @@ CREATE SEQUENCE public.hot_pool_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.hot_pool_id_seq OWNED BY public.hot_pool.id;
+CREATE TABLE public.income_statement (
+    id bigint NOT NULL,
+    thscode text NOT NULL,
+    report_period text NOT NULL,
+    report_type text NOT NULL,
+    fiscal_year integer,
+    fiscal_period text,
+    period_end_ms bigint,
+    report_date_ms bigint,
+    currency text,
+    operating_income double precision,
+    operating_costs double precision,
+    operating_expenses double precision,
+    sales_fee double precision,
+    manage_fee double precision,
+    research_and_development_expenses double precision,
+    operating_profit double precision,
+    interest_expenses double precision,
+    profit_total double precision,
+    income_tax_expense double precision,
+    net_profit double precision,
+    parent_holder_net_profit double precision,
+    basic_eps double precision,
+    source text DEFAULT 'fuyao'::text NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.income_statement_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.income_statement_id_seq OWNED BY public.income_statement.id;
 CREATE TABLE public.index_daily (
     id bigint NOT NULL,
     index_code text NOT NULL,
@@ -88,6 +212,27 @@ CREATE SEQUENCE public.index_daily_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.index_daily_id_seq OWNED BY public.index_daily.id;
+CREATE TABLE public.ipo_calendar (
+    id bigint NOT NULL,
+    market text NOT NULL,
+    thscode text NOT NULL,
+    ticker text,
+    name text,
+    subscription_code text,
+    subscription_date text NOT NULL,
+    listing_date text,
+    issue_price numeric,
+    status text,
+    source text DEFAULT 'fuyao'::text NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.ipo_calendar_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.ipo_calendar_id_seq OWNED BY public.ipo_calendar.id;
 CREATE TABLE public.lhb_basic (
     id bigint NOT NULL,
     trade_date text NOT NULL,
@@ -368,6 +513,52 @@ CREATE TABLE public.stock_list (
     source text,
     updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE public.stock_notice (
+    id bigint NOT NULL,
+    thscode text NOT NULL,
+    seq text NOT NULL,
+    guid text,
+    title text,
+    notice_date text,
+    publish_time timestamp with time zone,
+    publish_ts double precision,
+    pc_url text,
+    type text,
+    note_type text,
+    source text DEFAULT 'fuyao'::text NOT NULL,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE public.stock_notice_cursor (
+    thscode text NOT NULL,
+    watermark_ts double precision,
+    last_ctime text,
+    last_status text,
+    last_rows integer,
+    last_fetched_at timestamp with time zone DEFAULT now() NOT NULL
+);
+CREATE SEQUENCE public.stock_notice_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.stock_notice_id_seq OWNED BY public.stock_notice.id;
+CREATE TABLE public.stock_notice_pool (
+    id bigint NOT NULL,
+    pool_date text NOT NULL,
+    stock_code text NOT NULL,
+    thscode text NOT NULL,
+    sources text NOT NULL,
+    amount_rank integer,
+    created_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE SEQUENCE public.stock_notice_pool_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+ALTER SEQUENCE public.stock_notice_pool_id_seq OWNED BY public.stock_notice_pool.id;
 CREATE TABLE public.stock_qfq_event (
     stock_code text NOT NULL,
     ex_date text NOT NULL,
@@ -462,10 +653,15 @@ CREATE SEQUENCE public.zt_pool_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.zt_pool_id_seq OWNED BY public.zt_pool.id;
+ALTER TABLE ONLY public.abnormal_monitor ALTER COLUMN id SET DEFAULT nextval('public.abnormal_monitor_id_seq'::regclass);
+ALTER TABLE ONLY public.balance_sheet ALTER COLUMN id SET DEFAULT nextval('public.balance_sheet_id_seq'::regclass);
+ALTER TABLE ONLY public.cash_flow_statement ALTER COLUMN id SET DEFAULT nextval('public.cash_flow_statement_id_seq'::regclass);
 ALTER TABLE ONLY public.collection_log ALTER COLUMN id SET DEFAULT nextval('public.collection_log_id_seq'::regclass);
 ALTER TABLE ONLY public.conclusions ALTER COLUMN id SET DEFAULT nextval('public.conclusions_id_seq'::regclass);
 ALTER TABLE ONLY public.hot_pool ALTER COLUMN id SET DEFAULT nextval('public.hot_pool_id_seq'::regclass);
+ALTER TABLE ONLY public.income_statement ALTER COLUMN id SET DEFAULT nextval('public.income_statement_id_seq'::regclass);
 ALTER TABLE ONLY public.index_daily ALTER COLUMN id SET DEFAULT nextval('public.index_daily_id_seq'::regclass);
+ALTER TABLE ONLY public.ipo_calendar ALTER COLUMN id SET DEFAULT nextval('public.ipo_calendar_id_seq'::regclass);
 ALTER TABLE ONLY public.lhb_basic ALTER COLUMN id SET DEFAULT nextval('public.lhb_basic_id_seq'::regclass);
 ALTER TABLE ONLY public.lhb_stock_detail ALTER COLUMN id SET DEFAULT nextval('public.lhb_stock_detail_id_seq'::regclass);
 ALTER TABLE ONLY public.lhb_stock_statistic ALTER COLUMN id SET DEFAULT nextval('public.lhb_stock_statistic_id_seq'::regclass);
@@ -475,8 +671,24 @@ ALTER TABLE ONLY public.market_boards ALTER COLUMN id SET DEFAULT nextval('publi
 ALTER TABLE ONLY public.market_indices ALTER COLUMN id SET DEFAULT nextval('public.market_indices_id_seq'::regclass);
 ALTER TABLE ONLY public.market_snapshot ALTER COLUMN id SET DEFAULT nextval('public.market_snapshot_id_seq'::regclass);
 ALTER TABLE ONLY public.news_items ALTER COLUMN id SET DEFAULT nextval('public.news_items_id_seq'::regclass);
+ALTER TABLE ONLY public.stock_notice ALTER COLUMN id SET DEFAULT nextval('public.stock_notice_id_seq'::regclass);
+ALTER TABLE ONLY public.stock_notice_pool ALTER COLUMN id SET DEFAULT nextval('public.stock_notice_pool_id_seq'::regclass);
 ALTER TABLE ONLY public.strong_stocks ALTER COLUMN id SET DEFAULT nextval('public.strong_stocks_id_seq'::regclass);
 ALTER TABLE ONLY public.zt_pool ALTER COLUMN id SET DEFAULT nextval('public.zt_pool_id_seq'::regclass);
+ALTER TABLE ONLY public.abnormal_monitor
+    ADD CONSTRAINT abnormal_monitor_key UNIQUE (thscode, monitor_start_date, monitor_type);
+ALTER TABLE ONLY public.abnormal_monitor
+    ADD CONSTRAINT abnormal_monitor_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.auction_snapshot
+    ADD CONSTRAINT auction_snapshot_pkey PRIMARY KEY (trade_date, thscode);
+ALTER TABLE ONLY public.balance_sheet
+    ADD CONSTRAINT balance_sheet_code_period_type_key UNIQUE (thscode, report_period, report_type);
+ALTER TABLE ONLY public.balance_sheet
+    ADD CONSTRAINT balance_sheet_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.cash_flow_statement
+    ADD CONSTRAINT cash_flow_statement_code_period_type_key UNIQUE (thscode, report_period, report_type);
+ALTER TABLE ONLY public.cash_flow_statement
+    ADD CONSTRAINT cash_flow_statement_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.collection_log
     ADD CONSTRAINT collection_log_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.conclusions
@@ -487,10 +699,18 @@ ALTER TABLE ONLY public.hot_pool
     ADD CONSTRAINT hot_pool_date_type_code_key UNIQUE (snap_date, list_type, stock_code);
 ALTER TABLE ONLY public.hot_pool
     ADD CONSTRAINT hot_pool_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.income_statement
+    ADD CONSTRAINT income_statement_code_period_type_key UNIQUE (thscode, report_period, report_type);
+ALTER TABLE ONLY public.income_statement
+    ADD CONSTRAINT income_statement_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.index_daily
     ADD CONSTRAINT index_daily_code_date_key UNIQUE (index_code, trade_date);
 ALTER TABLE ONLY public.index_daily
     ADD CONSTRAINT index_daily_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.ipo_calendar
+    ADD CONSTRAINT ipo_calendar_key UNIQUE (market, thscode, subscription_date);
+ALTER TABLE ONLY public.ipo_calendar
+    ADD CONSTRAINT ipo_calendar_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.lhb_basic
     ADD CONSTRAINT lhb_basic_date_code_reason_key UNIQUE (trade_date, stock_code, lhb_reason);
 ALTER TABLE ONLY public.lhb_basic
@@ -533,6 +753,18 @@ ALTER TABLE ONLY public.stock_daily_raw
     ADD CONSTRAINT stock_daily_raw_pkey PRIMARY KEY (stock_code, trade_date);
 ALTER TABLE ONLY public.stock_list
     ADD CONSTRAINT stock_list_pkey PRIMARY KEY (stock_code);
+ALTER TABLE ONLY public.stock_notice
+    ADD CONSTRAINT stock_notice_business_key UNIQUE (thscode, seq);
+ALTER TABLE ONLY public.stock_notice_cursor
+    ADD CONSTRAINT stock_notice_cursor_pkey PRIMARY KEY (thscode);
+ALTER TABLE ONLY public.stock_notice
+    ADD CONSTRAINT stock_notice_guid_key UNIQUE (guid);
+ALTER TABLE ONLY public.stock_notice
+    ADD CONSTRAINT stock_notice_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.stock_notice_pool
+    ADD CONSTRAINT stock_notice_pool_date_code_key UNIQUE (pool_date, stock_code);
+ALTER TABLE ONLY public.stock_notice_pool
+    ADD CONSTRAINT stock_notice_pool_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.stock_qfq_event
     ADD CONSTRAINT stock_qfq_event_pkey PRIMARY KEY (stock_code, ex_date);
 ALTER TABLE ONLY public.strong_stocks
@@ -549,6 +781,14 @@ ALTER TABLE ONLY public.zt_pool
     ADD CONSTRAINT zt_pool_date_type_code_key UNIQUE (trade_date, pool_type, stock_code);
 ALTER TABLE ONLY public.zt_pool
     ADD CONSTRAINT zt_pool_pkey PRIMARY KEY (id);
+CREATE INDEX idx_abnormal_monitor_end ON public.abnormal_monitor USING btree (end_date);
+CREATE INDEX idx_abnormal_monitor_start ON public.abnormal_monitor USING btree (monitor_start_date);
+CREATE INDEX idx_abnormal_monitor_thscode ON public.abnormal_monitor USING btree (thscode);
+CREATE INDEX idx_auction_snapshot_ticker ON public.auction_snapshot USING btree (ticker);
+CREATE INDEX idx_balance_sheet_code ON public.balance_sheet USING btree (thscode);
+CREATE INDEX idx_balance_sheet_period ON public.balance_sheet USING btree (report_period);
+CREATE INDEX idx_cash_flow_statement_code ON public.cash_flow_statement USING btree (thscode);
+CREATE INDEX idx_cash_flow_statement_period ON public.cash_flow_statement USING btree (report_period);
 CREATE INDEX idx_collection_log_date ON public.collection_log USING btree (trade_date);
 CREATE INDEX idx_collection_log_section ON public.collection_log USING btree (section, trade_date);
 CREATE INDEX idx_collection_log_status ON public.collection_log USING btree (status);
@@ -558,8 +798,13 @@ CREATE INDEX idx_conclusions_type ON public.conclusions USING btree (conclusion_
 CREATE INDEX idx_hot_pool_code ON public.hot_pool USING btree (stock_code);
 CREATE INDEX idx_hot_pool_date ON public.hot_pool USING btree (snap_date);
 CREATE INDEX idx_hot_pool_type ON public.hot_pool USING btree (list_type);
+CREATE INDEX idx_income_statement_code ON public.income_statement USING btree (thscode);
+CREATE INDEX idx_income_statement_period ON public.income_statement USING btree (report_period);
 CREATE INDEX idx_index_daily_code ON public.index_daily USING btree (index_code);
 CREATE INDEX idx_index_daily_date ON public.index_daily USING btree (trade_date);
+CREATE INDEX idx_ipo_calendar_listing_date ON public.ipo_calendar USING btree (listing_date);
+CREATE INDEX idx_ipo_calendar_subscription_date ON public.ipo_calendar USING btree (subscription_date);
+CREATE INDEX idx_ipo_calendar_ticker ON public.ipo_calendar USING btree (ticker);
 CREATE INDEX idx_lhb_basic_code ON public.lhb_basic USING btree (stock_code);
 CREATE INDEX idx_lhb_basic_date ON public.lhb_basic USING btree (trade_date);
 CREATE INDEX idx_lhb_detail_basic ON public.lhb_stock_detail USING btree (lhb_basic_id);
@@ -585,6 +830,11 @@ CREATE INDEX idx_news_items_subject ON public.news_items USING btree (subject_ty
 CREATE INDEX idx_qfq_backfill_commit_stock ON public.qfq_backfill_commit USING btree (stock_code);
 CREATE INDEX idx_stock_daily_qfq_date ON public.stock_daily_qfq USING btree (trade_date);
 CREATE INDEX idx_stock_daily_raw_date ON public.stock_daily_raw USING btree (trade_date);
+CREATE INDEX idx_stock_notice_date ON public.stock_notice USING btree (notice_date);
+CREATE INDEX idx_stock_notice_pool_code ON public.stock_notice_pool USING btree (stock_code);
+CREATE INDEX idx_stock_notice_pool_date ON public.stock_notice_pool USING btree (pool_date);
+CREATE INDEX idx_stock_notice_publish ON public.stock_notice USING btree (thscode, publish_ts DESC);
+CREATE INDEX idx_stock_notice_thscode ON public.stock_notice USING btree (thscode);
 CREATE INDEX idx_strong_stocks_code ON public.strong_stocks USING btree (stock_code);
 CREATE INDEX idx_strong_stocks_date ON public.strong_stocks USING btree (trade_date);
 CREATE INDEX idx_sw_board_valuation_code ON public.sw_board_valuation USING btree (board_code);

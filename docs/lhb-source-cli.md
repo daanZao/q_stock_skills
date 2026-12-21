@@ -207,7 +207,7 @@ fetch/backfill 模式 JSON 示例：
 - **turnover_rate**：仅披露原因为"日/当日换手率达到X%"时可从文本提取实际
   值；其余情形（振幅/偏离值等）置 null。
 - **lhb_stock_statistic**：**库内自算**（issue #114 定稿，spec 冲突修正）——
-  CLI `lhb`/`close`（固定 CLI 写入口；MCP 固定 13 工具只做查询，ADR 0022）落 lhb_basic 后由
+  CLI `lhb`/`close`（固定 CLI 写入口；MCP 固定 14 工具只做查询，ADR 0022）落 lhb_basic 后由
   `repository.recompute_lhb_statistic` 以**近 60 日历日窗口**（含当日，
   承接原新浪 ggtj「近 60 日」窗口语义）按股聚合：appear=窗口行数（业务键含
   lhb_reason，同股当日多榜单各计一次）、买/卖/净额=窗口合计（万元）。

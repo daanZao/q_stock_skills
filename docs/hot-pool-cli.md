@@ -4,7 +4,7 @@
 写入决策见 `docs/adr/0025-hot-pool-snapshot-at-collection-time.md`；接口一手调研见
 `docs/research/2026-12-19-ths-hot-list-fuyao-api.md`。
 
-> 职责时点（#238/#292）：CLI 是市场数据与 schema 的固定写入口；MCP 固定 13 工具、只做
+> 职责时点（#238/#292）：CLI 是市场数据与 schema 的固定写入口；MCP 固定 14 工具、只做
 > 查询，`hot_pool` 暂无 MCP 查询面（消费方另立票）。
 
 ## 适用场景
@@ -112,7 +112,7 @@ qstock-scheduler hotpool --list skyrocket    # 仅飙升榜
 
 ## 数据库变更脚本与回滚（AGENTS.md 数据库纪律）
 
-- 新库：`scripts/qstock_schema.sql`（已按 23 表重生成）或 `qstock-scheduler init`。
+- 新库：`scripts/qstock_schema.sql`（已按 32 表重生成）或 `qstock-scheduler init`。
 - 存量库迁移（幂等，`CREATE TABLE/INDEX IF NOT EXISTS`）：
 
 ```bash

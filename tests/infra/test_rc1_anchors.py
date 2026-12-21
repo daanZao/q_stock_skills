@@ -5,10 +5,16 @@ from tests.support.fixtures import REPO_ROOT
 ROOT = REPO_ROOT
 ANCHOR = ROOT / "docs" / "contracts" / "qstock-rc1-database-anchor.json"
 EXPECTED_KEYS = {
+    "abnormal_monitor": ["thscode", "monitor_start_date", "monitor_type"],
+    "auction_snapshot": ["trade_date", "thscode"],
+    "balance_sheet": ["thscode", "report_period", "report_type"],
+    "cash_flow_statement": ["thscode", "report_period", "report_type"],
     "collection_log": ["id"],
     "conclusions": ["subject_type", "subject_code", "trade_date", "conclusion_type"],
     "hot_pool": ["snap_date", "list_type", "stock_code"],
+    "income_statement": ["thscode", "report_period", "report_type"],
     "index_daily": ["index_code", "trade_date"],
+    "ipo_calendar": ["market", "thscode", "subscription_date"],
     "lhb_basic": ["trade_date", "stock_code", "lhb_reason"],
     "lhb_stock_detail": ["id"],
     "lhb_stock_statistic": ["trade_date", "stock_code"],
@@ -22,6 +28,9 @@ EXPECTED_KEYS = {
     "stock_daily_qfq": ["stock_code", "trade_date"],
     "stock_daily_raw": ["stock_code", "trade_date"],
     "stock_list": ["stock_code"],
+    "stock_notice": ["thscode", "seq"],
+    "stock_notice_cursor": ["thscode"],
+    "stock_notice_pool": ["pool_date", "stock_code"],
     "stock_qfq_event": ["stock_code", "ex_date"],
     "strong_stocks": ["trade_date", "stock_code"],
     "sw_board_valuation": ["trade_date", "board_code"],

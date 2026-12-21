@@ -1,7 +1,9 @@
 {
   "cli": {
-    "command_count": 29,
+    "command_count": 34,
     "commands": [
+      "abnormal-monitor",
+      "auction-snapshot",
       "backfill",
       "baostock-lock",
       "close",
@@ -10,10 +12,12 @@
       "derived-replay",
       "direct-export",
       "direct-restore",
+      "financials-store",
       "fundamentals",
       "hotpool",
       "index",
       "init",
+      "ipo-calendar",
       "lhb",
       "limitpool",
       "morning",
@@ -28,6 +32,7 @@
       "restore-verify",
       "snapshot",
       "stock-list",
+      "stock-notice",
       "sw-boards",
       "sw-dict",
       "sw-meta"

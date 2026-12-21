@@ -1,0 +1,6 @@
+{
+  "code": 4001,
+  "message": "User quota exceeded: rate_limited; 请求过快，请降低请求频率并退避重试",
+  "request_id": "22222222222222222222222222222222",
+  "data": null
+}

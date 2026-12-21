@@ -30,6 +30,8 @@ MANUAL = ROOT / "docs" / "mcp-pg-role.md"
 ROLE = "qstock_mcp"
 
 READ_ONLY_TABLES = (
+    "abnormal_monitor",
+    "auction_snapshot",
     "stock_daily_qfq",
     "qfq_backfill_commit",
     "index_daily",
@@ -39,6 +41,10 @@ READ_ONLY_TABLES = (
     "sw_board_valuation",
     "zt_pool",
     "hot_pool",
+    "ipo_calendar",
+    "income_statement",
+    "balance_sheet",
+    "cash_flow_statement",
     "strong_stocks",
     "lhb_basic",
     "lhb_stock_detail",
@@ -48,6 +54,9 @@ READ_ONLY_TABLES = (
     "sw_industry_class",
     "sw_industry_meta",
     "collection_log",
+    "stock_notice",
+    "stock_notice_cursor",
+    "stock_notice_pool",
 )
 WRITE_TABLES = ("news_items", "conclusions")
 DENIED_TABLES = ("stock_daily_raw", "stock_qfq_event", "stock_list")

@@ -86,6 +86,42 @@
   ADR 0027 §2）。席位端点 `dragon-tiger-stock-institution` 只给
   `{name, department_id}` 索引 + `org_*` 机构聚合金额、**无逐席金额**，且
   `department_id` 不是交易所 `seat_code` → **不承载 `lhb_stock_detail`**（ADR 0027）。
+
+- **打新日历（issue #332，Spec #309 D7 拍板）**：`GET /api/a-share/ipo/calendar-list`
+  两个**必填** query —— `market` ∈ `sh_sz`/`bj`、`status` ∈ `upcoming`/`subscribable`/
+  `awaiting_listing` → 每轮 2 × 3 = **6 请求**（每日一次、串行）；`data = {market,
+  status, item[]}`（无分页；`market`/`status` 回显查询参数，与请求不符即拒收）；
+  `item[]` 字段逐字 `thscode/ticker/name/subscription_code/subscription_date/
+  listing_date/issue_price`（2026-12-20 单样本实测）。落库映射 `map_ipo_calendar_rows`
+  （`IPO_CALENDAR_FIELDS` 9 列：入参 `market`/`status` + 7 个上游字段）：
+  `subscription_date` 与 `listing_date` 由 `yyyy-MM-dd` 规范化为 `yyyymmdd`，
+  `listing_date` 上游 `null`（未确定）→ NULL **不补造**；**`issue_price` 单位是元**
+  （价格不是金额，ADR 0006 万元约定不适用、不换算）；`thscode`/`subscription_date`
+  是业务键，缺/非法**整组拒绝**（不伪造键）。深度未写 → 按天采即积累、不可回补。
+- **异动监控（issue #330，Spec #309 D4）**：`GET /api/a-share/special-data/abnormal-monitor-list`
+  （`state=current` 当前在监 | `history` 历史在监、`page`、`size` 1..30 缺省 30；实测
+  `size=31` → `code=1003`）。`data = {item[], pagination:{page, size, total, has_next}}`，
+  **`pagination.total` 可为 null——不把 total 当完整集合**，串行翻页唯一依据
+  `pagination.has_next=false`（非布尔即报错不静默截断）。`item[]` 6 字段：`thscode`
+  （含交易所后缀，样本含转债）/`name`（可 null）/`start_date_ms`/`end_date_ms`/
+  `monitor_type`（原始业务类型码，实测 1/2）/`monitor_label`（实测恒「严重异动」）。
+  落库口径（`map_abnormal_monitor_rows`，`ABNORMAL_MONITOR_FIELDS` 7 列）：
+  `monitor_type`/`monitor_label` **逐字保留、不二次分类**（O1/O3 混合：交易所认定 + 平台
+  归类）；`start_date_ms`/`end_date_ms` 按 `Asia/Shanghai` 折算成 `yyyymmdd`
+  （`monitor_start_date` 是业务键、缺失整轮拒绝；`end_date` 可空、上游 null → NULL）；
+  `thscode`/`name` 上游 null 原样 NULL 不补造；`source` 恒 `'fuyao'`。
+- **集合竞价快照（issue #328，Spec #309 簇 B 行 B1 / §5.2）**：
+  `GET /api/a-share/auction/snapshot?stage=final&thscodes=a,b,c`，`thscodes` ≤100 个
+  token（**去重前校验**）→ 全市场 5,500+ 代码 = ≥55 请求/轮；`stage=live` 一律不发
+  请求（只落 `final`）。响应 `data = {timestamp, auction_phase, data_status, total,
+  item[]}`，`timestamp` 是**响应组装时刻**不是行情时间、响应里**没有任何日期字段**
+  （实测 2026-12-20 周日 14:00 CST 仍返回 `code=0` + `data_status=final` + 上一交易日
+  的 2 行 → 日期轴必须由**本地交易日历**判定，门在 `tools_auction`，不在这里）。
+  `item[]` 15 字段逐字映射（`map_auction_snapshot_rows`）：`auction_volume` 上游是
+  带小数的**手** → round(×100) 落股（自相矛盾行置 NULL 并计数）、`auction_amount`/`float_market_cap` 元 → 万元、`*_pct` 是
+  **百分数值**原值直传、`auction_unmatched` 原值不换算（单位待验证）。
+  契约与实测样本条件见常量 `AUCTION_SNAPSHOT_PATH` 上方注释；手册
+  `docs/auction-snapshot-cli.md`。
 **数据源纪律（ADR 0024 决策 7；官方只写机制、一个数值都不公布）**：#312 起串行节流、
 `(1,2,4)` 秒两份有界退避预算、`daily_limited`/`2003`/其余 `1xxx`/`2xxx` 立即致命不重试
 这些**未验证缺省**与「待验证」措辞随传输内核下沉 `qstock_core/runtime/fuyao.py` 模块头注，
@@ -113,13 +149,21 @@ adjustment-factors`，**只读事后旁证**，不写 `stock_qfq_event`、不参
 与 `docs/research/2026-12-18-fuyao-hithink-finance-api.md`；
 本交付零真实上游请求，指数快照的逐字段名与复权事件端点路径前缀仍属**待验证**。
 
+**个股公告列表（issue #329，Spec #309 簇 D D1'/§5.3，拍板 D3）**：`GET /api/news/notice/list`
+按票（`thscode` 必填）、`ctime` 向下翻页、`limit` 1..100。只落**列表元数据 + 原文链接**；
+`notice/detail` 的 `summary.items[]` 与 `monthly_report_interpretation...` 是上游生成解读
+（O4）→ 不请求、不落库（D5）。游标、池快照与覆盖边界见 `sql/032_stock_notice.sql`、
+`tools_notice.py` 与 `docs/stock-notice-cli.md`。
+
 """
 
 import logging
+import math
 import re
 import urllib.parse
 import urllib.request  # 既有测试经本模块 patch urlopen（monkeypatch urllib.request）
 from datetime import datetime, timedelta, timezone
+from typing import Sequence
 from ._num import _first, _int, _num, _wan
 from qstock_core.domain.errors import FetchError
 # 传输内核再导出（#312 下沉 core）：常量与入口保持原有引用点可用，行为零漂移。
@@ -182,6 +226,115 @@ LHB_FUYAO_SWITCH_DATE = "20261221"
 
 HOT_LIST_PERIOD = "day"
 HOT_LIST_LIMIT = 100  # 官方 `limit` 取值范围 1..100、默认 30，取上限一次取全
+
+
+# 打新日历端点（issue #332，Spec #309 簇 E / D7 拍板）：同花顺官方 fuyao
+# `GET /api/a-share/ipo/calendar-list`。**两个查询参数都必填**：`market` ∈
+# `sh_sz`（沪深）/ `bj`（北交所）、`status` ∈ `upcoming`（即将申购）/
+# `subscribable`（可申购）/ `awaiting_listing`（待上市）→ 每轮 2 × 3 = **6 请求**，
+# 每日一次、串行、相邻请求最短间隔 0.5 秒（继承 ADR 0024 的未验证缺省，待验证）。
+# 2026-12-20 13:36–13:40 CST 单样本实测（3 次请求：`sh_sz/upcoming`、`bj/upcoming`、
+# `sh_sz/awaiting_listing`，串行 1.5 s 间隔，HTTP 200 全部 `code=0`）：
+#   `data = {market, status, item[]}`（**无分页**、无 `date_ms`/排序参数；`market`/
+#   `status` 回显查询参数），`item[]` 字段逐字：
+#   `thscode`（如 `301698.SZ` / `920316.BJ`，样本恒有值，业务键）/
+#   `ticker`（6 位代码）/`name`（展示名原值）/`subscription_code`（申购代码，可与
+#   `ticker` 不同：`688815.SH` 实测为 `787815`）/`subscription_date`（`yyyy-MM-dd`）/
+#   `listing_date`（`yyyy-MM-dd` 或 `null` = 未确定）/`issue_price`（数值、单位**元**，
+#   实测 `28.08`/`88.7`，未定价为 `null`）。
+# 深度：官方文档未写历史深度 → **按天采即积累；过去的新股日历不可回补**（本票不做
+# 历史回补）。`issue_price` 是价格不是金额 → ADR 0006 的万元约定不适用、不 ÷10000。
+IPO_CALENDAR_PATH = "/api/a-share/ipo/calendar-list"
+IPO_MARKETS = ("sh_sz", "bj")
+IPO_STATUSES = ("upcoming", "subscribable", "awaiting_listing")
+_IPO_MARKET_LABELS = {"sh_sz": "沪深", "bj": "北交所"}
+_IPO_STATUS_LABELS = {
+    "upcoming": "即将申购",
+    "subscribable": "可申购",
+    "awaiting_listing": "待上市",
+}
+
+# ---------------------------------------------------------------- 异动监控（#330，Spec #309 D4）
+# 官方契约（2026-12-20 真实探针复核，请求条件与结果见手册 docs/abnormal-monitor-cli.md）：
+# - `GET /api/a-share/special-data/abnormal-monitor-list`（信封/认证/失败分派同三池）；
+# - query：`state`（`current` 当前在监 | `history` 历史在监；缺省 `current`）、`page`（>=1）、
+#   `size`（**1..30**，缺省 30；实测 `size=31` → `code=1003`「size is out of range」）；
+# - 响应 `data = {item[], pagination:{page, size, total, has_next}}`；**`pagination.total`
+#   可为 null**——**不把 total 当完整集合**，翻页唯一依据是 `has_next`；`has_next` 非布尔
+#   → 报错不静默截断；`data`/`data.item`/`data.pagination` 缺失同样报错不当空；
+# - `item[]` 实测 6 字段：`thscode`（含交易所后缀，样本还含转债 `123270.SZ`）/`name`
+#   （可 null）/`start_date_ms`/`end_date_ms`（毫秒戳，实测为上海时区零点）/`monitor_type`
+#   （实测取 1/2）/`monitor_label`（实测恒「严重异动」）；`monitor_type`/`monitor_label`
+#   两列**逐字原样落库、不二次分类**（O1/O3 混合：交易所认定 + 平台归类）。
+ABNORMAL_MONITOR_PATH = "/api/a-share/special-data/abnormal-monitor-list"
+ABNORMAL_MONITOR_STATES = ("current", "history")
+ABNORMAL_MONITOR_PAGE_SIZE = 30  # 官方 `size` 取值范围 1..30，取上限减少请求数
+# 防御：60×30=1800 行 > 实测 history 757 行（2026-12-20 单轮样本）；超限报错不静默截断
+ABNORMAL_MONITOR_MAX_PAGES = 60
+
+# 个股公告列表（issue #329，Spec #309 簇 D D1'/§5.3 拍板 D3）：同花顺官方
+# `GET /api/news/notice/list`——只落公告**列表元数据 + 原文链接**，`notice/detail` 的
+# `summary.items[]`/`monthly_report_interpretation...` 是上游生成解读（O4）→
+# **不请求、不落库**（D5 已拍）。
+# 上游形状（2026-12-20 探针实测：`600519.SH` 两次串行请求——`limit=5` 不带 ctime、
+# 再带上一响应的 `next_ctime`，单轮样本，不外推深度/限流）：
+# - `thscode` **必填**（如 `600519.SH`）→ 全市场 5,500 只 = 5,500 请求/日不可行，
+#   只按重点池逐票查（池外公司的公告本库没有）；
+# - `ctime` 是**向下翻更早一页**的分页入参（实测传上一响应 `next_ctime` 返回更早
+#   日期的公告），不是「从某时刻起的新增」游标；
+# - `limit` 1..100（官方默认 20）；本适配器缺省取上限 100 减少请求数；
+# - `data = {is_classify, items[], next_ctime, total, types[]}`；`items[]` 8 字段
+#   `seq/guid/title/time/date/type/pc_url/note_type`——**item 内没有 `thscode`
+#   （thscode 是查询入参），也没有逐条 `ctime`**（增量水位取该票已见最新公告的 `time`，
+#   设计见 `src/qstock_cli/sql/032_stock_notice.sql` 的 `stock_notice_cursor`）；
+# - `time` 与 `next_ctime` 都是**科学计数法 epoch 秒字符串**（如 `1.795795606696029E9`
+#   → 2026-11-27T16:06:46Z；`date` 是上海自然日 `yyyy-mm-dd`）；**实测 `time` 的整数部分
+#   是日期级 epoch（东八区零点附近）、小数部分与 `seq` 末 6 位一致**（`seq=60715751` →
+#   `.715751`）→ 它只是可排序的时点键，不保证是精确到分秒的发布时间（待验证；本适配器
+#   原样换算 `publish_time`、原值存 `publish_ts`，不解读语义）；
+# - `total` 是参考值：同一票 `limit=5` 不传 ctime 得 919、传 ctime 得 914 → **随游标
+#   变化，不可当精确计数、不许用来算页数或家数**（本适配器不返回它）。
+NOTICE_LIST_PATH = "/api/news/notice/list"
+NOTICE_PAGE_LIMIT = 100  # 官方 `limit` 1..100（默认 20），取上限减少请求数
+NOTICE_LIMIT_MIN = 1
+_NOTICE_THSCODE_RE = re.compile(r"^[0-9]{6}\.(?:SH|SZ|BJ)$")
+
+# 集合竞价快照端点（issue #328，Spec #309 簇 B 行 B1 / §5.2，D2 拍板「做，数据可以全面
+# 一点」）：`GET /api/a-share/auction/snapshot?stage=final|live&thscodes=a,b,c`。
+# - `thscodes` ≤ **100 个 token（去重前校验）**：超 100 直接 4xx/参数错，故全市场
+#   5,500+ 代码 = **≥55 请求/轮**（`AUCTION_BATCH_MAX = 100`，`tools_auction` 分批）。
+# - `stage`：`live`（未定盘）| `final`（定盘后）。**只落 `final`**——`live` 不落库，
+#   否则同日多行/半截数据覆盖真值；本适配器在发请求前就拒绝 `live`。
+# - 响应 `data = {timestamp, auction_phase, data_status, total, item[]}`：`timestamp` 是
+#   **响应组装时刻**（实测 2026-12-20 14:00 CST = 1797746302857，与请求时刻同刻），
+#   **不是行情时间**；`auction_phase`（实测 `closed`）与 `data_status`（实测 `final`）
+#   只透传披露、不参与日期判定、不落列。响应**没有任何日期字段** → 日期轴 `trade_date`
+#   一律取**本地交易日历判定**（`qstock_core.utils.dates.is_trading_day`，门在
+#   `tools_auction.fetch_auction_snapshot`）。实测定性**待验证**：2026-12-20（周日）
+#   14:00 CST 上游仍返回 `code=0` + `data_status=final` + `auction_phase=closed` + 2 行
+#   （上一交易日快照）→ 非交易日/未定盘时点若不设门就会把旧竞价盖到新 `trade_date`。
+# - `item[]` 15 字段逐字：`thscode`/`ticker`/`name`/`auction_price`/`auction_pct`/
+#   `auction_volume`/`auction_amount`/`auction_unmatched`/`auction_turnover_pct`/
+#   `auction_yesterday_ratio_pct`/`auction_volume_ratio`/`pre_close_price`/`open_price`/
+#   `last_price`/`float_market_cap`（2026-12-20 单次真实样本 2/2 行全部出现，无一缺失）。
+# - 单位（换算只在 `map_auction_snapshot_rows`，ADR 0006/0008）：
+#   `auction_volume` **上游是手、且可带小数** → `round(手 × 100)` 落**股**（2026-12-20
+#   共 11 行 / 9 只证券的样本：沪深 4 只与北交所 4 只的
+#   `auction_amount/auction_price/auction_volume` 全部 == 100，且「手×100 ÷
+#   (float_market_cap/last_price) ×100」与 `auction_turnover_pct` 自洽；北交所最小
+#   申报 1 股 → 出现 58.79 / 156.75 这种两位小数手，故**不能 `_int` 截断**）；
+#   **异常行**：同批 1/11 行（`920097.BJ` N泓毅，新股上市首日）的额与「量已是股」
+#   自洽（额/价 = 958,000 = 原量）→ 上游自相矛盾 → 映射层把 `auction_volume` 置 NULL
+#   并计数披露 `volume_unit_anomalies`（不写一个可能错 100 倍的值）。
+#   `auction_amount`/`float_market_cap` 元 → **万元**（÷10000）；
+#   `auction_pct` 是**百分数值**（(auction_price - pre_close_price)/pre_close_price*100
+#   = 0.2422 / -0.2547 与响应逐字相等）→ 原值直传；`auction_unmatched` 可负（实测
+#   -1978.0），**上游原值不换算、单位未证实（待验证）**。
+# - 不可回补（ADR 0025 同族）：竞价只在时点可读，错过就是没有；没跑过的交易日没有行。
+AUCTION_SNAPSHOT_PATH = "/api/a-share/auction/snapshot"
+AUCTION_STAGE_FINAL = "final"
+AUCTION_STAGES = ("live", "final")
+AUCTION_BATCH_MAX = 100  # 官方 `thscodes` ≤100 个 token（去重前校验）
 
 # 股票清单（issue #311，Spec #300 D2）：同花顺官方 `meta/tickers/list`。
 # 官方契约（2026-12-20 复核 + #302 实采样本，见
@@ -587,6 +740,369 @@ def map_hot_list_rows(
             }
         )
     return rows
+
+
+def _ipo_date(value, *, field: str, context: str) -> str | None:
+    """打新日历日期字段 → `yyyymmdd`（上游给 `yyyy-MM-dd`，也接受 `yyyymmdd`）。
+
+    空/None → None（不伪造）。**非空但形态不可解 → 抛 `FetchError`**：上游改了日期
+    形态属契约不符，不静默当缺失（否则会把未确定日期误当已确定 NULL）。
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    digits = text.replace("-", "")
+    if len(digits) == 8 and digits.isdigit():
+        try:
+            datetime.strptime(digits, "%Y%m%d")
+        except ValueError:
+            pass
+        else:
+            return digits
+    raise FetchError(
+        f"fuyao {context} {field}={value!r} 不是 yyyy-MM-dd/yyyymmdd 日期："
+        "上游字段形态与契约不符，不伪造日期"
+    )
+
+
+def map_ipo_calendar_rows(
+    items: list[dict], market: str = "sh_sz", status: str = "upcoming"
+) -> list[dict]:
+    """fuyao 打新日历 `item[]` → `ipo_calendar` 落库行（产出全部 9 列 `IPO_CALENDAR_FIELDS`）。
+
+    上游 `GET /api/a-share/ipo/calendar-list`（#332，Spec #309 D7；2026-12-20 单样本
+    实测字段形状）。字段映射（库列 ← 上游）：
+
+    | 库列 | 上游 | 说明 |
+    | --- | --- | --- |
+    | `market` | 入参 | `sh_sz`（沪深）/ `bj`（北交所） |
+    | `status` | 入参 | `upcoming` / `subscribable` / `awaiting_listing`（阶段查询原值） |
+    | `thscode` | `thscode` | 上游原值（`301698.SZ`）；**业务键**；缺/空白 → **整组拒绝**（不伪造键）|
+    | `ticker` | `ticker` | 6 位代码；缺/空白 → None |
+    | `name` | `name` | 上游展示名原值（不过滤 ST、不规范化） |
+    | `subscription_code` | `subscription_code` | 申购代码（可与 `ticker` 不同）；缺/空白 → None |
+    | `subscription_date` | `subscription_date` | `yyyy-MM-dd`→`yyyymmdd`；**业务键 + 日期主轴**；缺/非法 → **整组拒绝** |
+    | `listing_date` | `listing_date` | `yyyy-MM-dd`→`yyyymmdd`；上游 `null`（未确定）→ None，**不补造**；非法形态 → 报错 |
+    | `issue_price` | `issue_price` | 发行价，**单位「元」**（价格不是金额：ADR 0006 的万元约定不适用，**不 ÷10000**）；`null` → None |
+
+    - 同一只票在 `upcoming`/`subscribable`/`awaiting_listing` 三个查询里会重复返回 →
+      落库一律幂等 upsert（业务键 `(market, thscode, subscription_date)`；
+      `status` 只作列，见 `repository.upsert_ipo_calendar`）。同组内业务键重复由
+      写库层 last-wins 去重。
+    - 上游不给的字段（中签率 / 上市涨幅等）**不落列也不伪造**。
+    """
+    if market not in IPO_MARKETS:
+        raise ValueError(
+            f"未知 market: {market!r}（可选: {', '.join(IPO_MARKETS)}）"
+        )
+    if status not in IPO_STATUSES:
+        raise ValueError(
+            f"未知 status: {status!r}（可选: {', '.join(IPO_STATUSES)}）"
+        )
+    context = f"打新日历（{market}/{status}）"
+    rows: list[dict] = []
+    for index, item in enumerate(items):
+        thscode = str(item.get("thscode") or "").strip()
+        if not thscode:
+            raise FetchError(
+                f"fuyao {context}第 {index} 行缺 thscode：业务键不可伪造，整组拒绝落库"
+            )
+        raw_subscription_date = item.get("subscription_date")
+        subscription_date = _ipo_date(
+            raw_subscription_date, field="subscription_date", context=context
+        )
+        if subscription_date is None:
+            raise FetchError(
+                f"fuyao {context}第 {index} 行（{thscode}）缺 subscription_date="
+                f"{raw_subscription_date!r}：申购日是日期主轴与业务键，不伪造"
+            )
+        ticker = str(item.get("ticker") or "").strip() or None
+        subscription_code = str(item.get("subscription_code") or "").strip() or None
+        rows.append(
+            {
+                "market": market,
+                "thscode": thscode,
+                "ticker": ticker,
+                "name": item.get("name"),
+                "subscription_code": subscription_code,
+                "subscription_date": subscription_date,
+                "listing_date": _ipo_date(
+                    item.get("listing_date"), field="listing_date", context=context
+                ),
+                # 发行价单位为元（价格不是金额）：ADR 0006 万元约定不适用，
+                # 此处原样落数值、**绝不 ÷10000**。
+                "issue_price": _num(item.get("issue_price")),
+                "status": status,
+            }
+        )
+    return rows
+
+
+def map_abnormal_monitor_rows(items: list[dict]) -> list[dict]:
+    """fuyao 异动监控 `item[]` → `abnormal_monitor` 落库行（产出全部 7 列
+    `ABNORMAL_MONITOR_FIELDS`，issue #330 / Spec #309 D4）。
+
+    字段映射（库列 ← 上游）：
+
+    | 库列 | 上游 | 说明 |
+    | --- | --- | --- |
+    | `thscode` | `thscode` | **原值**（含交易所后缀，如 `603778.SH`）；不剥后缀、不换算 `stock_code`；上游 `null`/空 → NULL **不补造** |
+    | `stock_name` | `name` | 原值；上游 `null`/空 → NULL **不补造** |
+    | `monitor_start_date` | `start_date_ms` | 按 `Asia/Shanghai` 折算 `yyyymmdd`；**业务键：缺失/非法 → 整轮拒绝抛 FetchError**（不伪造日期轴） |
+    | `end_date` | `end_date_ms` | 同法折算；上游 `null`/非法 → NULL 不补造（不在业务键内：同日可有多段监控区间） |
+    | `monitor_type` | `monitor_type` | **原始业务类型码（整数）逐字保留、不二次分类**；缺失 → 整轮拒绝（业务键） |
+    | `monitor_label` | `monitor_label` | 上游标签文本**原样落库，不改写上游标签语义**；空/缺失 → NULL |
+    | `source` | 常量 | 恒 `'fuyao'` |
+
+    语义（字典同口径）：交易所认定 + 平台归类 = **O1/O3 混合**——「某票自某日起进入异动
+    监控期」是交易所公开认定的事实（O1），`monitor_type`/`monitor_label` 的归类码与标签
+    文本是平台口径（O3），故两列不猜不改写。业务键
+    `(thscode, monitor_start_date, monitor_type)`：同一票可多段区间、同一区间可同时有
+    两个 `monitor_type`（实测 `688066.SH` 20261127 同时有 type=1 与 type=2）。
+    """
+    rows: list[dict] = []
+    for index, item in enumerate(items):
+        start_date = _date_from_ms(item.get("start_date_ms"))
+        if start_date is None:
+            raise FetchError(
+                f"fuyao 异动监控第 {index} 行缺 start_date_ms：监控起始日是业务键，"
+                "不伪造日期轴，整轮拒绝落库"
+            )
+        monitor_type = _int(item.get("monitor_type"))
+        if monitor_type is None:
+            raise FetchError(
+                f"fuyao 异动监控第 {index} 行缺 monitor_type：业务键不可伪造，整轮拒绝落库"
+            )
+        raw_thscode = item.get("thscode")
+        thscode = str(raw_thscode).strip() if raw_thscode is not None else ""
+        raw_name = item.get("name")
+        name = str(raw_name).strip() if raw_name is not None else ""
+        raw_label = item.get("monitor_label")
+        label = str(raw_label).strip() if raw_label is not None else ""
+        rows.append(
+            {
+                # 上游 null/空白原样 NULL（不补造，也不拒绝：不是我们造得出来的键）
+                "thscode": thscode or None,
+                "stock_name": name or None,
+                "monitor_start_date": start_date,
+                "end_date": _date_from_ms(item.get("end_date_ms")),
+                "monitor_type": monitor_type,
+                "monitor_label": label or None,
+                "source": "fuyao",
+            }
+        )
+    return rows
+
+
+def parse_epoch_seconds(value) -> float | None:
+    """上游 `time`/`next_ctime` → epoch 秒浮点（**原值，不取整**）。
+
+    2026-12-20 探针实测两处都是**科学计数法字符串**（`1.795795606696029E9` =
+    1795795606.696029 秒）；也容忍数字与十进制字符串。缺失/空白/非数值/非有限/非正数
+    → None（不伪造 0）。不取整是有意的：水位比较要能区分同一秒内的先后公告。
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        seconds = float(value)
+    else:
+        try:
+            seconds = float(str(value).strip())
+        except (TypeError, ValueError):
+            return None
+    if not math.isfinite(seconds) or seconds <= 0:
+        return None
+    return seconds
+
+
+def require_notice_thscode(thscode) -> str:
+    """公告列表 `thscode` 必填且形如 `600519.SH`（上游按票查询）→ 规范化值。
+
+    非字符串 / 空 / 缺交易所后缀 / 未知交易所 → `FetchError`（不发请求、不落库）。
+    """
+    if isinstance(thscode, str):
+        value = thscode.strip().upper()
+        if _NOTICE_THSCODE_RE.match(value):
+            return value
+    raise FetchError(
+        f"fuyao 公告列表 thscode 必填且形如 600519.SH（上游按票查询），得到 {thscode!r}"
+    )
+
+
+def map_notice_list_items(items: list[dict], thscode: str) -> list[dict]:
+    """fuyao 公告列表 `data.items[]` → `stock_notice` 落库行（产出全部 10 列
+    `STOCK_NOTICE_FIELDS`）。上游形状见模块头注「个股公告列表」（2026-12-20 探针）。
+
+    字段映射（库列 ← 上游）：
+
+    | 库列 | 上游 | 说明 |
+    | --- | --- | --- |
+    | `thscode` | 入参（响应 item 无该字段） | `600519.SH`；必填、非入参形态整页拒绝 |
+    | `seq` | `seq` | **原串**（不转整数）；缺/空白 → 整页拒绝（业务键不可伪造） |
+    | `guid` | `guid` | 辅助唯一键原值；空/缺失 → None |
+    | `title` | `title` | 上游原值 |
+    | `notice_date` | `date` | 上游原值 `yyyy-mm-dd`（上海自然日，不改写） |
+    | `publish_time` | `time` | epoch 秒（科学计数法字符串）→ UTC `timestamptz` |
+    | `publish_ts` | `time` | 同值 epoch 秒原值浮点（游标水位比较 + 审计，不取整） |
+    | `pc_url` | `pc_url` | 原文链接（只存链接，不抓正文） |
+    | `type` | `type` | 上游原值（实测 `null`）；空串 → None |
+    | `note_type` | `note_type` | 上游公告类型编码原值；空串 → None |
+
+    **上游不给的字段一律 NULL 不伪造**；`time` 缺失/不可解析 → `publish_time` 与
+    `publish_ts` 皆 None。只落列表元数据：`summary`/`monthly_report_interpretation`
+    属 `notice/detail`（O4 上游生成解读）→ 不请求、不落库。
+    """
+    thscode_value = require_notice_thscode(thscode)
+    rows: list[dict] = []
+    for index, item in enumerate(items):
+        if not isinstance(item, dict):
+            raise FetchError(
+                f"fuyao 公告列表第 {index} 行不是对象（thscode={thscode_value}）：整页拒绝落库"
+            )
+        seq = str(item.get("seq") or "").strip()
+        if not seq:
+            raise FetchError(
+                f"fuyao 公告列表第 {index} 行缺 seq（thscode={thscode_value}）："
+                "业务键不可伪造，整页拒绝落库"
+            )
+        seconds = parse_epoch_seconds(item.get("time"))
+        guid = item.get("guid")
+        guid_text = str(guid).strip() if guid not in (None, "") else None
+        type_value = item.get("type")
+        note_type = item.get("note_type")
+        rows.append(
+            {
+                "thscode": thscode_value,
+                "seq": seq,
+                "guid": guid_text or None,
+                "title": item.get("title"),
+                "notice_date": item.get("date"),
+                "publish_time": (
+                    datetime.fromtimestamp(seconds, tz=timezone.utc)
+                    if seconds is not None
+                    else None
+                ),
+                "publish_ts": seconds,
+                "pc_url": item.get("pc_url"),
+                "type": None if type_value in (None, "") else str(type_value),
+                "note_type": None if note_type in (None, "") else str(note_type),
+            }
+        )
+    return rows
+
+
+_AUCTION_THSCODE_RE = re.compile(r"^\d{6}\.(SH|SZ|BJ)$")
+
+
+def normalize_auction_thscode(value: object) -> str | None:
+    """竞价快照 `thscode`（`600519.SH`）→ 规范形；非法 → None（不伪造）。
+
+    规则与 `thscode_to_stock_code` 同口径：`<6 位数字>.<SH|SZ|BJ>`，大小写不敏感、
+    容忍首尾空白；规范形一律大写。业务键列 `NOT NULL`，映射层缺/非法整批拒绝。
+    """
+    if not isinstance(value, str):
+        return None
+    token = value.strip().upper()
+    return token if _AUCTION_THSCODE_RE.match(token) else None
+
+
+def _auction_volume_shares(item: dict) -> tuple[int | None, bool]:
+    """竞价量 → **股**：`(股数或 None, 单位自洽异常标记)`。
+
+    上游 `auction_volume` 单位**实测为手且可带小数**（2026-12-20 11 行样本 / 9 只
+    证券：沪深 5 只与北交所 4 只的 `auction_amount / auction_price / auction_volume`
+    全部 == 100，且「×100 ÷（`float_market_cap`/`last_price`）×100」与
+    `auction_turnover_pct` 自洽；北交所新规最小申报 1 股 → 出现 58.79 / 156.75 这种
+    两位小数手）→ `round(手 × 100)` 落股（ADR 0008）。**不能用 `_gu`**（`_int` 会截掉
+    小数手：58.79 手应 = 5,879 股，不是 5,800）。
+
+    自洽检查（不猜、不补造）：若 `auction_amount`、`auction_price`、`auction_volume`
+    齐全，用 `额 / 价` 反推股数并与「按手 ×100」/「按股 ×1」两种读法比相对误差；
+    **按手差 >5% 且按股差 <1%** → 该行上游自相矛盾（实测 1/11 行：`920097.BJ`
+    新股首日 N泓毅，额的量级只与「量已是股」自洽）→ `auction_volume` 置 **None**
+    并置异常标记（调用方计数披露，不写一个可能错 100 倍的值）。
+    """
+    raw = _num(item.get("auction_volume"))
+    if raw is None:
+        return None, False
+    price = _num(item.get("auction_price"))
+    amount = _num(item.get("auction_amount"))
+    if price and amount and raw:
+        implied = amount / price
+        if implied > 0:
+            err_lots = abs(implied - raw * 100) / implied
+            err_bare = abs(implied - raw) / implied
+            if err_lots > 0.05 and err_bare < 0.01:
+                return None, True
+    return int(round(raw * 100)), False
+
+
+def map_auction_snapshot_rows(items: list[dict]) -> list[dict]:
+    """fuyao 集合竞价快照 `item[]` → `auction_snapshot` 落库行（15 列 `AUCTION_SNAPSHOT_FIELDS`）。
+
+    字段逐字取官方 `a-share/auction/snapshot` 的 `item[]`（2026-12-20 真实样本 2/2 行
+    全部出现；未见证字段走宽容解析 → None 不补造）。单位换算**只在本函数**（ADR 0006/0008）：
+
+    | 库列 | 上游字段 | 换算 |
+    | --- | --- | --- |
+    | `thscode` | `thscode` | 原值（规范大写）；缺/非法 → **整批拒绝**抛 `FetchError`（业务键不可伪造） |
+    | `ticker` | `ticker` | 原值（6 位纯代码；缺失 → NULL） |
+    | `name` | `name` | 上游展位名原值（XD/ST 前缀不剥离） |
+    | `auction_price` | `auction_price` | 元，原值 |
+    | `auction_pct` | `auction_pct` | **百分数值原值直传**（(auction_price-pre_close_price)/pre_close_price*100 实测相等） |
+    | `auction_volume` | `auction_volume` | **上游手（可带小数）→ round(×100) 落股**（ADR 0008）；单位自相矛盾的行置 NULL + 计数（`_auction_volume_shares`） |
+    | `auction_amount` | `auction_amount` | 元 ÷10000 → **万元** |
+    | `auction_unmatched` | `auction_unmatched` | **原值不换算**（可负；单位未证实 → 待验证） |
+    | `auction_turnover_pct` | 同名 | 百分数值原值 |
+    | `auction_yesterday_ratio_pct` | 同名 | 百分数值原值 |
+    | `auction_volume_ratio` | 同名 | 原值 |
+    | `pre_close_price` / `open_price` / `last_price` | 同名 | 元，原值 |
+    | `float_market_cap` | `float_market_cap` | 元 ÷10000 → **万元** |
+    """
+    rows: list[dict] = []
+    for index, item in enumerate(items):
+        thscode = normalize_auction_thscode(item.get("thscode"))
+        if thscode is None:
+            raise FetchError(
+                f"fuyao 集合竞价快照第 {index} 行缺/非法 thscode"
+                f"（{item.get('thscode')!r}）：业务键不可伪造，整批拒绝落库"
+            )
+        rows.append(
+            {
+                "thscode": thscode,
+                "ticker": item.get("ticker"),
+                "name": item.get("name"),
+                "auction_price": _num(item.get("auction_price")),
+                "auction_pct": _num(item.get("auction_pct")),
+                "auction_volume": _auction_volume_shares(item)[0],
+                "auction_amount": _wan(item.get("auction_amount")),
+                "auction_unmatched": _num(item.get("auction_unmatched")),
+                "auction_turnover_pct": _num(item.get("auction_turnover_pct")),
+                "auction_yesterday_ratio_pct": _num(
+                    item.get("auction_yesterday_ratio_pct")
+                ),
+                "auction_volume_ratio": _num(item.get("auction_volume_ratio")),
+                "pre_close_price": _num(item.get("pre_close_price")),
+                "open_price": _num(item.get("open_price")),
+                "last_price": _num(item.get("last_price")),
+                "float_market_cap": _wan(item.get("float_market_cap")),
+            }
+        )
+    return rows
+
+
+def map_auction_snapshot_result(items: list[dict]) -> dict:
+    """`map_auction_snapshot_rows` + 单位自洽计数（供适配器披露用，不落列）。
+
+    返回 `{"rows": [...], "volume_unit_anomalies": int}`：`volume_unit_anomalies` 是
+    「上游量与额/价自相矛盾、`auction_volume` 已置 NULL 不猜」的行数（见
+    `_auction_volume_shares`）。0 出现在正常轮次；>0 时调用方应在响应/台账披露。
+    """
+    rows = map_auction_snapshot_rows(items)
+    anomalies = sum(1 for item in items if _auction_volume_shares(item)[1])
+    return {"rows": rows, "volume_unit_anomalies": anomalies}
 
 
 _TICKER_RE = re.compile(r"^\d{6}$")
@@ -1001,6 +1517,61 @@ class FuyaoAdapter(FuyaoRestClient):
         """炸板池（`pool_type='zb'`）：`fetch_pool(trade_date, "zb")` 薄包装。"""
         return self.fetch_pool(trade_date, "zb")
 
+    # ------------------------------------------------------------ 个股公告列表（#329）
+    def fetch_notice_list(
+        self,
+        thscode: str,
+        ctime: str | None = None,
+        limit: int = NOTICE_PAGE_LIMIT,
+    ) -> dict:
+        """同花顺公告列表（**单票**）→ `{"thscode", "items", "next_ctime"}`。
+
+        语义与边界见模块头注「个股公告列表」（2026-12-20 探针）：
+        - `thscode` 必填（`600519.SH`），格式非法 → `FetchError` 不发请求；
+        - `ctime` 仅在给定时入参（首页不带；下游传上一响应的 `next_ctime` 翻更早一页）；
+        - `limit` 只接受 1..100 的整数（越界/非整数/`bool` → `FetchError` 不发请求），
+          缺省取上限 100 减少请求数；
+        - 成功但 `items: []` → 空行（上游确认该票本页无公告，正常语义）；响应缺 `data`
+          或 `data.items` → `FetchError`，**不静默当空公告列表**；
+        - `total` 是参考值（实测同票随 `ctime` 变 919→914）：不返回、不参与计数或分页；
+        - 只请求列表端点，**不请求 `news/notice/detail`**（上游生成解读 O4 不落库）；
+        - 节流与失败分派复用本类 `_request`（同「数据源纪律」：串行 0.5 秒加两份有界
+          退避预算，`daily_limited`/`2003`/其余 `1xxx`/`2xxx` 立即致命不重试）。
+        """
+        thscode_value = require_notice_thscode(thscode)
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+            or not (NOTICE_LIMIT_MIN <= limit <= NOTICE_PAGE_LIMIT)
+        ):
+            raise FetchError(
+                f"fuyao 公告列表 limit 必须为 {NOTICE_LIMIT_MIN}..{NOTICE_PAGE_LIMIT} "
+                f"的整数：{limit!r}"
+            )
+        api_key = resolve_api_key(self._api_key)
+        query = {"thscode": thscode_value, "limit": limit}
+        if ctime is not None and str(ctime).strip():
+            query["ctime"] = str(ctime).strip()
+        url = f"{BASE_URL}{NOTICE_LIST_PATH}?{urllib.parse.urlencode(query)}"
+        payload = self._request(api_key, url, context=f"thscode={thscode_value}")
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise FetchError(
+                f"fuyao 公告列表响应缺 data（thscode={thscode_value}）：无法确认该票公告"
+            )
+        raw_items = data.get("items")
+        if not isinstance(raw_items, list):
+            raise FetchError(
+                f"fuyao 公告列表响应缺 data.items（thscode={thscode_value}）："
+                "无法确认该票公告，不静默当空列表"
+            )
+        next_ctime = data.get("next_ctime")
+        return {
+            "thscode": thscode_value,
+            "items": map_notice_list_items(raw_items, thscode_value),
+            "next_ctime": None if next_ctime in (None, "") else str(next_ctime),
+        }
+
     # ------------------------------------------------------------ 热榜当前榜（ADR 0025）
     def fetch_hot_list(
         self,
@@ -1040,6 +1611,246 @@ class FuyaoAdapter(FuyaoRestClient):
             )
         items = [r for r in raw_items if isinstance(r, dict)]
         return map_hot_list_rows(items, list_type, _int(data.get("timestamp")))
+
+    # ------------------------------------------------------------ 打新日历（#332，D7）
+    def fetch_ipo_calendar(
+        self, market: str = "sh_sz", status: str = "upcoming"
+    ) -> list[dict]:
+        """打新日历单组（`market` × `status`）→ `ipo_calendar` 落库行（9 列）。
+
+        `GET /api/a-share/ipo/calendar-list?market=<sh_sz|bj>&status=<upcoming|
+        subscribable|awaiting_listing>`：两个参数**都必填**，单组单次请求即全量
+        （**无分页**、无 `date_ms`/排序参数）。缺 Key 在发任何请求之前解析（配置错误
+        `FetchError`）；节流与失败分派复用本类 `_request`（串行 0.5 秒、限流/网络
+        各一份有界退避预算，ADR 0024 未验证缺省，待验证）——同一适配器实例连发 6 组
+        时相邻请求之间同样守最短间隔。
+
+        响应 `data = {market, status, item[]}`：缺 `data` 或缺 `data.item` → `FetchError`，
+        不静默当空组；`item` 为空列表 → 空行（上游确认该组当前无新股，正常语义）；
+        `data.market`/`data.status` 有回显但与请求不符 → 拒收（响应与请求契约不符）。
+        业务键 `thscode`/`subscription_date` 缺失或非法 → 整组拒绝（不伪造键）。
+        `issue_price` 单位是**元**（价格不是金额，不 ÷10000）；`listing_date` 上游
+        `null`（未确定）→ NULL 不补造。
+        """
+        if market not in IPO_MARKETS:
+            raise FetchError(
+                f"fuyao 未知打新日历 market：{market!r}（可选: {', '.join(IPO_MARKETS)}）"
+            )
+        if status not in IPO_STATUSES:
+            raise FetchError(
+                f"fuyao 未知打新日历 status：{status!r}（可选: {', '.join(IPO_STATUSES)}）"
+            )
+        api_key = resolve_api_key(self._api_key)
+        context = (
+            f"ipo_calendar market={market}（{_IPO_MARKET_LABELS[market]}）"
+            f" status={status}（{_IPO_STATUS_LABELS[status]}）"
+        )
+        params = urllib.parse.urlencode({"market": market, "status": status})
+        url = f"{BASE_URL}{IPO_CALENDAR_PATH}?{params}"
+        payload = self._request(api_key, url, context=context)
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise FetchError(
+                f"fuyao {context} 响应缺 data：无法确认日历内容，不静默当空组"
+            )
+        raw_items = data.get("item")
+        if not isinstance(raw_items, list):
+            raise FetchError(
+                f"fuyao {context} 响应缺 data.item：无法确认日历内容，不静默当空组"
+            )
+        echo_market = str(data.get("market") or "").strip()
+        if echo_market and echo_market != market:
+            raise FetchError(
+                f"fuyao 打新日历响应 market={echo_market} != 请求 market={market}：拒收"
+            )
+        echo_status = str(data.get("status") or "").strip()
+        if echo_status and echo_status != status:
+            raise FetchError(
+                f"fuyao 打新日历响应 status={echo_status} != 请求 status={status}：拒收"
+            )
+        items = [r for r in raw_items if isinstance(r, dict)]
+        return map_ipo_calendar_rows(items, market, status)
+
+    # ------------------------------------------------------------ 异动监控（#330）
+    def fetch_abnormal_monitor_result(self, state: str = "current") -> dict:
+        """异动监控 `state`（`current` 当前在监 | `history` 历史在监）→ 行 + 采集元信息。
+
+        返回 `{"rows": [...], "pages": int, "total": int | None, "state": state}`：
+        - 端点 `GET /api/a-share/special-data/abnormal-monitor-list`，query
+          `state`/`page`/`size=30`（官方 `size` 1..30，取上限减少请求数）；**串行**分页、
+          按上游顺序翻到 `pagination.has_next=false` 为止——**`pagination.total` 可为 null、
+          不当完整集合**，翻页不依赖它；`pages` 上限 `ABNORMAL_MONITOR_MAX_PAGES`，超限报错
+          不静默截断；分页之间同样守最短间隔（复用 `_request`，限流/网络两份有界退避预算）；
+        - 缺 Key 在发任何请求之前解析（配置错误 FetchError，不写任何行、不回退）；
+        - `data`/`data.item`/`data.pagination` 缺失、或 `has_next` 非布尔 → FetchError
+          （无法确认取全，不静默当空/不静默截断）；上游确认空列表 → 空 rows（正常语义）；
+        - `total` 仅披露：可为 null，非 null 且与实取行数不符时只记 warning。
+        """
+        if state not in ABNORMAL_MONITOR_STATES:
+            raise FetchError(
+                f"fuyao 未知异动监控 state：{state!r}"
+                f"（可选: {', '.join(ABNORMAL_MONITOR_STATES)}）"
+            )
+        api_key = resolve_api_key(self._api_key)
+        items: list[dict] = []
+        pages = 0
+        total: int | None = None
+        while True:
+            pages += 1
+            if pages > ABNORMAL_MONITOR_MAX_PAGES:
+                raise FetchError(
+                    f"fuyao 异动监控（state={state}）翻页超过上限 "
+                    f"{ABNORMAL_MONITOR_MAX_PAGES} 页（size={ABNORMAL_MONITOR_PAGE_SIZE}）："
+                    "报错不静默截断"
+                )
+            params = urllib.parse.urlencode({
+                "state": state,
+                "page": pages,
+                "size": ABNORMAL_MONITOR_PAGE_SIZE,
+            })
+            url = f"{BASE_URL}{ABNORMAL_MONITOR_PATH}?{params}"
+            payload = self._request(api_key, url, context=f"state={state} page={pages}")
+            data = payload.get("data")
+            if not isinstance(data, dict):
+                raise FetchError(
+                    f"fuyao 异动监控响应缺 data（state={state} page={pages}）："
+                    "无法确认内容，不静默当空"
+                )
+            raw_items = data.get("item")
+            if not isinstance(raw_items, list):
+                raise FetchError(
+                    f"fuyao 异动监控响应缺 data.item（state={state} page={pages}）："
+                    "无法确认取全，不静默当空"
+                )
+            pagination = data.get("pagination")
+            if not isinstance(pagination, dict):
+                raise FetchError(
+                    f"fuyao 异动监控响应缺 data.pagination（state={state} page={pages}）："
+                    "无法确认已取全，不静默截断"
+                )
+            has_next = pagination.get("has_next")
+            if not isinstance(has_next, bool):
+                raise FetchError(
+                    f"fuyao 异动监控响应 pagination.has_next 非布尔"
+                    f"（{has_next!r}，state={state} page={pages}）："
+                    "无法确认已取全，不静默截断"
+                )
+            items.extend(r for r in raw_items if isinstance(r, dict))
+            if total is None:
+                total = _int(pagination.get("total"))  # 可为 null：只披露，不作完整集合
+            if not has_next:
+                break
+        rows = map_abnormal_monitor_rows(items)
+        if total is not None and total != len(items):
+            log.warning(
+                "fuyao 异动监控（state=%s）pagination.total=%s 与实取行数 %d 不一致",
+                state, total, len(items),
+            )
+        return {"rows": rows, "pages": pages, "total": total, "state": state}
+
+    def fetch_abnormal_monitor(self, state: str = "current") -> list[dict]:
+        """异动监控行（只取行）：`fetch_abnormal_monitor_result` 薄包装。
+
+        采集元信息（请求页数/上游 total）见 `fetch_abnormal_monitor_result`——台账
+        「请求页数 / 实际覆盖起点」由工具层用它落账。
+        """
+        return self.fetch_abnormal_monitor_result(state)["rows"]
+
+    # ------------------------------------------------------------ 集合竞价快照（issue #328）
+    def _validate_auction_tokens(self, thscodes) -> list[str]:
+        """`thscodes` 入参校验（发请求之前）：非空、≤100 token（**去重前**）、形态合法、
+        无重复。任一不满足 → `FetchError`（不发请求、不写行）。"""
+        tokens = list(thscodes or [])
+        if not tokens:
+            raise FetchError(
+                "fuyao 集合竞价快照 thscodes 为空：至少 1 个 token（官方上限 "
+                f"{AUCTION_BATCH_MAX} 个/请求）"
+            )
+        if len(tokens) > AUCTION_BATCH_MAX:
+            raise FetchError(
+                f"fuyao 集合竞价快照 thscodes={len(tokens)} 超过官方上限 "
+                f"{AUCTION_BATCH_MAX} 个 token/请求（**去重前校验**）：请分批，"
+                "不发请求、不静默截断"
+            )
+        normalised: list[str] = []
+        seen: set[str] = set()
+        for token in tokens:
+            norm = normalize_auction_thscode(token)
+            if norm is None:
+                raise FetchError(
+                    f"fuyao 集合竞价快照 thscode 非法：{token!r}"
+                    "（需 `<6 位数字>.<SH|SZ|BJ>`，如 600519.SH）：不发请求"
+                )
+            if norm in seen:
+                raise FetchError(
+                    f"fuyao 集合竞价快照 thscodes 重复 token：{norm!r}"
+                    "（去重前校验：重复 token 白占名额）：不发请求"
+                )
+            seen.add(norm)
+            normalised.append(norm)
+        return normalised
+
+    def fetch_auction_snapshot(
+        self,
+        thscodes: Sequence[str],
+        stage: str = AUCTION_STAGE_FINAL,
+    ) -> dict:
+        """集合竞价快照单批（`thscodes` ≤100 → `a-share/auction/snapshot`）。
+
+        **只落 `stage=final`**：`stage != "final"` 在发任何请求之前抛 `FetchError`
+        （`live` 未定盘，不落库、也不发请求——省额度）。`thscodes` 走
+        `_validate_auction_tokens`（非空 / ≤`AUCTION_BATCH_MAX` 个 token / 形态合法 /
+        无重复），校验不过不发请求。
+
+        返回 `{"rows": [...], "meta": {...}, "tokens": int}`：
+        - `rows` ← `map_auction_snapshot_rows`（15 列 + 单位换算）；
+        - `meta` = 响应 `data` 的四个披露值 `auction_phase` / `data_status` / `total` /
+          `timestamp`（**全部只披露不落列**：`timestamp` 是响应组装时刻，不是行情时间，
+          不参与日期判定）；`timestamp`/`total` 非数字 → None（不伪造）。
+
+        成功但 `item: []` → 空 rows（上游确认该批无数据，正常语义）；响应缺 `data` 或
+        `data.item` → `FetchError`（不静默当空）。缺 Key 在发请求前解析（配置错误）。
+        节流（串行、相邻批 ≥0.5 秒）与失败分派（限流/网络两份有界退避预算、
+        `daily_limited`/`2003`/`1xxx`/`2xxx` 立即致命不重试）复用 core `_request`。
+        """
+        if stage != AUCTION_STAGE_FINAL:
+            raise FetchError(
+                f"fuyao 集合竞价快照只落 stage=final（收到 stage={stage!r}）："
+                "live 未定盘不落库、不发请求"
+            )
+        tokens = self._validate_auction_tokens(thscodes)
+        api_key = resolve_api_key(self._api_key)
+        params = urllib.parse.urlencode(
+            {"stage": stage, "thscodes": ",".join(tokens)}
+        )
+        url = f"{BASE_URL}{AUCTION_SNAPSHOT_PATH}?{params}"
+        payload = self._request(
+            api_key, url, context=f"stage={stage} tokens={len(tokens)}"
+        )
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise FetchError(
+                f"fuyao 集合竞价快照响应缺 data（stage={stage}）：无法确认内容，不静默当空"
+            )
+        raw_items = data.get("item")
+        if not isinstance(raw_items, list):
+            raise FetchError(
+                f"fuyao 集合竞价快照响应缺 data.item（stage={stage}）："
+                "无法确认内容，不静默当空"
+            )
+        items = [r for r in raw_items if isinstance(r, dict)]
+        mapped = map_auction_snapshot_result(items)
+        return {
+            "rows": mapped["rows"],
+            "tokens": len(tokens),
+            "meta": {
+                "auction_phase": data.get("auction_phase"),
+                "data_status": data.get("data_status"),
+                "total": _int(data.get("total")),
+                "timestamp": _int(data.get("timestamp")),
+                "volume_unit_anomalies": mapped["volume_unit_anomalies"],
+            },
+        }
 
     # ------------------------------------------------------------ 股票清单（issue #311 / Spec #300 D2）
     def fetch_stock_list_result(self) -> dict:
@@ -1339,7 +2150,7 @@ def probe(timeout: float | None = None) -> dict:
     url = f"{BASE_URL}{LIMIT_UP_POOL_PATH}?{params}"
     headers = {"X-api-key": api_key, "Accept": "application/json"}
     try:
-        status, payload = _http_get_json(url, headers, adapter._timeout)
+        status, payload, _response_headers = _http_get_json(url, headers, adapter._timeout)
     except (_RetryableNetworkFailure, FetchError) as e:
         return {"reachable": False, "banned": False, "detail": str(e)}
     code = payload.get("code")

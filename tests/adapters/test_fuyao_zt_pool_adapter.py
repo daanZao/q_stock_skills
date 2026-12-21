@@ -518,6 +518,23 @@ class TestRateLimit:
         assert "daily_limited" in str(excinfo.value)
         assert fetch_failure_kind(excinfo.value) == "other"  # 非连接级
 
+    def test_prefixed_daily_limited_is_fatal_without_any_retry(self, monkeypatch):
+        """官方 SDK/CLI 的真实形态（`User quota exceeded: daily_limited; …`，#327 缺陷）。
+
+        精确等值判据下这条会掉进「4001 未知 message」白烧 3 次退避；修复后与裸词
+        形态同样**立即停本轮**：只发 1 次请求、零等待、报错带 `daily_limited`。
+        """
+        sleeps: list[float] = []
+        scripted = _install(monkeypatch, [
+            (429, json.dumps(_payload("daily_limited_prefixed.json"))),
+        ])
+        with pytest.raises(FetchError) as excinfo:
+            _adapter(sleeps).fetch_zt_pool(TODAY)
+        assert len(scripted.requests) == 1
+        assert sleeps == []
+        assert "daily_limited" in str(excinfo.value)
+        assert fetch_failure_kind(excinfo.value) == "other"  # 非连接级
+
     @pytest.mark.parametrize("payload", [
         {"code": 4001, "message": None, "request_id": "x", "data": None},
         {"code": 4001, "request_id": "x", "data": None},

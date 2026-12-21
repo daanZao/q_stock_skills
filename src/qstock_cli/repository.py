@@ -15,7 +15,24 @@ from decimal import Decimal
 from psycopg2.extras import execute_values
 
 from .adapters._num import _decimal
-from qstock_core.domain.fields import BAR_FIELDS, BOARD_FIELDS, HOT_POOL_FIELDS, INDEX_FIELDS, LHB_BASIC_FIELDS, LHB_DETAIL_FIELDS, LHB_YYB_CAPITAL_FIELDS, LHB_YYB_MOST_FIELDS, SNAPSHOT_FIELDS, ZT_POOL_FIELDS
+from qstock_core.domain.fields import (
+    ABNORMAL_MONITOR_FIELDS,
+    AUCTION_SNAPSHOT_FIELDS,
+    BAR_FIELDS,
+    BOARD_FIELDS,
+    FINANCIAL_STATEMENTS,
+    HOT_POOL_FIELDS,
+    INDEX_FIELDS,
+    IPO_CALENDAR_FIELDS,
+    LHB_BASIC_FIELDS,
+    LHB_DETAIL_FIELDS,
+    LHB_YYB_CAPITAL_FIELDS,
+    LHB_YYB_MOST_FIELDS,
+    SNAPSHOT_FIELDS,
+    STOCK_NOTICE_FIELDS,
+    STOCK_NOTICE_POOL_FIELDS,
+    ZT_POOL_FIELDS,
+)
 from qstock_core.domain.fields import STRONG_FIELDS
 from qstock_core.utils.dates import add_days
 
@@ -553,6 +570,191 @@ def replace_hot_pool_day(
     return written
 
 
+def upsert_ipo_calendar(
+    conn,
+    market: str,
+    status: str,
+    rows: list[dict] | None,
+    *,
+    source: str = "fuyao",
+) -> int:
+    """ipo_calendar 幂等 upsert（issue #332，Spec #309 D7）：按业务键 upsert 一组行。
+
+    业务键 `(market, thscode, subscription_date)`（`CONSTRAINT ipo_calendar_key`）。
+    **同一只票在 `upcoming`/`subscribable`/`awaiting_listing` 三个阶段查询里会重复
+    返回** → 一律 `ON CONFLICT DO UPDATE`：重复跑一轮不产生重复行，后采覆盖前采。
+
+    - `rows is None` = 本次未取得上游响应（失败/异常，未确认该组内容）→ **不写任何行**，
+      返回 0；空列表 `[]` = 上游确认该组当前无新股 → 同样不删不写、返回 0：本表是
+      「按天采即积累」的日历，`subscription_date` 是事实键，**不做整日删除**
+      （与 `replace_hot_pool_day` 的「整日整榜替换」不同，勿照抄删除语义）。
+    - 同组内业务键重复行 last-wins 去重（`ON CONFLICT DO UPDATE` 不能在同一语句里两次
+      命中同一行；上游脏数据防御）。
+    - 落库 `market`/`status` 一律取入参（整函数只写这一组查询的结果，行内不一致值不会
+      把别组的阶段写进本组）；`source` 取入参（缺省 `'fuyao'`）。
+    - 事实列（`ticker`/`name`/`subscription_code`/`listing_date`/`issue_price`）按
+      **最近一次观测到的上游原值**覆盖：`listing_date` 上游 `null`（未确定）→ 置 NULL
+      不保留旧值、不补造；`issue_price` 单位**元**、不换算。
+    - 单组单事务提交，异常 rollback；返回本次写入（含更新）的业务键行数。
+    """
+    if rows is None:
+        return 0
+    cols = list(IPO_CALENDAR_FIELDS) + ["source"]
+    deduped: dict[tuple[str, str], list] = {}
+    for row in rows:
+        key = (str(row.get("thscode") or ""), str(row.get("subscription_date") or ""))
+        deduped[key] = [
+            market if field == "market" else status if field == "status" else row.get(field)
+            for field in IPO_CALENDAR_FIELDS
+        ] + [source]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_ipo_calendar: %s/%s 丢弃 %d 行业务键重复行（last-wins）",
+            market, status, dropped,
+        )
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}"
+        for field in cols
+        if field not in ("market", "thscode", "subscription_date")
+    )
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            if deduped:
+                execute_values(
+                    cur,
+                    f"INSERT INTO ipo_calendar ({', '.join(cols)}) VALUES %s "
+                    f"ON CONFLICT (market, thscode, subscription_date) DO UPDATE SET "
+                    f"{updates}",
+                    list(deduped.values()),
+                    template="(" + ", ".join(["%s"] * len(cols)) + ")",
+                )
+                written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written
+
+
+def upsert_abnormal_monitor_rows(conn, rows: list[dict]) -> int:
+    """abnormal_monitor 按业务键 upsert（issue #330，Spec #309 D4）。
+
+    与 `replace_hot_pool_day` 的「整日快照替换」不同：异动监控行是**在监记录**，同一业务键
+    `(thscode, monitor_start_date, monitor_type)` 在多次执行间指同一条事实——所以走
+    `INSERT ... ON CONFLICT (thscode, monitor_start_date, monitor_type) DO UPDATE`，只更新
+    `stock_name`/`end_date`/`monitor_label`/`source`（监控区间结束日会从 NULL 变成具体日期、
+    名称会变、平台标签可能改写），**不删除任何行**：上游撤下某条记录不等于它从未存在，库内
+    保留「当时能取到的记录」。重复执行幂等（不产生重复行、不改 `created_at`）。
+
+    - 同业务键重复行 last-wins 去重（上游脏数据防御，如 current 与 history 重叠抓取）；
+    - `source` 取行内值，缺失补 `'fuyao'`（不写空串）；
+    - 上游 `thscode`/`name` 为 NULL 原样落 NULL（不补造）：此时该行不受唯一约束保护
+      （PostgreSQL 唯一约束把 NULL 视为互不相等），实测 770 行 0 例，如实披露；
+    - 空 `rows` 直接返回 0（不删行、不写行）。
+    """
+    if not rows:
+        return 0
+    cols = ABNORMAL_MONITOR_FIELDS
+    deduped: dict[tuple, list] = {}
+    for row in rows:
+        key = (
+            row.get("thscode"),
+            row.get("monitor_start_date"),
+            row.get("monitor_type"),
+        )
+        deduped[key] = [
+            "fuyao" if field == "source" and not row.get(field) else row.get(field)
+            for field in cols
+        ]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_abnormal_monitor_rows: 丢弃 %d 行业务键重复行（last-wins）", dropped,
+        )
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}"
+        for field in cols
+        if field not in ("thscode", "monitor_start_date", "monitor_type")
+    )
+    statement = (
+        f"INSERT INTO abnormal_monitor ({', '.join(cols)}) VALUES %s "
+        "ON CONFLICT (thscode, monitor_start_date, monitor_type) "
+        f"DO UPDATE SET {updates}"
+    )
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            execute_values(
+                cur,
+                statement,
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+            )
+            written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written
+
+
+def upsert_auction_snapshot(
+    conn, trade_date: str, rows: list[dict] | None, source: str = "fuyao"
+) -> int:
+    """集合竞价快照按业务键 `(trade_date, thscode)` UPSERT（issue #328）。
+
+    不可回补语义（ADR 0025 同族）：**只覆盖同码行、绝不删行**——同一天重跑用最新
+    一轮的结果覆盖同码行（同日同一只票的竞价只有一个真值，后跑者可校正），当日
+    其它代码的行原样保留（竞价快照删了补不回来）；跨交易日互不覆盖。
+    - `rows is None`（本轮未确认响应）→ 不写不动、返回 0；空列表 `[]`（上游确认该批
+      无数据）→ 也**不删旧行**、返回 0。
+    - 同 `thscode` 重复行 last-wins 去重（上游脏数据防御）；`source` 一律取入参
+      （行内值不采信）。上游缺失列保持 None 不伪造。
+    """
+    if rows is None:
+        return 0
+    cols = ("trade_date",) + AUCTION_SNAPSHOT_FIELDS + ("source",)
+    deduped: dict[str, list] = {}
+    for row in rows:
+        thscode = str(row.get("thscode") or "").strip().upper()
+        if not thscode:
+            raise ValueError("upsert_auction_snapshot: 行缺 thscode（业务键不可伪造）")
+        deduped[thscode] = (
+            [trade_date] + [row.get(field) for field in AUCTION_SNAPSHOT_FIELDS] + [source]
+        )
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_auction_snapshot: %s 丢弃 %d 行业务键重复行（last-wins）",
+            trade_date, dropped,
+        )
+    if not deduped:
+        return 0
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}"
+        for field in AUCTION_SNAPSHOT_FIELDS
+        if field != "thscode"
+    ) + ", source = EXCLUDED.source"
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            execute_values(
+                cur,
+                f"INSERT INTO auction_snapshot ({', '.join(cols)}) VALUES %s"
+                f" ON CONFLICT (trade_date, thscode) DO UPDATE SET {updates}",
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+            )
+            written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written
+
+
 def _insert_lhb_details(
     cur, trade_date: str, detail_rows: list[dict], parents: dict[tuple[str, str], int]
 ) -> int:
@@ -978,6 +1180,222 @@ def upsert_sw_industry_meta(conn, rows: list[dict]) -> int:
     return len(values)
 
 
+# ---------------------------------------------------------------- 个股公告（#329）
+
+def upsert_stock_notice_rows(
+    conn, rows: list[dict], *, source: str = "fuyao"
+) -> int:
+    """`stock_notice` 幂等 upsert，返回**本次新插入**行数（已存在行只更新不计数）。
+
+    业务键 `(thscode, seq)`：`ON CONFLICT (thscode, seq) DO UPDATE` 刷新元数据并靠
+    `RETURNING (xmax = 0)` 区分「新插入 / 已存在更新」——「同一票连续两轮第二轮只增量、
+    不重复行」的准确数字由它给出。批内 `(thscode, seq)` 重复 last-wins 去重（同一条
+    语句不能两次更新同一行）；批内 `guid` 撞键也 last-wins 去重（`guid` 是辅助唯一键
+    `stock_notice_guid_key`，缺 `guid` 时 NULL 不撞）。`source` 唯一承载源 `fuyao`。
+    异常 rollback。
+    """
+    if not rows:
+        return 0
+    deduped: dict[tuple[str, str], list] = {}
+    by_guid: dict[str, tuple[str, str]] = {}
+    dropped = 0
+    for row in rows:
+        key = (str(row.get("thscode") or ""), str(row.get("seq") or ""))
+        guid = row.get("guid")
+        if guid:
+            previous = by_guid.get(str(guid))
+            if previous is not None and previous != key and previous in deduped:
+                deduped.pop(previous, None)
+                dropped += 1
+            by_guid[str(guid)] = key
+        deduped[key] = [row.get(field) for field in STOCK_NOTICE_FIELDS] + [source]
+    if dropped:
+        log.warning(
+            "upsert_stock_notice_rows: 丢弃 %d 行 guid 撞键（last-wins）", dropped
+        )
+    cols = list(STOCK_NOTICE_FIELDS) + ["source"]
+    updates = [
+        field for field in STOCK_NOTICE_FIELDS if field not in ("thscode", "seq")
+    ]
+    try:
+        with conn.cursor() as cur:
+            returned = execute_values(
+                cur,
+                f"INSERT INTO stock_notice ({', '.join(cols)}) VALUES %s"
+                " ON CONFLICT (thscode, seq) DO UPDATE SET "
+                + ", ".join(f"{field} = EXCLUDED.{field}" for field in updates)
+                + ", source = EXCLUDED.source RETURNING (xmax = 0)",
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+                fetch=True,
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return sum(1 for (inserted,) in returned if inserted)
+
+
+def replace_stock_notice_pool_day(
+    conn, pool_date: str, rows: list[dict] | None
+) -> int:
+    """`stock_notice_pool` 按 `pool_date` 整日原子替换（复用 hot_pool 的整日替换范式）。
+
+    重点池每次运行落一份**完整定义**的 code 列表（`--limit` 只截断实际请求的票、
+    不改池定义）：先 `DELETE FROM stock_notice_pool WHERE pool_date = %s` 再整批
+    INSERT，跨日互不覆盖。`rows is None`（本次未算出池，防御）→ 不删不写保留旧行
+    返回 0；空列表 → 删空该日。同 `stock_code` last-wins 去重。`sources` 接受
+    list/tuple（逗号连接）或字符串。
+    """
+    if rows is None:
+        return 0
+    cols = ("pool_date",) + STOCK_NOTICE_POOL_FIELDS
+    deduped: dict[str, list] = {}
+    for row in rows:
+        sources = row.get("sources")
+        if isinstance(sources, (list, tuple)):
+            sources = ",".join(str(part) for part in sources)
+        deduped[str(row.get("stock_code") or "")] = [
+            pool_date,
+            row.get("stock_code"),
+            row.get("thscode"),
+            sources,
+            row.get("amount_rank"),
+        ]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "replace_stock_notice_pool_day: %s 丢弃 %d 行重复 code（last-wins）",
+            pool_date, dropped,
+        )
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM stock_notice_pool WHERE pool_date = %s", (pool_date,)
+            )
+            if deduped:
+                execute_values(
+                    cur,
+                    f"INSERT INTO stock_notice_pool ({', '.join(cols)}) VALUES %s",
+                    list(deduped.values()),
+                    template="(" + ", ".join(["%s"] * len(cols)) + ")",
+                )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return len(deduped)
+
+
+def load_stock_notice_cursors(conn, thscodes: list[str]) -> dict[str, dict]:
+    """按 thscode 批量取每票游标（只读；CLI 写路径内部状态，不叫 `select_*`——共享
+    SELECT 只在 `qstock_core.read_model.repository`，门禁
+    `tests/infra/test_core_import_boundaries.py`）；无游标的票不出现在返回 dict 里。
+
+    返回 `{thscode: {thscode, watermark_ts, last_ctime, last_status, last_rows,
+    last_fetched_at}}`。`watermark_ts` 为 NULL 即「从未成功采过」→ 调用方只取最新一页。
+    """
+    codes = [code for code in thscodes if code]
+    if not codes:
+        return {}
+    cols = (
+        "thscode", "watermark_ts", "last_ctime", "last_status", "last_rows",
+        "last_fetched_at",
+    )
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT {', '.join(cols)} FROM stock_notice_cursor"
+            " WHERE thscode = ANY(%s) ORDER BY thscode",
+            (codes,),
+        )
+        return {row[0]: dict(zip(cols, row)) for row in cur.fetchall()}
+
+
+def upsert_stock_notice_cursor(
+    conn,
+    thscode: str,
+    *,
+    watermark_ts: float | None = None,
+    last_ctime: str | None = None,
+    last_status: str | None = None,
+    last_rows: int | None = None,
+) -> None:
+    """按票 upsert 游标（每票一行）：水位取 `GREATEST(旧, 新)`（不回退，NULL 忽略），
+    其余列取本次值。失败票不调用本函数（水位原样保留）。异常 rollback。"""
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO stock_notice_cursor (thscode, watermark_ts, last_ctime,"
+                " last_status, last_rows, last_fetched_at)"
+                " VALUES (%s, %s, %s, %s, %s, now())"
+                " ON CONFLICT (thscode) DO UPDATE SET"
+                " watermark_ts = GREATEST("
+                "stock_notice_cursor.watermark_ts, EXCLUDED.watermark_ts),"
+                " last_ctime = EXCLUDED.last_ctime,"
+                " last_status = EXCLUDED.last_status,"
+                " last_rows = EXCLUDED.last_rows,"
+                " last_fetched_at = now()",
+                (thscode, watermark_ts, last_ctime, last_status, last_rows),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
 # ---------------------------------------------------------------- 申万成分字典
 
 
+
+# ---------------------------------------------------------------- 三大报表（#331）
+
+
+def upsert_financial_statement_rows(conn, statement: str, rows: list[dict]) -> int:
+    """三大报表按业务键 `(thscode, report_period, report_type)` 幂等 upsert（issue #331）。
+
+    `statement` ∈ `income`/`balance`/`cash_flow` → 分别写 `income_statement` /
+    `balance_sheet` / `cash_flow_statement`（映射与列集取 `FINANCIAL_STATEMENTS`，
+    与适配器、字段契约共用一份定义）。同键重跑覆盖上游最新值（不新增行），
+    `created_at` 保持首次落库时间不动；不删除本次响应里没出现的旧键（增量 upsert，
+    不是整块替换）——分页/窗口变化时旧期行仍在库内。
+
+    同批内业务键重复 last-wins 去重并告警（上游脏数据防御）：PostgreSQL 的
+    `ON CONFLICT DO UPDATE` 不允许一条语句二次命中同一行，故先在本地去重。
+    空行列表不写库返回 0。异常 rollback 并上抛（调用方统一按工作单元收口）。
+    """
+    if statement not in FINANCIAL_STATEMENTS:
+        raise ValueError(f"未知报表标识: {statement!r}")
+    table, fields = FINANCIAL_STATEMENTS[statement]
+    if not rows:
+        return 0
+    cols = list(fields)
+    deduped: dict[tuple[str, str, str], list] = {}
+    for row in rows:
+        key = (
+            str(row.get("thscode") or ""),
+            str(row.get("report_period") or ""),
+            str(row.get("report_type") or ""),
+        )
+        deduped[key] = [row.get(field) for field in cols]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_financial_statement_rows: %s 丢弃 %d 行业务键重复行（last-wins）",
+            table, dropped,
+        )
+    updates = [field for field in cols if field not in ("thscode", "report_period", "report_type")]
+    try:
+        with conn.cursor() as cur:
+            execute_values(
+                cur,
+                f"INSERT INTO {table} ({', '.join(cols)}) VALUES %s"
+                " ON CONFLICT (thscode, report_period, report_type) DO UPDATE SET "
+                + ", ".join(f"{field} = EXCLUDED.{field}" for field in updates),
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return len(deduped)
