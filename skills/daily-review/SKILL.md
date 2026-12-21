@@ -49,7 +49,9 @@ python skills/daily-review/scripts/review_runner.py --trade-date <yyyymmdd> --mo
 ```
 
 - **覆盖**：就绪探测（`query_collection_log` + 核心表 + `query_snapshot` 聚合）→ 9 指数 60 根（`query_index_daily` 显式 `end=<trade_date>`）→ 9 个 `market_indices` → 前 75（`query_snapshot order_by="amount", limit=75`）与前一交易日聚合（成交额环比）→ 40 个有数据交易日的 `market_boards`（#317 V7：20 日 RS 曲线需板块序列 40 交易日）→ **三池 `zt_pool`**（当日三池行复用就绪探测，不重复查询；回溯窗口 T-10..T-1 逐日 10 次 + `query_collection_log(section="zt_pool")` 1 次 + 当日三池个股申万归属逐股查询，79 次量级）→ 龙虎榜四表 → 75 只 `query_daily_qfq`（显式 `start` = 复盘日 T 前推 365 自然日、`end=<trade_date>`——即 52 周窗口，M1）→ 75 只 `sw_industry_class` point-in-time 归属 → **30 日上榜步 `amount_rank`**（窗口 T-30..T-1 逐日 `query_amount_rank(trade_date=日, limit=75)` 共 30 次、不含当日；排序来源 `stock_daily_qfq.amount` 全市场逐日重排，M7/M8）→ indicator-tools 管道（指数 20/60 日 corr、指数 `chg(20)`/`rolling_max|min(20)` 区间位置、指数 `ma`（close 5/20 与 amount 20，含当日）→ MA5/MA20/20 日均额/序关系/距 MA20%/近 5 日涨跌序列（仅 close 模式）、上证 `vol_price`、前 75 `vol_price` 与个股-所属指数 20 日 corr、板块 5/10 日 `chg`、**板块轮动排名矩阵（`board_rotation`，复用板块窗口、零新增查询）**、前 75 `window_median` / `pct_rank`（`--on close`，窗口 = 该股窗口行数）→ 52 周中位 / 差值 / 分位（M2–M4；窗口内交易日 < 20 者不计算、不排序，M6）、板块 20 日 `chg` 与 20 点 `slope`（`board_rs` 相对强弱曲线，探索类，V4–V12））。
+  close 模式另以**零新增 MCP 查询**复用上述指数/板块/个股序列，运行 `price_action` 与 `volatility_state` 两个组合管道，输出 K 线、成交额、BOLL/ATR/MACD 与技术状态三轴（#338）。
 - **产物**：`<out>/summary.json`（机器可读汇总 + 分步 `elapsed_s`/`requests`/`failures` + 数据就绪台账 + `data_gaps`）与 `<out>/render.md`（已渲染表格）；stdout 只打印小摘要（产物路径、总耗时、缺口/失败计数），大 JSON 不进入 agent 上下文。`summary.json` 的 `indices[]` 每条含 `daily`（`index_daily` 复盘日当日行：`trade_date`/`close`/`change_percent`/`amplitude`/`amount`）与六个三表字段 `ma5` / `ma20` / `ma20_amount` / `ma_order` / `ma20_spread_pct` / `last5_change_pct`（5 个 `{trade_date, change_percent}`，change_percent 显式舍入 2 位）——close 模式外键恒在、值 null（#288 D11），agent **照抄、不自己排序关系符号串**；`render.md` 的「一、指数表现」在 close 模式即三张表（D8）。`summary.json` 另有 `board_rotation`（#289：`industry_l1`/`industry_l2` × `gain`/`loss`，按日期新→旧、每日 10 行）与 `zt_pool`（#291：`overview` 三池家数/炸板率/连板原值分布、`industry` 当日申万一级分布、`lookback` 10 日回溯与缺池日）——两者在 `render.md` 已渲染为「表 A–表 D」与「三、涨停/连板」块，agent 照抄不自算。`summary.json` 另有 `top75_52w`（#294 票 B：`[{code, stock_name, close, median, diff, pct_rank, rows, status, note}]`，按分位降序、样本不足/缺失列末，`rows` = 窗口内交易日样本根数；`status` ∈ `ok` / `未满20日` / `序列缺失`）、`top75_30d_rank`（`[{code, stock_name, days}]`，按次数降序）；六张榜在 `top75_rankings`（`a1_diff_max` / `a2_diff_min` / `a3_pct_rank_max` / `a4_pct_rank_min` / `b1_days_max` / `b2_days_min`，并列全列，附 `window_52w` / `window_30d` 窗口元数据），以及 `board_rs`（#317：`boards` 10 个申万二级样本、`indices` 9 个指数、`series` 90 条曲线各含 20 点 `points` + `slope` + 5 采样点 `samples`、`sample_point_dates` 与 `exploratory: true` / `label: "探索类指标，口径未经验证"`）；`render.md` 对应「表 A / 榜 A1–A4 / 表 B / 榜 B1–B2」与「附录 · 相对强弱（RS）曲线」，corr 矩阵行列头与所属指数列渲染为中文指数名（#317 V1）。
+  v4 另有 `summary.json.technical`：`indices` / `boards` / `top75` 三组，每项含 `kind/code/name/rows/status` 与两个管道完整结果；`series` 为最近 10 根，`latest` 为末点，`volatility_state.latest` 含 `background/macd/trigger/confirmation`。midday 为 `status=skipped`，不计算未完结日 K。
 - **超时/挂起**：单次 MCP 调用受 `--step-timeout`（缺省 60s）、整轮受 `--total-timeout`（缺省 900s）约束；超时立即中止并写 `status=timeout` 摘要，**退出码 1**（不允许静默挂起）；传输出错同样 exit 1，参数错误 exit 2。
 - **失败降级**：单股/单表失败记 `failures` 与 `data_gaps` 后继续（退出码仍 0）；`outside_qfq_universe`、`mixed_adjustflag`、板块窗口不足、历史根数不足等逐条进 `data_gaps`，与"普通空数据"严格区分。
 - **只读边界**：runner 只调用 MCP 只读查询工具，不调 CLI、不写库、不新增 MCP 工具；当日模式与历史模式走同一批只读调用（历史模式禁一切采集/写 CLI、盘中禁写仍由步骤 1/2 把关）。
@@ -111,6 +113,7 @@ python skills/daily-review/scripts/review_runner.py --trade-date <yyyymmdd> --mo
      ```
      基准指数按上市板归属（同个股-指数相关性规则；北交所个股跳过并标注）；**新股（上市未满窗口 + 5 个交易日，以 query_daily_qfq 序列自上市首日起且行数不足判断）传 `--skip-leading 5`**——上市前 5 日无涨跌幅限制，涨跌不计入异动。取末点 `dev10`/`dev30` 对照交易所阈值预警：主板/创业板/科创板 10 日 +100%、30 日 +200%，北交所 10 日 +150%、30 日 +300%（下跌方向：-50%/-70%，北交所 -60%/-75%）；**累计达到阈值的 80% 即标注预警**。"N 日内 M 次同向异常波动"情形不监控（异常波动仅出公告不停牌）。
    - **采信纪律**：相关系数、`price_chg`/`amount_chg`、`vol_price` 形态标签、`divergence`、偏离值累计一律取管道输出，agent 不得手算或改写；`insufficient_data` 处理见"数据缺失红线"。单指标保留顶层 pending 披露，corr 读取 `series_disclosures`，deviation 读取 `leg_disclosures`；任一标的 `error_kind=mixed_adjustflag` 时先剔除并记录整窗不可用，不得让对齐或 `insufficient_data` 掩盖隔离原因。**形态档位词原样引用**：`vol_price` 形态标签（放量/平量/缩量 × 上涨/下跌）与其 `divergence` 一律照抄，正文解释句不得引入其他档位词（例如把"平量上涨"写成"缩量反弹"）——要补量能证据就引 `amount_chg` 数值。
+   - **技术状态（v4，仅 close）**：runner 已对关注池运行 `price_action` / `volatility_state`；agent 只读 `summary.json.technical`，不另行手算 K 线、ATR、带宽、分位、MACD 或触发条件。
 6. **生成两份产物**：agent 手写结构化结论 JSON 与 markdown 复盘报告（内容框架与报告格式见下）。所有数字必须来自步骤 3–5 的查询与管道结果，绝不编造；归因叙事由 agent 撰写，但每个数字必须锚定 query / corr / vol_price 的输出。
 7. **报告落盘**：写入 `skills/daily-review/reports/daily_review_<yyyymmdd>_<mode>.md`（目录不存在则创建）。
 8. **结论落库**：`save_conclusion(subject_type="market", subject_code="_market", trade_date=<yyyymmdd>, conclusion_type="daily_review.<mode>", payload=<结论 JSON>)`；payload 必须含 `report_path`（报告相对仓库根的路径）。**返回 `status != "ok"` 即中止复盘**，向用户报告失败原因与已生成产物的位置——不产生"分析了但没存下"的假象，落库成功才算复盘完成。
@@ -183,7 +186,15 @@ python skills/daily-review/scripts/review_runner.py --trade-date <yyyymmdd> --mo
 
 官网 current/trend 三场景演练：`skills/daily-review/examples/board_section_official_gaps.md`。
 
-## 复盘内容框架（v3：决策主线 + 附录）
+## v4 技术状态（close，proposal.1）
+
+- **唯一数据源**：`summary.json.technical`。计算口径、阈值与暖机边界唯一归 `skills/indicator-tools/SKILL.md` 的 `price_action` / `volatility_state`；daily-review 不复制公式，不另写运算脚本，不新增 MCP 工具。
+- **正文嵌入**：§一、§二、§四各选会改变判断的关键对象，用一张紧凑表 `对象 | 当日K线 | 10日形态/额态 | %b/轨位 | ATR%/状态 | 背景 | MACD倾向 | 触发/确认`；§三只可引用同时属于前 75 的个股，不为池外个股补造技术分析。
+- **三轴解读**：K 线与成交额描述价格行为；%b、BandWidth、ATR 与成交额描述背景；MACD 只给方向倾向；触发/确认单独陈述。压缩不等于马上变盘，MACD 倾向不等于确定方向，单根大实体或触轨不等于突破确认；proposal.1 不提升核心结论强度。
+- **附录 G**：只给正文引用对象的最近 10 根数值表与关键状态，采用文字/表格，不生成图片。完整关注池留 runner 产物，不把 94 个对象全铺进报告。
+- **降级**：`insufficient_data` / `no_data` 如实标「—」并入附录 F；midday 全部跳过，不以前一交易日冒充当日完整 K 线。
+
+## 复盘内容框架（v4：决策主线 + 技术状态 + 附录）
 
 **写作目标**：报告是当日市场判断与下一交易日观察清单，不是查询结果汇编。正文只保留会改变市场判断、主线认定或次日观察的内容；其余明细进入附录，`summary.json` 仍是完整机器可读产物。
 
@@ -225,7 +236,7 @@ python skills/daily-review/scripts/review_runner.py --trade-date <yyyymmdd> --mo
    - 信号必须是下一交易日可观察的相对变化或事件，例如“成长指数收复 MA20 / 继续远离 MA20”“主线由子行业扩散到一级行业且出现成交中军 / 领涨子行业退回且三池确认消失”。不得只写“关注走势”“注意风险”，也不得给无数据依据的点位、概率或确定性涨跌预测。
    - 当前状态只引用前文，不重复数值；确认与失效条件应尽量对称，使读者能判断原结论何时需要修正。政策、公告、资讯等增量风险只有在有来源时才写，并按资讯约定标注。计划缺席字段、永久退役维度和官网结构性不发布字段不是增量风险，不列入本节；需要时只写推断限制。
 
-**附录与数据质量**：附录 A 指数完整三表；附录 B 板块历史矩阵；附录 C 三池与龙虎榜明细；附录 D 前 75 合并逐股表；附录 E 相关性矩阵；附录 F 数据质量与复现信息。附录 F 用 `对象 | 缺口/状态 | 归因 | 对结论的影响` 汇总数据缺口和就绪台账，并记录生成时点与 MCP 工具数、runner 命令、`summary.json`/`render.md` 路径、请求/耗时/失败数、临场补取计数（与 runner 分列）和 `save_conclusion` 结果；能力断言附核实时点。环境未配置、采集失败等只在确实影响某项结论时登记一次，不在各章反复解释。判定仍只使用「就绪、未采集、采集失败、上游确认无数据、计划缺席」五类，补充说明放归因列；强势股因输入不完整跳过自算时归因为「未采集：输入不完整跳过自算」。
+**附录与数据质量**：附录 A 指数完整三表；附录 B 板块历史矩阵；附录 C 三池与龙虎榜明细；附录 D 前 75 合并逐股表；附录 E 相关性矩阵；附录 F 数据质量与复现信息；附录 G 技术状态与最近 10 根（仅正文引用对象）。附录 F 用 `对象 | 缺口/状态 | 归因 | 对结论的影响` 汇总数据缺口和就绪台账，并记录生成时点与 MCP 工具数、runner 命令、`summary.json`/`render.md` 路径、请求/耗时/失败数、临场补取计数（与 runner 分列）和 `save_conclusion` 结果；能力断言附核实时点。环境未配置、采集失败等只在确实影响某项结论时登记一次，不在各章反复解释。判定仍只使用「就绪、未采集、采集失败、上游确认无数据、计划缺席」五类，补充说明放归因列；强势股因输入不完整跳过自算时归因为「未采集：输入不完整跳过自算」。
 
 各表字段名以实际查询返回为准；库内金额字段统一为**万元**（ADR 0006），报告展示为亿元时按万元 ÷1e4 换算。
 
@@ -246,13 +257,14 @@ python skills/daily-review/scripts/review_runner.py --trade-date <yyyymmdd> --mo
 
 payload 结构由本 skill 约定（server 不校验，见 ADR 0003）。payload 保存可检索的结论摘要，不复制整份报告或 runner 大表；完整数值留在报告附录与 runner 产物。
 
-- `mode`、`report_path`（必填；报告相对仓库根路径）、`report_version`（v3 起填 `"v3"`）
+- `mode`、`report_path`（必填；报告相对仓库根路径）、`report_version`（v4 起填 `"v4"`）
 - `overall_stance`（核心结论表的结构化摘要）、`core_logic`（事实 → 交叉验证 → 结论的主线）
 - `indices`（市场状态、风格、量能与广度摘要；明细通过 `report_path` 查附录 A）
 - `sectors`（主线判定表摘要：方向、持续性/成交/情绪确认、结论与反证；官网 current/trend basis 与缺口规则不变，概念强度恒为 null）
 - `limit_up_lhb`（三池与梯队摘要、实际 `deviation_alerts`、行业交叉确认、龙虎榜独立摘要；`limit_up_ref` 保留对 `limit_up.close` 的引用，失败时置 null 并入 `data_gaps`）
 - `top75_structure`（闭合的一级/二级聚类摘要、有效覆盖率、关键高低分位/常客/新进分组及 `detail_ref`；不在 payload 再复制 75 股完整数组，概念强度恒为 null）
 - `attribution_vol_price`（领涨/领跌/指数与活跃股关系、市场量价摘要、相关性极值与 `matrix_ref`；不包含 `board_rs` 曲线）
+- `technical_states`（close 必填、midday 为 null）：仅关键对象的 `{kind, code, name, candle_tags, amount_state, percent_b, atr_pct, background, macd_bias, trigger, confirmation, rule_version}` 摘要；完整 10 根序列不进 payload，proposal.1 不提升核心结论强度。
 - `next_session_outlook`（必填数组，每项含 `priority`、`observation`、`current_ref`、`confirmation`、`invalidation_or_escalation`；只存条件情景，不存确定性预测）
 - `data_gaps`（缺失对象及其对结论的影响，无缺失为空数组）
 
@@ -266,14 +278,15 @@ payload 结构由本 skill 约定（server 不校验，见 ADR 0003）。payload
 
 ## 报告格式与交付检查
 
-固定顺序：标题 `## <yyyymmdd> 每日复盘（收盘）v3` / `## <yyyymmdd> 每日复盘（午市）v3` → 核心结论 → 一、指数与市场广度 → 二、板块轮动 → 三、涨停/连板与龙虎榜 → 四、成交额前 75 结构 → 五、综合归因与量价 → 六、下一交易日展望与预警 → 附录 A–F（无内容则省略）→ 数据来源、快照时点与复现信息。执行说明与运行记录集中放附录 F，不在正文重复。
+固定顺序：标题 `## <yyyymmdd> 每日复盘（收盘）v4` / `## <yyyymmdd> 每日复盘（午市）v4` → 核心结论 → 一、指数与市场广度 → 二、板块轮动 → 三、涨停/连板与龙虎榜 → 四、成交额前 75 结构 → 五、综合归因与量价 → 六、下一交易日展望与预警 → 附录 A–G（无内容则省略）→ 数据来源、快照时点与复现信息。执行说明与运行记录集中放附录 F，不在正文重复。
 
-交付前逐项检查：① 核心结论无论据堆叠，正文各章无分散的“明日观察”；② 同类窄表已左右合表，正文没有完整历史矩阵、原始全字段表或同一 75 股的重复清单；③ 行业聚类闭合且给出前 75 成交额占两市比例，A1/A2 绝对差跨股榜、事后回测与 RS 曲线未进入正式报告；④ 次日每项观察都有确认与失效/升级条件；⑤ 数据缺口写明归因与影响，复现路径和结论落库结果可查；⑥ 所有数字、管道标签、三态与换源口径仍符合前述红线。
+交付前逐项检查：① 核心结论无论据堆叠，正文各章无分散的“明日观察”；② 同类窄表已左右合表，正文没有完整历史矩阵、原始全字段表或同一 75 股的重复清单；③ 行业聚类闭合且给出前 75 成交额占两市比例，A1/A2 绝对差跨股榜、事后回测与 RS 曲线未进入正式报告；④ 次日每项观察都有确认与失效/升级条件；⑤ close 的关键指数/板块/个股已嵌入技术状态，三轴未混写且附录 G 只含引用对象，midday 技术状态为空；⑥ 数据缺口写明归因与影响，复现路径和结论落库结果可查；⑦ 所有数字、管道标签、三态与换源口径仍符合前述红线。
 
 ## 数据缺失红线
 
 - **数据缺失不编造**：某维度数据缺失时，在结论 `data_gaps` 与报告附录 F 标注缺失对象、归因及其影响，该维度结论降级为定性描述，不得编造点位、金额或家数。归因须区分本地未取到、取数失败、回补超时与上游确认无数据、上游缺日；运行过程记录不混入数据缺口。
 - **指标只认管道输出**：相关系数矩阵、`price_chg`/`amount_chg`、`vol_price` 形态与 `divergence`、板块 5/10 日涨跌（chg）、偏离值累计（deviation）一律取自 indicator-tools 管道输出，agent 不得手算；管道返回 `insufficient_data`（如指数历史不足窗口、序列交集过短）时如实标注降级，不得用其他口径凑数。
+- **技术状态不手算**：K 线标签、实体/影线比例、成交额形态、%b、BandWidth、ATR、压缩分位、MACD 倾向、触发与确认只认两个组合管道。`proposal.1` 是待回测规则，不写胜率/概率或确定涨跌；暖机不足保持缺失，不能用 10 根观察窗代替完整计算窗。
 - **停牌表述**：`query_daily_qfq` 每行带 `tradestatus`/`suspended`/`suspended_basis`（停牌占位行，词汇见 CONTEXT.md）；指标管道入口已自动剔除停牌占位行（剔除明细见响应 `excluded_suspended`），无需也不许手工预处理。报告中个股停牌统一表述为"停牌"（不写"无数据"）；停牌期间序列末点不前的个股（序列末日早于 `trade_date`）按口径附注的 corr 剔除规则处理。
 - **qfq 不可用与 pending 披露**：`mixed_adjustflag` 是整窗隔离，不得取部分行、不得记成普通 pending 或空数据；`outside_qfq_universe` 是默认 Universe 排除，不是全市场失败。`adjustment_pending=true` 时保留事件日期、原因和行级来源/锚日期，当日及之后新行仍有效，但受影响历史指标须附警告。北交所个股不做 qfq 相关性/偏离计算，按排除原因标注。
 - **板块排名矩阵缺日**：窗口内某交易日申万官网无 `industry_l1`/`industry_l2` 行时，该日期整列标「—」并逐日进 `data_gaps`，**不跳过缺日凑窗**（窗口仍是最近 10 个交易日含当日）；`change_percent` 缺失的行排在榜单末位，不丢弃、不补 0。
