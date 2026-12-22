@@ -9,14 +9,14 @@ tools_* 核心层、不经 MCP 协议层）。本文件给出 macOS launchd 的�
 | 子命令 | 用途 | 建议执行时机 |
 | --- | --- | --- |
 | `init` | 首次安装与轻量初始化：幂等建表、股票清单、全市场快照和 9 大指数历史日线；MCP 不执行 DDL 或初始化写入 | 首次安装与 schema 迁移时手动执行 |
-| `close [--date YYYYMMDD]` | 收盘后批：盘面七 section（boards/zt_pool/auction_snapshot/auction_opportunity/strong_stocks/lhb/indices）快照采集，逐 section 落采集台账；另只读汇总 qfq pending 的数量、代码、事件日期和状态原因（`adjustment_pending`，零上游请求，不因此改变退出码）；boards 行业段走申万官网单源链（issue #118，三字段 planned_absent_fields 声明）；概念成分积累已随概念维度退役摘除（issue #119，准入闸未过） | 交易日 15:30 之后（收盘数据就绪后） |
-| `morning [--date YYYYMMDD]` | 次晨批：baostock 一把抓前一交易日全市场内部 raw（volume 股、amount 万元），为已初始化股票追加 qfq、处理前向事件并初始化新增股票。另含 9 大指数尾行补采与申万板块分析报表估值维度（issue #118，sw_board_valuation part，T+1），逐部分落采集台账 | 交易日开盘前（如 08:30）；baostock 当日 bar 发布较晚，不要用于当日 |
+| `close [--date YYYYMMDD] [--sections A,B]` | 收盘后批：盘面七 section（boards/zt_pool/auction_snapshot/auction_opportunity/strong_stocks/lhb/indices）快照采集，逐 section 落采集台账；另只读汇总 qfq pending 的数量、代码、事件日期和状态原因（`adjustment_pending`，零上游请求，不因此改变退出码）；boards 行业段走申万官网单源链（issue #118，三字段 planned_absent_fields 声明）；概念成分积累已随概念维度退役摘除（issue #119，准入闸未过）。**ADR 0029 目标态（#355 文档 / #356 实施）**：close 还要承接非核心部分 `snapshot`（全市场快照）、`index_daily`（9 大指数当日行）与 `stock_daily`（当日 raw/qfq 增量，内部顺序 raw/qfq → `strong_stocks` 自算），`--sections` 取值扩到这三面；实施前仍只跑盘面五 section | 交易日 **20:30** 起（晚间，等 baostock 当日全市场 raw 就绪；ADR 0029，该时点为保守缺省、**待验证**，见下） |
+| `morning [--date YYYYMMDD]` | 次晨批：baostock 一把抓前一交易日全市场内部 raw（volume 股、amount 万元），为已初始化股票追加 qfq、处理前向事件并初始化新增股票。另含 9 大指数尾行补采与申万板块分析报表估值维度（issue #118，sw_board_valuation part，T+1），逐部分落采集台账。**ADR 0029**：当日 raw/qfq 的第一生产者转为收盘后批，morning 的四个 part 与 08:30 定时不变，定位收窄为 T+1 面与失败兜底，其当日面在 close 已成功后由共享的「当日台账已 ok 则跳过」守卫跳过（#356 实施） | 交易日开盘前（如 08:30）；baostock 当日 bar 发布较晚，不要用于当日 |
 | `backfill [--start D] [--end D] [--source sw]` | 板块历史回补（issue #121 定稿申万单源）：申万官网 trend 全历史回补申万双级口径行（issue #118，默认 19990101 起、深至 1999，回补行 source='swsresearch'）；东财 push2his 回补已随 issue #121 摘除 | 手动/灾难恢复；非定时任务。手册见 [`sw-boards-cli.md`](sw-boards-cli.md) |
 | `sw-boards [--date D] [--check] [--valuation] [--level 1\|2\|all] [--limit N]` | 申万板块固定入口（issue #118）：双级实时快照落库（收盘后=当日收盘截面）；`--check` 官网 vs 库内 vs 自算三方位对拍（不落库）；`--valuation` 申万每日分析报表（T+1 估值维度）**单日**落 `sw_board_valuation` + 台账（issue #274） | 收盘后；对拍/估值按需。手册见 [`sw-boards-cli.md`](sw-boards-cli.md) |
 | `sw-dict [--url U \| --file PATH]` | 申万成分字典导入（issue #118/#238）：缺省在线下载官网分类 xls，`--url` 指定直链，`--file` 导入本地 xls（固定 `source_system='sw'`）；`--url` 与 `--file` 互斥；清空重载 'sw' 体系（含北交所归属），写前显式幂等 `ensure_schema`，幂等 | 每周一次（如周末）；回滚/离线用 `--file`。手册见 [`sw-boards-cli.md`](sw-boards-cli.md) |
 | `sw-meta` | 申万行业名称表种子导入（#74/#238）：无参数，内置 CSV 按 `industry_code` 幂等 upsert `sw_industry_meta`，不碰成分变更史；写前显式幂等 `ensure_schema` | 初始化或修正种子 CSV 后按需。手册见 [`sw-boards-cli.md`](sw-boards-cli.md) |
 | `daily --check --codes A,B [--date D]` | 个股 raw 单日三源对拍：固定 `adj=none`，逐源直取腾讯/新浪/baostock，不读写数据库业务表 | 按需数据质量检查，不挂写库或补数任务。手册见 [`daily-source-cli.md`](daily-source-cli.md) |
-| `snapshot [--date D] [--check] [--limit N]` | 全市场快照固定入口（issue #116）：腾讯批量报价 → 腾讯 rank → 新浪三层链抓取落库；`--check` 三源直取对拍（不落库） | 收盘后（如 15:30 后、close 批前后）；盘中勿挂高频轮询。手册见 [`snapshot-source-cli.md`](snapshot-source-cli.md) |
+| `snapshot [--date D] [--check] [--limit N]` | 全市场快照固定入口（issue #116）：腾讯批量报价 → 腾讯 rank → 新浪三层链抓取落库；`--check` 三源直取对拍（不落库） | 收盘后（如 15:30 后）；ADR 0029 目标态下 `close` 内含该面（#356 实施后）；盘中勿挂高频轮询。手册见 [`snapshot-source-cli.md`](snapshot-source-cli.md) |
 
 退出码：0 = 全部 section/part 成功（empty 无数据非故障）；1 = 任一
 section/part 失败或输入非法（明细在 stdout JSON 的 `failed_sections`/
@@ -25,9 +25,11 @@ append-only 追加）。
 
 morning 的 plist 与 close 同构：`ProgramArguments` 第二项改 `morning`、
 `StartCalendarInterval` 改开盘前时间（如 Hour=8 Minute=30）、Label 与日志
-路径相应改名（如 `com.qstock.scheduler-morning`）。注意 baostock 当日 bar
-晚间才就绪（实测 18:00 前后尚无当日 bar，次日已有），morning 的目标日
-恒为前一交易日，不要用 `--date` 指当日。
+路径相应改名（如 `com.qstock.scheduler-morning`）。全天候保留这条定时和
+close 的晚间定时是两条腿：close 未跑或失败时 morning 补上，close 已成功时
+其当日面由共享守卫跳过（ADR 0029）。baostock 当日 bar 晚间才就绪
+（实测 18:00 前后尚无当日 bar，次日已有；2026-12-21 22:07 实测已有当日
+全市场 5223 行），morning 的目标日恒为前一交易日，不要用 `--date` 指当日。
 
 非交易日执行不会崩溃：上游当日无数据时 section 报告 empty 并落台账
 （`error_kind=no_data_for_date`），退出码 0。如需严格只在交易日运行，
@@ -62,7 +64,7 @@ morning 的 plist 与 close 同构：`ProgramArguments` 第二项改 `morning`�
        <key>PG_DSN</key><string>postgresql://localhost/qstock</string>
      </dict>
      <key>StartCalendarInterval</key>
-     <dict><key>Hour</key><integer>15</integer><key>Minute</key><integer>30</integer></dict>
+     <dict><key>Hour</key><integer>20</integer><key>Minute</key><integer>30</integer></dict>
      <key>StandardOutPath</key><string>/tmp/qstock-scheduler-close.log</string>
      <key>StandardErrorPath</key><string>/tmp/qstock-scheduler-close.err</string>
    </dict>
@@ -78,8 +80,8 @@ morning 的 plist 与 close 同构：`ProgramArguments` 第二项改 `morning`�
    launchctl unload ~/Library/LaunchAgents/com.qstock.scheduler-close.plist
    ```
 
-4. 验证采集结果：`query_collection_log`（MCP 工具）按 trade_date 查当日五
-   section 台账；有 error 行时按 `error_kind` 与 `detail` 定位（三态契约见
+4. 验证采集结果：`query_collection_log`（MCP 工具）按 trade_date 查当日各
+   section/part 台账；有 error 行时按 `error_kind` 与 `detail` 定位（三态契约见
    ADR 0007）。
 
 注意：launchd 的 `StartCalendarInterval` 只按日历触发、不感知 A 股交易日；

@@ -9,7 +9,7 @@
 -- 口径（术语按上游叙述：**集合竞价个股机会**；与 `abnormal_monitor`（严重异动/重点
 -- 监控）是两回事，禁止互称）：上游归类 = **O3**（`warn_type` 枚举文档存在但不全、
 -- `warn_name` 是 `warn_type` 的中文、旁边有客观数值支撑）→ **逐字落库、不二次分类、
--- 不翻译标签**（决策与改判见 ADR 0029）。
+-- 不翻译标签**（决策与改判见 ADR 0030）。
 -- 业务键 **`(trade_date, thscode, warn_type, warn_timestamp)`**，UNIQUE 约束：
 -- `trade_date` 落 `yyyymmdd`（由信封 `trade_date` 的 `YYYY-MM-DD` 去连字符；缺失/非法
 -- → 整批拒绝，不伪造）；`warn_timestamp` 落**毫秒原值**（样本 1766366704000 ≈ 09:25:03

@@ -1,4 +1,4 @@
-# ADR 0029：集合竞价个股机会按 O3 逐字落库（改判 ADR 0028 决策 1 的 O4 举例）
+# ADR 0030：集合竞价个股机会按 O3 逐字落库（改判 ADR 0028 决策 1 的 O4 举例）
 
 Status: Accepted
 Baseline: 0.1.0rc1
