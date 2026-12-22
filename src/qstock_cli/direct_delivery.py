@@ -32,6 +32,29 @@ from .qfq_backfill import (
 
 _TOOL = "direct-export"
 _FAMILIES = frozenset({"qfq", "sw", "zt_pool", "reference"})
+# #367（spec #354 / ADR 0021 §10）：冻结直接交付族仍只含既有四族（qfq/sw/
+# zt_pool/reference）；多频率（60 分钟线 / 周线）**不纳入**（not_included），
+# 不为新频率扩展 direct-export/direct-restore 冻结交付链。理由与替代路径见
+# 数据字典「多频率工件归属」矩阵：新频率本期以固定 CLI 回填/构建 + 全库
+# pg_dump（restore-backup）备份恢复为交付形态。
+NOT_INCLUDED_FREQUENCIES: dict[str, str] = {
+    "60": (
+        "60 分钟线不纳入冻结直接交付族：stock_minute60_raw 为内部不复权事实、"
+        "stock_minute60_qfq 为本地自算读模型，无历史冻结交付链（ADR 0021 §10）；"
+        "本任务不扩冻结族，生产初始化走 qfq-backfill --frequency 60 + "
+        "restore-backup 全库备份"
+    ),
+    "w": (
+        "周线不纳入冻结直接交付族：stock_weekly_qfq 为日线本地派生/混合隔离票"
+        "上游整票替换读模型，无独立冻结交付链（ADR 0021 §10）；本期不扩冻结族，"
+        "按 qfq-refresh --frequency w --all-market 构建 + restore-backup 备份"
+    ),
+}
+
+
+def frequency_delivery_scope() -> dict:
+    """冻结交付的频率归属声明（#367）：既有四族不变；60/w 显式 not_included。"""
+    return {"families": sorted(_FAMILIES), "not_included": dict(NOT_INCLUDED_FREQUENCIES)}
 _UTC = timezone.utc
 _QFQ_COLUMNS = ("stock_code",) + HASH_FIELDS + ("created_at", "updated_at")
 _QFQ_COMMIT_COLUMNS = (

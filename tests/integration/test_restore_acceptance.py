@@ -66,6 +66,29 @@ def _seed_qfq(conn, code="600519", day="20240103"):
     }], "baostock")
 
 
+def _seed_frequency_tables(conn, code="600519"):
+    """#367：三张多频率表各 1 行，纳入 35 表备份/恢复保真往返验证。"""
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO stock_minute60_raw (stock_code, trade_date, bar_time,"
+            " source) VALUES (%s, '20260105', '20260105103000000', 'baostock')",
+            (code,),
+        )
+        cur.execute(
+            "INSERT INTO stock_minute60_qfq (stock_code, trade_date, bar_time,"
+            " source, value_origin) VALUES (%s, '20260105',"
+            " '20260105103000000', 'baostock', 'raw_identity')",
+            (code,),
+        )
+        cur.execute(
+            "INSERT INTO stock_weekly_qfq (stock_code, trade_date, source,"
+            " value_origin) VALUES (%s, '20240105', 'local_derived',"
+            " 'local_derived')",
+            (code,),
+        )
+    conn.commit()
+
+
 def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path, capsys):
     conn = psycopg2.connect(pg_test)
     _seed_qfq(conn)
@@ -105,6 +128,14 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
     qfq = manifest["tables"]["stock_daily_qfq"]
     assert qfq["key_columns"] == ["stock_code", "trade_date"]
     assert qfq["rows"] == 1
+    for table in ("stock_minute60_raw", "stock_minute60_qfq", "stock_weekly_qfq"):
+        assert table in manifest["tables"]
+    assert manifest["tables"]["stock_minute60_qfq"]["key_columns"] == [
+        "stock_code", "trade_date", "bar_time",
+    ]
+    assert manifest["tables"]["stock_weekly_qfq"]["key_columns"] == [
+        "stock_code", "trade_date",
+    ]
     assert qfq["samples"][0]["key"] == {
         "stock_code": "600519", "trade_date": "20240103",
     }
@@ -183,6 +214,7 @@ def test_restore_verify_restores_schema_and_sample_hashes(
 ):
     conn = psycopg2.connect(pg_test)
     _seed_qfq(conn)
+    _seed_frequency_tables(conn)
     conn.close()
     report_dir = tmp_path / "restore-acceptance"
     assert scheduler.main(["restore-backup", "--report-dir", str(report_dir)]) == 0
@@ -214,8 +246,13 @@ def test_restore_verify_restores_schema_and_sample_hashes(
     assert report["schema_check"]["mismatches"] == []
     assert report["sample_check"]["status"] == "ok"
     assert report["sample_check"]["tables"] == 35
-    assert report["sample_check"]["sampled_rows"] == 1
+    assert report["sample_check"]["sampled_rows"] == 4
     assert report["sample_check"]["mismatches"] == []
+    for table in ("stock_minute60_raw", "stock_minute60_qfq", "stock_weekly_qfq"):
+        table_result = report["sample_check"]["table_results"][table]
+        assert table_result["status"] == "ok"
+        assert table_result["rows"] == 1
+        assert table_result["samples"] == 1
     assert report["mcp_check"] == {
         "status": "ok",
         "tools": 8,
