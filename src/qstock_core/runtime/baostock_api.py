@@ -181,18 +181,76 @@ class BaostockApi:
         *,
         fields: str,
         adjustflag: str,
+        frequency: str = "d",
     ) -> QueryResult:
-        """个股日线（code 为 baostock 代码，如 sh.600519）。"""
+        """个股 K 线（code 为 baostock 代码，如 sh.600519）。
+
+        frequency 默认 "d"（既有日线调用不变）；显式传 "w"/"60" 时同一逐票
+        请求体按该频率取数（#363，ADR 0030）。
+        """
+        label = (
+            f"baostock 日线 {code}"
+            if frequency == "d"
+            else f"baostock K线 {frequency} {code}"
+        )
+        return self._history_request(
+            code,
+            start,
+            end,
+            fields=fields,
+            frequency=frequency,
+            adjustflag=adjustflag,
+            label=label,
+        )
+
+    def fetch_history(
+        self,
+        code: str,
+        start: str,
+        end: str,
+        *,
+        fields: str,
+        frequency: str,
+        adjustflag: str,
+    ) -> QueryResult:
+        """逐票历史 K 线通用入口（#363，ADR 0030）：fields/frequency/adjustflag 由调用方给。
+
+        frequency ∈ {"d", "w", "60"}；分钟60 用 "60"（raw 取 adjustflag="3"），
+        周线用 "w"（adjustflag="2"）。单票逐票调用，页 2000 行由 query() 展开并
+        按协议动作计数（query 1 + 每翻页 page），与日线同语义；无全市场批量接口。
+        """
+        return self._history_request(
+            code,
+            start,
+            end,
+            fields=fields,
+            frequency=frequency,
+            adjustflag=adjustflag,
+            label=f"baostock K线 {frequency} {code}",
+        )
+
+    def _history_request(
+        self,
+        code: str,
+        start: str,
+        end: str,
+        *,
+        fields: str,
+        frequency: str,
+        adjustflag: str,
+        label: str,
+    ) -> QueryResult:
+        """单票 query_history_k_data_plus 请求体（frequency/adjustflag 显式透传）。"""
         return self.query(
             lambda client: client.query_history_k_data_plus(
                 code,
                 fields,
                 start_date=dash_date(start),
                 end_date=dash_date(end),
-                frequency="d",
+                frequency=frequency,
                 adjustflag=adjustflag,
             ),
-            label=f"baostock 日线 {code}",
+            label=label,
         )
 
     def fetch_astock_daily(self, trade_date: str) -> QueryResult:
@@ -245,16 +303,14 @@ class BaostockApi:
         *,
         fields: str,
     ) -> QueryResult:
-        """指数日线（不复权，adjustflag=3）。"""
-        return self.query(
-            lambda client: client.query_history_k_data_plus(
-                code,
-                fields,
-                start_date=dash_date(start),
-                end_date=dash_date(end),
-                frequency="d",
-                adjustflag="3",
-            ),
+        """指数日线（不复权，adjustflag=3）；frequency 固定 "d" 经统一单票请求体。"""
+        return self._history_request(
+            code,
+            start,
+            end,
+            fields=fields,
+            frequency="d",
+            adjustflag="3",
             label=f"baostock 指数日线 {code}",
         )
 
