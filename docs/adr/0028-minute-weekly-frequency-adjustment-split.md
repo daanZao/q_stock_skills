@@ -47,8 +47,10 @@ ADR 0021 的两条隐含前提在两种新频率上分别失效：
 ### 4. 入口与节奏
 
 - 复用既有命令族，加显式 `--frequency d|w|60`（默认 d），不新增顶层子命令；`manifest` 带 `frequency` 与按频率的字段集，`resume` 按频率校验。
-- 日常增量本期不接 morning / close 批；周线事件重拉是人工动作，不做自动触发的全市场重拉。
-- 60 分钟线回填按自然日切分并 `--resume`，遵守 ADR 0019 的串行、租约、日额度与「大回填不与 daily/因子批并发」。
+- 日常增量本期不接 morning / close 批。
+- 排期拆成两个独立执行项：周线先（分钟级、≈58 个上游动作），60 分钟线后（5,228 个动作、单票 1 页）。
+- 60 分钟线只读 baostock、写自己的一张 raw 表与一张 qfq 表，**与日线、周线互不依赖，也不被 close / morning 消费**，因此 `morning` / `close` 照常运行，不因回填停批。
+- 这不放松 ADR 0019：`--max-runtime-seconds` 强制，`--resume` 保留为断点续跑；大回填**不得与 morning / close / daily / 因子批重叠执行**（单 baostock 租约互斥）——「可同日安排」与「不得并发」是两回事，额度侧 5,228 + morning 个位数动作仍远低于 45k 警告线。
 
 ## Considered Options
 
