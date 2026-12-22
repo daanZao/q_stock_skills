@@ -11,9 +11,10 @@
 ## 适用场景
 
 - **每个交易日 `close` 每日批自动采一次**（`auction_opportunity` 段）。
-- **手工重采/冒烟**：`qstock-scheduler auction-opportunity`（无参数）。
-- **不适用于**：历史回补（一年 242 日 × 42 页 ≈ 1 万请求，不可行，另立票）、
-  上游解读面（`explain` 是数字串阈值形态，不是解读文本，原样落）。
+- **手工重采/冒烟**：`qstock-scheduler auction-opportunity`（无参数 = 当日）。
+- **历史回补（issue #360，用户 2026-12-22 决策）**：`--date D` 单日 / `--start D --end D`
+  区间，按本地交易日历逐日串行落库、已成功日跳过（`--force` 重跑）。
+- **不适用于**：上游解读面（`explain` 是数字串阈值形态，不是解读文本，原样落）。
 
 ## 执行命令
 
@@ -34,6 +35,41 @@ qstock-scheduler auction-opportunity
 - 退出码：0 = ok（含空 `empty_kind=no_data_for_date`）或 `planned_absent`；1 = error /
   参数错；2 = argparse 错。
 - 写路径显式 `ensure_schema`（ADR 0022）。
+
+## 历史回补（issue #360，用户 2026-12-22 决策）
+
+上游同一端点支持历史日期（2026-12-22 单轮探针：`date=2026-06-02` → `mode=history`、
+`total=1136`；`date=2026-01-05` → `total=958`，**历史日体量大于当日 840** →
+单日约 48–57 页；`special-data/auction-opportunity-dates` 返回 243 个日期的**一年滚动
+窗口**，2026 年 234 个交易日全在窗口内）。本票新增入口：
+
+```bash
+# 单日历史
+qstock-scheduler auction-opportunity --date 20260602
+# 区间回补（闭区间，不得晚于今天）
+qstock-scheduler auction-opportunity --start 20260101 --end 20261221
+# 重跑已成功日（平时跳过；业务键 upsert 幂等）
+qstock-scheduler auction-opportunity --start 20260101 --end 20261221 --force
+```
+
+- **日期轴 = 本地交易日历**（`is_trading_day`）：非交易日不进列表、零请求；`--date` 落在
+  非交易日 → `trading_days=0`、零请求、不落台账（`planned_absent` 是当日采集的语义）。
+  **不消费 `auction-opportunity-dates`**（避免上游回显漂移，本地日历是唯一判据）。
+- **历史日不走 09:25 定盘点门**：该门只约束「当日的 `stage=final` 能不能读」，历史日早已
+  定盘；只保留交易日历 + 未来日期拒收（`--end` 晚于今天 → 参数错，零请求）。
+- **断点续跑**：台账 `already_collected(conn, day, 'auction_opportunity')`（该日已有
+  `ok`/`empty` 行）→ **跳过**，输出 `skipped_day_count` / `skipped_days`
+  （最多列 50 个）。`--force` 重跑同一天：业务键 upsert 幂等，不产生重复行。
+- **熔断**：单日失败记进 `failures` 并继续下一日；`daily_limited` / 配置错误（缺 Key、
+  上游 `2003`）**立即停轮**，或连续 3 个交易日失败熔断停轮 → `stopped_reason`，
+  退出码 1。
+- **请求数**：每个交易日独立翻页（`requests` = 本轮回补实际页数之和），历史日 ≈ 48–57
+  请求/日（当日 ≈ 42）——一年 234 个交易日 ≈ **1.1–1.3 万请求**，日额度/秒限额仍
+  **待验证**；实现保持串行、最短间隔 0.5 秒、重试预算与熔断不变。
+- 输出（`mode=backfill` / `mode=history`）：`start`/`end`/`trading_days`/
+  `processed_days`/`empty_days`/`skipped_day_count`/`skipped_days`/`failed_day_count`/
+  `failures`/`rows`/`requests`/`stopped_reason`/`disclosure`。
+  退出码：0 = 无失败且未熔断；1 = 有失败或熔断 / 参数错。
 
 ## 时点门与 `planned_absent`
 

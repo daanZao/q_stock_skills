@@ -322,7 +322,7 @@
 - **何时写/来源**：`qstock-scheduler auction-opportunity` 与 `close` 的 `auction_opportunity` 段（`tools_opportunity.fetch_auction_opportunity` → `FuyaoOpportunityAdapter`）；按业务键 upsert 覆盖、不删旧行；同批同键重复计数披露（`duplicates=N`）；业务键缺/非法整批拒绝。台帐 section `auction_opportunity`；时点门非交易日/09:25 前 → `planned_absent`。
 - **读方**：`query_board_data("auction_opportunity", trade_date, code=<thscode>)`。
 - **单位**：`bid_amount`/`previous_amount` 万元（元÷10000，ADR 0006）；`bid_volume`/`previous_volume` 股；`bid_change_ratio` 比率原值；`bid_price` 元。
-- **获取边界**：不做历史回补；约 42 请求/轮为用户 2026-12-21 决策接受（**待验证**：日额度/秒限额未公布）。手册 `docs/auction-opportunity-cli.md`。
+- **获取边界**：约 42 请求/轮（当日）为用户 2026-12-21 决策接受（**待验证**：日额度/秒限额未公布）；**历史可回补**（#360，2026-12-22 实测 `mode=history`、历史日 958–1136 条 ≈48–57 页/日）：`--date` / `--start --end` 按本地交易日历逐日串行、已成功日（台账 ok/empty）跳过、`--force` 重跑、`daily_limited`/配置错误立即停轮、连续 3 日失败熔断。手册 `docs/auction-opportunity-cli.md`。
 
 #### `auction_snapshot`
 

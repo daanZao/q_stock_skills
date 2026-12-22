@@ -1430,8 +1430,13 @@ def cmd_auction_snapshot(
     return 0 if result.get("status") in ("ok", "planned_absent") else 1
 
 
-def cmd_auction_opportunity() -> int:
-    """集合竞价个股机会固定入口（issue #341，Spec #309 簇 B 续）。
+def cmd_auction_opportunity(
+    date_arg: str | None = None,
+    start_arg: str | None = None,
+    end_arg: str | None = None,
+    force: bool = False,
+) -> int:
+    """集合竞价个股机会固定入口（issue #341，Spec #309 簇 B 续；历史回补 issue #360）。
 
     同花顺官方 fuyao `GET /api/a-share/special-data/auction-stock-opportunities`
     按**当日**串行翻页（`size` 上限 20 → 单日 840 条约 **42 请求/轮**，用户
@@ -1439,13 +1444,57 @@ def cmd_auction_opportunity() -> int:
     `auction_opportunity`（业务键 `(trade_date, thscode, warn_type, warn_timestamp)`，
     按业务键 upsert 覆盖上游最新值、不删旧行）。术语是**集合竞价个股机会**（上游
     O3 归类，逐字落库不二次分类；与 `abnormal_monitor` 禁止互称）。非交易日或
-    09:25 前 → `planned_absent`（零请求、占位台账）；不做历史回补；写路径显式
-    `ensure_schema`。手册见 `docs/auction-opportunity-cli.md`。
+    09:25 前 → `planned_absent`（零请求、占位台账）；写路径显式 `ensure_schema`。
+
+    `--date`（单日历史）与 `--start/--end`（区间回补，issue #360）走
+    `tools_opportunity.backfill_auction_opportunity` 同一条逐日串行链：日期轴 =
+    本地交易日历、已成功日跳过（`--force` 重跑）、致命错误/连续 3 日失败熔断停轮。
+    手册见 `docs/auction-opportunity-cli.md`。
     """
     tool = "auction-opportunity"
+    if date_arg and (start_arg or end_arg):
+        _emit({"status": "error", "job": tool,
+               "error": "--date 与 --start/--end 互斥（单日与区间二选一）"})
+        return 1
+    if (start_arg is None) != (end_arg is None):
+        _emit({"status": "error", "job": tool,
+               "error": "--start 与 --end 必须成对给出（区间是闭区间）"})
+        return 1
     if not _ensure_schema_for_write(tool):
         return 1
-    from .tools_opportunity import fetch_auction_opportunity
+    from .tools_opportunity import (
+        backfill_auction_opportunity,
+        fetch_auction_opportunity,
+    )
+
+    if start_arg is not None:
+        assert end_arg is not None  # 成对校验已在上面完成
+        try:
+            result = backfill_auction_opportunity(
+                start_arg, end_arg, force=force,
+            )
+        except ValueError as exc:
+            _emit({"status": "error", "job": tool, "error": str(exc)})
+            return 1
+        _emit({"job": tool, "mode": "backfill", **result})
+        return 0 if result.get("status") == "ok" else 1
+
+    if date_arg is not None:
+        from qstock_core.utils.dates import normalize_date
+
+        try:
+            day = normalize_date(date_arg)
+        except ValueError as exc:
+            _emit({"status": "error", "job": tool, "error": str(exc)})
+            return 1
+        # 单日历史走同一条区间链（交易日历/未来日期/熔断口径一致）
+        try:
+            result = backfill_auction_opportunity(day, day, force=force)
+        except ValueError as exc:
+            _emit({"status": "error", "job": tool, "error": str(exc)})
+            return 1
+        _emit({"job": tool, "mode": "history", **result})
+        return 0 if result.get("status") == "ok" else 1
 
     result = fetch_auction_opportunity()
     _emit({"job": tool, "mode": "daily", **result})
@@ -1988,11 +2037,24 @@ def _main(argv: list[str] | None = None,
         help="当日采集池（issue #340）：当日 zt_pool 三池 ∪ 当日成交额前 75"
              "（stock_daily_qfq，不含指数）；与 close 的 auction_snapshot 段同一份定义，"
              "缺源按已有源照落并披露，全源无池才落 error")
-    sub.add_parser(
+    p_opportunity = sub.add_parser(
         "auction-opportunity",
-        help="集合竞价个股机会（issue #341）：fuyao special-data/auction-stock-opportunities "
-             "按当日串行翻页落 auction_opportunity（size 上限 20 → ≈42 请求/轮，用户接受、"
-             "非已验证结论；非交易日/09:25 前 planned_absent；不做历史回补）")
+        help="集合竞价个股机会（issue #341 / 历史回补 issue #360）：fuyao "
+             "special-data/auction-stock-opportunities 串行翻页落 auction_opportunity"
+             "（size 上限 20 → 当日 ≈42 请求/轮、历史日体量更大，用户接受、**非已验证"
+             "结论**）；缺省采当日（非交易日/09:25 前 planned_absent）；--date 单日历史、"
+             "--start/--end 区间回补（本地交易日历、已成功日跳过、致命错误/连续 3 日"
+             "失败熔断停轮）；手册见 docs/auction-opportunity-cli.md")
+    p_opportunity.add_argument("--date", default=None,
+                               help="单日历史回补 yyyymmdd（与 --start/--end 互斥；"
+                                    "只走本地交易日历，不受 09:25 门约束）")
+    p_opportunity.add_argument("--start", default=None,
+                               help="区间回补起点 yyyymmdd（与 --end 成对；闭区间）")
+    p_opportunity.add_argument("--end", default=None,
+                               help="区间回补终点 yyyymmdd（不得晚于今天）")
+    p_opportunity.add_argument("--force", action="store_true",
+                               help="重跑已成功日（台账 ok/empty 的日期默认跳过；"
+                                    "业务键 upsert 幂等）")
     p_witness = sub.add_parser(
         "qfq-event-witness",
         help="stock_qfq_event 事后旁证（只读）：比对同期有无分红/送转事件以抓漏登记，"
@@ -2208,7 +2270,9 @@ def _main(argv: list[str] | None = None,
                 args.codes, all_market=args.all_market, pool=args.pool
             )
         if args.command == "auction-opportunity":
-            return cmd_auction_opportunity()
+            return cmd_auction_opportunity(
+                args.date, args.start, args.end, force=args.force
+            )
         if args.command == "hotpool":
             return cmd_hotpool(args.list)
         if args.command == "ipo-calendar":
