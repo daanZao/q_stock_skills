@@ -21,6 +21,8 @@ LEGACY_TABLES = {
 }
 
 EXPECTED_TABLES = {
+    "abnormal_monitor",
+    "auction_snapshot",
     "stock_daily_raw",
     "stock_daily_qfq",
     "stock_qfq_event",
@@ -30,6 +32,10 @@ EXPECTED_TABLES = {
     "market_boards",
     "zt_pool",
     "hot_pool",
+    "ipo_calendar",
+    "income_statement",
+    "balance_sheet",
+    "cash_flow_statement",
     "strong_stocks",
     "lhb_basic",
     "lhb_stock_detail",
@@ -38,9 +44,15 @@ EXPECTED_TABLES = {
     "lhb_yyb_most",
     "conclusions",
     "stock_list",
+    "stock_notice",
+    "stock_notice_cursor",
+    "stock_notice_pool",
     "index_daily",
     "sw_industry_class",
     "sw_industry_meta",
+    "sw_board_valuation",
+    "news_items",
+    "collection_log",
 }
 
 

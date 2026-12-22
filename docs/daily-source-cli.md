@@ -13,7 +13,7 @@ qfq 数据准备和恢复使用独立入口：
 | 任务 | 固定入口 |
 | --- | --- |
 | 全市场 qfq 初始化 | `qstock-scheduler qfq-backfill` |
-| 日常权威 raw、qfq 追加与事件处理 | `qstock-scheduler morning` |
+| 日常权威 raw、qfq 追加与事件处理 | `qstock-scheduler close`（ADR 0029 起为第一生产者·收盘后批）；`qstock-scheduler morning` 保留为次晨兜底与 T+1 面 |
 | 冻结产物后的有界追赶 | `qstock-scheduler qfq-catchup` |
 | 单票完整 qfq 人工恢复 | `qstock-scheduler qfq-refresh` |
 | 库内 qfq/raw 覆盖核验 | `qstock-scheduler coverage` |

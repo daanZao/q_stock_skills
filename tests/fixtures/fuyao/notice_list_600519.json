@@ -1,0 +1,46 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "a1b2c3d4e5f6789012345678abcdef01",
+  "data": {
+    "is_classify": true,
+    "total": 3,
+    "next_ctime": "1.783000000000000E9",
+    "types": [
+      {"name": "财务报告", "stat": 1, "value": "001001"},
+      {"name": "其他", "stat": 2, "value": "001012"}
+    ],
+    "items": [
+      {
+        "seq": "60696029",
+        "guid": "ed4adc6fd6dd884e",
+        "title": "示例公司：2026年中期利润分配方案公告",
+        "time": "1.795795606696029E9",
+        "date": "2026-11-28",
+        "type": null,
+        "pc_url": "http://news.10jqka.com.cn/field/sn/20261128/60696029.shtml",
+        "note_type": "001006001"
+      },
+      {
+        "seq": "60696041",
+        "guid": "fae7f3e5fe5915af",
+        "title": "示例公司：第五届董事会2026年度第八次会议决议公告",
+        "time": "1.795795414696041E9",
+        "date": "2026-11-28",
+        "type": null,
+        "pc_url": "http://news.10jqka.com.cn/field/sn/20261128/60696041.shtml",
+        "note_type": "001011001"
+      },
+      {
+        "seq": "60405947",
+        "guid": "835bab5b76faec3a",
+        "title": "示例公司：关于召开2026年第三季度业绩说明会的公告",
+        "time": "1.793635200405947E9",
+        "date": "2026-11-03",
+        "type": "1",
+        "pc_url": "http://news.10jqka.com.cn/field/sn/20261103/60405947.shtml",
+        "note_type": "001041003"
+      }
+    ]
+  }
+}

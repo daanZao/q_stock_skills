@@ -11,6 +11,7 @@ DECLARE
     target_role text := 'qstock_mcp';
     target_oid oid;
     required_tables text[] := ARRAY[
+        'auction_snapshot',
         'stock_daily_qfq',
         'qfq_backfill_commit',
         'index_daily',
@@ -20,6 +21,10 @@ DECLARE
         'sw_board_valuation',
         'zt_pool',
         'hot_pool',
+        'ipo_calendar',
+        'income_statement',
+        'balance_sheet',
+        'cash_flow_statement',
         'strong_stocks',
         'lhb_basic',
         'lhb_stock_detail',
@@ -33,7 +38,11 @@ DECLARE
         'conclusions',
         'stock_daily_raw',
         'stock_qfq_event',
-        'stock_list'
+        'stock_list',
+        'abnormal_monitor',
+        'stock_notice',
+        'stock_notice_cursor',
+        'stock_notice_pool'
     ];
     required_sequences text[] := ARRAY[
         'news_items_id_seq',
@@ -235,8 +244,9 @@ END $$;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM qstock_mcp;
 GRANT USAGE ON SCHEMA public TO qstock_mcp;
 
--- 显式白名单：18 张只读表仅 SELECT。
+-- 显式白名单：27 张只读表仅 SELECT（#328 起含 auction_snapshot）。
 GRANT SELECT ON TABLE
+    public.auction_snapshot,
     public.stock_daily_qfq,
     public.qfq_backfill_commit,
     public.index_daily,
@@ -246,6 +256,10 @@ GRANT SELECT ON TABLE
     public.sw_board_valuation,
     public.zt_pool,
     public.hot_pool,
+    public.ipo_calendar,
+    public.income_statement,
+    public.balance_sheet,
+    public.cash_flow_statement,
     public.strong_stocks,
     public.lhb_basic,
     public.lhb_stock_detail,
@@ -254,7 +268,11 @@ GRANT SELECT ON TABLE
     public.lhb_yyb_most,
     public.sw_industry_class,
     public.sw_industry_meta,
-    public.collection_log
+    public.collection_log,
+    public.abnormal_monitor,
+    public.stock_notice,
+    public.stock_notice_cursor,
+    public.stock_notice_pool
 TO qstock_mcp;
 
 -- 仅 news_items/conclusions 允许 SELECT/INSERT/UPDATE；不授予 DELETE/TRUNCATE/REFERENCES/TRIGGER。
@@ -310,10 +328,13 @@ BEGIN
         FROM unnest(ARRAY[
             'stock_daily_qfq', 'qfq_backfill_commit', 'index_daily',
             'market_snapshot', 'market_indices', 'market_boards',
-            'sw_board_valuation', 'zt_pool', 'hot_pool', 'strong_stocks', 'lhb_basic',
+            'sw_board_valuation', 'zt_pool', 'hot_pool', 'ipo_calendar', 'strong_stocks',
+            'lhb_basic', 'income_statement', 'balance_sheet', 'cash_flow_statement',
+            'auction_snapshot',
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
-            'collection_log', 'news_items', 'conclusions'
+            'collection_log', 'news_items', 'conclusions', 'abnormal_monitor',
+            'stock_notice', 'stock_notice_cursor', 'stock_notice_pool'
         ]) AS t
         UNION ALL
         SELECT t, p
@@ -391,10 +412,13 @@ BEGIN
         FROM unnest(ARRAY[
             'stock_daily_qfq', 'qfq_backfill_commit', 'index_daily',
             'market_snapshot', 'market_indices', 'market_boards',
-            'sw_board_valuation', 'zt_pool', 'hot_pool', 'strong_stocks', 'lhb_basic',
+            'sw_board_valuation', 'zt_pool', 'hot_pool', 'ipo_calendar', 'strong_stocks',
+            'lhb_basic', 'income_statement', 'balance_sheet', 'cash_flow_statement',
+            'auction_snapshot',
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
-            'collection_log', 'news_items', 'conclusions'
+            'collection_log', 'news_items', 'conclusions', 'abnormal_monitor',
+            'stock_notice', 'stock_notice_cursor', 'stock_notice_pool'
         ]) AS t
         UNION ALL
         SELECT t, p

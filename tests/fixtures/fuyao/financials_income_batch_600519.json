@@ -1,0 +1,61 @@
+{
+  "code": 0,
+  "message": "success",
+  "request_id": "4a5b6c7d8e9f0011a2b3c4d5e6f70819",
+  "data": {
+    "item": [
+      {
+        "thscode": "600519.SH",
+        "timestamp": 1759161600000,
+        "item": [
+          {
+            "thscode": "600519.SH",
+            "ticker": "600519",
+            "period": "quarterly",
+            "fiscal_year": 2025,
+            "fiscal_period": "Q3",
+            "report_date_ms": 1761840000000,
+            "period_end_ms": 1759161600000,
+            "currency": "CNY",
+            "operating_income": 140900000000.0,
+            "operating_costs": 11710000000.0,
+            "operating_expenses": 20900000000.0,
+            "sales_fee": 3200000000.0,
+            "manage_fee": 6800000000.0,
+            "research_and_development_expenses": 170000000.0,
+            "operating_profit": 103000000000.0,
+            "interest_expenses": null,
+            "profit_total": 103500000000.0,
+            "income_tax_expense": 26200000000.0,
+            "net_profit": 77300000000.0,
+            "parent_holder_net_profit": 77300000000.0,
+            "basic_eps": 61.56
+          },
+          {
+            "thscode": "600519.SH",
+            "ticker": "600519",
+            "period": "quarterly",
+            "fiscal_year": 2025,
+            "fiscal_period": "Q2",
+            "report_date_ms": 1755504000000,
+            "period_end_ms": 1751212800000,
+            "currency": "CNY",
+            "operating_income": 91000000000.0,
+            "operating_costs": 7600000000.0,
+            "operating_expenses": 13600000000.0,
+            "sales_fee": 2100000000.0,
+            "manage_fee": 4400000000.0,
+            "research_and_development_expenses": 110000000.0,
+            "operating_profit": 67500000000.0,
+            "interest_expenses": null,
+            "profit_total": 67800000000.0,
+            "income_tax_expense": 17100000000.0,
+            "net_profit": 50700000000.0,
+            "parent_holder_net_profit": 50700000000.0,
+            "basic_eps": 40.36
+          }
+        ]
+      }
+    ]
+  }
+}

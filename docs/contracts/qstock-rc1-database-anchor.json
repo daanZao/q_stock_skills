@@ -83,6 +83,667 @@
   "source_database": "qstock_prod",
   "source_db_identity": "a0e804d577a6c5b1ad103ac19c52158d0b0630ce4310d2214860a7f603f4af20",
   "tables": {
+    "abnormal_monitor": {
+      "key_columns": [
+        "thscode",
+        "monitor_start_date",
+        "monitor_type"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('abnormal_monitor_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "monitor_start_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "end_date",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "monitor_type",
+            "not_null": true,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "monitor_label",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "'fuyao'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL id",
+            "name": "abnormal_monitor_id_not_null"
+          },
+          {
+            "definition": "UNIQUE (thscode, monitor_start_date, monitor_type)",
+            "name": "abnormal_monitor_key"
+          },
+          {
+            "definition": "NOT NULL monitor_start_date",
+            "name": "abnormal_monitor_monitor_start_date_not_null"
+          },
+          {
+            "definition": "NOT NULL monitor_type",
+            "name": "abnormal_monitor_monitor_type_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "abnormal_monitor_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "abnormal_monitor_source_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX abnormal_monitor_key ON public.abnormal_monitor USING btree (thscode, monitor_start_date, monitor_type)",
+            "name": "abnormal_monitor_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX abnormal_monitor_pkey ON public.abnormal_monitor USING btree (id)",
+            "name": "abnormal_monitor_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_abnormal_monitor_end ON public.abnormal_monitor USING btree (end_date)",
+            "name": "idx_abnormal_monitor_end"
+          },
+          {
+            "definition": "CREATE INDEX idx_abnormal_monitor_start ON public.abnormal_monitor USING btree (monitor_start_date)",
+            "name": "idx_abnormal_monitor_start"
+          },
+          {
+            "definition": "CREATE INDEX idx_abnormal_monitor_thscode ON public.abnormal_monitor USING btree (thscode)",
+            "name": "idx_abnormal_monitor_thscode"
+          }
+        ]
+      }
+    },
+    "auction_snapshot": {
+      "key_columns": [
+        "trade_date",
+        "thscode"
+      ],
+      "key_kind": "primary_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "ticker",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_pct",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_amount",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_unmatched",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_turnover_pct",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_yesterday_ratio_pct",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "auction_volume_ratio",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pre_close_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "open_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "last_price",
+            "not_null": false,
+            "type": "real"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "float_market_cap",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": "'fuyao'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "PRIMARY KEY (trade_date, thscode)",
+            "name": "auction_snapshot_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "auction_snapshot_source_not_null"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "auction_snapshot_thscode_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "auction_snapshot_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX auction_snapshot_pkey ON public.auction_snapshot USING btree (trade_date, thscode)",
+            "name": "auction_snapshot_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_auction_snapshot_ticker ON public.auction_snapshot USING btree (ticker)",
+            "name": "idx_auction_snapshot_ticker"
+          }
+        ]
+      }
+    },
+    "balance_sheet": {
+      "key_columns": [
+        "thscode",
+        "report_period",
+        "report_type"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('balance_sheet_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "report_period",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "report_type",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "fiscal_year",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "fiscal_period",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "period_end_ms",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "report_date_ms",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "currency",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "assets_total",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "total_current_assets",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "non_current_nets_total",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "cash",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "accounts_receivable",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "total_debt",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "holder_equity_total",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": "'fuyao'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (thscode, report_period, report_type)",
+            "name": "balance_sheet_code_period_type_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "balance_sheet_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "balance_sheet_pkey"
+          },
+          {
+            "definition": "NOT NULL report_period",
+            "name": "balance_sheet_report_period_not_null"
+          },
+          {
+            "definition": "NOT NULL report_type",
+            "name": "balance_sheet_report_type_not_null"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "balance_sheet_source_not_null"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "balance_sheet_thscode_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX balance_sheet_code_period_type_key ON public.balance_sheet USING btree (thscode, report_period, report_type)",
+            "name": "balance_sheet_code_period_type_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX balance_sheet_pkey ON public.balance_sheet USING btree (id)",
+            "name": "balance_sheet_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_balance_sheet_code ON public.balance_sheet USING btree (thscode)",
+            "name": "idx_balance_sheet_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_balance_sheet_period ON public.balance_sheet USING btree (report_period)",
+            "name": "idx_balance_sheet_period"
+          }
+        ]
+      }
+    },
+    "cash_flow_statement": {
+      "key_columns": [
+        "thscode",
+        "report_period",
+        "report_type"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('cash_flow_statement_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "report_period",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "report_type",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "fiscal_year",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "fiscal_period",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "period_end_ms",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "report_date_ms",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "currency",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "act_cash_flow_net",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "invest_cash_flow_net",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "financing_cash_flow_net",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pay_fixed_assets_etc_cash",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pay_dividends_profits_interest_cash",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "cash_equivalents_net_addition",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": "'fuyao'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (thscode, report_period, report_type)",
+            "name": "cash_flow_statement_code_period_type_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "cash_flow_statement_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "cash_flow_statement_pkey"
+          },
+          {
+            "definition": "NOT NULL report_period",
+            "name": "cash_flow_statement_report_period_not_null"
+          },
+          {
+            "definition": "NOT NULL report_type",
+            "name": "cash_flow_statement_report_type_not_null"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "cash_flow_statement_source_not_null"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "cash_flow_statement_thscode_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX cash_flow_statement_code_period_type_key ON public.cash_flow_statement USING btree (thscode, report_period, report_type)",
+            "name": "cash_flow_statement_code_period_type_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX cash_flow_statement_pkey ON public.cash_flow_statement USING btree (id)",
+            "name": "cash_flow_statement_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_cash_flow_statement_code ON public.cash_flow_statement USING btree (thscode)",
+            "name": "idx_cash_flow_statement_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_cash_flow_statement_period ON public.cash_flow_statement USING btree (report_period)",
+            "name": "idx_cash_flow_statement_period"
+          }
+        ]
+      }
+    },
     "collection_log": {
       "key_columns": [
         "id"
@@ -461,145 +1122,375 @@
         ]
       }
     },
-      "hot_pool": {
-        "key_columns": [
-          "snap_date",
-          "list_type",
-          "stock_code"
+    "hot_pool": {
+      "key_columns": [
+        "snap_date",
+        "list_type",
+        "stock_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('hot_pool_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "snap_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "list_type",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "rank",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "heat",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "rank_change",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "rank_trend",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "snap_ts",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
         ],
-        "key_kind": "business_key",
-        "rows": 0,
-        "samples": [],
-        "schema": {
-          "columns": [
-            {
-              "default": "nextval('hot_pool_id_seq'::regclass)",
-              "identity": "",
-              "name": "id",
-              "not_null": true,
-              "type": "bigint"
-            },
-            {
-              "default": null,
-              "identity": "",
-              "name": "snap_date",
-              "not_null": true,
-              "type": "text"
-            },
-            {
-              "default": null,
-              "identity": "",
-              "name": "list_type",
-              "not_null": true,
-              "type": "text"
-            },
-            {
-              "default": null,
-              "identity": "",
-              "name": "stock_code",
-              "not_null": true,
-              "type": "text"
-            },
-            {
-              "default": null,
-              "identity": "",
-              "name": "stock_name",
-              "not_null": false,
-              "type": "text"
-            },
-            {
-              "default": null,
-              "identity": "",
-              "name": "rank",
-              "not_null": false,
-              "type": "integer"
-            },
-            {
-              "default": null,
-              "identity": "",
-              "name": "heat",
-              "not_null": false,
-              "type": "text"
-            },
-            {
-              "default": null,
-              "identity": "",
-              "name": "rank_change",
-              "not_null": false,
-              "type": "integer"
-            },
-            {
-              "default": null,
-              "identity": "",
-              "name": "rank_trend",
-              "not_null": false,
-              "type": "text"
-            },
-            {
-              "default": null,
-              "identity": "",
-              "name": "snap_ts",
-              "not_null": false,
-              "type": "bigint"
-            },
-            {
-              "default": "CURRENT_TIMESTAMP",
-              "identity": "",
-              "name": "created_at",
-              "not_null": false,
-              "type": "timestamp without time zone"
-            }
-          ],
-          "constraints": [
-            {
-              "definition": "UNIQUE (snap_date, list_type, stock_code)",
-              "name": "hot_pool_date_type_code_key"
-            },
-            {
-              "definition": "NOT NULL id",
-              "name": "hot_pool_id_not_null"
-            },
-            {
-              "definition": "NOT NULL list_type",
-              "name": "hot_pool_list_type_not_null"
-            },
-            {
-              "definition": "PRIMARY KEY (id)",
-              "name": "hot_pool_pkey"
-            },
-            {
-              "definition": "NOT NULL snap_date",
-              "name": "hot_pool_snap_date_not_null"
-            },
-            {
-              "definition": "NOT NULL stock_code",
-              "name": "hot_pool_stock_code_not_null"
-            }
-          ],
-          "indexes": [
-            {
-              "definition": "CREATE UNIQUE INDEX hot_pool_date_type_code_key ON public.hot_pool USING btree (snap_date, list_type, stock_code)",
-              "name": "hot_pool_date_type_code_key"
-            },
-            {
-              "definition": "CREATE UNIQUE INDEX hot_pool_pkey ON public.hot_pool USING btree (id)",
-              "name": "hot_pool_pkey"
-            },
-            {
-              "definition": "CREATE INDEX idx_hot_pool_code ON public.hot_pool USING btree (stock_code)",
-              "name": "idx_hot_pool_code"
-            },
-            {
-              "definition": "CREATE INDEX idx_hot_pool_date ON public.hot_pool USING btree (snap_date)",
-              "name": "idx_hot_pool_date"
-            },
-            {
-              "definition": "CREATE INDEX idx_hot_pool_type ON public.hot_pool USING btree (list_type)",
-              "name": "idx_hot_pool_type"
-            }
-          ]
-        }
-      },
+        "constraints": [
+          {
+            "definition": "UNIQUE (snap_date, list_type, stock_code)",
+            "name": "hot_pool_date_type_code_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "hot_pool_id_not_null"
+          },
+          {
+            "definition": "NOT NULL list_type",
+            "name": "hot_pool_list_type_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "hot_pool_pkey"
+          },
+          {
+            "definition": "NOT NULL snap_date",
+            "name": "hot_pool_snap_date_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "hot_pool_stock_code_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX hot_pool_date_type_code_key ON public.hot_pool USING btree (snap_date, list_type, stock_code)",
+            "name": "hot_pool_date_type_code_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX hot_pool_pkey ON public.hot_pool USING btree (id)",
+            "name": "hot_pool_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_hot_pool_code ON public.hot_pool USING btree (stock_code)",
+            "name": "idx_hot_pool_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_hot_pool_date ON public.hot_pool USING btree (snap_date)",
+            "name": "idx_hot_pool_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_hot_pool_type ON public.hot_pool USING btree (list_type)",
+            "name": "idx_hot_pool_type"
+          }
+        ]
+      }
+    },
+    "income_statement": {
+      "key_columns": [
+        "thscode",
+        "report_period",
+        "report_type"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('income_statement_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "report_period",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "report_type",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "fiscal_year",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "fiscal_period",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "period_end_ms",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "report_date_ms",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "currency",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "operating_income",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "operating_costs",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "operating_expenses",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "sales_fee",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "manage_fee",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "research_and_development_expenses",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "operating_profit",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "interest_expenses",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "profit_total",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "income_tax_expense",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "net_profit",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "parent_holder_net_profit",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "basic_eps",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": "'fuyao'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (thscode, report_period, report_type)",
+            "name": "income_statement_code_period_type_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "income_statement_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "income_statement_pkey"
+          },
+          {
+            "definition": "NOT NULL report_period",
+            "name": "income_statement_report_period_not_null"
+          },
+          {
+            "definition": "NOT NULL report_type",
+            "name": "income_statement_report_type_not_null"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "income_statement_source_not_null"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "income_statement_thscode_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_income_statement_code ON public.income_statement USING btree (thscode)",
+            "name": "idx_income_statement_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_income_statement_period ON public.income_statement USING btree (report_period)",
+            "name": "idx_income_statement_period"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX income_statement_code_period_type_key ON public.income_statement USING btree (thscode, report_period, report_type)",
+            "name": "income_statement_code_period_type_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX income_statement_pkey ON public.income_statement USING btree (id)",
+            "name": "income_statement_pkey"
+          }
+        ]
+      }
+    },
     "index_daily": {
       "key_columns": [
         "index_code",
@@ -902,6 +1793,156 @@
           {
             "definition": "CREATE UNIQUE INDEX index_daily_pkey ON public.index_daily USING btree (id)",
             "name": "index_daily_pkey"
+          }
+        ]
+      }
+    },
+    "ipo_calendar": {
+      "key_columns": [
+        "market",
+        "thscode",
+        "subscription_date"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('ipo_calendar_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "market",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "ticker",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "name",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "subscription_code",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "subscription_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "listing_date",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "issue_price",
+            "not_null": false,
+            "type": "numeric"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "status",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "'fuyao'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL id",
+            "name": "ipo_calendar_id_not_null"
+          },
+          {
+            "definition": "UNIQUE (market, thscode, subscription_date)",
+            "name": "ipo_calendar_key"
+          },
+          {
+            "definition": "NOT NULL market",
+            "name": "ipo_calendar_market_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "ipo_calendar_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "ipo_calendar_source_not_null"
+          },
+          {
+            "definition": "NOT NULL subscription_date",
+            "name": "ipo_calendar_subscription_date_not_null"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "ipo_calendar_thscode_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_ipo_calendar_listing_date ON public.ipo_calendar USING btree (listing_date)",
+            "name": "idx_ipo_calendar_listing_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_ipo_calendar_subscription_date ON public.ipo_calendar USING btree (subscription_date)",
+            "name": "idx_ipo_calendar_subscription_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_ipo_calendar_ticker ON public.ipo_calendar USING btree (ticker)",
+            "name": "idx_ipo_calendar_ticker"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX ipo_calendar_key ON public.ipo_calendar USING btree (market, thscode, subscription_date)",
+            "name": "ipo_calendar_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX ipo_calendar_pkey ON public.ipo_calendar USING btree (id)",
+            "name": "ipo_calendar_pkey"
           }
         ]
       }
@@ -1782,145 +2823,146 @@
         "seat_name"
       ],
       "key_kind": "business_key",
+      "note": "ADR 0023 迁移：新增 trade_date（快照归属交易日，抓取时刻最近已收盘交易日），业务键由 (fetch_date, seat_name) 改为 (trade_date, seat_name)；样本 key 的 trade_date 按同一归属规则由原 fetch_date 记值，row_hash 仍为迁移前旧行形态的记录值（新列加入后不重算）",
       "rows": 60,
       "samples": [
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "世纪证券有限责任公司湖北分公司"
+            "seat_name": "世纪证券有限责任公司湖北分公司",
+            "trade_date": "20261211"
           },
           "row_hash": "ebf274f0eba7af22f14ebf3044ff5462547265e0a8ac936e91d92f93d2fd92cd"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "东方证券股份有限公司上海松江区沪亭北路..."
+            "seat_name": "东方证券股份有限公司上海松江区沪亭北路...",
+            "trade_date": "20261211"
           },
           "row_hash": "0154c35aca360e4ea72eeb329f02a52a2d0dd7796bab0c2202a49f25546a0c8f"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "东方财富证券股份有限公司山南香曲东路证..."
+            "seat_name": "东方财富证券股份有限公司山南香曲东路证...",
+            "trade_date": "20261211"
           },
           "row_hash": "049907aca92584eae1bdaafc4a2447182bdf57250e06cef90a35a384b5a69f08"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "东方财富证券股份有限公司拉萨东环路第一..."
+            "seat_name": "东方财富证券股份有限公司拉萨东环路第一...",
+            "trade_date": "20261211"
           },
           "row_hash": "82be01e65b123539f708b3d206e63584e05251a1357a284b5c091553869fa111"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "东方财富证券股份有限公司拉萨东环路第二..."
+            "seat_name": "东方财富证券股份有限公司拉萨东环路第二...",
+            "trade_date": "20261211"
           },
           "row_hash": "dd01e423c5b402bb701b44655fe5884b891f3e83089322958bc518147eef0226"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "东方财富证券股份有限公司拉萨金融城南环..."
+            "seat_name": "东方财富证券股份有限公司拉萨金融城南环...",
+            "trade_date": "20261211"
           },
           "row_hash": "ff6fc8fc49b87624b3c4ea282ba775463b605d4c23465be21874c954602bab31"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "中信建投证券股份有限公司南通青年中路证..."
+            "seat_name": "中信建投证券股份有限公司南通青年中路证...",
+            "trade_date": "20261211"
           },
           "row_hash": "c6c6357d6ae6156174fc5d23fa7ba901f778e13baf001307c8eef9d561f022c1"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "中国中金财富证券有限公司上海分公司"
+            "seat_name": "中国中金财富证券有限公司上海分公司",
+            "trade_date": "20261211"
           },
           "row_hash": "26b48bc569dcdb24c61e5a1b8f64f51ea6aba179b4ea72cddd16de8cfaca23be"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "中国银河证券股份有限公司上海浦东新区银..."
+            "seat_name": "中国银河证券股份有限公司上海浦东新区银...",
+            "trade_date": "20261211"
           },
           "row_hash": "4f8cbbdc59fb4d89afb92e53019403cf511d43c6aa87903872c0c84ca6805b83"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "光大证券股份有限公司东莞南城鸿福路证券..."
+            "seat_name": "光大证券股份有限公司东莞南城鸿福路证券...",
+            "trade_date": "20261211"
           },
           "row_hash": "cc91e338e2e575940209fac49f7f5f6edb30d6adc96b9f8fdc7fc34715847256"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "华鑫证券有限责任公司上海徐汇区瑞平路证..."
+            "seat_name": "华鑫证券有限责任公司上海徐汇区瑞平路证...",
+            "trade_date": "20261211"
           },
           "row_hash": "eb01dba157d93cd8c04624447b2fa563c678c8175de9c3273c27c0b9006daccf"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "国泰海通证券股份有限公司上海虹口区大连..."
+            "seat_name": "国泰海通证券股份有限公司上海虹口区大连...",
+            "trade_date": "20261211"
           },
           "row_hash": "b19afd4e36a76faa6cc1ff233d3dafec56ad1e551f06500243330c05734d0bd7"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "国泰海通证券股份有限公司天津高新区梅苑..."
+            "seat_name": "国泰海通证券股份有限公司天津高新区梅苑...",
+            "trade_date": "20261211"
           },
           "row_hash": "0fdb811acae768c1bf28a7b868cd28d8eedb4f3d663d0ea8a37db045776f74a0"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "国泰海通证券股份有限公司广州东风中路证..."
+            "seat_name": "国泰海通证券股份有限公司广州东风中路证...",
+            "trade_date": "20261211"
           },
           "row_hash": "82c6577fd6ab4d5a5f12de7773862395250936c5c345fbe8987e4e8e900f6a52"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "国泰海通证券股份有限公司成都天府大道证..."
+            "seat_name": "国泰海通证券股份有限公司成都天府大道证...",
+            "trade_date": "20261211"
           },
           "row_hash": "e0bdc2db839d44e1689e2966a449d58b56d31055c3a0872b35959f91529c6b72"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "招商证券股份有限公司深圳超总基地深湾二..."
+            "seat_name": "招商证券股份有限公司深圳超总基地深湾二...",
+            "trade_date": "20261211"
           },
           "row_hash": "3eba0b1d26e987bffd47b687ba7ba0423be17f4d7920bd3f8e2e10424d21885d"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "方正证券股份有限公司杭州文二路证券营业部"
+            "seat_name": "方正证券股份有限公司杭州文二路证券营业部",
+            "trade_date": "20261211"
           },
           "row_hash": "4a59a83f6a50fdf3d1fb73ec1c3f3762e927cf08c880e0ca54599a6c510ff9e9"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "申万宏源证券有限公司上海第二分公司"
+            "seat_name": "申万宏源证券有限公司上海第二分公司",
+            "trade_date": "20261211"
           },
           "row_hash": "1e524422c261bc50c247ddcbb40ad5bd6c758ddeb34c79d282ff180ba4f28a82"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "粤开证券股份有限公司上海浦东新区浦建路..."
+            "seat_name": "粤开证券股份有限公司上海浦东新区浦建路...",
+            "trade_date": "20261211"
           },
           "row_hash": "6bc52dc4cd50b2d7d458eabf18f6ff58a8a7fbdb76359572ff8913bc104b33c8"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "长江证券股份有限公司深圳福华路证券营业部"
+            "seat_name": "长江证券股份有限公司深圳福华路证券营业部",
+            "trade_date": "20261211"
           },
           "row_hash": "576baf24238ae7a41a95d6f6445e49c0b9159424875cc2ad815920952d4737b9"
         }
@@ -1928,133 +2970,132 @@
       "schema": {
         "columns": [
           {
-            "name": "id",
-            "type": "bigint",
-            "not_null": true,
             "default": "nextval('lhb_yyb_capital_id_seq'::regclass)",
-            "identity": ""
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "trade_date",
-            "type": "text",
             "not_null": true,
-            "default": null,
-            "identity": ""
+            "type": "text"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "fetch_date",
-            "type": "text",
             "not_null": true,
-            "default": null,
-            "identity": ""
+            "type": "text"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "rank",
-            "type": "integer",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "integer"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "seat_name",
-            "type": "text",
             "not_null": true,
-            "default": null,
-            "identity": ""
+            "type": "text"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "total_amount",
-            "type": "real",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "real"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "buy_amount",
-            "type": "real",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "real"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "sell_amount",
-            "type": "real",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "real"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "net_buy_amount",
-            "type": "real",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "real"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "avg_amount_per_trade",
-            "type": "real",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "real"
           },
           {
-            "name": "created_at",
-            "type": "timestamp without time zone",
-            "not_null": false,
             "default": "CURRENT_TIMESTAMP",
-            "identity": ""
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
           }
         ],
         "constraints": [
           {
-            "name": "lhb_yyb_capital_fetch_date_not_null",
-            "definition": "NOT NULL fetch_date"
+            "definition": "NOT NULL fetch_date",
+            "name": "lhb_yyb_capital_fetch_date_not_null"
           },
           {
-            "name": "lhb_yyb_capital_id_not_null",
-            "definition": "NOT NULL id"
+            "definition": "NOT NULL id",
+            "name": "lhb_yyb_capital_id_not_null"
           },
           {
-            "name": "lhb_yyb_capital_pkey",
-            "definition": "PRIMARY KEY (id)"
+            "definition": "PRIMARY KEY (id)",
+            "name": "lhb_yyb_capital_pkey"
           },
           {
-            "name": "lhb_yyb_capital_seat_name_not_null",
-            "definition": "NOT NULL seat_name"
+            "definition": "NOT NULL seat_name",
+            "name": "lhb_yyb_capital_seat_name_not_null"
           },
           {
-            "name": "lhb_yyb_capital_trade_date_not_null",
-            "definition": "NOT NULL trade_date"
+            "definition": "NOT NULL trade_date",
+            "name": "lhb_yyb_capital_trade_date_not_null"
           },
           {
-            "name": "lhb_yyb_capital_trade_date_seat_key",
-            "definition": "UNIQUE (trade_date, seat_name)"
+            "definition": "UNIQUE (trade_date, seat_name)",
+            "name": "lhb_yyb_capital_trade_date_seat_key"
           }
         ],
         "indexes": [
           {
-            "name": "idx_lhb_yyb_capital_fetch_date",
-            "definition": "CREATE INDEX idx_lhb_yyb_capital_fetch_date ON public.lhb_yyb_capital USING btree (fetch_date)"
+            "definition": "CREATE INDEX idx_lhb_yyb_capital_fetch_date ON public.lhb_yyb_capital USING btree (fetch_date)",
+            "name": "idx_lhb_yyb_capital_fetch_date"
           },
           {
-            "name": "idx_lhb_yyb_capital_seat",
-            "definition": "CREATE INDEX idx_lhb_yyb_capital_seat ON public.lhb_yyb_capital USING btree (seat_name)"
+            "definition": "CREATE INDEX idx_lhb_yyb_capital_seat ON public.lhb_yyb_capital USING btree (seat_name)",
+            "name": "idx_lhb_yyb_capital_seat"
           },
           {
-            "name": "idx_lhb_yyb_capital_trade_date",
-            "definition": "CREATE INDEX idx_lhb_yyb_capital_trade_date ON public.lhb_yyb_capital USING btree (trade_date)"
+            "definition": "CREATE INDEX idx_lhb_yyb_capital_trade_date ON public.lhb_yyb_capital USING btree (trade_date)",
+            "name": "idx_lhb_yyb_capital_trade_date"
           },
           {
-            "name": "lhb_yyb_capital_pkey",
-            "definition": "CREATE UNIQUE INDEX lhb_yyb_capital_pkey ON public.lhb_yyb_capital USING btree (id)"
+            "definition": "CREATE UNIQUE INDEX lhb_yyb_capital_pkey ON public.lhb_yyb_capital USING btree (id)",
+            "name": "lhb_yyb_capital_pkey"
           },
           {
-            "name": "lhb_yyb_capital_trade_date_seat_key",
-            "definition": "CREATE UNIQUE INDEX lhb_yyb_capital_trade_date_seat_key ON public.lhb_yyb_capital USING btree (trade_date, seat_name)"
+            "definition": "CREATE UNIQUE INDEX lhb_yyb_capital_trade_date_seat_key ON public.lhb_yyb_capital USING btree (trade_date, seat_name)",
+            "name": "lhb_yyb_capital_trade_date_seat_key"
           }
         ]
-      },
-      "note": "ADR 0023 迁移：新增 trade_date（快照归属交易日，抓取时刻最近已收盘交易日），业务键由 (fetch_date, seat_name) 改为 (trade_date, seat_name)；样本 key 的 trade_date 按同一归属规则由原 fetch_date 记值，row_hash 仍为迁移前旧行形态的记录值（新列加入后不重算）"
+      }
     },
     "lhb_yyb_most": {
       "key_columns": [
@@ -2062,145 +3103,146 @@
         "seat_name"
       ],
       "key_kind": "business_key",
+      "note": "ADR 0023 迁移：新增 trade_date（快照归属交易日，抓取时刻最近已收盘交易日），业务键由 (fetch_date, seat_name) 改为 (trade_date, seat_name)；样本 key 的 trade_date 按同一归属规则由原 fetch_date 记值，row_hash 仍为迁移前旧行形态的记录值（新列加入后不重算）",
       "rows": 38,
       "samples": [
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "东方证券股份有限公司上海浦东新区银城中..."
+            "seat_name": "东方证券股份有限公司上海浦东新区银城中...",
+            "trade_date": "20261211"
           },
           "row_hash": "fec75c996810cd6a8b41bbeade1859d617ae2aca476489e0b24a7fb250f2937d"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "东方证券股份有限公司厦门仙岳路证券营业部"
+            "seat_name": "东方证券股份有限公司厦门仙岳路证券营业部",
+            "trade_date": "20261211"
           },
           "row_hash": "0631eafe5ed70e01db691d1733cdc699196b6ecca273873477f746fce7c46cbe"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "东方财富证券股份有限公司昌都两江大道证..."
+            "seat_name": "东方财富证券股份有限公司昌都两江大道证...",
+            "trade_date": "20261211"
           },
           "row_hash": "0ac103f4000d2f404a5cde4e6291d2af3198897ab482ddf682d0634fdc5240c8"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "中信证券（山东）有限责任公司枣庄文化西..."
+            "seat_name": "中信证券（山东）有限责任公司枣庄文化西...",
+            "trade_date": "20261211"
           },
           "row_hash": "c87c1fb14b6bee20c84d42ecf5db13e76740356c0c9064b29d7289d2d689bad3"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "中国中金财富证券有限公司上海分公司"
+            "seat_name": "中国中金财富证券有限公司上海分公司",
+            "trade_date": "20261211"
           },
           "row_hash": "cd9f882898adf692673b4f9771048d8c0a2097137eeb37a6bd8837a423c52a2f"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "中国国际金融股份有限公司上海分公司"
+            "seat_name": "中国国际金融股份有限公司上海分公司",
+            "trade_date": "20261211"
           },
           "row_hash": "cc9abb01946c8b040412aed7852861ad36dffca17a099e0a4c4fa7feae503e7a"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "中国银河证券股份有限公司上海浦东新区银..."
+            "seat_name": "中国银河证券股份有限公司上海浦东新区银...",
+            "trade_date": "20261211"
           },
           "row_hash": "fcbd1880f94b022fb874dc1f9fb68b630f65a406e988c988dd86793e5431f7cb"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "中国银河证券股份有限公司广州中山二路证..."
+            "seat_name": "中国银河证券股份有限公司广州中山二路证...",
+            "trade_date": "20261211"
           },
           "row_hash": "e4fdecaf54046d4b235bdc3a7054eb7f5d923ef4e18612a5eeb86003f597ddf0"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "中银国际证券股份有限公司上海新华路证券..."
+            "seat_name": "中银国际证券股份有限公司上海新华路证券...",
+            "trade_date": "20261211"
           },
           "row_hash": "646b5fa2bb9331db4ab195f99f5b4418d14cb5fe3d349c802b487cc4aa92fd57"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "光大证券股份有限公司东莞南城鸿福路证券..."
+            "seat_name": "光大证券股份有限公司东莞南城鸿福路证券...",
+            "trade_date": "20261211"
           },
           "row_hash": "26beac3e62774e6d643475cd5d11880cb72eeea5a085368c2c8bf69a0cd48abd"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "华创证券有限责任公司北京西直门证券营业部"
+            "seat_name": "华创证券有限责任公司北京西直门证券营业部",
+            "trade_date": "20261211"
           },
           "row_hash": "cc5c7c3f5e684db48584472ebfbc174acfb16e252262fb4c36dd0f5cb4b973b2"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "华泰证券股份有限公司南京庐山路证券营业部"
+            "seat_name": "华泰证券股份有限公司南京庐山路证券营业部",
+            "trade_date": "20261211"
           },
           "row_hash": "52ebd30ccfb72cf9f79e290920a99746c420a9bff7288987951151d73fcd6fe2"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "华泰证券股份有限公司镇江黄山南路证券营业部"
+            "seat_name": "华泰证券股份有限公司镇江黄山南路证券营业部",
+            "trade_date": "20261211"
           },
           "row_hash": "20ef66924a939525ffc94843ab0420a22ee4295b18581b5fb94e18e02e033718"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "国泰海通证券股份有限公司上海浦东新区浦..."
+            "seat_name": "国泰海通证券股份有限公司上海浦东新区浦...",
+            "trade_date": "20261211"
           },
           "row_hash": "8e4732402abda57bd4c89a363ab0b2946d286464becafcd327a80a4dad9d7b54"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "国泰海通证券股份有限公司上海浦东新区锦..."
+            "seat_name": "国泰海通证券股份有限公司上海浦东新区锦...",
+            "trade_date": "20261211"
           },
           "row_hash": "48727f3acd2210d4a7d096cb4506079ec9fb7b95fec05094eb4bdb711cdb2114"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "国泰海通证券股份有限公司上海长宁区江苏..."
+            "seat_name": "国泰海通证券股份有限公司上海长宁区江苏...",
+            "trade_date": "20261211"
           },
           "row_hash": "011bee91e55c83950ee26f6d6e5bafd885c93da9ca6a114911af10ec050ac1ac"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "国泰海通证券股份有限公司连云港巨龙南路..."
+            "seat_name": "国泰海通证券股份有限公司连云港巨龙南路...",
+            "trade_date": "20261211"
           },
           "row_hash": "7b95950e4c4d85daa74ab7b38dea510b682b778c78c8cbc148ffa39daafe3acd"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "国金证券股份有限公司杭州利一路证券营业部"
+            "seat_name": "国金证券股份有限公司杭州利一路证券营业部",
+            "trade_date": "20261211"
           },
           "row_hash": "df6eb5bb9810e7d8b8116c53a720cc88ec4944cf7b55abb5cd35bf5b864cc317"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "招商证券股份有限公司深圳超总基地深湾二..."
+            "seat_name": "招商证券股份有限公司深圳超总基地深湾二...",
+            "trade_date": "20261211"
           },
           "row_hash": "12c9acfc3472bb890b8b3c99ed63f6a40c4eb35edcfe25e5bd4891d819f1d85a"
         },
         {
           "key": {
-            "trade_date": "20261211",
-            "seat_name": "深股通专用"
+            "seat_name": "深股通专用",
+            "trade_date": "20261211"
           },
           "row_hash": "ded3b8bebd40dd6d8c39576197f0c01a412d0071d75fd23e635d1addfd0e4c75"
         }
@@ -2208,140 +3250,139 @@
       "schema": {
         "columns": [
           {
-            "name": "id",
-            "type": "bigint",
-            "not_null": true,
             "default": "nextval('lhb_yyb_most_id_seq'::regclass)",
-            "identity": ""
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "trade_date",
-            "type": "text",
             "not_null": true,
-            "default": null,
-            "identity": ""
+            "type": "text"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "fetch_date",
-            "type": "text",
             "not_null": true,
-            "default": null,
-            "identity": ""
+            "type": "text"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "rank",
-            "type": "integer",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "integer"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "seat_name",
-            "type": "text",
             "not_null": true,
-            "default": null,
-            "identity": ""
+            "type": "text"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "appear_count",
-            "type": "integer",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "integer"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "buy_amount",
-            "type": "real",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "real"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "buy_count",
-            "type": "integer",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "integer"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "sell_amount",
-            "type": "real",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "real"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "sell_count",
-            "type": "integer",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "integer"
           },
           {
+            "default": null,
+            "identity": "",
             "name": "net_buy_amount",
-            "type": "real",
             "not_null": false,
-            "default": null,
-            "identity": ""
+            "type": "real"
           },
           {
-            "name": "created_at",
-            "type": "timestamp without time zone",
-            "not_null": false,
             "default": "CURRENT_TIMESTAMP",
-            "identity": ""
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
           }
         ],
         "constraints": [
           {
-            "name": "lhb_yyb_most_fetch_date_not_null",
-            "definition": "NOT NULL fetch_date"
+            "definition": "NOT NULL fetch_date",
+            "name": "lhb_yyb_most_fetch_date_not_null"
           },
           {
-            "name": "lhb_yyb_most_id_not_null",
-            "definition": "NOT NULL id"
+            "definition": "NOT NULL id",
+            "name": "lhb_yyb_most_id_not_null"
           },
           {
-            "name": "lhb_yyb_most_pkey",
-            "definition": "PRIMARY KEY (id)"
+            "definition": "PRIMARY KEY (id)",
+            "name": "lhb_yyb_most_pkey"
           },
           {
-            "name": "lhb_yyb_most_seat_name_not_null",
-            "definition": "NOT NULL seat_name"
+            "definition": "NOT NULL seat_name",
+            "name": "lhb_yyb_most_seat_name_not_null"
           },
           {
-            "name": "lhb_yyb_most_trade_date_not_null",
-            "definition": "NOT NULL trade_date"
+            "definition": "NOT NULL trade_date",
+            "name": "lhb_yyb_most_trade_date_not_null"
           },
           {
-            "name": "lhb_yyb_most_trade_date_seat_key",
-            "definition": "UNIQUE (trade_date, seat_name)"
+            "definition": "UNIQUE (trade_date, seat_name)",
+            "name": "lhb_yyb_most_trade_date_seat_key"
           }
         ],
         "indexes": [
           {
-            "name": "idx_lhb_yyb_most_fetch_date",
-            "definition": "CREATE INDEX idx_lhb_yyb_most_fetch_date ON public.lhb_yyb_most USING btree (fetch_date)"
+            "definition": "CREATE INDEX idx_lhb_yyb_most_fetch_date ON public.lhb_yyb_most USING btree (fetch_date)",
+            "name": "idx_lhb_yyb_most_fetch_date"
           },
           {
-            "name": "idx_lhb_yyb_most_seat",
-            "definition": "CREATE INDEX idx_lhb_yyb_most_seat ON public.lhb_yyb_most USING btree (seat_name)"
+            "definition": "CREATE INDEX idx_lhb_yyb_most_seat ON public.lhb_yyb_most USING btree (seat_name)",
+            "name": "idx_lhb_yyb_most_seat"
           },
           {
-            "name": "idx_lhb_yyb_most_trade_date",
-            "definition": "CREATE INDEX idx_lhb_yyb_most_trade_date ON public.lhb_yyb_most USING btree (trade_date)"
+            "definition": "CREATE INDEX idx_lhb_yyb_most_trade_date ON public.lhb_yyb_most USING btree (trade_date)",
+            "name": "idx_lhb_yyb_most_trade_date"
           },
           {
-            "name": "lhb_yyb_most_pkey",
-            "definition": "CREATE UNIQUE INDEX lhb_yyb_most_pkey ON public.lhb_yyb_most USING btree (id)"
+            "definition": "CREATE UNIQUE INDEX lhb_yyb_most_pkey ON public.lhb_yyb_most USING btree (id)",
+            "name": "lhb_yyb_most_pkey"
           },
           {
-            "name": "lhb_yyb_most_trade_date_seat_key",
-            "definition": "CREATE UNIQUE INDEX lhb_yyb_most_trade_date_seat_key ON public.lhb_yyb_most USING btree (trade_date, seat_name)"
+            "definition": "CREATE UNIQUE INDEX lhb_yyb_most_trade_date_seat_key ON public.lhb_yyb_most USING btree (trade_date, seat_name)",
+            "name": "lhb_yyb_most_trade_date_seat_key"
           }
         ]
-      },
-      "note": "ADR 0023 迁移：新增 trade_date（快照归属交易日，抓取时刻最近已收盘交易日），业务键由 (fetch_date, seat_name) 改为 (trade_date, seat_name)；样本 key 的 trade_date 按同一归属规则由原 fetch_date 记值，row_hash 仍为迁移前旧行形态的记录值（新列加入后不重算）"
+      }
     },
     "market_boards": {
       "key_columns": [
@@ -4513,6 +5554,350 @@
           {
             "definition": "CREATE UNIQUE INDEX stock_list_pkey ON public.stock_list USING btree (stock_code)",
             "name": "stock_list_pkey"
+          }
+        ]
+      }
+    },
+    "stock_notice": {
+      "key_columns": [
+        "thscode",
+        "seq"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('stock_notice_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "seq",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "guid",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "title",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "notice_date",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "publish_time",
+            "not_null": false,
+            "type": "timestamp with time zone"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "publish_ts",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pc_url",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "type",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "note_type",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "'fuyao'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (thscode, seq)",
+            "name": "stock_notice_business_key"
+          },
+          {
+            "definition": "UNIQUE (guid)",
+            "name": "stock_notice_guid_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "stock_notice_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "stock_notice_pkey"
+          },
+          {
+            "definition": "NOT NULL seq",
+            "name": "stock_notice_seq_not_null"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "stock_notice_source_not_null"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "stock_notice_thscode_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_stock_notice_date ON public.stock_notice USING btree (notice_date)",
+            "name": "idx_stock_notice_date"
+          },
+          {
+            "definition": "CREATE INDEX idx_stock_notice_publish ON public.stock_notice USING btree (thscode, publish_ts DESC)",
+            "name": "idx_stock_notice_publish"
+          },
+          {
+            "definition": "CREATE INDEX idx_stock_notice_thscode ON public.stock_notice USING btree (thscode)",
+            "name": "idx_stock_notice_thscode"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_notice_business_key ON public.stock_notice USING btree (thscode, seq)",
+            "name": "stock_notice_business_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_notice_guid_key ON public.stock_notice USING btree (guid)",
+            "name": "stock_notice_guid_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_notice_pkey ON public.stock_notice USING btree (id)",
+            "name": "stock_notice_pkey"
+          }
+        ]
+      }
+    },
+    "stock_notice_cursor": {
+      "key_columns": [
+        "thscode"
+      ],
+      "key_kind": "primary_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "watermark_ts",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "last_ctime",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "last_status",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "last_rows",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": "now()",
+            "identity": "",
+            "name": "last_fetched_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL last_fetched_at",
+            "name": "stock_notice_cursor_last_fetched_at_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (thscode)",
+            "name": "stock_notice_cursor_pkey"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "stock_notice_cursor_thscode_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX stock_notice_cursor_pkey ON public.stock_notice_cursor USING btree (thscode)",
+            "name": "stock_notice_cursor_pkey"
+          }
+        ]
+      }
+    },
+    "stock_notice_pool": {
+      "key_columns": [
+        "pool_date",
+        "stock_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": "nextval('stock_notice_pool_id_seq'::regclass)",
+            "identity": "",
+            "name": "id",
+            "not_null": true,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pool_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "thscode",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "sources",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount_rank",
+            "not_null": false,
+            "type": "integer"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": false,
+            "type": "timestamp without time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "UNIQUE (pool_date, stock_code)",
+            "name": "stock_notice_pool_date_code_key"
+          },
+          {
+            "definition": "NOT NULL id",
+            "name": "stock_notice_pool_id_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (id)",
+            "name": "stock_notice_pool_pkey"
+          },
+          {
+            "definition": "NOT NULL pool_date",
+            "name": "stock_notice_pool_pool_date_not_null"
+          },
+          {
+            "definition": "NOT NULL sources",
+            "name": "stock_notice_pool_sources_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "stock_notice_pool_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL thscode",
+            "name": "stock_notice_pool_thscode_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_stock_notice_pool_code ON public.stock_notice_pool USING btree (stock_code)",
+            "name": "idx_stock_notice_pool_code"
+          },
+          {
+            "definition": "CREATE INDEX idx_stock_notice_pool_date ON public.stock_notice_pool USING btree (pool_date)",
+            "name": "idx_stock_notice_pool_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_notice_pool_date_code_key ON public.stock_notice_pool USING btree (pool_date, stock_code)",
+            "name": "stock_notice_pool_date_code_key"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_notice_pool_pkey ON public.stock_notice_pool USING btree (id)",
+            "name": "stock_notice_pool_pkey"
           }
         ]
       }

@@ -107,6 +107,63 @@
                             两榜各自独立成败（失败榜入 partial_error，全败 error）；
                             不接 history 日榜、不采 hour 榜、不接 rank-trend；
                             手册见 docs/hot-pool-cli.md。
+ ipo-calendar
+                            A 股打新日历固定入口（issue #332，Spec #309 D7）：同花顺
+                            官方 fuyao `IPO/calendar-list`，每日一次、串行采
+                            2 market（sh_sz/bj）× 3 status（upcoming/subscribable/
+                            awaiting_listing）= 6 组落 `ipo_calendar`，按业务键
+                            (market, thscode, subscription_date) 幂等 upsert（同一票
+                            在 3 个阶段都会返回，重复跑不产生重复行）；按天采即
+                            积累、过去不可回补；issue_price 单位元（不套万元）；
+                            listing_date 未确定 → NULL 不补造；本轮只 CLI 可查
+                            （不加 MCP 工具）；手册见 docs/ipo-calendar-cli.md。
+  abnormal-monitor [--state current|history]
+                            异动监控固定入口（issue #330，Spec #309 D4）：同花顺官方
+                            fuyao `special-data/abnormal-monitor-list` 在监记录落
+                            abnormal_monitor；缺省 --state current（日频跑一次当前在监
+                            记录），--state history 为历史回补（串行分页翻到
+                            pagination.has_next=false）；业务键 (thscode,
+                            monitor_start_date, monitor_type) 按 upsert 写入、不删行；
+                            monitor_type/monitor_label 逐字保留不二次分类（交易所认定 +
+                            平台归类 = O1/O3 混合）；pagination.total 可为 null，不当完整
+                            集合——是「当时能取到的记录」；台账 section abnormal_monitor
+                            的 trade_date 记抓取日；手册见 docs/abnormal-monitor-cli.md。
+ financials-store --codes A,B [--period annual|quarterly|both] [--limit N]
+                [--statements income,balance,cash_flow]
+                            三大报表落库固定入口（issue #331，Spec #309 D8）：
+                            同花顺官方 fuyao 三张报表（income-statements /
+                            balance-sheets / cash-flow-statements 的 `-batch`
+                            端点，`thscodes` ≤10 自动分批、`limit` 1..20）落
+                            三张自有事实表 income_statement / balance_sheet /
+                            cash_flow_statement，业务键
+                            (thscode, report_period, report_type)；科目名逐字照
+                            上游落列、金额原币元 ÷10000 落万元（ADR 0006，
+                            `basic_eps` 元/股不换算）；financials/indicators
+                            **不落库**（O3，继续走 #312 透传 section）；逐报表
+                            独立成败、全败 error、空结果 empty、缺 Key/`2003` 与
+                            `daily_limited` 立即停轮；写路径显式 ensure_schema；
+                            手册见 docs/financial-statements-cli.md。
+ stock-notice [--date D] [--limit N]
+                            个股公告列表固定入口（issue #329，Spec #309 D3）：同花顺
+                            官方 fuyao GET /api/news/notice/list 按**重点池**逐票
+                            增量落 stock_notice（只落列表元数据 + 原文链接；解读
+                            不请求不落库）；重点池 = 当日 zt_pool 三池 ∪ 当日
+                            hot_pool 快照 ∪ 当日 lhb_basic ∪ 当日成交额前 75，
+                            **池外公司的公告本表没有**；每票游标持久化（无游标不
+                            深翻历史），--limit 只截断本轮实发票数并披露
+                            partial_run；手册见 docs/stock-notice-cli.md。
+ auction-snapshot --codes A,B | --all-market
+                            集合竞价快照固定入口（issue #328，Spec #309 簇 B 行 B1）：
+                            同花顺官方 fuyao `a-share/auction/snapshot`（**只落
+                            `stage=final`**，live 不落库）→ `auction_snapshot`，
+                            业务键 (trade_date, thscode)。trade_date 取**本地交易日历
+                            判定**；非交易日或未到 09:25 定盘点本轮 `planned_absent`
+                            （不发请求、只落占位台账）。--codes 显式代码列表用于小范围
+                            采集/冒烟（与 --all-market 互斥、必须二选一）；--all-market
+                            读库内 stock_list → 按 thscodes ≤100 分批（全市场 5,500+
+                            = ≥55 请求/轮、串行 0.5s 间隔、单轮 10 分钟量级）；任何
+                            批次失败即停整轮；不做历史回填；手册见
+                            docs/auction-snapshot-cli.md。
   parity [--date D] [--faces LIST] [--window N] [--limit N] [--no-probe]
                              迁移总验收对拍（issue #122，spec #111）：五核心面
                              （boards/snapshot/indices/lhb/zt_pool）逐面对拍 +
@@ -1120,6 +1177,143 @@ def cmd_hotpool(list_arg: str | None = None) -> int:
     return 0 if result.get("status") == "ok" else 1
 
 
+def cmd_ipo_calendar() -> int:
+    """A 股打新日历固定入口（issue #332，Spec #309 D7）：6 组落 `ipo_calendar`。
+
+    每日一次、串行采同花顺官方 fuyao `ipo/calendar-list` 的 2 market（`sh_sz`/`bj`）
+    × 3 status（`upcoming`/`subscribable`/`awaiting_listing`）= **6 请求**，按业务键
+    `(market, thscode, subscription_date)` **幂等 upsert**（同一只票在 3 个阶段都会
+    被返回 → 重复跑一轮不产生重复行）。**按天采即积累；过去的新股日历不可回补**
+    （无日期参数）。6 组各自独立成败（失败组入 `partial_error`，全败 error）；缺 Key /
+    上游 `2003`（配置错误）与 `daily_limited` **立即停轮**、不再发后续组请求、配置
+    错误不写任何行。写路径显式 `ensure_schema`（ADR 0022）。本轮只 CLI 可查（不加 MCP
+    工具）。手册见 `docs/ipo-calendar-cli.md`。
+    """
+    tool = "ipo-calendar"
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_ipo import fetch_ipo_calendar
+
+    result = fetch_ipo_calendar()
+    _emit({"job": tool, "mode": "daily", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_abnormal_monitor(state: str = "current") -> int:
+    """异动监控固定入口（issue #330，Spec #309 D4）：同花顺官方 fuyao 在监记录落
+    `abnormal_monitor`。
+
+    默认 `--state current`（日频跑一次：当前在监记录）；`--state history` 是**历史
+    回补**（串行翻到 `pagination.has_next=false`）。两端点共用同一张表与业务键
+    `(thscode, monitor_start_date, monitor_type)`，按业务键 upsert、**不删行**；上游
+    `pagination.total` 可为 null，不当完整集合。语义 = 交易所认定 + 平台归类
+    （O1/O3 混合）：`monitor_type`/`monitor_label` 逐字原样落库、不二次分类。台账
+    section `abnormal_monitor`，`trade_date` 记**抓取日**（本表无交易日轴列）；三态
+    错误契约 ADR 0007；缺 Key / 上游 `2003` 为配置错误不写任何行。写路径显式
+    `ensure_schema`（ADR 0022）。无每日一次守卫（重跑幂等）。手册见
+    `docs/abnormal-monitor-cli.md`。
+    """
+    tool = "abnormal-monitor"
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_abnormal import fetch_abnormal_monitor
+
+    result = fetch_abnormal_monitor(state=state)
+    _emit({"job": tool, "mode": state, **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_financials_store(
+    codes_arg: str | None = None,
+    period_arg: str = "both",
+    limit: int = 4,
+    statements_arg: str | None = None,
+) -> int:
+    """三大报表落库固定入口（issue #331，Spec #309 D8）：fuyao 三报表 → 三张事实表。
+
+    `--codes` 必填（逗号分隔 6 位 A 股代码，≤10 个一批自动分批、去重后请求）；`--period`
+    取 `annual`/`quarterly`/`both`（缺省两批都取）；`--limit` 官方 1..20；`--statements`
+    可只取部分报表（默认三张都取）。`financials/indicators` **不落库**（O3，继续走 #312
+    透传 section）；单次请求数 = 报表数 × 报告类型数 × ceil(代码数/10)。写路径显式
+    `ensure_schema`（ADR 0022）；逐报表独立成败、全败 error、空结果 empty、缺 Key/`2003`
+    与 `daily_limited` 立即停轮（语义见 `tools_financials` 模块头注）。手册见
+    `docs/financial-statements-cli.md`。
+    """
+    tool = "financials-store"
+    codes = _parse_codes(codes_arg)
+    if not codes:
+        _emit({"status": "error", "job": tool,
+               "error": "需要 --codes 指定标的（逗号分隔 6 位 A 股代码）"})
+        return 1
+    report_types = (
+        ["annual", "quarterly"] if period_arg == "both" else [period_arg]
+    )
+    statements: list[str] | None = None
+    if statements_arg:
+        statements = [part.strip() for part in statements_arg.split(",") if part.strip()]
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_financials import fetch_financial_statements
+
+    result = fetch_financial_statements(
+        codes,
+        report_types=report_types,
+        limit=limit,
+        statements=statements,
+    )
+    _emit({"job": tool, "mode": "store", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_stock_notice(
+    date_arg: str | None = None, limit: int | None = None
+) -> int:
+    """个股公告列表固定入口（issue #329，Spec #309 D3 / §5.3）：同花顺官方 fuyao
+    `GET /api/news/notice/list` 按**重点池**逐票增量落 `stock_notice`。
+
+    只落公告**列表元数据 + 原文链接**（`notice/detail` 的上游生成解读 O4 不请求、
+    不落库）；重点池写死并披露 = 当日 `zt_pool`（三池）∪ 当日 `hot_pool` 快照 ∪
+    当日 `lhb_basic` ∪ 当日成交额前 75（`stock_daily_qfq` `amount` 降序，沿用
+    daily-review #294）。`thscode` 必填 → **池外公司的公告本表没有**，不做全市场
+    公告。串行按池遍历、每票游标持久化（无游标不深翻历史）；`--limit N` 只截断
+    本轮**实际请求**的票数（池快照仍落完整定义，输出/台账披露 `partial_run`）。
+    写路径显式 `ensure_schema`（ADR 0022）；手册见 `docs/stock-notice-cli.md`。
+    """
+    tool = "stock-notice"
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_notice import fetch_stock_notice
+
+    result = fetch_stock_notice(pool_date=date_arg, limit=limit)
+    _emit({"job": tool, "mode": "incremental", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_auction_snapshot(codes_arg: str | None = None, all_market: bool = False) -> int:
+    """集合竞价快照固定入口（issue #328，Spec #309 簇 B 行 B1 / §5.2，D2 拍板）。
+
+    同花顺官方 fuyao `GET /api/a-share/auction/snapshot`（**只落 `stage=final`**）→
+    `auction_snapshot`（业务键 `(trade_date, thscode)`）。日期轴 `trade_date` 取
+    **本地交易日历判定**：非交易日或未到 09:25 定盘点本轮按 `planned_absent` 占位
+    （不发请求、不落行）。范围二选一：`--codes A,B`（显式代码列表，小范围采集/
+    冒烟）或 `--all-market`（读库内 `stock_list` → 按 `thscodes ≤100` 分批，
+    全市场 5,500+ = ≥55 请求/轮、串行、单轮 10 分钟量级）。任何批次失败即停整轮；
+    缺 Key / `2003` 配置错误不写行。写路径显式 `ensure_schema`（ADR 0022）；
+    本轮不加 MCP 查询面（固定 13 工具）。手册见 `docs/auction-snapshot-cli.md`。
+    """
+    tool = "auction-snapshot"
+    codes: list[str] | None = None
+    if codes_arg is not None:
+        codes = [part.strip() for part in codes_arg.split(",")]
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_auction import fetch_auction_snapshot
+
+    result = fetch_auction_snapshot(codes=codes, all_market=all_market)
+    _emit({"job": tool, "mode": "snapshot", **result})
+    return 0 if result.get("status") in ("ok", "planned_absent") else 1
+
+
 def cmd_parity(
     date_arg: str | None = None,
     faces_arg: str | None = None,
@@ -1565,6 +1759,56 @@ def _main(argv: list[str] | None = None,
     p_hot.add_argument(
         "--list", default=None,
         help="逗号分隔榜单：hot（A股热股榜单）/ skyrocket（飙升榜），缺省两者都取")
+    sub.add_parser(
+        "ipo-calendar",
+        help="A 股打新日历：每日一次串行采 2 market × 3 status = 6 组，"
+             "按业务键幂等 upsert 落 ipo_calendar（按天采即积累，过去不可回补）")
+    p_abn = sub.add_parser(
+        "abnormal-monitor",
+        help="异动监控：同花顺官方 fuyao 在监记录落 abnormal_monitor（--state current 日频 / history 历史回补）")
+    p_abn.add_argument(
+        "--state", choices=("current", "history"), default="current",
+        help="current（缺省）当前在监记录，日频跑一次；history 历史在监记录（串行翻到 "
+             "has_next=false 的历史回补）")
+    p_fin = sub.add_parser(
+        "financials-store",
+        help="三大报表落库：同花顺官方 fuyao 三张报表（利润表/资产负债表/现金流量表）"
+             "按 thscodes ≤10 分批落自有事实表（indicators 不落库）")
+    p_fin.add_argument(
+        "--codes", required=True,
+        help="逗号分隔 6 位 A 股代码（必填），如 600519,000001；≤10 个一批分批请求")
+    p_fin.add_argument(
+        "--period", default="both", choices=("annual", "quarterly", "both"),
+        help="报告类型：annual（年度累计，仅 FY）/ quarterly（年累计到该季）/ "
+             "both（缺省，两批都取）；同一报告期末两类型口径不同，是两行")
+    p_fin.add_argument(
+        "--limit", type=int, default=4,
+        help="每个（报表×报告类型×批次）取最近 N 期，官方 1..20、缺省 4")
+    p_fin.add_argument(
+        "--statements", default=None,
+        help="只取指定报表（逗号分隔）：income,balance,cash_flow；缺省三张都取")
+    p_notice = sub.add_parser(
+        "stock-notice",
+        help="个股公告列表：当日重点池逐票增量落 stock_notice（只存元数据 + 原文链接）")
+    p_notice.add_argument(
+        "--date", default=None,
+        help="重点池计算目标交易日 yyyymmdd，缺省当日（四源池的日期轴；"
+             "不改公告本身的「最新」语义）")
+    p_notice.add_argument(
+        "--limit", type=int, default=None,
+        help="只请求池内按 code 升序前 N 只（显式截断、披露 partial_run；"
+             "池快照仍按完整定义落）")
+    p_auction = sub.add_parser(
+        "auction-snapshot",
+        help="集合竞价快照：fuyao a-share/auction/snapshot 只落 stage=final，按 ≤100 代码分批")
+    p_auction.add_argument(
+        "--codes", default=None,
+        help="显式代码列表（逗号分隔 6 位代码或 thscode，如 600519,000001）：小范围采集/冒烟；"
+             "与 --all-market 互斥且必须二选一")
+    p_auction.add_argument(
+        "--all-market", action="store_true",
+        help="全市场：读库内 stock_list 全量代码 → 按 thscodes ≤100 分批（全市场 5,500+ "
+             "= ≥55 请求/轮、串行、单轮 10 分钟量级）")
     p_witness = sub.add_parser(
         "qfq-event-witness",
         help="stock_qfq_event 事后旁证（只读）：比对同期有无分红/送转事件以抓漏登记，"
@@ -1769,8 +2013,23 @@ def _main(argv: list[str] | None = None,
         if args.command == "limitpool":
             return cmd_limitpool(args.date, probe=args.probe,
                                  start_arg=args.start, end_arg=args.end)
+        if args.command == "auction-snapshot":
+            return cmd_auction_snapshot(args.codes, all_market=args.all_market)
         if args.command == "hotpool":
             return cmd_hotpool(args.list)
+        if args.command == "ipo-calendar":
+            return cmd_ipo_calendar()
+        if args.command == "abnormal-monitor":
+            return cmd_abnormal_monitor(args.state)
+        if args.command == "financials-store":
+            return cmd_financials_store(
+                codes_arg=args.codes,
+                period_arg=args.period,
+                limit=args.limit,
+                statements_arg=args.statements,
+            )
+        if args.command == "stock-notice":
+            return cmd_stock_notice(args.date, args.limit)
         if args.command == "parity":
             return cmd_parity(
                 date_arg=args.date,
