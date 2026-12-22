@@ -564,3 +564,78 @@ def test_explicit_close_propagates_logout_failure(tmp_path):
     assert client.logout_calls == 1
     api.close()
     assert client.logout_calls == 1
+
+def test_fetch_daily_explicit_frequency_passes_through(tmp_path):
+    calls = []
+
+    class RecordingClient(FakeClient):
+        def query_history_k_data_plus(self, code, fields, **kwargs):
+            calls.append((code, fields, kwargs))
+            return FakeResult()
+
+    api = _api(tmp_path, RecordingClient())
+
+    api.fetch_daily(
+        "sh.600519", "20260101", "20260131", fields="date,close",
+        adjustflag="3", frequency="60",
+    )
+    api.fetch_daily(
+        "sz.000001", "20260101", "20260131", fields="date,close",
+        adjustflag="2", frequency="w",
+    )
+
+    assert [call[2]["frequency"] for call in calls] == ["60", "w"]
+    assert calls[0][2]["adjustflag"] == "3"
+    assert calls[1][2]["adjustflag"] == "2"
+    assert calls[0][2]["start_date"] == "2026-01-01"
+    assert calls[1][2]["end_date"] == "2026-01-31"
+
+
+def test_fetch_history_uses_explicit_frequency_fields_and_adjustflag(tmp_path):
+    client = FakeClient(
+        [FakeResult([["20260105103000000"]], fields=["time"])]
+    )
+    api = _api(tmp_path, client)
+
+    result = api.fetch_history(
+        "sh.600519",
+        "20260101",
+        "20260131",
+        fields="date,time,code,open,high,low,close,volume,amount,adjustflag",
+        frequency="60",
+        adjustflag="3",
+    )
+
+    assert client.query_calls == [
+        (
+            "daily",
+            "sh.600519",
+            "date,time,code,open,high,low,close,volume,amount,adjustflag",
+            {
+                "start_date": "2026-01-01",
+                "end_date": "2026-01-31",
+                "frequency": "60",
+                "adjustflag": "3",
+            },
+        )
+    ]
+    assert result == QueryResult(
+        fields=["time"], rows=[["20260105103000000"]], pages=1
+    )
+
+
+def test_fetch_history_weekly_request_body(tmp_path):
+    client = FakeClient([FakeResult()])
+    api = _api(tmp_path, client)
+
+    api.fetch_history(
+        "sz.301116",
+        "20260101",
+        "20261221",
+        fields="date,code,open,high,low,close,volume,amount,adjustflag,turn,pctChg",
+        frequency="w",
+        adjustflag="2",
+    )
+
+    assert client.query_calls[0][3]["frequency"] == "w"
+    assert client.query_calls[0][3]["adjustflag"] == "2"
