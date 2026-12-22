@@ -19,7 +19,7 @@ def run_qfq_refresh(
     code: str,
     end: str | None = None,
     reason: str | None = None,
-    start: str = DEFAULT_START,
+    start: str | None = DEFAULT_START,
     report_dir: str | None = None,
     throttle: float | None = None,
     max_runtime_seconds: int | None = None,
@@ -51,7 +51,8 @@ def run_qfq_refresh(
             progress=progress,
         )
     result = _run_qfq_operation(
-        codes=None if resume else [code], start=start, end=end, reason=reason,
+        codes=None if resume else [code],
+        start=start if start is not None else DEFAULT_START, end=end, reason=reason,
         report_dir=report_dir, throttle=throttle,
         max_runtime_seconds=max_runtime_seconds, resume=resume,
         backup_dir=backup_dir, adapters=adapters, now=now,

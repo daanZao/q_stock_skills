@@ -617,7 +617,8 @@ def cmd_qfq_refresh(
                "error": "新建 refresh 必须提供 --code 和 --reason"})
         return 2
     result = run_qfq_refresh(
-        code=code or "", end=end, reason=reason, start=start,
+        code=code or "", end=end, reason=reason,
+        start=None if (frequency == "w" and resume) else start,
         report_dir=report_dir, throttle=throttle,
         max_runtime_seconds=max_runtime_seconds, resume=resume,
         backup_dir=backup_dir,

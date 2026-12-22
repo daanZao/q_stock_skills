@@ -33,9 +33,9 @@
   `'upstream_weekly'`。
 - 每股单事务持 `qfq_stock:{code}` 咨询锁（与日线/60 分钟链共用），成功后追加一条
   `collection_log`（`section='stock_weekly_qfq'`）审计记录。
-- 来源 A 重算的删/写窗口为调用方给定 `[start, end]`（按 `trade_date`）；可选
-  `derive_start` 允许追赶场景把**跨边界周的日线输入**扩到该周周一，但只插入
-  `[start, end]` 内的周行（避免半周口径）。
+- 来源 A 重算的删/写窗口为调用方给定 `[start, end]`（按 `trade_date`）；未显式
+  传 `derive_start` 时日线输入起点默认回退到 `start` 所在自然周周一（`derive_start`
+  也须为该周周一），但只插入 `trade_date` 落在 `[start, end]` 内的周行（避免半周口径）。
 """
 
 from __future__ import annotations
@@ -150,8 +150,7 @@ grouped AS (
         CASE
             WHEN COALESCE(sum(volume), 0) = 0 THEN 0::double precision
             ELSE sum(turnover_rate)
-        END AS turnover_rate,
-        max(qfq_anchor_date) AS qfq_anchor_date
+        END AS turnover_rate
     FROM daily
     GROUP BY stock_code, week_start
 )
@@ -169,9 +168,12 @@ SELECT
         WHEN first_preclose IS NULL OR first_preclose = 0 THEN NULL
         ELSE ((close - first_preclose) / first_preclose * 100)::double precision
     END AS change_percent,
-    qfq_anchor_date
+    window_anchor.qfq_anchor_date AS qfq_anchor_date
 FROM grouped
-WHERE trade_date BETWEEN %s AND %s
+CROSS JOIN (
+    SELECT max(qfq_anchor_date) AS qfq_anchor_date FROM daily
+) AS window_anchor
+WHERE grouped.trade_date BETWEEN %s AND %s
 ORDER BY trade_date
 """
 
@@ -185,7 +187,7 @@ _INSERT_DERIVED_SQL = (
     f" '{SOURCE_LOCAL_DERIVED}', qfq_anchor_date, NULL"
     f" FROM ({_DERIVED_SELECT}) AS derived"
     " ORDER BY trade_date"
-    " RETURNING trade_date"
+    " RETURNING trade_date, qfq_anchor_date"
 )
 
 
@@ -297,6 +299,23 @@ def classify_daily_windows(
 
 # ------------------------------------------------------------- 来源 A（纯 SQL）
 
+def _resolve_derive_input_start(
+    output_start: str, derive_start: str | None
+) -> str:
+    """来源 A 日线输入起点统一对齐周一，避免首周只读半周。"""
+    return _week_monday(
+        normalize_date(derive_start) if derive_start else output_start
+    )
+
+
+def _normalize_weekly_codes(
+    codes: Sequence[str] | None,
+) -> list[str] | None:
+    if codes is None:
+        return None
+    return sorted({str(c).strip() for c in codes if str(c).strip()})
+
+
 def derive_weekly_rows(
     conn,
     stock_code: str,
@@ -315,7 +334,7 @@ def derive_weekly_rows(
     end_d = (
         resolve_end(end, now=now) if end is not None else today_str(now)
     )
-    input_start = normalize_date(derive_start) if derive_start else output_start
+    input_start = _resolve_derive_input_start(output_start, derive_start)
     columns = (
         "stock_code", "trade_date", "open", "high", "low", "close", "volume",
         "amount", "turnover_rate", "change_percent", "qfq_anchor_date",
@@ -432,14 +451,15 @@ def derive_weekly_for_stock(
     """
     output_start = normalize_date(start)
     end_d = normalize_date(end)
-    input_start = normalize_date(derive_start) if derive_start else output_start
+    input_start = _resolve_derive_input_start(output_start, derive_start)
+    classify_start = min(input_start, WEEKLY_DEFAULT_START)
     dates: list[str] = []
     deleted = 0
     with conn:
         with conn.cursor() as cur:
             lock_qfq_stock(cur, stock_code)
             classification = _classify_cursor(
-                cur, stock_code, input_start, end_d
+                cur, stock_code, classify_start, end_d
             )
             if classification["state"] == "mixed_isolated":
                 return _blocked_local(
@@ -453,7 +473,7 @@ def derive_weekly_for_stock(
                 )
             if classification["state"] == "pending":
                 statuses = _pending_statuses_cursor(
-                    cur, stock_code, min(input_start, WEEKLY_DEFAULT_START), end_d
+                    cur, stock_code, classify_start, end_d
                 )
                 updated, pending_status = _sync_pending_rows_cursor(
                     cur, stock_code, statuses
@@ -478,6 +498,20 @@ def derive_weekly_for_stock(
                     disclosure="窗口内无 stock_daily_qfq 日线行，无法分流/派生",
                 )
             cur.execute(
+                "SELECT 1 FROM stock_daily_qfq"
+                " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s LIMIT 1",
+                (stock_code, input_start, end_d),
+            )
+            if cur.fetchone() is None:
+                return _blocked_local(
+                    {**classification, "state": "no_daily_rows", "source_mode": None},
+                    stock_code=stock_code, start=output_start, end=end_d,
+                    error_kind="no_daily_rows",
+                    disclosure=(
+                        "派生输入窗口内无 stock_daily_qfq 日线行，不做本地派生"
+                    ),
+                )
+            cur.execute(
                 "DELETE FROM stock_weekly_qfq"
                 " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s",
                 (stock_code, output_start, end_d),
@@ -487,7 +521,13 @@ def derive_weekly_for_stock(
                 _INSERT_DERIVED_SQL,
                 (source, stock_code, input_start, end_d, output_start, end_d),
             )
-            dates = [str(row[0]) for row in cur.fetchall()]
+            inserted = cur.fetchall()
+            dates = [str(row[0]) for row in inserted]
+            result_anchor = (
+                str(inserted[0][1])
+                if inserted and inserted[0][1] is not None
+                else classification["daily_anchor"]
+            )
     if dates:
         record_collection(
             conn,
@@ -499,7 +539,7 @@ def derive_weekly_for_stock(
             detail=(
                 f"weekly local_derived code={stock_code}"
                 f" {output_start}~{end_d} weeks={len(dates)}"
-                f" anchor={classification['daily_anchor']}"
+                f" anchor={result_anchor}"
             ),
         )
     return {
@@ -520,7 +560,7 @@ def derive_weekly_for_stock(
         "trade_dates": dates,
         "first_date": dates[0] if dates else None,
         "last_date": dates[-1] if dates else None,
-        "qfq_anchor_date": classification["daily_anchor"],
+        "qfq_anchor_date": result_anchor,
         "daily_state": classification["state"],
         "classification": classification,
         "requests": 0,
@@ -850,17 +890,19 @@ def recompute_weekly_from_daily(
 
     混合隔离票不派生（由来源 B 单独承接，本函数不调用上游）；pending 票不新增
     周线行，但会同步其既有 `local_derived` 周线行的 `adjustment_status`。
-    `derive_start` 可把跨窗口边界周的日线输入扩展到该周周一，但删/写窗口仍为
-    `[start, end]`。`classify_start` 给出分流判据起点，缺省为周线全窗下界
-    `20120101`（或更早的 input_start）：窗口切片不得把历史混合隔离票误判为
-    干净票。`max_runtime_seconds` 在每只票之间检查，到期后完成当前票并停止，
-    返回 `stopped="runtime"`/`stop_reason="max_runtime_seconds"` 与剩余票列表。
+    `derive_start` 给出跨边界周的日线输入起点，缺省回退到 `start` 所在自然周周一，
+    删/写窗口仍按周行 `trade_date` 落在 `[start, end]`。`classify_start` 给出分流
+    判据起点，缺省为周线全窗下界 `20120101`（或更早的 input_start）；显式值也会被
+    约束到不晚于 `20120101`，窗口切片不得把历史混合隔离票误判为干净票。
+    `max_runtime_seconds` 在每只票之间检查，到期后完成当前票并停止，返回
+    `stopped="runtime"`/`stop_reason="max_runtime_seconds"` 与剩余票列表。
     """
     output_start = normalize_date(start)
     end_d = resolve_end(end, now=now) if end is not None else today_str(now)
-    input_start = normalize_date(derive_start) if derive_start else output_start
+    input_start = _resolve_derive_input_start(output_start, derive_start)
     classify_window_start = (
-        normalize_date(classify_start) if classify_start
+        min(normalize_date(classify_start), WEEKLY_DEFAULT_START)
+        if classify_start
         else min(input_start, WEEKLY_DEFAULT_START)
     )
     started = _monotonic()
@@ -877,10 +919,7 @@ def recompute_weekly_from_daily(
             "stocks_written": 0,
             "failures": [],
         }
-    requested_codes = (
-        sorted({str(code).strip() for code in codes if str(code).strip()})
-        if codes is not None else None
-    )
+    requested_codes = _normalize_weekly_codes(codes)
     with conn.cursor() as cur:
         if requested_codes is not None:
             if not requested_codes:
@@ -1171,13 +1210,7 @@ def _pending_statuses(
     conn, stock_code: str, start: str, end: str
 ) -> list[str]:
     with conn.cursor() as cur:
-        cur.execute(
-            "SELECT DISTINCT adjustment_status FROM stock_daily_qfq"
-            " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
-            " AND adjustment_status IS NOT NULL ORDER BY adjustment_status",
-            (stock_code, start, end),
-        )
-        return [str(row[0]) for row in cur.fetchall()]
+        return _pending_statuses_cursor(cur, stock_code, start, end)
 
 
 def run_weekly_refresh(
@@ -1200,6 +1233,7 @@ def run_weekly_refresh(
 
     `backup_dir`（#367）：提供时在写库前用 schema 2 `frequency='w'` 备份该票
     `stock_weekly_qfq` 全部旧行并写 `backup.json`；备份失败零写入退出。
+    `budget_provider` 仅为与 `run_qfq_refresh` 跨频率分派签名对齐保留，周线不做预算门控。
     """
     started = _monotonic()
 
@@ -1220,6 +1254,16 @@ def run_weekly_refresh(
             return _refresh_error(
                 f"resume 工件不可读: {exc}", error_kind="resume_manifest_required"
             )
+        if (
+            not isinstance(stored, dict)
+            or stored.get("frequency") != WEEKLY_FREQUENCY
+        ):
+            out = _refresh_error(
+                "resume summary 不是周线刷新工件（frequency 非 w）",
+                error_kind="resume_conflict",
+            )
+            out["resumed"] = False
+            return out
         if stored.get("status") != "ok":
             return {
                 **stored,
@@ -1227,6 +1271,32 @@ def run_weekly_refresh(
                 "error_kind": stored.get("error_kind") or "resume_not_completed",
                 "error": "前次周线刷新未成功；单票刷新幂等无断点，请新建运行",
             }
+        requested_code = str(code or "").strip()
+        stored_code = str(stored.get("stock_code") or "").strip()
+        requested_start = (
+            normalize_date(start) if start else WEEKLY_DEFAULT_START
+        )
+        requested_end = normalize_date(end) if end is not None else None
+        params = (
+            stored.get("params")
+            if isinstance(stored.get("params"), dict) else {}
+        )
+        identity_ok = (
+            bool(stored_code)
+            and (not requested_code or stored_code == requested_code)
+            and (requested_end is None or stored.get("end") == requested_end)
+            and (start is None or stored.get("start") == requested_start)
+            and (not params or params.get("code") == stored_code)
+        )
+        if not identity_ok:
+            out = _refresh_error(
+                "resume summary 与请求的 frequency/stock_code/start/end 不一致；"
+                "请核对报告目录或新建运行",
+                error_kind="resume_conflict",
+                stock_code=requested_code or stored_code or None,
+            )
+            out["resumed"] = False
+            return out
         return {**stored, "resumed": True, "requests": 0}
 
     stock_code = str(code or "").strip()
@@ -1525,6 +1595,7 @@ def run_weekly_catchup(
             "error_kind": "invalid_window", "requests": 0, "rows_written": 0,
             "disclosure": disclosure,
         }
+    requested_codes = _normalize_weekly_codes(codes)
     summary_path = (
         Path(report_dir) / "summary.json" if report_dir else None
     )
@@ -1538,6 +1609,9 @@ def run_weekly_catchup(
             and stored.get("status") == "ok"
             and stored.get("frequency") == WEEKLY_FREQUENCY
             and stored.get("end") == end_d
+            and stored.get("start") == start_d
+            and stored.get("baseline_date") == baseline_date
+            and stored.get("codes") == requested_codes
         ):
             return {**stored, "resumed": True, "requests": 0}
 
@@ -1587,6 +1661,7 @@ def run_weekly_catchup(
         "derive_start": derive_start_d,
         "end": end_d,
         "baseline_date": baseline_date,
+        "codes": requested_codes,
         "backup_path": backup_path,
         "max_runtime_seconds": max_runtime_seconds,
         "stopped": summary.get("stopped"),
