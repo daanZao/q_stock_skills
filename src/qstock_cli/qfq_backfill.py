@@ -490,31 +490,21 @@ def validate_qfq_payload(
         error_kind = None
 
     anchor = str(mapped[-1]["trade_date"]) if mapped else None
-    if config.frequency == "d":
-        target_rows = [
-            {
-                **row,
-                "source": source,
-                "value_origin": "upstream_qfq",
-                "qfq_anchor_date": anchor,
-                "adjustment_status": None,
-            }
-            for row in mapped
-        ]
-    elif config.frequency == "w":
-        target_rows = [
-            {
-                **row,
-                "source": source,
-                "value_origin": "upstream_weekly",
-                "qfq_anchor_date": anchor,
-                "adjustment_status": None,
-            }
-            for row in mapped
-        ]
-    else:
+    if config.frequency == "60":
         # 60 分钟 raw 事实表无 value_origin/qfq_anchor_date/adjustment_status 列
         target_rows = [{**row, "source": source} for row in mapped]
+    else:
+        value_origin = config.value_origin or "upstream_qfq"
+        target_rows = [
+            {
+                **row,
+                "source": source,
+                "value_origin": value_origin,
+                "qfq_anchor_date": anchor,
+                "adjustment_status": None,
+            }
+            for row in mapped
+        ]
     target_hash = (
         business_hash(target_rows, config.frequency)
         if target_rows else business_hash([], config.frequency)
@@ -1434,16 +1424,19 @@ def _run_qfq_operation(
             f"不支持的 frequency: {frequency!r}（允许 {', '.join(FREQUENCIES)}）",
             kind="invalid_args",
         )
-    if frequency == "w" and not refresh:
-        return _error(
-            "qfq-backfill 不支持 --frequency w：周线不建 raw 事实表、不做历史回填"
-            "（ADR 0030 §1）；混合隔离票刷新请用 qfq-refresh --frequency w",
-            kind="unsupported",
-        )
+    if frequency is not None:
+        config = frequency_config(frequency)
+        if not refresh and not config.supports_backfill:
+            return _error(
+                f"qfq-backfill 不支持 --frequency {frequency}：周线不建 raw 事实表、"
+                "不做历史回填（ADR 0030 §1）；混合隔离票刷新请用 "
+                "qfq-refresh --frequency w",
+                kind="unsupported",
+            )
     if refresh and frequency not in (None, "d", "60"):
         return _error(
-            f"qfq-refresh --frequency {frequency} 尚未实现"
-            "（由 run_frequency_refresh 分派）",
+            f"qfq-refresh --frequency {frequency} 由 run_frequency_refresh 分派承接"
+            "（周线走 run_weekly_refresh），不进入本日线回填操作",
             kind="unsupported",
         )
     params = {
@@ -1528,11 +1521,12 @@ def _run_qfq_operation(
             config = _manifest_config(manifest)
             if refresh and config.frequency not in ("d", "60"):
                 return _error(
-                    f"qfq-refresh --frequency {config.frequency} 尚未实现"
-                    "（由 run_frequency_refresh 分派）",
+                    f"qfq-refresh --frequency {config.frequency} 由 "
+                    "run_frequency_refresh 分派承接（周线走 run_weekly_refresh），"
+                    "不进入本 qfq 回填操作",
                     kind="unsupported",
                 )
-            if config.frequency == "w" and not refresh:
+            if not refresh and not config.supports_backfill:
                 return _error(
                     "qfq-backfill 不支持 --frequency w：周线不建 raw 事实表、"
                     "不做历史回填（ADR 0030 §1）",

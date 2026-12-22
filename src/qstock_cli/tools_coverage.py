@@ -6,7 +6,7 @@
 实时语义快照（market_snapshot/market_indices）与营业部榜（ADR 0023）不可回补，不在此列。
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 
 from qstock_core.domain.codes import is_bse_code
@@ -15,6 +15,7 @@ from qstock_core.runtime.db import connect
 from qstock_core.domain.output import error as _error
 from qstock_core.read_model.repository import select_qfq_mixed_window, select_qfq_pending_rows, select_stock_codes
 from qstock_core.domain.indices import MAJOR_INDICES
+from .minute60_bars import classify_minute60_bar_times
 
 MINUTE60_WINDOW_START = "20260101"
 MINUTE60_BARS_PER_DAY = 4
@@ -112,6 +113,46 @@ def minute60_bar_completeness(
     }
 
 
+def minute60_bar_time_completeness(
+    day_bars: Mapping[str, Sequence[str]], calendar: Sequence[str]
+) -> dict:
+    """60 分钟线每交易日 4 根 + bar 时刻标准后缀（共享 minute60_bars 定义）。
+
+    与 `minute60_completeness` 同口径：除行数=4 外还要求 4 个标准收盘时刻
+    后缀（10:30/11:30/14:00/15:00）；4 根错误时刻/重复/非法 bar_time 的日期
+    计入 `incomplete_days`，不得判 complete。
+    """
+    summary = classify_minute60_bar_times(day_bars)
+    counts = summary["days"]
+    bad_days = set(summary["missing_bars"])
+    for day, _ in summary["unexpected_bars"]:
+        bad_days.add(day)
+    for day, _ in summary["duplicate_bars"]:
+        bad_days.add(day)
+    for day, _ in summary["invalid_bar_times"]:
+        bad_days.add(day)
+    missing = [day for day in calendar if counts.get(day, 0) == 0]
+    incomplete = {
+        day: int(count) for day, count in sorted(counts.items())
+        if (0 < int(count) < MINUTE60_BARS_PER_DAY or day in bad_days)
+    }
+    excess = {
+        day: int(count) for day, count in sorted(counts.items())
+        if int(count) > MINUTE60_BARS_PER_DAY
+    }
+    return {
+        "expected_bars_per_day": MINUTE60_BARS_PER_DAY,
+        "missing_days": missing,
+        "incomplete_days": incomplete,
+        "excess_days": excess,
+        "missing_bars": summary["missing_bars"],
+        "unexpected_bars": summary["unexpected_bars"],
+        "duplicate_bars": summary["duplicate_bars"],
+        "invalid_bar_times": summary["invalid_bar_times"],
+        "complete": not missing and not incomplete and not excess,
+    }
+
+
 def weekly_row_completeness(
     week_counts: dict[str, int], expected_weeks: Sequence[str]
 ) -> dict:
@@ -144,12 +185,14 @@ def _minute60_section(conn, stock_codes: Sequence[str], start_d: str, end_d: str
             continue
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT trade_date, count(*) FROM stock_minute60_qfq"
+                "SELECT trade_date, bar_time FROM stock_minute60_qfq"
                 " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
-                " GROUP BY trade_date",
+                " ORDER BY trade_date, bar_time",
                 (code, effective_start, end_d),
             )
-            counts = {str(day): int(n) for day, n in cur.fetchall()}
+            day_bars: dict[str, list[str]] = {}
+            for day, bar_time in cur.fetchall():
+                day_bars.setdefault(str(day), []).append(str(bar_time))
             cur.execute(
                 "SELECT count(*), min(trade_date), max(trade_date)"
                 " FROM stock_minute60_qfq"
@@ -164,7 +207,7 @@ def _minute60_section(conn, stock_codes: Sequence[str], start_d: str, end_d: str
                 (code, effective_start, end_d),
             )
             pending = sorted(str(row[0]) for row in cur.fetchall())
-        check = minute60_bar_completeness(counts, calendar)
+        check = minute60_bar_time_completeness(day_bars, calendar)
         entry = {
             "code": code,
             "rows": int(rows or 0),
@@ -174,11 +217,16 @@ def _minute60_section(conn, stock_codes: Sequence[str], start_d: str, end_d: str
             "missing_days": check["missing_days"],
             "incomplete_days": check["incomplete_days"],
             "excess_days": check["excess_days"],
+            "missing_bars": check["missing_bars"],
+            "unexpected_bars": check["unexpected_bars"],
+            "duplicate_bars": check["duplicate_bars"],
+            "invalid_bar_times": check["invalid_bar_times"],
             "status": "ok" if check["complete"] and not pending else "gap",
             "coverage": "complete" if check["complete"] else "partial",
             "window": {"start": effective_start, "end": end_d},
             "note": (
-                "完整性判据=每交易日 4 根（停牌全 0 行仍计 4 根，ADR 0030 §2.4）；"
+                "完整性判据=每交易日 4 根且 bar 时刻为 4 个标准收盘后缀"
+                "（10:30/11:30/14:00/15:00；停牌全 0 行仍计 4 根，ADR 0030 §2.4）；"
                 "核验对象 stock_minute60_qfq 读模型"
             ),
         }
@@ -213,6 +261,25 @@ def _weekly_section(conn, stock_codes: Sequence[str], start_d: str, end_d: str) 
                 (code, effective_start, end_d),
             )
             rows = cur.fetchall()
+            cur.execute(
+                "SELECT DISTINCT adjustment_status FROM stock_daily_qfq"
+                " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+                " AND adjustment_status IS NOT NULL ORDER BY adjustment_status",
+                (code, WEEKLY_WINDOW_START, end_d),
+            )
+            daily_pending = [str(row[0]) for row in cur.fetchall()]
+            cur.execute(
+                "SELECT min(trade_date) FROM stock_daily_qfq"
+                " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+                " AND adjustflag=3",
+                (code, WEEKLY_WINDOW_START, end_d),
+            )
+            mixed_row = cur.fetchone()
+        mixed_trade_date = (
+            str(mixed_row[0])
+            if mixed_row is not None and mixed_row[0] is not None
+            else None
+        )
         week_counts: dict[str, int] = {}
         pending: list[str] = []
         dates = [str(day) for day, _ in rows]
@@ -222,7 +289,7 @@ def _weekly_section(conn, stock_codes: Sequence[str], start_d: str, end_d: str) 
             if status is not None:
                 pending.append(str(status))
         check = weekly_row_completeness(week_counts, expected_weeks)
-        pending_reasons = sorted(set(pending))
+        pending_reasons = sorted(set(pending) | set(daily_pending))
         entry = {
             "code": code,
             "rows": len(dates),
@@ -244,7 +311,14 @@ def _weekly_section(conn, stock_codes: Sequence[str], start_d: str, end_d: str) 
             entry["coverage"] = "partial"
             entry["adjustment_pending"] = True
             entry["pending_reasons"] = pending_reasons
-            entry["note"] += "；存在 adjustment_status pending 行，不判 complete"
+            entry["daily_adjustment_pending"] = sorted(set(daily_pending))
+            entry["note"] += (
+                "；周线行或底层日线存在 adjustment_status pending，不判 complete"
+            )
+        if mixed_trade_date is not None:
+            entry["mixed_isolated"] = True
+            entry["mixed_trade_date"] = mixed_trade_date
+            entry["note"] += "；底层日线窗口含 adjustflag=3 混合隔离行（来源 B）"
         entries.append(entry)
     return entries
 

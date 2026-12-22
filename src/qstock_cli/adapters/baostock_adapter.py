@@ -18,6 +18,10 @@ from qstock_core.runtime.baostock_api import BaostockApi
 from qstock_core.runtime.baostock_errors import BaostockTimeout, BaostockUpstreamError
 from qstock_core.runtime.baostock_lease import BaostockLease, current_lease_context
 from ._num import _decimal, _int, _num, _wan
+from ..minute60_bars import (
+    MINUTE60_BAR_SUFFIXES,
+    classify_minute60_bar_times,
+)
 from qstock_core.domain.codes import is_bse_code, to_baostock_code
 from qstock_core.domain.errors import FetchError
 
@@ -181,7 +185,7 @@ def map_weekly_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
 # 60 分钟线完整性判据（#363，spec #354 §2.4 / #346 P8）：每交易日恰好 4 根，
 # bar 收盘时刻 10:30 / 11:30 / 14:00 / 15:00；bar_time 为上游 17 位原串
 # (YYYYMMDD + HHMMSSsss)，停牌日的 4 根全 0 bar 照常计为存在（不过滤）。
-MINUTE60_BAR_SUFFIXES = ("103000000", "113000000", "140000000", "150000000")
+# 标准后缀与合法性判据由 `qstock_cli.minute60_bars` 统一提供（coverage 共用）。
 
 
 def minute60_completeness(
@@ -208,64 +212,34 @@ def minute60_completeness(
     - `invalid_bar_times`：非 17 位数字或前 8 位与 `trade_date` 不一致的
       `[trade_date, bar_time]`。
     """
-    day_counts: dict[str, int] = {}
-    day_suffixes: dict[str, set[str]] = {}
-    seen: set[tuple[str, str]] = set()
-    duplicate_bars: list[list[str]] = []
-    unexpected_bars: list[list[str]] = []
-    invalid_bar_times: list[list[str]] = []
-
+    day_bars: dict[str, list[str]] = {}
     for row in rows:
         day = str(row.get("trade_date") or "")
         bar_time = str(row.get("bar_time") or "")
-        day_counts[day] = day_counts.get(day, 0) + 1
-        if (
-            len(bar_time) != 17
-            or not bar_time.isdigit()
-            or bar_time[:8] != day
-        ):
-            invalid_bar_times.append([day, bar_time])
-            continue
-        key = (day, bar_time)
-        if key in seen:
-            duplicate_bars.append([day, bar_time])
-            continue
-        seen.add(key)
-        suffix = bar_time[8:]
-        day_suffixes.setdefault(day, set()).add(suffix)
-        if suffix not in MINUTE60_BAR_SUFFIXES:
-            unexpected_bars.append([day, bar_time])
-
-    missing_bars: dict[str, list[str]] = {}
-    for day in sorted(day_counts):
-        present = day_suffixes.get(day, set())
-        missing = [
-            suffix for suffix in MINUTE60_BAR_SUFFIXES if suffix not in present
-        ]
-        if missing:
-            missing_bars[day] = missing
-
+        day_bars.setdefault(day, []).append(bar_time)
+    summary = classify_minute60_bar_times(day_bars)
+    day_counts = summary["days"]
     missing_days = (
         sorted(set(expected_days) - set(day_counts))
         if expected_days is not None
         else []
     )
     complete = bool(rows) and not (
-        missing_bars
+        summary["missing_bars"]
         or missing_days
-        or unexpected_bars
-        or duplicate_bars
-        or invalid_bar_times
+        or summary["unexpected_bars"]
+        or summary["duplicate_bars"]
+        or summary["invalid_bar_times"]
     )
     return {
         "complete": complete,
         "row_count": len(rows),
-        "days": {day: day_counts[day] for day in sorted(day_counts)},
-        "missing_bars": missing_bars,
+        "days": day_counts,
+        "missing_bars": summary["missing_bars"],
         "missing_days": missing_days,
-        "unexpected_bars": sorted(unexpected_bars),
-        "duplicate_bars": sorted(duplicate_bars),
-        "invalid_bar_times": sorted(invalid_bar_times),
+        "unexpected_bars": summary["unexpected_bars"],
+        "duplicate_bars": summary["duplicate_bars"],
+        "invalid_bar_times": summary["invalid_bar_times"],
     }
 
 

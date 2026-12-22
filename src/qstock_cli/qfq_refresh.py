@@ -81,11 +81,11 @@ def run_frequency_refresh(
     budget_provider: Callable[[], dict | None] | None = None,
     progress: Callable[[dict], None] | None = None,
 ) -> dict:
-    """非日线频率 refresh 分派 seam（#364 接线；T4/T5 填实各自 hook）。
+    """非日线频率 refresh 分派 seam（#364 接线；T4/T5 已各自填实）。
 
-    T4 接入 `run_minute60_refresh`（60 分钟 qfq 本地自算），T5 接入
-    `run_weekly_refresh`（干净票本地聚合 / 混合隔离票上游直取）。当前两者均
-    返回结构化 `unsupported`，保证非 d 频率绝不落入日线 `stock_daily_qfq` 链路。
+    `60` → `run_minute60_refresh`（60 分钟 qfq 本地自算）；
+    `w` → `run_weekly_refresh`（干净票本地聚合 / 混合隔离票上游直取）。
+    非 d 频率绝不落入日线 `stock_daily_qfq` 链路。
     """
     if frequency == "60":
         return run_minute60_refresh(
@@ -104,20 +104,6 @@ def run_frequency_refresh(
             budget_provider=budget_provider, progress=progress,
         )
     raise ValueError(f"不支持的 frequency: {frequency!r}")
-
-
-def _refresh_not_implemented(frequency: str) -> dict:
-    return {
-        "status": "error",
-        "stage": "unsupported",
-        "job": REFRESH_TOOL,
-        "frequency": frequency,
-        "error": (
-            f"qfq-refresh --frequency {frequency} 尚未实现（#365/#366 接入）；"
-            "尚无任何写入"
-        ),
-        "error_kind": "unsupported",
-    }
 
 
 def run_minute60_refresh(**_kwargs: Any) -> dict:

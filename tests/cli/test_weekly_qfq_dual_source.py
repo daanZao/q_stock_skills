@@ -453,7 +453,7 @@ def test_source_b_fetch_failure_keeps_previous_rows(pg_test):
     )
 
     assert out["status"] == "error", out
-    assert out["error_kind"] == "fetch_failed"
+    assert out["error_kind"] == "upstream_unreachable"
     assert out["rows_written"] == 0
     assert out["requests"] == 1
     assert out["value_origin"] == "upstream_weekly"

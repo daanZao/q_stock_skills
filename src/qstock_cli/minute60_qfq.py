@@ -47,6 +47,14 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Sequence
 
+from qstock_core.domain.errors import FetchError, fetch_failure_kind
+from qstock_core.runtime.baostock_errors import (
+    BaostockBlacklisted,
+    BaostockBudgetExhausted,
+    BaostockError,
+    BaostockLocked,
+    BaostockLoginLimit,
+)
 from qstock_core.utils.dates import normalize_date, trading_days_between
 
 _UTC = timezone.utc
@@ -647,12 +655,12 @@ def run_minute60_catchup(
         DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS,
         is_production_enabled,
     )
-    from qstock_core.domain.errors import FetchError
     from qstock_core.read_model.repository import select_qfq_business_rows
 
     from .ledger import record_collection
     from .qfq_backfill import (
         _adapter_result,
+        _is_connection_failure,
         _is_test_database,
         _write_json,
         business_hash,
@@ -662,6 +670,8 @@ def run_minute60_catchup(
         insert_qfq_commit,
         lock_qfq_stock,
         new_run_id,
+        try_lock_qfq_run,
+        unlock_qfq_run,
         validate_qfq_payload,
     )
     from .qfq_restore_baseline import load_restore_baseline
@@ -691,6 +701,7 @@ def run_minute60_catchup(
     conn, err = connect()
     if err:
         return _catchup_error(err, kind="db_unavailable")
+    run_lock_held = False
     try:
         production = not _is_test_database(database_name(conn))
         if production and not is_production_enabled():
@@ -698,6 +709,11 @@ def run_minute60_catchup(
                 "生产追赶需要 QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true",
                 kind="production_write_disabled",
             )
+        if not try_lock_qfq_run(conn):
+            return _catchup_error(
+                "另一个 qfq 运行正在运行（全局命令锁）", kind="qfq_locked"
+            )
+        run_lock_held = True
         current_db_identity = db_identity(conn)
         manifest: dict[str, Any]
         if resume:
@@ -786,15 +802,24 @@ def run_minute60_catchup(
         skipped_counts: dict[str, int] = {}
         failures: list[dict[str, Any]] = []
         stopped: str | None = None
+        stopped_at: str | None = None
+        stop_error_kind: str | None = None
+        connection_failures = 0
+        committed_codes: list[str] = []
+        failed_codes: set[str] = set()
+        resume_skipped_codes: set[str] = set()
+        local_derivations: list[dict[str, Any]] = []
+        local_derived_rows = 0
         for code in codes_list:
             if (
                 max_runtime_seconds is not None
                 and time.monotonic() - started >= max_runtime_seconds
             ):
                 stopped = "runtime"
+                stopped_at = code
+                stop_error_kind = "max_runtime_seconds"
                 break
             if resume:
-                cur_check = None
                 with conn.cursor() as cur_check:
                     cur_check.execute(
                         "SELECT 1 FROM qfq_backfill_commit"
@@ -804,12 +829,169 @@ def run_minute60_catchup(
                     already = cur_check.fetchone() is not None
                 if already:
                     skipped_committed += 1
+                    resume_skipped_codes.add(code)
+                    # F1：已提交票 0 上游请求；仅当 qfq 缺失/pending 时本地补齐
+                    with conn.cursor() as cur_gap:
+                        cur_gap.execute(
+                            "SELECT 1 FROM stock_minute60_raw r"
+                            " LEFT JOIN stock_minute60_qfq q"
+                            "   ON q.stock_code=r.stock_code"
+                            "  AND q.trade_date=r.trade_date"
+                            "  AND q.bar_time=r.bar_time"
+                            " WHERE r.stock_code=%s"
+                            "   AND r.trade_date BETWEEN %s AND %s"
+                            "   AND q.stock_code IS NULL LIMIT 1",
+                            (code, start, end_d),
+                        )
+                        needs_heal = cur_gap.fetchone() is not None
+                        if not needs_heal:
+                            cur_gap.execute(
+                                "SELECT 1 FROM stock_minute60_qfq"
+                                " WHERE stock_code=%s"
+                                "   AND adjustment_status IS NOT NULL LIMIT 1",
+                                (code,),
+                            )
+                            needs_heal = cur_gap.fetchone() is not None
+                    if not needs_heal:
+                        continue
+                    try:
+                        with conn:
+                            with conn.cursor() as cur_heal:
+                                lock_qfq_stock(cur_heal, code)
+                                healed = derive_minute60_qfq_rows(
+                                    cur_heal, code, start, end_d,
+                                    replace_window=False,
+                                )
+                    except Exception as exc:  # noqa: BLE001 - 单票失败隔离
+                        try:
+                            conn.rollback()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        failed_codes.add(code)
+                        failures.append({
+                            "stock_code": code,
+                            "stage": "local_derivation",
+                            "error_kind": "write_failed",
+                            "error": f"{type(exc).__name__}: {exc}"[:500],
+                        })
+                    else:
+                        healed_rows = int(healed.get("derived_rows") or 0)
+                        local_derived_rows += healed_rows
+                        local_derivations.append({
+                            "stock_code": code,
+                            "status": str(healed.get("status") or "unknown"),
+                            "derived_rows": healed_rows,
+                        })
+                        for reason, count_days in (
+                            healed.get("skipped_reason_counts") or {}
+                        ).items():
+                            skipped_counts[reason] = (
+                                skipped_counts.get(reason, 0) + int(count_days)
+                            )
+                        if healed.get("blocked_reason"):
+                            blocked.append({
+                                "stock_code": code,
+                                "blocked_reason": healed["blocked_reason"],
+                                "pending_rows": healed.get("pending_rows") or [],
+                                "mixed_trade_date": healed.get("mixed_trade_date"),
+                            })
+                        if healed.get("reanchor_pending"):
+                            reanchor_pending.append({
+                                "stock_code": code,
+                                "failures": healed.get("reanchor_failures") or [],
+                            })
                     continue
             try:
                 payload = _adapter_result(
                     adapter, code, start, end_d, frequency=MINUTE60_FREQUENCY
                 )
+            except BaostockBudgetExhausted as exc:
                 requests += 1
+                kind = str(getattr(exc, "kind", "baostock_budget_exhausted"))
+                failed_codes.add(code)
+                failures.append({
+                    "stock_code": code,
+                    "stage": "fetching",
+                    "error_kind": kind,
+                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                })
+                stopped = "budget"
+                stopped_at = code
+                stop_error_kind = kind
+                break
+            except (BaostockLocked, BaostockBlacklisted, BaostockLoginLimit) as exc:
+                requests += 1
+                kind = str(getattr(exc, "kind", "baostock_fatal"))
+                failed_codes.add(code)
+                failures.append({
+                    "stock_code": code,
+                    "stage": "fetching",
+                    "error_kind": kind,
+                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                })
+                stopped = "fatal"
+                stopped_at = code
+                stop_error_kind = kind
+                break
+            except BaostockError as exc:
+                requests += 1
+                kind = str(getattr(exc, "kind", "baostock_error"))
+                failed_codes.add(code)
+                failures.append({
+                    "stock_code": code,
+                    "stage": "fetching",
+                    "error_kind": kind,
+                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                })
+                if _is_connection_failure(exc):
+                    connection_failures += 1
+                    if connection_failures >= 3:
+                        stopped = "upstream_unreachable"
+                        stopped_at = code
+                        stop_error_kind = "upstream_unreachable"
+                        break
+                else:
+                    connection_failures = 0
+                continue
+            except FetchError as exc:
+                requests += 1
+                failure_kind = fetch_failure_kind(exc)
+                kind = (
+                    "upstream_unreachable" if failure_kind == "connection"
+                    else "unsupported" if failure_kind == "unsupported"
+                    else "fetch_failed"
+                )
+                failed_codes.add(code)
+                failures.append({
+                    "stock_code": code,
+                    "stage": "fetching",
+                    "error_kind": kind,
+                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                })
+                if _is_connection_failure(exc):
+                    connection_failures += 1
+                    if connection_failures >= 3:
+                        stopped = "upstream_unreachable"
+                        stopped_at = code
+                        stop_error_kind = "upstream_unreachable"
+                        break
+                else:
+                    connection_failures = 0
+                continue
+            except Exception as exc:  # noqa: BLE001 - 非预期抓取失败单票隔离
+                requests += 1
+                failed_codes.add(code)
+                connection_failures = 0
+                failures.append({
+                    "stock_code": code,
+                    "stage": "fetching",
+                    "error_kind": "fetch_failed",
+                    "error": f"{type(exc).__name__}: {exc}"[:500],
+                })
+                continue
+            requests += 1
+            connection_failures = 0
+            try:
                 validation = validate_qfq_payload(
                     stock_code=code, start=start, end=end_d, source=source,
                     fields=payload["fields"], raw_rows=payload["raw_rows"],
@@ -817,6 +999,7 @@ def run_minute60_catchup(
                     frequency=MINUTE60_FREQUENCY,
                 )
                 if not validation["ok"]:
+                    failed_codes.add(code)
                     failures.append({
                         "stock_code": code,
                         "stage": "validation",
@@ -852,6 +1035,7 @@ def run_minute60_catchup(
                             window_end=end_d,
                         )
                 committed += 1
+                committed_codes.append(code)
                 derived_rows += int(derivation.get("derived_rows") or 0)
                 if derivation.get("derived_rows"):
                     derived_codes.append(code)
@@ -886,25 +1070,23 @@ def run_minute60_catchup(
                         f"{derivation.get('derived_rows', 0)}"
                     ),
                 )
-            except (FetchError, Exception) as exc:  # noqa: BLE001 - 单票失败隔离
+            except Exception as exc:  # noqa: BLE001 - 单票写失败隔离
                 try:
                     conn.rollback()
                 except Exception:  # noqa: BLE001
                     pass
-                kind = (
-                    "upstream_unreachable"
-                    if isinstance(exc, FetchError) and getattr(exc, "kind", None) == "connection"
-                    else "fetch_failed"
-                    if isinstance(exc, FetchError)
-                    else "write_failed"
-                )
+                failed_codes.add(code)
                 failures.append({
                     "stock_code": code,
                     "stage": "catchup",
-                    "error_kind": kind,
+                    "error_kind": "write_failed",
                     "error": f"{type(exc).__name__}: {exc}"[:500],
                 })
-        if stopped == "runtime" or failures:
+        processed = set(committed_codes) | failed_codes | resume_skipped_codes
+        remaining_codes = [c for c in codes_list if c not in processed]
+        if stopped in ("fatal", "budget"):
+            status = "error" if committed == 0 else "partial_error"
+        elif stopped in ("runtime", "upstream_unreachable") or failures:
             status = "partial_error"
         else:
             status = "ok"
@@ -922,11 +1104,18 @@ def run_minute60_catchup(
             "requests": requests,
             "derived_rows": derived_rows,
             "derived_codes": derived_codes,
+            "local_derived_rows": local_derived_rows,
+            "resumed_local_derivations": local_derivations,
             "skipped_reason_counts": skipped_counts,
             "blocked": blocked,
             "reanchor_pending": reanchor_pending,
             "failures": failures,
             "stopped": stopped,
+            "stopped_at": stopped_at,
+            "stop_error_kind": stop_error_kind,
+            "connection_failures": connection_failures,
+            "remaining_codes": remaining_codes,
+            "max_runtime_seconds": max_runtime_seconds,
             "resumed": resume,
             "elapsed_s": round(elapsed, 1),
         }
@@ -946,15 +1135,33 @@ def run_minute60_catchup(
             "skipped_committed": skipped_committed,
             "requests": requests,
             "derived_rows": derived_rows,
+            "local_derived_rows": local_derived_rows,
+            "resumed_local_derivations": local_derivations,
             "blocked": blocked,
             "reanchor_pending": reanchor_pending,
             "skipped_reason_counts": skipped_counts,
             "failures": failures,
             "stopped": stopped,
+            "stopped_at": stopped_at,
+            "stop_error_kind": stop_error_kind,
+            "connection_failures": connection_failures,
+            "remaining_codes": remaining_codes,
+            "max_runtime_seconds": max_runtime_seconds,
             "summary": summary,
         }
         if status != "ok":
-            result["error_kind"] = "partial_error"
+            result["error_kind"] = (
+                stop_error_kind
+                if stop_error_kind is not None
+                else "error" if status == "error" else "partial_error"
+            )
+            if stopped in ("fatal", "budget", "upstream_unreachable") and failures:
+                result["error"] = failures[-1]["error"]
         return result
     finally:
+        if run_lock_held:
+            try:
+                unlock_qfq_run(conn)
+            except Exception:  # noqa: BLE001 - 会话关闭也会释放锁
+                pass
         conn.close()
