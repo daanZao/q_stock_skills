@@ -84,6 +84,12 @@ qstock-scheduler auction-opportunity --start 20260101 --end 20261221 --force
   → 拒收不落库）；`warn_timestamp` 落毫秒原值。
 - 同键重跑 upsert 覆盖上游最新值、**不删旧行**；新键追加；同批同键重复 last-wins 并计数
   披露（`duplicates=N`，不静默丢行）。
+- **`thscode` 缺失/空白（issue #374，用户 2026-12-22 决策 B）**：上游历史行 `thscode=null`
+  但 `ticker` 6 位齐全（实测 `2026-01-05` 2/20 行 `603007`/`600730`、`2026-07-01` 1/20）；
+  此时按 `qstock_core.domain.codes.market_of(ticker)` 推导后缀（`6*→SH`、`0*/3*→SZ`、
+  `920/4/8→BJ`，thscode 保留 ticker 原值 + 后缀）落库，**计数披露** `derived_thscode=N`
+  （台账 detail + CLI 输出 + 适配器返回）；`ticker` 不可判市场（空/非 6 位/`9*` `2*` 等）
+  或 `warn_type`/`warn_timestamp` 缺失 → 仍**整批拒绝**（业务键无法成立，不伪造）。
 - 业务键缺/非法 → **整批拒绝**（零落行，台账记 `batch_reject:`）。
 - 口径：上游归类 = O3 → `warn_type`/`warn_name`/`grade`/`explain`/`related_block`
   **逐字落库、不二次分类、不翻译**。
@@ -95,7 +101,7 @@ qstock-scheduler auction-opportunity --start 20260101 --end 20261221 --force
 | 库列 | 上游字段 | 说明 |
 | --- | --- | --- |
 | `trade_date` | 信封 `trade_date` | `yyyymmdd`（去连字符；业务键） |
-| `thscode` | `thscode` | 业务键；规范大写 `600519.SH` |
+| `thscode` | `thscode`（缺失时由 `ticker` 推导，见上） | 业务键；规范大写 `600519.SH` |
 | `ticker`/`name` | 同名 | 原值 |
 | `warn_type` | `warn_type` | 枚举码（数字串，业务键），逐字 |
 | `warn_name` | `warn_name` | 上游中文名，逐字不翻译 |

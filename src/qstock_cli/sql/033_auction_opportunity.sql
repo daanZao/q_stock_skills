@@ -11,6 +11,9 @@
 -- `warn_name` 是 `warn_type` 的中文、旁边有客观数值支撑）→ **逐字落库、不二次分类、
 -- 不翻译标签**（决策与改判见 ADR 0032）。
 -- 业务键 **`(trade_date, thscode, warn_type, warn_timestamp)`**，UNIQUE 约束：
+-- `thscode` 上游历史行可能为 null（issue #374，用户 2026-12-22 决策 B）→ 适配器按
+-- `qstock_core.domain.codes.market_of(ticker)` 推导 `<ticker>.<SH|SZ|BJ>` 落库并计数
+-- 披露 `derived_thscode=N`；推导不出或 `warn_type`/`warn_timestamp` 缺 → 整批拒绝。
 -- `trade_date` 落 `yyyymmdd`（由信封 `trade_date` 的 `YYYY-MM-DD` 去连字符；缺失/非法
 -- → 整批拒绝，不伪造）；`warn_timestamp` 落**毫秒原值**（样本 1766366704000 ≈ 09:25:03
 -- CST）。同键重跑 upsert 覆盖上游最新值、**不删旧行**；若真实数据出现同键多行 →

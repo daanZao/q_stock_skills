@@ -202,6 +202,9 @@ def fetch_auction_opportunity(
         )
         if duplicates:
             detail = f"{detail} duplicates={duplicates}"
+        derived = _int(result.get("derived_thscode"))
+        if derived:
+            detail = f"{detail} derived_thscode={derived}"
         empty = written == 0
         record_collection(
             conn,
@@ -225,6 +228,7 @@ def fetch_auction_opportunity(
             "rows": written,
             "rows_fetched": len(rows),
             "duplicates": duplicates,
+            "derived_thscode": derived,
             "upstream_total": total,
             "disclosure": COST_DISCLOSURE,
         }
@@ -300,7 +304,7 @@ def backfill_auction_opportunity(
     conn.autocommit = True
     skipped: list[str] = []
     failures: list[dict] = []
-    rows = requests = processed = empty_days = 0
+    rows = requests = processed = empty_days = derived_thscode = 0
     stopped_reason: str | None = None
     consecutive = 0
     try:
@@ -317,6 +321,7 @@ def backfill_auction_opportunity(
                 consecutive = 0
                 rows += int(result.get("rows") or 0)
                 requests += int(result.get("requests") or 0)
+                derived_thscode += int(result.get("derived_thscode") or 0)
                 if status == "empty":
                     empty_days += 1
                 continue
@@ -351,6 +356,7 @@ def backfill_auction_opportunity(
         "failures": failures[:50],
         "rows": rows,
         "requests": requests,
+        "derived_thscode": derived_thscode,
         "stopped_reason": stopped_reason,
         "disclosure": COST_DISCLOSURE,
     }

@@ -609,3 +609,31 @@ class TestAuctionOpportunityBackfill:
         assert out["failed_day_count"] == 3
         assert adapter.calls == list(days[:3])
         assert "熔断" in out["stopped_reason"]
+
+    def test_derived_thscode_counted_in_output_and_ledger(
+        self, pg_ready, monkeypatch, capsys
+    ):
+        """issue #374：thscode 由 ticker 推导的数量在 CLI 输出与台账 detail 披露。"""
+
+        class DerivingAdapter(FakeOpportunityAdapter):
+            def fetch_auction_opportunities(self, trade_date):
+                out = super().fetch_auction_opportunities(trade_date)
+                out["derived_thscode"] = 2
+                return out
+
+        adapter = DerivingAdapter(
+            lambda day: [_row(trade_date=day)],
+            as_callable=True, pages=48, total=958, mode="history",
+        )
+        monkeypatch.setattr(
+            fuyao_opportunity_adapter, "FuyaoOpportunityAdapter",
+            lambda *a, **k: adapter,
+        )
+        _patch_history_clock(monkeypatch)
+        rc, out = _run(capsys, ["auction-opportunity", "--date", HIST_DAY_A])
+        assert rc == 0
+        assert out["derived_thscode"] == 2
+        ledger = _ledger(pg_ready)
+        assert any(
+            "derived_thscode=2" in (row.get("detail") or "") for row in ledger
+        )

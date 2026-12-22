@@ -167,8 +167,11 @@ class TestMapAuctionOpportunityRows:
     @pytest.mark.parametrize(
         "patch",
         [
-            {"thscode": None},
-            {"thscode": ""},
+            # thscode 缺且 ticker 也推不出（无 ticker / 非 6 位 / 9 开头沪 B 不可判市场）
+            {"thscode": None, "ticker": None},
+            {"thscode": "", "ticker": ""},
+            {"thscode": None, "ticker": "900901"},
+            {"thscode": None, "ticker": "60051"},
             {"warn_type": None},
             {"warn_type": "-"},
             {"warn_timestamp": None},
@@ -179,6 +182,48 @@ class TestMapAuctionOpportunityRows:
         with pytest.raises(ValueError, match="整批拒绝"):
             map_auction_opportunity_rows([dict(ITEM, **patch)], TRADE_DATE)
 
+    @pytest.mark.parametrize(
+        ("ticker", "expected"),
+        [
+            ("603007", "603007.SH"),   # 2026-01-05 实测 thscode=null（*ST花王）
+            ("600730", "600730.SH"),   # 2026-01-05 实测 thscode=null（中国高科）
+            ("000001", "000001.SZ"),
+            ("300059", "300059.SZ"),
+            ("920097", "920097.BJ"),
+            ("430047", "430047.BJ"),   # 北交所旧码：市场按对照表判 bj，thscode 保留 ticker
+        ],
+    )
+    def test_missing_thscode_derived_from_ticker(self, ticker, expected):
+        """issue #374 用户决策 B：thscode 缺失时按本地市场规则由 ticker 推导并计数。"""
+        stats: dict = {}
+        rows = map_auction_opportunity_rows(
+            [dict(ITEM, thscode=None, ticker=ticker)], TRADE_DATE, stats=stats
+        )
+        assert len(rows) == 1
+        assert rows[0]["thscode"] == expected
+        assert rows[0]["ticker"] == ticker  # ticker 列落上游原值
+        assert stats["derived_thscode"] == 1
+
+    def test_empty_thscode_also_derived_and_counted(self):
+        stats: dict = {}
+        items = [
+            dict(ITEM, thscode=None, ticker="603007"),
+            dict(ITEM, thscode="", ticker="000001", warn_timestamp=1766366704001),
+            dict(ITEM, warn_timestamp=1766366704002),
+        ]
+        rows = map_auction_opportunity_rows(items, TRADE_DATE, stats=stats)
+        assert [r["thscode"] for r in rows] == [
+            "603007.SH", "000001.SZ", "600108.SH"
+        ]
+        assert stats["derived_thscode"] == 2
+
+    def test_present_thscode_is_never_derived(self):
+        stats: dict = {}
+        rows = map_auction_opportunity_rows(
+            [dict(ITEM, thscode="600519.SH", ticker="000001")], TRADE_DATE, stats=stats
+        )
+        assert rows[0]["thscode"] == "600519.SH"
+        assert stats["derived_thscode"] == 0
 
 class TestFetchAuctionOpportunities:
     def test_paginates_until_has_next_false(self, monkeypatch):
@@ -262,3 +307,18 @@ class TestFetchAuctionOpportunities:
                 TRADE_DATE
             )
         assert scripted.requests == []
+
+    def test_derived_thscode_reported_in_result(self, monkeypatch):
+        """issue #374：历史页里 thscode=null 的行推导后落在结果计数里。"""
+        items = [
+            dict(ITEM, warn_timestamp=1766366704000),
+            dict(ITEM, thscode=None, ticker="603007", warn_timestamp=1767576305000),
+        ]
+        _stub(monkeypatch, [(200, _envelope(items, has_next=False, mode="history"))])
+        result = _adapter().fetch_auction_opportunities(TRADE_DATE)
+        assert result["derived_thscode"] == 1
+        assert [r["thscode"] for r in result["rows"]] == ["600108.SH", "603007.SH"]
+
+    def test_derived_thscode_zero_when_all_present(self, monkeypatch):
+        _stub(monkeypatch, [(200, _envelope([ITEM], has_next=False))])
+        assert _adapter().fetch_auction_opportunities(TRADE_DATE)["derived_thscode"] == 0
