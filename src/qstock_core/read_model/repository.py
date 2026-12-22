@@ -39,37 +39,60 @@ _QFQ_BUSINESS_COLUMNS = (
     "amount", "adjustflag", "turnover_rate", "tradestatus", "change_percent",
     "is_st", "source", "value_origin", "qfq_anchor_date", "adjustment_status",
 )
+_MINUTE60_BUSINESS_COLUMNS = (
+    "trade_date", "bar_time", "open", "high", "low", "close", "preclose",
+    "volume", "amount", "turnover_rate", "change_percent", "tradestatus",
+    "is_st", "source",
+)
+# table → (columns, ORDER BY)；表名/列名为内部常量（#364 频率维度）
+_QFQ_BUSINESS_SOURCES = {
+    "d": ("stock_daily_qfq", _QFQ_BUSINESS_COLUMNS, "trade_date"),
+    "w": ("stock_weekly_qfq", _QFQ_BUSINESS_COLUMNS, "trade_date"),
+    "60": ("stock_minute60_raw", _MINUTE60_BUSINESS_COLUMNS, "trade_date, bar_time"),
+}
 
 def select_qfq_business_rows(
-    conn, stock_code: str, start: str, end: str
+    conn, stock_code: str, start: str, end: str, *, frequency: str = "d"
 ) -> list[dict]:
-    """读单票窗口内用于业务哈希的原始列（价格保持 Decimal）。"""
+    """读单票窗口内用于业务哈希的原始列（价格保持 Decimal）。
+
+    `frequency` 选择表与列集（默认 `d`=stock_daily_qfq，#364 频率维度）：
+    `60` 读 stock_minute60_raw 并按 (trade_date, bar_time) 排序；
+    `w` 读 stock_weekly_qfq。未知频率抛 ValueError，不猜表。
+    """
+    try:
+        table, columns, order_by = _QFQ_BUSINESS_SOURCES[frequency]
+    except KeyError:
+        raise ValueError(f"不支持的 qfq 业务表频率: {frequency!r}") from None
     with conn.cursor() as cur:
         cur.execute(
-            f"SELECT {', '.join(_QFQ_BUSINESS_COLUMNS)} FROM stock_daily_qfq"
+            f"SELECT {', '.join(columns)} FROM {table}"
             " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
-            " ORDER BY trade_date",
+            f" ORDER BY {order_by}",
             (stock_code, start, end),
         )
-        return [dict(zip(_QFQ_BUSINESS_COLUMNS, row)) for row in cur.fetchall()]
+        return [dict(zip(columns, row)) for row in cur.fetchall()]
 
-def select_qfq_commit(conn, run_id: str, stock_code: str) -> dict | None:
+def select_qfq_commit(
+    conn, run_id: str, stock_code: str, *, frequency: str = "d"
+) -> dict | None:
+    """读提交台账；`frequency` 过滤同一 run 内的频率维度（默认 d）。"""
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT run_id, stock_code, target_hash, pre_hash, rows,"
+            "SELECT run_id, stock_code, frequency, target_hash, pre_hash, rows,"
             " first_date, last_date, anchor_date, window_start, window_end,"
             " committed_at"
             " FROM qfq_backfill_commit"
-            " WHERE run_id=%s AND stock_code=%s",
-            (run_id, stock_code),
+            " WHERE run_id=%s AND stock_code=%s AND frequency=%s",
+            (run_id, stock_code, frequency),
         )
         row = cur.fetchone()
     if row is None:
         return None
     return dict(zip(
         (
-            "run_id", "stock_code", "target_hash", "pre_hash", "rows",
-            "first_date", "last_date", "anchor_date", "window_start",
+            "run_id", "stock_code", "frequency", "target_hash", "pre_hash",
+            "rows", "first_date", "last_date", "anchor_date", "window_start",
             "window_end", "committed_at",
         ),
         row,

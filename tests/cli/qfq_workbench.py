@@ -13,21 +13,41 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from qstock_core.domain.errors import FetchError
-from qstock_cli.adapters.baostock_adapter import map_qfq_rows
-from qstock_cli.qfq_backfill import FIELDS, run_qfq_backfill
+from qstock_cli.adapters.baostock_adapter import (
+    map_minute60_rows,
+    map_qfq_rows,
+    map_weekly_rows,
+)
+from qstock_cli.qfq_backfill import (
+    FIELDS,
+    MINUTE60_FIELDS,
+    WEEKLY_FIELDS,
+    run_qfq_backfill,
+)
 
 TZ8 = timezone(timedelta(hours=8))
 # 固定时钟与固定窗口：用例不读墙钟，任何日期跑都同一结果
 NOW = datetime(2026, 11, 20, 20, 0, tzinfo=TZ8)
 END = "20261119"
 START = "20050101"
+MINUTE60_START = "20260101"
+# 60 分钟线固定 4 个 bar 收盘时刻（#346 P8 实测；bar_time 为上游 17 位原串）
+BAR_TIME_SUFFIXES = ("103000000", "113000000", "140000000", "150000000")
 
 
 class FakeQfqAdapter:
     name = "baostock"
 
-    def __init__(self, responses=None):
+    def __init__(
+        self,
+        responses=None,
+        *,
+        minute60_responses=None,
+        weekly_responses=None,
+    ):
         self.responses = responses or {}
+        self.minute60_responses = minute60_responses or {}
+        self.weekly_responses = weekly_responses or {}
         self.calls = []
 
     def fetch_qfq_daily_result(self, stock_code, start, end):
@@ -39,9 +59,35 @@ class FakeQfqAdapter:
             raise FetchError(f"没有 fake 响应: {stock_code}")
         return result
 
+    def fetch_qfq_minute60_result(self, stock_code, start, end):
+        self.calls.append((stock_code, start, end))
+        result = self.minute60_responses.get(stock_code)
+        if isinstance(result, Exception):
+            raise result
+        if result is None:
+            raise FetchError(f"没有 fake 60 分钟响应: {stock_code}")
+        return result
+
+    def fetch_weekly_result(self, stock_code, start, end):
+        self.calls.append((stock_code, start, end))
+        result = self.weekly_responses.get(stock_code)
+        if isinstance(result, Exception):
+            raise result
+        if result is None:
+            raise FetchError(f"没有 fake 周线响应: {stock_code}")
+        return result
+
 
 class NoCallAdapter(FakeQfqAdapter):
     def fetch_qfq_daily_result(self, stock_code, start, end):
+        self.calls.append((stock_code, start, end))
+        raise AssertionError("该路径不应触达上游")
+
+    def fetch_qfq_minute60_result(self, stock_code, start, end):
+        self.calls.append((stock_code, start, end))
+        raise AssertionError("该路径不应触达上游")
+
+    def fetch_weekly_result(self, stock_code, start, end):
         self.calls.append((stock_code, start, end))
         raise AssertionError("该路径不应触达上游")
 
@@ -78,9 +124,78 @@ def qfq_payload(
     }
 
 
+def minute60_payload(
+    code: str,
+    days: list[str],
+    *,
+    pages: int | None = None,
+    close: str = "10.1234567891",
+    volume: str = "1000",
+    amount: str = "123456.7890",
+    zero_days: set[str] | None = None,
+) -> dict:
+    """60 分钟线完整响应（每交易日 4 根；停牌日 4 根全 0 行原样保留）。"""
+    fields = list(MINUTE60_FIELDS)
+    raw_rows: list[list[str]] = []
+    zero = zero_days or set()
+    for day in days:
+        compact = day.replace("-", "")
+        is_zero = day in zero
+        bar_close = "0" if is_zero else close
+        bar_volume = "0" if is_zero else volume
+        bar_amount = "0" if is_zero else amount
+        for suffix in BAR_TIME_SUFFIXES:
+            raw_rows.append([
+                day,
+                compact + suffix,
+                bs_code(code),
+                bar_close,
+                bar_close,
+                bar_close,
+                bar_close,
+                bar_volume,
+                bar_amount,
+                "3",
+            ])
+    if pages is None:
+        pages = max(1, (len(raw_rows) + 1999) // 2000)
+    return {
+        "fields": fields,
+        "raw_rows": raw_rows,
+        "rows": map_minute60_rows(fields, raw_rows),
+        "pages": pages,
+    }
+
+
+def weekly_raw_row(code: str, day: str, close: str = "10.1234567891") -> list[str]:
+    return [
+        day, bs_code(code), close, close, close, close,
+        "1000", "123456.7890", "2", "1.25", "0.50",
+    ]
+
+
+def weekly_payload(
+    code: str, days: list[str], *, pages: int | None = None,
+    close: str = "10.1234567891",
+) -> dict:
+    fields = list(WEEKLY_FIELDS)
+    raw_rows = [weekly_raw_row(code, day, close) for day in days]
+    if pages is None:
+        pages = max(1, (len(raw_rows) + 1999) // 2000)
+    return {
+        "fields": fields,
+        "raw_rows": raw_rows,
+        "rows": map_weekly_rows(fields, raw_rows),
+        "pages": pages,
+    }
+
+
 def run_backfill(report_dir: Path, adapter, *, codes=("600519", "000001"), **kwargs):
     kwargs.setdefault("throttle", 0)
-    kwargs.setdefault("start", START)
+    if "start" not in kwargs:
+        kwargs["start"] = (
+            MINUTE60_START if kwargs.get("frequency") == "60" else START
+        )
     kwargs.setdefault("end", END)
     return run_qfq_backfill(
         codes=None if codes is None else list(codes),
