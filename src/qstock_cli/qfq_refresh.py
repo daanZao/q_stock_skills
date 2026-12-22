@@ -125,6 +125,8 @@ def run_minute60_refresh(**_kwargs: Any) -> dict:
     return _refresh_not_implemented("60")
 
 
-def run_weekly_refresh(**_kwargs: Any) -> dict:
-    """T5 接缝：周线双来源刷新（#366）尚未实现前明确拒绝。"""
-    return _refresh_not_implemented("w")
+def run_weekly_refresh(**kwargs: Any) -> dict:
+    """T5 周线双来源刷新（#366）：按日线状态分流到来源 A/B（实现见 weekly_qfq）。"""
+    from .weekly_qfq import run_weekly_refresh as _run_weekly_refresh
+
+    return _run_weekly_refresh(**kwargs)
