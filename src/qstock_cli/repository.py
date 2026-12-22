@@ -266,7 +266,7 @@ def insert_qfq_commit(
         " (run_id, stock_code, target_hash, pre_hash, rows, first_date,"
         "  last_date, anchor_date, window_start, window_end)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-        " ON CONFLICT (run_id, stock_code) DO NOTHING",
+        " ON CONFLICT (run_id, stock_code, frequency) DO NOTHING",
         (
             run_id, stock_code, target_hash, pre_hash, rows,
             first_date, last_date, anchor_date, window_start, window_end,

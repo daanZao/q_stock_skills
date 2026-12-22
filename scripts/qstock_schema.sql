@@ -462,7 +462,9 @@ CREATE TABLE public.qfq_backfill_commit (
     first_date text NOT NULL,
     last_date text NOT NULL,
     anchor_date text,
-    committed_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+    committed_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    frequency text DEFAULT 'd'::text NOT NULL,
+    CONSTRAINT qfq_backfill_commit_frequency CHECK ((frequency = ANY (ARRAY['d'::text, 'w'::text, '60'::text])))
 );
 CREATE TABLE public.stock_daily_qfq (
     stock_code text NOT NULL,
@@ -512,6 +514,50 @@ CREATE TABLE public.stock_list (
     stock_name text NOT NULL,
     source text,
     updated_at timestamp without time zone DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE public.stock_minute60_qfq (
+    stock_code text NOT NULL,
+    trade_date text NOT NULL,
+    bar_time text NOT NULL,
+    open numeric(30,10),
+    high numeric(30,10),
+    low numeric(30,10),
+    close numeric(30,10),
+    preclose numeric(30,10),
+    volume bigint,
+    amount double precision,
+    adjustflag smallint DEFAULT 2 NOT NULL,
+    turnover_rate double precision,
+    change_percent double precision,
+    tradestatus smallint,
+    is_st smallint,
+    source text NOT NULL,
+    value_origin text NOT NULL,
+    qfq_anchor_date text,
+    adjustment_status text,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT stock_minute60_qfq_adjustflag CHECK ((adjustflag = ANY (ARRAY[2, 3]))),
+    CONSTRAINT stock_minute60_qfq_adjustment_status CHECK (((adjustment_status IS NULL) OR (adjustment_status = ANY (ARRAY['factor_unverified'::text, 'reanchor_pending'::text])))),
+    CONSTRAINT stock_minute60_qfq_value_origin CHECK ((value_origin = ANY (ARRAY['raw_identity'::text, 'local_reanchor'::text])))
+);
+CREATE TABLE public.stock_minute60_raw (
+    stock_code text NOT NULL,
+    trade_date text NOT NULL,
+    bar_time text NOT NULL,
+    open double precision,
+    high double precision,
+    low double precision,
+    close double precision,
+    preclose double precision,
+    volume bigint,
+    amount double precision,
+    turnover_rate double precision,
+    change_percent double precision,
+    tradestatus smallint,
+    is_st smallint,
+    source text NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 CREATE TABLE public.stock_notice (
     id bigint NOT NULL,
@@ -568,6 +614,31 @@ CREATE TABLE public.stock_qfq_event (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT stock_qfq_event_factor_positive CHECK ((event_factor > (0)::numeric)),
     CONSTRAINT stock_qfq_event_fore_latest_positive CHECK ((fore_latest > (0)::numeric))
+);
+CREATE TABLE public.stock_weekly_qfq (
+    stock_code text NOT NULL,
+    trade_date text NOT NULL,
+    open numeric(30,10),
+    high numeric(30,10),
+    low numeric(30,10),
+    close numeric(30,10),
+    preclose numeric(30,10),
+    volume bigint,
+    amount double precision,
+    adjustflag smallint DEFAULT 2 NOT NULL,
+    turnover_rate double precision,
+    change_percent double precision,
+    tradestatus smallint,
+    is_st smallint,
+    source text NOT NULL,
+    value_origin text NOT NULL,
+    qfq_anchor_date text,
+    adjustment_status text,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT stock_weekly_qfq_adjustflag CHECK ((adjustflag = ANY (ARRAY[2, 3]))),
+    CONSTRAINT stock_weekly_qfq_adjustment_status CHECK (((adjustment_status IS NULL) OR (adjustment_status = ANY (ARRAY['factor_unverified'::text, 'reanchor_pending'::text])))),
+    CONSTRAINT stock_weekly_qfq_value_origin CHECK ((value_origin = ANY (ARRAY['local_derived'::text, 'upstream_weekly'::text])))
 );
 CREATE TABLE public.strong_stocks (
     id bigint NOT NULL,
@@ -746,13 +817,17 @@ ALTER TABLE ONLY public.news_items
 ALTER TABLE ONLY public.news_items
     ADD CONSTRAINT news_items_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.qfq_backfill_commit
-    ADD CONSTRAINT qfq_backfill_commit_pkey PRIMARY KEY (run_id, stock_code);
+    ADD CONSTRAINT qfq_backfill_commit_pkey PRIMARY KEY (run_id, stock_code, frequency);
 ALTER TABLE ONLY public.stock_daily_qfq
     ADD CONSTRAINT stock_daily_qfq_pkey PRIMARY KEY (stock_code, trade_date);
 ALTER TABLE ONLY public.stock_daily_raw
     ADD CONSTRAINT stock_daily_raw_pkey PRIMARY KEY (stock_code, trade_date);
 ALTER TABLE ONLY public.stock_list
     ADD CONSTRAINT stock_list_pkey PRIMARY KEY (stock_code);
+ALTER TABLE ONLY public.stock_minute60_qfq
+    ADD CONSTRAINT stock_minute60_qfq_pkey PRIMARY KEY (stock_code, trade_date, bar_time);
+ALTER TABLE ONLY public.stock_minute60_raw
+    ADD CONSTRAINT stock_minute60_raw_pkey PRIMARY KEY (stock_code, trade_date, bar_time);
 ALTER TABLE ONLY public.stock_notice
     ADD CONSTRAINT stock_notice_business_key UNIQUE (thscode, seq);
 ALTER TABLE ONLY public.stock_notice_cursor
@@ -767,6 +842,8 @@ ALTER TABLE ONLY public.stock_notice_pool
     ADD CONSTRAINT stock_notice_pool_pkey PRIMARY KEY (id);
 ALTER TABLE ONLY public.stock_qfq_event
     ADD CONSTRAINT stock_qfq_event_pkey PRIMARY KEY (stock_code, ex_date);
+ALTER TABLE ONLY public.stock_weekly_qfq
+    ADD CONSTRAINT stock_weekly_qfq_pkey PRIMARY KEY (stock_code, trade_date);
 ALTER TABLE ONLY public.strong_stocks
     ADD CONSTRAINT strong_stocks_date_code_key UNIQUE (trade_date, stock_code);
 ALTER TABLE ONLY public.strong_stocks
@@ -830,11 +907,14 @@ CREATE INDEX idx_news_items_subject ON public.news_items USING btree (subject_ty
 CREATE INDEX idx_qfq_backfill_commit_stock ON public.qfq_backfill_commit USING btree (stock_code);
 CREATE INDEX idx_stock_daily_qfq_date ON public.stock_daily_qfq USING btree (trade_date);
 CREATE INDEX idx_stock_daily_raw_date ON public.stock_daily_raw USING btree (trade_date);
+CREATE INDEX idx_stock_minute60_qfq_date ON public.stock_minute60_qfq USING btree (trade_date);
+CREATE INDEX idx_stock_minute60_raw_date ON public.stock_minute60_raw USING btree (trade_date);
 CREATE INDEX idx_stock_notice_date ON public.stock_notice USING btree (notice_date);
 CREATE INDEX idx_stock_notice_pool_code ON public.stock_notice_pool USING btree (stock_code);
 CREATE INDEX idx_stock_notice_pool_date ON public.stock_notice_pool USING btree (pool_date);
 CREATE INDEX idx_stock_notice_publish ON public.stock_notice USING btree (thscode, publish_ts DESC);
 CREATE INDEX idx_stock_notice_thscode ON public.stock_notice USING btree (thscode);
+CREATE INDEX idx_stock_weekly_qfq_date ON public.stock_weekly_qfq USING btree (trade_date);
 CREATE INDEX idx_strong_stocks_code ON public.strong_stocks USING btree (stock_code);
 CREATE INDEX idx_strong_stocks_date ON public.strong_stocks USING btree (trade_date);
 CREATE INDEX idx_sw_board_valuation_code ON public.sw_board_valuation USING btree (board_code);

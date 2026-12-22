@@ -4457,13 +4457,15 @@
     "qfq_backfill_commit": {
       "key_columns": [
         "run_id",
-        "stock_code"
+        "stock_code",
+        "frequency"
       ],
       "key_kind": "business_key",
       "rows": 5280,
       "samples": [
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "000816"
           },
@@ -4471,6 +4473,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "002414"
           },
@@ -4478,6 +4481,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "002602"
           },
@@ -4485,6 +4489,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "002725"
           },
@@ -4492,6 +4497,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "300210"
           },
@@ -4499,6 +4505,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "300536"
           },
@@ -4506,6 +4513,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "300549"
           },
@@ -4513,6 +4521,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "300556"
           },
@@ -4520,6 +4529,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "300593"
           },
@@ -4527,6 +4537,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "301061"
           },
@@ -4534,6 +4545,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "600727"
           },
@@ -4541,6 +4553,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "601033"
           },
@@ -4548,6 +4561,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "603128"
           },
@@ -4555,6 +4569,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "603196"
           },
@@ -4562,6 +4577,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "603310"
           },
@@ -4569,6 +4585,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "603459"
           },
@@ -4576,6 +4593,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "603730"
           },
@@ -4583,6 +4601,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "688106"
           },
@@ -4590,6 +4609,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261202T032219Z-86f0117b",
             "stock_code": "688630"
           },
@@ -4597,6 +4617,7 @@
         },
         {
           "key": {
+            "frequency": "d",
             "run_id": "qfq-20261205T035137Z-8f15916a",
             "stock_code": "301291"
           },
@@ -4681,6 +4702,13 @@
             "name": "committed_at",
             "not_null": true,
             "type": "timestamp with time zone"
+          },
+          {
+            "default": "'d'::text",
+            "identity": "",
+            "name": "frequency",
+            "not_null": true,
+            "type": "text"
           }
         ],
         "constraints": [
@@ -4693,11 +4721,19 @@
             "name": "qfq_backfill_commit_first_date_not_null"
           },
           {
+            "definition": "CHECK (frequency = ANY (ARRAY['d'::text, 'w'::text, '60'::text]))",
+            "name": "qfq_backfill_commit_frequency"
+          },
+          {
+            "definition": "NOT NULL frequency",
+            "name": "qfq_backfill_commit_frequency_not_null"
+          },
+          {
             "definition": "NOT NULL last_date",
             "name": "qfq_backfill_commit_last_date_not_null"
           },
           {
-            "definition": "PRIMARY KEY (run_id, stock_code)",
+            "definition": "PRIMARY KEY (run_id, stock_code, frequency)",
             "name": "qfq_backfill_commit_pkey"
           },
           {
@@ -4723,7 +4759,7 @@
             "name": "idx_qfq_backfill_commit_stock"
           },
           {
-            "definition": "CREATE UNIQUE INDEX qfq_backfill_commit_pkey ON public.qfq_backfill_commit USING btree (run_id, stock_code)",
+            "definition": "CREATE UNIQUE INDEX qfq_backfill_commit_pkey ON public.qfq_backfill_commit USING btree (run_id, stock_code, frequency)",
             "name": "qfq_backfill_commit_pkey"
           }
         ]
@@ -5558,6 +5594,389 @@
         ]
       }
     },
+    "stock_minute60_qfq": {
+      "key_columns": [
+        "stock_code",
+        "trade_date",
+        "bar_time"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "bar_time",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "open",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "high",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "low",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "close",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "preclose",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": "2",
+            "identity": "",
+            "name": "adjustflag",
+            "not_null": true,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "turnover_rate",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "tradestatus",
+            "not_null": false,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "is_st",
+            "not_null": false,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "value_origin",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "qfq_anchor_date",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "adjustment_status",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "updated_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "CHECK (adjustflag = ANY (ARRAY[2, 3]))",
+            "name": "stock_minute60_qfq_adjustflag"
+          },
+          {
+            "definition": "NOT NULL adjustflag",
+            "name": "stock_minute60_qfq_adjustflag_not_null"
+          },
+          {
+            "definition": "CHECK (adjustment_status IS NULL OR (adjustment_status = ANY (ARRAY['factor_unverified'::text, 'reanchor_pending'::text])))",
+            "name": "stock_minute60_qfq_adjustment_status"
+          },
+          {
+            "definition": "NOT NULL bar_time",
+            "name": "stock_minute60_qfq_bar_time_not_null"
+          },
+          {
+            "definition": "NOT NULL created_at",
+            "name": "stock_minute60_qfq_created_at_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (stock_code, trade_date, bar_time)",
+            "name": "stock_minute60_qfq_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "stock_minute60_qfq_source_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "stock_minute60_qfq_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "stock_minute60_qfq_trade_date_not_null"
+          },
+          {
+            "definition": "NOT NULL updated_at",
+            "name": "stock_minute60_qfq_updated_at_not_null"
+          },
+          {
+            "definition": "CHECK (value_origin = ANY (ARRAY['raw_identity'::text, 'local_reanchor'::text]))",
+            "name": "stock_minute60_qfq_value_origin"
+          },
+          {
+            "definition": "NOT NULL value_origin",
+            "name": "stock_minute60_qfq_value_origin_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_stock_minute60_qfq_date ON public.stock_minute60_qfq USING btree (trade_date)",
+            "name": "idx_stock_minute60_qfq_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_minute60_qfq_pkey ON public.stock_minute60_qfq USING btree (stock_code, trade_date, bar_time)",
+            "name": "stock_minute60_qfq_pkey"
+          }
+        ]
+      }
+    },
+    "stock_minute60_raw": {
+      "key_columns": [
+        "stock_code",
+        "trade_date",
+        "bar_time"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "bar_time",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "open",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "high",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "low",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "close",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "preclose",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "turnover_rate",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "tradestatus",
+            "not_null": false,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "is_st",
+            "not_null": false,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "updated_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL bar_time",
+            "name": "stock_minute60_raw_bar_time_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (stock_code, trade_date, bar_time)",
+            "name": "stock_minute60_raw_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "stock_minute60_raw_source_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "stock_minute60_raw_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "stock_minute60_raw_trade_date_not_null"
+          },
+          {
+            "definition": "NOT NULL updated_at",
+            "name": "stock_minute60_raw_updated_at_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_stock_minute60_raw_date ON public.stock_minute60_raw USING btree (trade_date)",
+            "name": "idx_stock_minute60_raw_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_minute60_raw_pkey ON public.stock_minute60_raw USING btree (stock_code, trade_date, bar_time)",
+            "name": "stock_minute60_raw_pkey"
+          }
+        ]
+      }
+    },
     "stock_notice": {
       "key_columns": [
         "thscode",
@@ -6138,6 +6557,215 @@
           {
             "definition": "CREATE UNIQUE INDEX stock_qfq_event_pkey ON public.stock_qfq_event USING btree (stock_code, ex_date)",
             "name": "stock_qfq_event_pkey"
+          }
+        ]
+      }
+    },
+    "stock_weekly_qfq": {
+      "key_columns": [
+        "stock_code",
+        "trade_date"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "open",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "high",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "low",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "close",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "preclose",
+            "not_null": false,
+            "type": "numeric(30,10)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": "2",
+            "identity": "",
+            "name": "adjustflag",
+            "not_null": true,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "turnover_rate",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "double precision"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "tradestatus",
+            "not_null": false,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "is_st",
+            "not_null": false,
+            "type": "smallint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "value_origin",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "qfq_anchor_date",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "adjustment_status",
+            "not_null": false,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "created_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "updated_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "CHECK (adjustflag = ANY (ARRAY[2, 3]))",
+            "name": "stock_weekly_qfq_adjustflag"
+          },
+          {
+            "definition": "NOT NULL adjustflag",
+            "name": "stock_weekly_qfq_adjustflag_not_null"
+          },
+          {
+            "definition": "CHECK (adjustment_status IS NULL OR (adjustment_status = ANY (ARRAY['factor_unverified'::text, 'reanchor_pending'::text])))",
+            "name": "stock_weekly_qfq_adjustment_status"
+          },
+          {
+            "definition": "NOT NULL created_at",
+            "name": "stock_weekly_qfq_created_at_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (stock_code, trade_date)",
+            "name": "stock_weekly_qfq_pkey"
+          },
+          {
+            "definition": "NOT NULL source",
+            "name": "stock_weekly_qfq_source_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "stock_weekly_qfq_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "stock_weekly_qfq_trade_date_not_null"
+          },
+          {
+            "definition": "NOT NULL updated_at",
+            "name": "stock_weekly_qfq_updated_at_not_null"
+          },
+          {
+            "definition": "CHECK (value_origin = ANY (ARRAY['local_derived'::text, 'upstream_weekly'::text]))",
+            "name": "stock_weekly_qfq_value_origin"
+          },
+          {
+            "definition": "NOT NULL value_origin",
+            "name": "stock_weekly_qfq_value_origin_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_stock_weekly_qfq_date ON public.stock_weekly_qfq USING btree (trade_date)",
+            "name": "idx_stock_weekly_qfq_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_weekly_qfq_pkey ON public.stock_weekly_qfq USING btree (stock_code, trade_date)",
+            "name": "stock_weekly_qfq_pkey"
           }
         ]
       }

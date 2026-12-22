@@ -305,7 +305,7 @@ _Avoid_: 正常缺席、停牌证明、退市证明、全市场完整、刷新�
 _Avoid_: 任意起始日回填、恢复后重新全量抓取、以新窗口静默续跑
 
 **提交台账（qfq_backfill_commit）**:
-`qfq-backfill` 按 `(run_id, stock_code)` 记录的提交判据（target/pre 哈希、行数、首末日期、锚日期），与 `stock_daily_qfq` 窗口替换同事务写入；`collection_log` 只是 append-only 审计，不是断点判据。人工生产重置导出并清空活台账后，旧运行不得续跑。
+`qfq-backfill` 按 `(run_id, stock_code, frequency)`（`frequency` ∈ `d`/`w`/`60`，默认 `d`）记录的提交判据（target/pre 哈希、行数、首末日期、锚日期；`window_start/window_end` 为 text 窗口，分钟频率可为 bar 粒度时刻），与对应频率读表窗口替换同事务写入；`collection_log` 只是 append-only 审计，不是断点判据。人工生产重置导出并清空活台账后，旧运行不得续跑。
 _Avoid_: 用 collection_log 代替断点台账、只凭行内容判断已提交、重复写台账伪造第二次提交
 
 **前复权重锚**:
