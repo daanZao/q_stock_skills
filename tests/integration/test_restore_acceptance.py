@@ -15,6 +15,7 @@ from qstock_cli.ddl import ensure_schema
 from qstock_core.read_model.catalog import list_tables
 from qstock_core.runtime.pg_tools import pg_tool
 from qstock_cli.repository import replace_daily_qfq
+from tests.support.pg import TEST_DB
 
 
 @pytest.fixture
@@ -81,8 +82,8 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
         "status": "ok",
         "job": "restore-backup",
         "report_dir": str(report_dir),
-        "source_database": "qstock_test",
-        "tables": 32,
+        "source_database": TEST_DB,
+        "tables": 35,
         "upstream_requests": 0,
     }
     dump = report_dir / "backup.dump"
@@ -92,12 +93,12 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
     )
     manifest = json.loads((report_dir / "backup-manifest.json").read_text())
     assert manifest["status"] == "ok"
-    assert manifest["source_database"] == "qstock_test"
+    assert manifest["source_database"] == TEST_DB
     assert manifest["seed"] == 221
     assert manifest["sample_size"] == 20
     assert manifest["upstream_requests"] == 0
     assert manifest["backup"]["sha256"] == hashlib.sha256(dump.read_bytes()).hexdigest()
-    assert len(manifest["tables"]) == 32
+    assert len(manifest["tables"]) == 35
     conn = psycopg2.connect(pg_test)
     assert set(manifest["tables"]) == set(list_tables(conn))
     conn.close()
@@ -203,16 +204,16 @@ def test_restore_verify_restores_schema_and_sample_hashes(
     assert payload["upstream_requests"] == 0
     report = json.loads((report_dir / "restore-report.json").read_text())
     assert report["status"] == "ok"
-    assert report["source_database"] == "qstock_test"
+    assert report["source_database"] == TEST_DB
     assert report["target_database"] == "qstock_test_restore_acceptance"
     assert report["backup_manifest_sha256"] == hashlib.sha256(
         (report_dir / "backup-manifest.json").read_bytes()
     ).hexdigest()
     assert report["schema_check"]["status"] == "ok"
-    assert report["schema_check"]["tables"] == 32
+    assert report["schema_check"]["tables"] == 35
     assert report["schema_check"]["mismatches"] == []
     assert report["sample_check"]["status"] == "ok"
-    assert report["sample_check"]["tables"] == 32
+    assert report["sample_check"]["tables"] == 35
     assert report["sample_check"]["sampled_rows"] == 1
     assert report["sample_check"]["mismatches"] == []
     assert report["mcp_check"] == {

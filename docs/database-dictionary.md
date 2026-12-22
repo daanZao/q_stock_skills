@@ -8,7 +8,7 @@
 
 ### 1.1 现役表与历史证据分开
 
-- 本字典只列 active schema 的现役表及其写方、读方和存储方式。#234 的新库不再创建已退出价格模型表；既有数据库中的历史对象由 #221 的备份/恢复边界处理，不列入现役表清单。`restore-backup` / `restore-verify` 对 32 张现役表只读生成表定义与抽样哈希，并在空目标库恢复后复核；完整备份同时保留历史对象，不把它们重新纳入现役读写路径。
+- 本字典只列 active schema 的现役表及其写方、读方和存储方式。#234 的新库不再创建已退出价格模型表；既有数据库中的历史对象由 #221 的备份/恢复边界处理，不列入现役表清单。`restore-backup` / `restore-verify` 对 35 张现役表只读生成表定义与抽样哈希，并在空目标库恢复后复核；完整备份同时保留历史对象，不把它们重新纳入现役读写路径。
 - 历史研究报告和 `files/` 工件可以记录旧对象与旧命令，但只作发生时点的证据，不构成当前读写路径。
 - 数据是否完整、某日是否可复盘，不在本字典中判断；完备等级和水位归 `data-status` 地图 #174。
 
@@ -82,7 +82,10 @@
 | `stock_daily_raw` | 原始事实（混合） | `trade_date` | 常规按日期重取、允许修订；人工生产重置后不补冻结截止日前历史，只追赶冻结后缺口并持续积累 | #218/#219 已验证冻结后追赶边界 |
 | `stock_daily_qfq` | 上游响应归档（含隔离行）+ 事件驱动派生读模型 | `trade_date` | 初始化/人工刷新按单票完整窗口重取；日常 raw_identity 与事件重锚；人工生产重置后由 #218 导入 #223 冻结产物并追赶冻结后缺口 | #210/#212/#214 fake + 测试库；#214 单票 171 天真实短窗；#211/#226 已完成 qstock_test_qfq 全市场响应归档与混合隔离验收；#227/#217 干净库三日增量与 18 事件硬验收通过；#218 已在 qstock_prod 导入并追赶至 20261211，pending 为 0；#219 已完成只读切读验收 |
 | `stock_qfq_event` | 原始事实（混合，含本地重锚判据） | `ex_date` | 每次事件按单票历史重取 fore；本地只保存前向事件；生产重置保留审计 | #212 fake + 测试库；#218 已在 qstock_prod 登记 44 条冻结后事件；#219 已完成只读切读验收 |
-| `qfq_backfill_commit` | 系统记录（提交台账） | 无业务日期轴；按 run_id + stock_code | 只能备份恢复；重跑不改历史台账；人工生产重置导出后清空且禁止旧 resume | 未专项验证 |
+| `qfq_backfill_commit` | 系统记录（提交台账） | 无业务日期轴；按 run_id + stock_code + frequency | 只能备份恢复；重跑不改历史台账；人工生产重置导出后清空且禁止旧 resume | 未专项验证 |
+| `stock_minute60_raw` | 原始事实（能力降级：无来源列恒 NULL） | `trade_date`（由 `bar_time` 前 8 位派生）+ `bar_time`（17 位上游 `time` 原串，bar 收盘时刻） | 按票逐票重取（窗口 `20260101` 起；停牌日上游仍返回 4 根全 0 行）；无全市场批量接口 | 未专项验证（仅 #346 单轮探针样本 + fake/测试库） |
+| `stock_minute60_qfq` | 派生结果（本地自算前复权读模型） | `trade_date` + `bar_time` | 本地重算（依赖同票同日 `stock_daily_qfq` 可用；日线 pending/混合隔离时不写） | 未专项验证 |
+| `stock_weekly_qfq` | 派生结果（干净票本地聚合 / 混合隔离票上游直取） | `trade_date`（来源 A = 该周最后一个有日线行的交易日；来源 B = 上游周线 `date`） | 干净票本地重算；混合隔离票按票重取上游周线整票替换 | 未专项验证（半周/假期周 `date` 待验证） |
 | `market_boards` | 原始事实（混合，含留档） | `trade_date` | trend 按日期重取；current 仅取当前 | 未专项验证 |
 | `zt_pool` | 原始事实（混合） | `trade_date` | 可按日期重取（限官方三池接口「今日 −1 年」滚动窗口，窗口外不能重采）；深史待验证 | 限定样本，见明细 |
 | `hot_pool` | 原始事实（混合） | `snap_date`（采集时刻的上海自然日，**不是交易日**） | 不可重取过去时点（当前榜无历史端点；执行过才有行，跨日不可回填） | 离线 fixture（手写自一手调研字段形状）+ 真实 PG 测试库；未做真实上游采集 |
@@ -111,7 +114,7 @@
 
 > **fuyao（同花顺官方数据服务）分级**（Spec [#300](https://github.com/daanZao/q_stock_skills/issues/300)、决策 ADR 0026、证据 `docs/research/2026-12-19-ths-fuyao-source-triage.md`）：A 替换候选 2 表（`stock_daily_raw`、`stock_list`）｜已替换 1 表（`zt_pool`）｜B 灾备 2 表（`index_daily`、`market_indices`）｜C 不可替换 18 表（#328 新增 `auction_snapshot` 为 fuyao 唯一源 C 本地事实，ADR 0026 分级原文未改写）。逐表依据见 §3.1，逐表明细的 **fuyao 分级** 行给出该表一句结论。
 >
-> **表数**：§3 速查与 §4 明细现列 **32 张现役表**——#300 的 23 表分级不含 #330 新建的 `abnormal_monitor`（唯一源 fuyao 的 `a-share/special-data/abnormal-monitor-list`，见 §4.2，不分级）、#332 新建的 `ipo_calendar`（唯一源 fuyao 的 `a-share/ipo/calendar-list`，见 §4.5，不分级）、#331 新建的三张财务事实表 `income_statement`/`balance_sheet`/`cash_flow_statement`（同花顺官方报表直接落库，见 §4.6，不分级）、#329 新建的三张公告表 `stock_notice`/`stock_notice_cursor`/`stock_notice_pool`（唯一源 fuyao `news/notice/list`，见 §4.4，不分级）与 #328 新建的 `auction_snapshot`（唯一源 fuyao `a-share/auction/snapshot`，见 §4.2，不分级）。
+> **表数**：§3 速查与 §4 明细现列 **35 张现役表**——#300 的 23 表分级不含 #330 新建的 `abnormal_monitor`（唯一源 fuyao 的 `a-share/special-data/abnormal-monitor-list`，见 §4.2，不分级）、#332 新建的 `ipo_calendar`（唯一源 fuyao 的 `a-share/ipo/calendar-list`，见 §4.5，不分级）、#331 新建的三张财务事实表 `income_statement`/`balance_sheet`/`cash_flow_statement`（同花顺官方报表直接落库，见 §4.6，不分级）、#329 新建的三张公告表 `stock_notice`/`stock_notice_cursor`/`stock_notice_pool`（唯一源 fuyao `news/notice/list`，见 §4.4，不分级）、#328 新建的 `auction_snapshot`（唯一源 fuyao `a-share/auction/snapshot`，见 §4.2，不分级）与 #354/#362 新建的三张多频率 K 线表 `stock_minute60_raw`/`stock_minute60_qfq`/`stock_weekly_qfq`（ADR 0030，见 §4.1，不分级）。
 
 ### 3.1 fuyao 分级依据（为何 A / B / C）
 
@@ -204,12 +207,40 @@
 
 #### `qfq_backfill_commit`
 
-- **含义/键**：`qfq-backfill` 的提交台账，主键 `(run_id, stock_code)`；记录本次运行写入的 window_start/window_end、target_hash、写前 pre_hash、行数、首末交易日和锚日期。它不是审计流水，`collection_log` 才是 append-only 审计。
+- **含义/键**：`qfq-backfill` 的提交台账，主键 `(run_id, stock_code, frequency)`（`frequency ∈ d/w/60`，默认 `d`；#362 由 `033_minute_weekly_qfq_tables.sql` 幂等从 `(run_id, stock_code)` 扩为三元组，历史行按 `d` 保留）；记录本次运行写入的 window_start/window_end（text，分钟频率可存 bar 粒度时刻）、target_hash、写前 pre_hash、行数、首末交易日和锚日期（日期粒度）。它不是审计流水，`collection_log` 才是 append-only 审计。
 - **何时写/来源**：与 `stock_daily_qfq` 的窗口替换在**同一事务**内写入；`committing` 崩溃恢复用它区分“事务已提交但本地标记缺失”和“事务未提交”。
 - **读方**：`qfq-backfill --resume` 的恢复矩阵；`query_daily_qfq` 与事件重锚的混合窗口判据；#223 `direct-export` 的响应/提交信任链与 `direct-restore` 的台账恢复核验；#215 coverage 复用同一混合窗口判据；#253 恢复基线只读最新提交，并与当前窗口业务行哈希、行数、首末日和 anchor 互证后记录 `verified_commit_lag`。不供 close 或 skills 直接读取。
-- **字段来源**：全部为本地运行元数据（run_id/窗口/哈希/行数/日期），不含上游行情值；哈希算法版本随 manifest 固定。旧行的 window 为空，新运行按同窗口比对。
+- **字段来源**：全部为本地运行元数据（run_id/stock_code/frequency/窗口/哈希/行数/日期），不含上游行情值；哈希算法版本随 manifest 固定。旧行的 window 为空、frequency 按默认 `d`，新运行按同窗口比对。
 - **获取边界**：只能备份恢复，不能从上游重取；常规历史运行台账保留，新的同窗口运行使用新 run_id，不覆盖旧行。人工生产重置是唯一例外：#214 SQL 在单独导出后备份清空该活台账，避免同窗口重建被旧 target hash 判为 commit_conflict；清空后禁止旧 manifest/resume。
 - **fuyao 分级**：**C（本地系统记录）**——提交台账无对应端点，只能备份恢复。
+
+#### `stock_minute60_raw`
+
+- **含义/键**：baostock 60 分钟线不复权原始事实（内部，不对外查询），业务键 `(stock_code, trade_date, bar_time)`。`bar_time` 保存上游 17 位 `time` 原串（`YYYYMMDDHHMMSSsss`；#346 已证实是 **bar 收盘时刻**：`10:30/11:30/14:00/15:00`，每交易日 4 根），`trade_date` 由 `time` 前 8 位派生并落列（`yyyymmdd`），使重锚边界与日线同形（ADR 0030，决策 #348）。窗口 `20260101` 起（首个交易日 2026-01-05；固定起点 + 向前追加，不回填 2020–2025；官方可用下界 2020-01-03，将来扩窗另授权）。
+- **何时写/来源**：T1 仅建表（#362），写链由 T2/T3/T4（#363/#364/#365）落地：逐票 baostock `query_history_k_data_plus(frequency="60", adjustflag="3")` 拉不复权完整历史响应，按业务键 upsert/窗口写入。读方限同链 60 分钟 qfq 自算、覆盖核验与提交校验；本期无 MCP 查询面（#352 决定）。
+- **字段来源**：`open/high/low/close`、`volume`（股，原值不换算）、`amount`（上游元 ÷10000 → 万元，ADR 0006）为 U；`source`/`updated_at` 为 M。**能力降级**：60 分钟线无 `preclose/turnover_rate/change_percent/tradestatus/is_st` 来源列 → 这些列存在但**恒 NULL**，不得由近邻值臆造。
+- **停牌口径（#346 P8 实测，推翻官方「分钟线停牌无数据」说法）**：停牌日上游仍返回 **4 根全 0 行**（OHLC 全 0、`volume=0`、`amount=0`）→ 上游原样落库、不过滤、不臆造；完整性判据取「每交易日 4 根」+ 完整响应/分页完整性 + 逐票提交台账。
+- **获取边界**：无全市场分钟批量接口，只能逐票重取；按行情日期可重取（上游可能事后修订），窗口 `20260101` 起；上游事后缺失数据修补不列本地义务。长期可用性/限流/全市场性能未验证（#346 单轮样本不外推），生产执行另立门禁。
+- **fuyao 分级**：未进 #300 的 23 表分级（#354/#362 新建）；60 分钟线唯一上游为 baostock，fuyao 公开面不含分钟 K。
+
+#### `stock_minute60_qfq`
+
+- **含义/键**：60 分钟前复权派生读模型（**本地自算**，不消费上游分钟 `adjustflag=2`），业务键 `(stock_code, trade_date, bar_time)`；价格列 `numeric(30,10)` 保留 10 位。`value_origin ∈ raw_identity/local_reanchor`；`adjustflag` CHECK `(2,3)`、`adjustment_status` CHECK（NULL 或 `factor_unverified`/`reanchor_pending`）与 `qfq_anchor_date` 语义照搬 `stock_daily_qfq`（锚保持**日期粒度**、与 `ex_date` 同源，不升到 bar 时刻；pending 为整票粒度）。
+- **何时写/来源**：T1 仅建表，写链 T4（#365）落地。初始化以同票同交易日日线 `qfq.close / raw.close` 的比值为该日全部 bar 的统一乘数（除权日开盘生效、日内同尺度），零额外上游请求且与日线锚一致；前向事件与日线同形（事件日 T、`f_T = fore_prev / fore_cur`、只缩放 `trade_date < T` 的 bar、锚统一推进到 T、事件登记共用 `stock_qfq_event`）。
+- **依赖边界**：同票同日 `stock_daily_qfq` 不可用（`adjustment_status` pending 或混合隔离）时，对应日期的 60 分钟 qfq 行**不写**并在查询/汇总层按同样 pending 披露；不得用未核验的日线比值推算。
+- **字段来源**：价格 OHLC 为本地乘算 L，`volume/amount` 继承 raw；**无来源列 `preclose/turnover_rate/change_percent/tradestatus/is_st` 存在但恒 NULL**（能力降级）；`source/value_origin/qfq_anchor_date/adjustment_status/created_at/updated_at` 为 M。
+- **读方与边界**：本期无 MCP 查询面（#352 决定），仅供 CLI 写链/内部校验读取；本地重算，不声称与上游未来分钟前复权值恒等（可能有尾差，来源元数据/锚日期/抽样对账配套），长期口径待实测。
+- **fuyao 分级**：未进 #300 的 23 表分级（#354/#362 新建）；本地派生结果，无对应上游端点。
+
+#### `stock_weekly_qfq`
+
+- **含义/键**：周线前复权派生读模型，业务键 `(stock_code, trade_date)`；**两条来源由日线完整性分流、不由人工选**：`value_origin ∈ local_derived/upstream_weekly`；`adjustflag` CHECK `(2,3)`、`adjustment_status` 同 `stock_daily_qfq`、`qfq_anchor_date` 为日期粒度。**不建 `stock_weekly_raw`**（无上游历史周线 raw 归档/抓取）。窗口与 `stock_daily_qfq` 同窗（`20120101` 起）。
+- **来源 A（默认，`local_derived`）**：对可证明 qfq 完整的票（窗口内无 `adjustflag=3`、`adjustment_status` 为空；2026-12-21 只读核对 `qstock_prod` 5,226 只中 58 只混合隔离、pending 0 → 来源 A 5,168 只）由 `stock_daily_qfq` 本地 SQL 聚合，零上游请求：`trade_date` = 该周**最后一个有日线行的交易日**；`open` = 首日 open、`high` = max、`low` = min、`close` = 末日 close；`volume/amount/turnover_rate` = 求和；`change_percent = (末日 close − 首日 preclose) / 首日 preclose × 100`（官方区间公式）；整周停牌当日线有行 → 派生周行 `volume=0`、`turnover_rate=0`。锚与 pending 继承日线。`turnover_rate` 求和与 `change_percent` 为**本地计算口径**，不声称与上游周线恒等（#346 非假期周 7 个样本曾与上游逐字段一致，单轮样本不外推）。
+- **来源 B（异常票，`upstream_weekly`）**：日线已混合隔离的票（窗口内存在 `adjustflag=3`；58 只）日线不可信、**不派生**；逐票向上游请求 `frequency="w"`、`adjustflag="2"` 的完整响应并整票替换，失败保留旧版本、不部分放行；响应出现 `adjustflag=3` 的混合窗口 → 该票周线不可写、不可查（同 ADR 0021 混合规则）。`trade_date` 取上游返回的周 `date`：#346 P2 样本 7 个非假期周为周五且等于该周最后一个交易日，**半周/假期周规则仍待验证**（不得写成结论）。两条来源的 `trade_date` 口径可能不同，必须逐行按 `value_origin` 区分并与日线对齐披露。
+- **字段来源**：`open/high/low/close/volume/amount/turnover_rate/change_percent` 随来源为 L（A 本地派生/继承）或 U（B 上游直取，金额元 ÷10000 → 万元）；**无来源列 `preclose/tradestatus/is_st` 列存在但恒 NULL**（能力降级，不得臆造）。停牌口径：官方文档称周线停牌有行且 `turn=0`（**未实测**，待验证；本表不补造）。
+- **何时写/来源/读方**：T1 仅建表，写链 T5（#366）落地；来源 A 本地重算（`stock_daily_qfq` 变化后重聚合，不发请求），来源 B 经 `qfq-refresh --frequency w --code ...` 走上游整票替换。本期无 MCP 查询面（#352 决定）。
+- **获取边界**：A 由日线事实确定重算；B 只能按票重取上游完整周线；两条来源均不把上游事后缺失修补写成本地义务；生产执行另立门禁。
+- **fuyao 分级**：未进 #300 的 23 表分级（#354/#362 新建）；周线唯一上游为 baostock，无 fuyao 承载面。
 
 #### `stock_daily_raw`
 
