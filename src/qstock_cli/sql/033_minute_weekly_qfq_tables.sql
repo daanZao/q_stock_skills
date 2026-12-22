@@ -11,8 +11,9 @@
 --     本迁移扩 frequency 维度（d/w/60，默认 d）与 bar 粒度 text 窗口。
 -- 口径（ADR 0030）：
 --   - 60 分钟线：业务键 (stock_code, trade_date, bar_time)，bar_time 保存上游 17 位 time
---     原串（bar 收盘时刻 10:30/11:30/14:00/15:00，每日 4 根）；trade_date 由 time 前 8 位
---     派生并落列；停牌日仍落 4 根全 0 行（#346 实测，不过滤、不臆造）。
+--     原串（bar 收盘时刻 10:30/11:30/14:00/15:00，有 bar 交易日 4 根）；trade_date 由
+--     time 前 8 位派生并落列；停牌日上游存在 0 行或返回 bar（如 4 根全 0 行）双形态
+--     （#346 P8 / #372 实测，返回的 bar 不过滤、不臆造；0 行则无行）。
 --   - 无来源列（60 分钟：preclose/turnover_rate/change_percent/tradestatus/is_st；
 --     周线：preclose/tradestatus/is_st）列存在但恒 NULL（能力降级），不得由近邻值臆造。
 --   - 60 分钟线 raw 保存上游 adjustflag=3（不复权）；qfq 由本地自算（不消费上游分钟

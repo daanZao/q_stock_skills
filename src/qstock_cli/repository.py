@@ -118,7 +118,8 @@ def replace_minute60_raw_rows(
 
     落 `stock_minute60_raw`（业务键 stock_code/trade_date/bar_time，spec #354
     ADR 0030）：无 adjustflag/value_origin/qfq_anchor_date/adjustment_status
-    列；停牌日全 0 行原样落库、不过滤；无来源列写 NULL（能力降级）。
+    列；停牌日上游存在 0 行或返回 bar（如 4 根全 0 行）双形态（#346 P8、#372 实测）：
+    返回的 bar 原样落库、0 行无行，均不过滤；无来源列写 NULL（能力降级）。
     """
     values = [
         [

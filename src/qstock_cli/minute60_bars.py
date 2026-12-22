@@ -18,7 +18,7 @@ def classify_minute60_bar_times(
     """按交易日汇总 bar_time 合法性/重复/非标准后缀/缺失标准后缀。
 
     输入 `day_bars`: `trade_date -> [bar_time, ...]`（保留重复行）。
-    只看 bar 时刻，不看价格/成交量（停牌全 0 行照常计为存在）。
+    只看 bar 时刻，不看价格/成交量（停牌日有 bar 时照常计入，0 行日由调用方披露）。
     """
     days: dict[str, int] = {}
     day_suffixes: dict[str, set[str]] = {}
