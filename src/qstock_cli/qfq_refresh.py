@@ -121,8 +121,10 @@ def _refresh_not_implemented(frequency: str) -> dict:
 
 
 def run_minute60_refresh(**_kwargs: Any) -> dict:
-    """T4 接缝：60 分钟 qfq 本地自算刷新（#365）尚未实现前明确拒绝。"""
-    return _refresh_not_implemented("60")
+    """T4：60 分钟 qfq 本地自算刷新（#365，spec #354 §2.3，ADR 0030 §2）。"""
+    from .minute60_qfq import run_minute60_refresh as _run
+
+    return _run(**_kwargs)
 
 
 def run_weekly_refresh(**_kwargs: Any) -> dict:

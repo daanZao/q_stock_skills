@@ -293,8 +293,10 @@ def _catchup_not_implemented(frequency: str) -> dict:
 
 
 def run_minute60_catchup(**_kwargs: Any) -> dict:
-    """T4 接缝：60 分钟线有界追赶（#365）尚未实现前明确拒绝。"""
-    return _catchup_not_implemented("60")
+    """T4：60 分钟线有界追赶（#365，spec #354 §2.3，ADR 0030 §2）。"""
+    from .minute60_qfq import run_minute60_catchup as _run
+
+    return _run(**_kwargs)
 
 
 def run_weekly_catchup(**_kwargs: Any) -> dict:
