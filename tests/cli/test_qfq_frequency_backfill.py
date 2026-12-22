@@ -845,13 +845,23 @@ def test_scheduler_catchup_frequency_passthrough_and_default_d(
     assert calls["frequency"][1]["resume"] is True
 
     monkeypatch.undo()
+    rc = scheduler.main([*base, "--frequency", "w"])
+    assert rc == 1
+    payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert payload["job"] == "qfq-catchup"
+    assert payload["frequency"] == "w"
+    # #366：周线追赶已接线——缺基线文件时结构化拒绝且零写入
+    assert payload["error_kind"] == "restore_baseline_required"
+    assert payload["requests"] == 0
+
+    # #365 T4：60 分钟追赶已实现；缺备份时结构化拒绝且 0 请求（不触上游/不写库）
     rc = scheduler.main([*base, "--frequency", "60"])
     assert rc == 1
     payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert payload["job"] == "qfq-catchup"
     assert payload["frequency"] == "60"
-    assert payload["error_kind"] == "unsupported"
-    assert payload["stage"] == "unsupported"
+    assert payload["error_kind"] == "backup_required"
+    assert payload["requests"] == 0
 
 
 def test_scheduler_cli_backfill_frequency_60_end_to_end(

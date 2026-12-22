@@ -1021,6 +1021,8 @@ def _commit_stock(
     )
     pre_hash = business_hash(pre_rows, frequency)
     refresh = manifest.get("command") == REFRESH_TOOL
+    refresh_daily = refresh and frequency == "d"
+    minute60_derivation: dict[str, Any] | None = None
     pending_cleared = 0
     state = _write_state(
         report, stock_code, state="committing", run_id=manifest["run_id"],
@@ -1048,7 +1050,7 @@ def _commit_stock(
             )
             pre_hash = business_hash(pre_rows, frequency)
             with conn.cursor() as cur:
-                if refresh:
+                if refresh_daily:
                     cur.execute(
                         "SELECT count(*) FROM stock_daily_qfq"
                         " WHERE stock_code=%s AND adjustment_status IS NOT NULL",
@@ -1079,7 +1081,7 @@ def _commit_stock(
             state["pending_cleared"] = pending_cleared
             _write_json(directory / "state.json", state)
             with conn.cursor() as cur:
-                if refresh:
+                if refresh_daily:
                     cleared = clear_qfq_pending(cur, stock_code)
                     if cleared != pending_cleared:
                         raise ValueError(
@@ -1112,6 +1114,11 @@ def _commit_stock(
                     window_start=start,
                     window_end=end,
                 )
+                if frequency == "60":
+                    from .minute60_qfq import derive_minute60_qfq_rows
+                    minute60_derivation = derive_minute60_qfq_rows(
+                        cur, stock_code, start, end, replace_window=refresh
+                    )
             post_rows = select_qfq_business_rows(
                 conn, stock_code, start, end, frequency=frequency
             )
@@ -1157,6 +1164,8 @@ def _commit_stock(
         "anchor_date": anchor,
         "pending_cleared": pending_cleared,
         "committed_at": datetime.now(_UTC).isoformat(timespec="seconds"),
+        **({"minute60_qfq": minute60_derivation}
+           if minute60_derivation is not None else {}),
     })
     _write_state(
         report, stock_code, state="committed", run_id=manifest["run_id"],
@@ -1186,6 +1195,7 @@ def _commit_stock(
         "target_hash": target_hash,
         "anchor": anchor,
         "pending_cleared": pending_cleared,
+        "minute60_qfq": minute60_derivation,
     }
 
 
@@ -1430,7 +1440,7 @@ def _run_qfq_operation(
             "（ADR 0030 §1）；混合隔离票刷新请用 qfq-refresh --frequency w",
             kind="unsupported",
         )
-    if refresh and frequency not in (None, "d"):
+    if refresh and frequency not in (None, "d", "60"):
         return _error(
             f"qfq-refresh --frequency {frequency} 尚未实现"
             "（由 run_frequency_refresh 分派）",
@@ -1516,7 +1526,7 @@ def _run_qfq_operation(
             except (OSError, ValueError) as exc:
                 return _error(str(exc), kind="manifest_mismatch")
             config = _manifest_config(manifest)
-            if refresh and config.frequency != "d":
+            if refresh and config.frequency not in ("d", "60"):
                 return _error(
                     f"qfq-refresh --frequency {config.frequency} 尚未实现"
                     "（由 run_frequency_refresh 分派）",
@@ -1531,7 +1541,7 @@ def _run_qfq_operation(
             start_d = manifest["start"]
             end_d = manifest["end"]
             if (
-                refresh and test_db and adapters is None
+                refresh and config.frequency == "d" and test_db and adapters is None
                 and _refresh_window_over_limit(start_d, end_d)
             ):
                 needs_fetch = any(
@@ -1595,7 +1605,8 @@ def _run_qfq_operation(
                 return _error(str(exc), kind="invalid_args")
             if start_d > end_d:
                 return _error(f"start({start_d}) 晚于 end({end_d})", kind="invalid_args")
-            if refresh and test_db and adapters is None and not allow_full_history_test:
+            if (refresh and test_db and adapters is None and not allow_full_history_test
+                    and config.frequency == "d"):
                 if _refresh_window_over_limit(start_d, end_d):
                     return _error(
                         "真实上游 refresh 测试窗口不得超过 183 个自然日；"
@@ -1729,6 +1740,7 @@ def _run_qfq_operation(
         failed_rows: list[dict] = []
         failures: dict[str, dict] = {}
         committed_hashes: list[dict] = []
+        minute60_derivations: list[dict] = []
         requests = int(previous_summary.get("requests") or 0)
         pages_total = int(previous_summary.get("pages") or 0)
         actions_total = int(previous_summary.get("protocol_actions") or 0)
@@ -1806,6 +1818,11 @@ def _run_qfq_operation(
                         staged=staged, source=source,
                     )
                     committed += 1
+                    if result.get("minute60_qfq") is not None:
+                        minute60_derivations.append({
+                            "stock_code": stock_code,
+                            "result": result["minute60_qfq"],
+                        })
                     committed_hashes.append({
                         "stock_code": stock_code,
                         "rows": result["rows"],
@@ -1986,6 +2003,11 @@ def _run_qfq_operation(
                     staged=validation, source=source,
                 )
                 committed += 1
+                if result.get("minute60_qfq") is not None:
+                    minute60_derivations.append({
+                        "stock_code": stock_code,
+                        "result": result["minute60_qfq"],
+                    })
                 committed_hashes.append({
                     "stock_code": stock_code,
                     "rows": result["rows"],
@@ -2081,6 +2103,11 @@ def _run_qfq_operation(
         else:
             status = "partial_error"
             stage = "limited" if manifest.get("limited") else "partial"
+        minute60_summary = None
+        if frequency == "60":
+            from .minute60_qfq import _aggregate_derivation
+
+            minute60_summary = _aggregate_derivation(minute60_derivations)
         summary = {
             "status": status,
             "stage": stage,
@@ -2122,6 +2149,8 @@ def _run_qfq_operation(
             ),
             "throttle_history": manifest.get("throttle_history") or [],
             **({"reason": manifest.get("reason")} if refresh else {}),
+            **({"minute60_qfq": minute60_summary}
+               if minute60_summary is not None else {}),
             "excluded": list(manifest.get("excluded") or []),
         }
         _write_json(report / "summary.json", summary)
