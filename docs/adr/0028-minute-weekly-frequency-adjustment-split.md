@@ -50,7 +50,8 @@ ADR 0021 的两条隐含前提在两种新频率上分别失效：
 - 日常增量本期不接 morning / close 批。
 - 排期拆成两个独立执行项：周线先（分钟级、≈58 个上游动作），60 分钟线后（5,228 个动作、单票 1 页）。
 - 60 分钟线只读 baostock、写自己的一张 raw 表与一张 qfq 表，**与日线、周线互不依赖，也不被 close / morning 消费**，因此 `morning` / `close` 照常运行，不因回填停批。
-- 这不放松 ADR 0019：`--max-runtime-seconds` 强制，`--resume` 保留为断点续跑；大回填**不得与 morning / close / daily / 因子批重叠执行**（单 baostock 租约互斥）——「可同日安排」与「不得并发」是两回事，额度侧 5,228 + morning 个位数动作仍远低于 45k 警告线。
+- 60 分钟回填**必须支持断点续传**（硬要求）：manifest 是运行身份（含 `frequency`），提交台账是断点判据，恢复矩阵沿用日线 `qfq-backfill` 的那套（已提交 0 请求跳过、暂存直接提交、状态不明 `checkpoint_conflict` 禁自动重抓）；进程中断、到达运行时上限、日预算耗尽均可同 manifest `--resume` 续跑。
+- 这不放松 ADR 0019：`--max-runtime-seconds` 强制；大回填**不得与 morning / close / daily / 因子批重叠执行**（单 baostock 租约互斥）——「可同日安排」与「不得并发」是两回事，额度侧 5,228 + morning 个位数动作仍远低于 45k 警告线。
 
 ## Considered Options
 
