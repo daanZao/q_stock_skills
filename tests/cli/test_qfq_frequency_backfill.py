@@ -759,7 +759,7 @@ def test_scheduler_backfill_passes_frequency_and_default_start(
 
 
 def test_scheduler_refresh_passes_frequency_and_seam_rejects_non_d(
-    tmp_path, monkeypatch, capsys
+    pg_test, tmp_path, monkeypatch, capsys
 ):
     from qstock_cli import scheduler
 
@@ -770,6 +770,7 @@ def test_scheduler_refresh_passes_frequency_and_seam_rejects_non_d(
         captured.update(kwargs)
         return {"status": "ok", "job": "qfq-refresh"}
 
+    fake_refresh_original = scheduler.run_qfq_refresh
     monkeypatch.setattr(scheduler, "run_qfq_refresh", fake_refresh)
     rc = scheduler.main([
         "qfq-refresh", "--frequency", "60", "--code", "600519",
@@ -786,7 +787,7 @@ def test_scheduler_refresh_passes_frequency_and_seam_rejects_non_d(
     capsys.readouterr()
     assert captured["frequency"] == "d"
 
-    monkeypatch.undo()
+    monkeypatch.setattr(scheduler, "run_qfq_refresh", fake_refresh_original)
     rc = scheduler.main([
         "qfq-refresh", "--frequency", "w", "--code", "600519",
         "--reason", "test", "--end", END, "--report-dir", str(tmp_path / "r3"),
@@ -795,8 +796,10 @@ def test_scheduler_refresh_passes_frequency_and_seam_rejects_non_d(
     payload = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert payload["job"] == "qfq-refresh"
     assert payload["frequency"] == "w"
-    assert payload["error_kind"] == "unsupported"
-    assert payload["stage"] == "unsupported"
+    # #366：周线已接线——测试库无该票日线行 → 结构化 no_daily_rows（零写入）
+    assert payload["error_kind"] == "no_daily_rows"
+    assert payload["stage"] == "weekly_refresh"
+    assert payload["rows_written"] == 0
 
 
 def test_scheduler_catchup_frequency_passthrough_and_default_d(
