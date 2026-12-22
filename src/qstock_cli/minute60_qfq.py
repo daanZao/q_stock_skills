@@ -33,8 +33,9 @@
 - 事件重锚失败：在 `stock_minute60_qfq` 整票标 `adjustment_status='reanchor_pending'`
   并停止该票后续事件处理（单事件 savepoint 回滚，不写日线）；重试全部成功后清除
   分钟线 pending。
-- 停牌全 0 bar（4 根，OHLC=0、volume=0、amount=0）原样派生落库、不过滤；
-  0 价格乘任何因子仍为 0。
+- 停牌日上游存在 0 行或返回 bar（如 4 根全 0 bar，OHLC=0、volume=0、
+  amount=0）双形态（#346 P8、#372 实测）：返回的 bar 原样派生落库、不过滤
+  （0 价格乘任何因子仍为 0）；0 行则无派生行、不臆造。
 """
 
 from __future__ import annotations

@@ -396,8 +396,9 @@ def validate_qfq_payload(
     §2.4/§3）：
     - d：既有日线口径一字不变（fields=14 列、adjustflag=2、按 date 去重）；
     - 60：fields=分钟 10 列、adjustflag=3、按 `(trade_date, bar_time)` 去重，
-      完整性 = 分页证明 + `minute60_completeness`（每交易日 4 根，含停牌日全 0；
-      不套用日线 tradestatus 过滤、不臆造窗口外交易日）；
+      完整性 = 分页证明 + `minute60_completeness`（有 bar 交易日 4 根标准收盘时刻；
+      停牌日上游双形态 0 行或返回 bar——0 行由日线 tradestatus=0 确认并披露，
+      不按停牌日无行判缺口；不套用日线 tradestatus 过滤、不臆造窗口外交易日）；
     - w：周线字段集、adjustflag=2、按周 `date` 去重（T5 复用）。
     """
     config = frequency_config(frequency)

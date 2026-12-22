@@ -12,7 +12,7 @@ ADR 0021 的两条隐含前提在两种新频率上分别失效：
 - 日线把「一根 bar ↔ 一个交易日」当作恒等关系，事件重锚写成「事件日 T，缩放 `trade_date < T` 的行」。周线的 bar 落在该周最后一个交易日，除权日不保证与之对齐，同一周的 bar 既不属于「T 之前」也不属于「T 之后」。
 - 日线靠上游 `adjustflag=2` 的完整响应完成初始化，本地只做前向重锚。分钟线若照搬，就要把「分钟 `adjustflag=2` ≡ 不复权 × `foreAdjustFactor`」当作前提，而这没有任何一手证据。
 
-一手事实（research/60m-weekly-upstream，官方文档与客户端源码）：60 分钟线可用起点是 2020-01-03（官方「近 5 年」口径，2015 是 2018 年的旧口径）；复权对分钟线与周线均已支持；分钟线没有 `preclose/turnover_rate/change_percent/tradestatus/isST` 来源列，周线没有 `preclose/tradestatus/isST`；出发点是「分钟线停牌无行、周线停牌有行且换手率为 0」（官方文档），但最小真实探针（#346，2026-12-22）**推翻**了分钟线那半句——停牌日仍返回 4 根 bar、价格与量为 0，因此完整性判据取「每交易日 4 根」；60 分钟线没有全市场批量接口，只能逐票请求，页 2000 行（2026 窗口单票 936 行、1 页，已实测）。
+一手事实（research/60m-weekly-upstream，官方文档与客户端源码）：60 分钟线可用起点是 2020-01-03（官方「近 5 年」口径，2015 是 2018 年的旧口径）；复权对分钟线与周线均已支持；分钟线没有 `preclose/turnover_rate/change_percent/tradestatus/isST` 来源列，周线没有 `preclose/tradestatus/isST`；官方文档称「分钟线停牌无行、周线停牌有行且换手率为 0」，但真实抽样（#346 P8 与 #372，2026-12-22）显示停牌日存在**两种形态**——0 行或返回 bar（#346 见 4 根全 0 行；#372 两票停牌日 0 行、其余有 bar 交易日恒 4 根），因此不能把「每交易日含停牌恒 4 根」当硬判据：有 bar 的交易日须 4 个标准收盘时刻，经日线 `tradestatus=0` 确认的 0 行停牌日不算交易日缺口并单列披露；60 分钟线没有全市场批量接口，只能逐票请求，页 2000 行（#346 2026 窗口单票 936 行、1 页；#372 抽样 932–936 行、1 页，已实测）。
 
 ## Decision
 
@@ -30,7 +30,7 @@ ADR 0021 的两条隐含前提在两种新频率上分别失效：
 - 不消费上游分钟 `adjustflag=2`，拉 `adjustflag=3` 的完整历史响应作 raw 事实。
 - 初始化以日线已锚定的前复权水平为基准：同一 `trade_date` 的日线 `qfq.close / raw.close` 比值，作为该交易日全部 bar 的统一乘数（除权在开盘生效，日内同尺度）。该路径零额外上游请求，且与日线锚严格一致。
 - 前向事件与日线同形：事件日 T、乘数 `f_T = fore_prev / fore_cur`、只缩放 `trade_date < T` 的 bar、成功则统一推进锚；事件登记进共用事件表（`ON CONFLICT (stock_code, ex_date) DO NOTHING` 保留日线既有因子行，不改写日线已登记的因子）。分钟线水位只取 `stock_minute60_qfq.qfq_anchor_date`（初始化继承该票当前日线锚 `max(qfq_anchor_date)`，前向事件仅在 `ex_date` 大于自身水位时作用并单调推进），绝不以共享事件行存在为判据——日线可能已先登记该事件而未缩放分钟线。
-- 落值：`value_origin` 的日线比值初始化行为 `raw_identity`、前向事件缩放行为 `local_reanchor`；`adjustflag` 恒 `2`；`source` 逐行继承 `stock_minute60_raw.source`；`preclose` 恒 NULL（60 分钟线无来源列）。停牌 4 根全 0 bar 原样派生落库、不过滤（0 乘因子仍 0）。
+- 落值：`value_origin` 的日线比值初始化行为 `raw_identity`、前向事件缩放行为 `local_reanchor`；`adjustflag` 恒 `2`；`source` 逐行继承 `stock_minute60_raw.source`；`preclose` 恒 NULL（60 分钟线无来源列）。停牌日上游存在 0 行或返回 bar（如 4 根全 0 行）双形态（#346 P8、#372 实测）：返回的 bar 原样派生落库、不过滤（0 乘因子仍 0）；0 行则无行、不臆造。
 - 写入链：`qfq-backfill --frequency 60` 在单事务内完成 raw 窗口替换、同事务 `derive_minute60_qfq_rows` 派生分钟 qfq、`qfq_backfill_commit`（`frequency='60'`）台账与回读哈希校验；`qfq-refresh --frequency 60` 走同链并以 `replace_window=True` 整窗重建；`qfq-catchup --frequency 60` 在恢复基线上有界追赶并同事务派生。事件重锚失败在 `stock_minute60_qfq` 整票标 `adjustment_status='reanchor_pending'` 并停止该票后续事件处理，不触碰日线状态。
 - 依赖边界：同票日线存在任意 `adjustment_status` pending 或 `adjustflag=3` 混合隔离时，整票分钟 qfq 不派生、不写（返回 `blocked` 与 `pending_rows`/`mixed_trade_date` 披露）；逐日缺日线 qfq 或日线 raw close 缺失/非正时跳过该日并计入 `skipped_dates`，不得用未核验的日线比值推算。
 
@@ -38,7 +38,7 @@ ADR 0021 的两条隐含前提在两种新频率上分别失效：
 
 - **来源 A：本地聚合派生**（默认）。对可证明 qfq 完整的票（分类窗口取完整日线窗口 `20120101` 起，窗口内无 `adjustflag=3`、`adjustment_status` 为空），由 `stock_daily_qfq` 按「股票 × 自然周（ISO 周，周一起）」聚合，行 `value_origin='local_derived'`、`source='local_derived'`、`adjustflag=2`、`preclose/tradestatus/is_st=NULL`、`adjustment_status=NULL`。`trade_date` 取该周最后一个有日线行的交易日；开高低收取首日开盘与区间极值、末日收盘；成交量、成交额求和；`turnover_rate`：整周 `sum(volume)=0`（整周停牌）记 `0`，否则 `sum(turnover_rate)`（日换手率含 NULL 时求和为 NULL 保持 NULL，不补零）；`change_percent` 用官方区间公式 `(末日 close − 首日 preclose) / 首日 preclose × 100`，首日 preclose 为空或 0 时为 NULL。`qfq_anchor_date` 取该票窗口日线 `max(qfq_anchor_date)`。窗口内日线 `adjustment_status` 非空（pending）时不派生、不新增行，仅把既有 `local_derived` 周线行同步标为代表 pending 状态（`reanchor_pending` 优先于 `factor_unverified`）。
   - 不需要除权周特例：日线 qfq 是同一口径的完整序列（事件后历史行已按 `f_T` 重锚），周内不存在尺度混用；周线也不判复权事件。
-  - 换手率求和、区间涨跌幅是本地计算口径；#346 非假期周样本与上游逐字段一致，但不据单轮样本外推全时段与上游恒等，差异边界在文档中如实声明。
+  - 换手率求和、区间涨跌幅是本地计算口径；125 个随机周抽样（#372，2026-12-22，5 票 ×25 周）与上游逐字段容差内一致（0 越界单元），但上游周线自身实测存在跨年假期周缺行与 OHLC/量区间不一致实例（`000686` 缺 `20141229` 周、`20150109` 行 OHLC 跨 8 个交易日而量与换手只覆盖 `20150105–09`），因此本地聚合口径保持日线自洽（按周内所有有日线行的交易日聚合），不追改上游异常，与上游在个别异常周可不重合，差异边界在文档中如实声明。
 - **来源 B：直接取上游周线**。对日线已混合隔离的票（窗口内存在 `adjustflag=3`），日线不可信、不派生；向上游请求 `frequency="w"`、`adjustflag="2"` 的响应时**固定从周线窗口下界 `20120101` 取到 `end`**（调用方窄 `start` 只作披露字段 `start`/`effective_start` 保留，不截断历史），校验通过后在单事务内整票删除并写入，再按全量周线窗口回读业务哈希与行数（不一致回滚，旧行保留、不部分放行）。行 `value_origin='upstream_weekly'`、`source` 记承载适配器名（当前 `baostock`）、`adjustflag=2`、`qfq_anchor_date=NULL`、`adjustment_status=NULL`、`preclose/tradestatus/is_st=NULL`。响应出现 `adjustflag=3` 的混合窗口、完整性未证明或任何错误时同样整票拒绝、保留旧行。
   - 来源 B 的 `trade_date` 取上游返回的周 `date`，与来源 A 的「周内最后一个有日线行的交易日」在非假期周样本相同，半周/假期周可能不同（仍待验证），必须在数据字典显式对齐登记并按 `value_origin` 区分。
 - **分流判据由日线状态决定**：窗口内有 `adjustflag=3` → 来源 B；无混合且无 pending → 来源 A；pending 票两条来源均不写、只同步既有本地派生行状态。不由人工选。
@@ -73,8 +73,8 @@ ADR 0021 的两条隐含前提在两种新频率上分别失效：
 - 60 分钟线的 qfq 值由本地乘算得到，可能与上游未来直接提供的分钟前复权存在尾差；来源元数据、锚日期与抽样对账是必要配套。
 - 60 分钟 qfq 的可用性绑定到同票同日日线 qfq 的可用性；日线 pending 会连带阻断分钟线的历史重锚。
 - 周线有两套行来源（本地派生 / 上游直取），同一张表内 `trade_date` 的取值口径可能不同；`value_origin` 必须逐行标注，数据字典必须说明两条口径。
-- 本地派生的换手率与涨跌幅是本地口径，可能与上游周线不同，必须在文档里声明，不得声称与上游一致。
+- 本地派生的换手率与涨跌幅是本地口径，可能与上游周线不同，必须在文档里声明，不得声称与上游一致；即使 125 个随机周抽样在容差内一致，上游自身存在假期周缺行/区间不一致异常（#372 `000686`），本地聚合按日线自洽口径、不追改上游异常，个别异常周差异如实披露。
 - 增加 3 张表：60 分钟 raw/qfq 两表约 1,280–1,960 万行（2026 窗口），周线派生表约 267 万行；备份、恢复基线、数据库锚点与数据字典的覆盖面随之扩大。恢复基线仍只覆盖日线三表（`frequency_scope="d"` / `frequency_not_supported` 显式披露）；事件抽样对账对 60/w 返回 `not_applicable`；冻结直接交付族不纳入 60/w（`not_included`）；覆盖核验新增可选子段（默认七段不变）。生产预检工件的 `write_tables` 完整列出各频率事务全部写入表（`--frequency 60` 为 `stock_minute60_raw`、`stock_minute60_qfq`、提交台账与 `collection_log` 四表），`qfq_max_date` 读原始事实表最大日期作为回填水位。
 - 人工重置保留 `stock_minute60_raw` 后，`stock_minute60_qfq` 与旧提交台账被清空：旧运行不得凭保留的 raw 跳过重建，须显式重建分钟 qfq（`qfq-refresh --frequency 60` 或新运行）。
-- 已由 #346 最小真实探针（2026-12-22 单轮样本）钉死：60 分钟 `time` 为 17 位 bar 收盘时刻、每交易日 4 根（含停牌日全 0 bar）、2026 窗口单票 936 行/1 页，上游周线 `date` 在非假期周样本为周五且等于最后交易日，干净周本地聚合与上游逐字段一致。仍待验证（不阻塞实施、禁止写成结论）：半周/假期周周线 `date` 规则、周五 20:00 前取当周周线是否被拒、上游长期可用性与限流表现。
+- 已由 #346 最小真实探针（2026-12-22 单轮样本）与 #372 抽样（2026-12-22）钉死：60 分钟 `time` 为 17 位 bar 收盘时刻，有 bar 的交易日恒 4 个标准收盘时刻（#372 1,168 个有 bar 交易日全部 4 后缀），停牌日上游存在 **0 行**（#372 `300245` `20260428`、`600187` `20260430`，日线 `tradestatus=0`）与 **返回 bar**（#346 P8 4 根全 0 行，另见 0.5 价零量 bar）双形态；60 分钟 2026 窗口单票 1 页（#346 936 行；#372 932–936 行）；上游周线 `date` 在非假期周样本为周五且等于最后交易日；125 个随机周（5 票 ×25）本地样本与上游在容差内一致（0 越界单元、125 个 `trade_date` 全部精确一致），但全序列每票本地 764 周 vs 上游 763 周（上游缺 `000686` `20141229` 周并在 `20150109` 行混合跨 8 日 OHLC 与 5 日量/换手）→ 本地聚合按日线自洽口径、不追改上游异常。仍待验证（不阻塞实施、禁止写成结论）：停牌双形态的触发分布比例、半周/假期周周线 `date` 一般规则、周五 20:00 前取当周周线是否被拒、10:30 分钟 open 偶发 0.01–0.02 差原因、上游长期可用性与限流表现。
 - ADR 0021 的日线口径不受影响；本文只对新增频率的分治负责。

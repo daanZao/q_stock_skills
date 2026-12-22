@@ -6,7 +6,7 @@
 实时语义快照（market_snapshot/market_indices）与营业部榜（ADR 0023）不可回补，不在此列。
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 
 from qstock_core.domain.codes import is_bse_code
@@ -56,7 +56,8 @@ COVERAGE_SECTIONS = (
 )
 # #367（spec #354 / ADR 0030）：多频率覆盖核验为**可选子段**（不进入默认清单，
 # 不改变既有 CLI 默认输出；MCP 无本工具、外部契约快照不收录参数）。60 分钟线
-# 判据=每交易日 4 根（含停牌全 0 行）；周线判据=每自然周 1 行。显式经
+# 判据=有 bar 交易日 4 根标准收盘时刻（停牌日经日线 tradestatus=0 确认可 0 行，
+# 单列 suspended_no_row_days；有 bar 如全 0 4 根照常校验）；周线判据=每自然周 1 行。显式经
 # `coverage --sections stock_minute60,stock_weekly` 或 Python `sections=` 选用。
 FREQUENCY_COVERAGE_SECTIONS = ("stock_minute60", "stock_weekly")
 ALL_COVERAGE_SECTIONS = COVERAGE_SECTIONS + FREQUENCY_COVERAGE_SECTIONS
@@ -92,10 +93,25 @@ def expected_weekly_weeks(start_d: str, end_d: str) -> list[str]:
 
 
 def minute60_bar_completeness(
-    counts: dict[str, int], calendar: Sequence[str]
+    counts: dict[str, int],
+    calendar: Sequence[str],
+    *,
+    suspended_days: Iterable[str] | None = None,
 ) -> dict:
-    """60 分钟线每交易日 4 根判据（纯函数；停牌日 4 根全 0 行仍计 4 根）。"""
-    missing = [day for day in calendar if counts.get(day, 0) == 0]
+    """60 分钟线每交易日 4 根判据（纯函数）。
+
+    停牌日上游存在 0 行或返回 bar（如 4 根全 0 行）双形态（#346 P8、#372 实测）：
+    有 bar 时照常计 4 根；`suspended_days` 给出经日线 `tradestatus=0` 确认的停牌日
+    时，其 0 行不计 `missing_days` 并单列 `suspended_no_row_days`；未给
+    `suspended_days` 时返回结构与既有行为不变。
+    """
+    suspended = set(suspended_days or ())
+    calendar_set = set(calendar)
+    missing = [
+        day for day in calendar
+        if counts.get(day, 0) == 0
+        and not (suspended_days is not None and day in suspended)
+    ]
     incomplete = {
         day: int(count) for day, count in sorted(counts.items())
         if 0 < int(count) < MINUTE60_BARS_PER_DAY
@@ -104,23 +120,35 @@ def minute60_bar_completeness(
         day: int(count) for day, count in sorted(counts.items())
         if int(count) > MINUTE60_BARS_PER_DAY
     }
-    return {
+    result = {
         "expected_bars_per_day": MINUTE60_BARS_PER_DAY,
         "missing_days": missing,
         "incomplete_days": incomplete,
         "excess_days": unexpected,
         "complete": not missing and not incomplete and not unexpected,
     }
+    if suspended_days is not None:
+        result["suspended_no_row_days"] = sorted(
+            day for day in suspended
+            if day in calendar_set and counts.get(day, 0) == 0
+        )
+    return result
 
 
 def minute60_bar_time_completeness(
-    day_bars: Mapping[str, Sequence[str]], calendar: Sequence[str]
+    day_bars: Mapping[str, Sequence[str]],
+    calendar: Sequence[str],
+    *,
+    suspended_days: Iterable[str] | None = None,
 ) -> dict:
-    """60 分钟线每交易日 4 根 + bar 时刻标准后缀（共享 minute60_bars 定义）。
+    """60 分钟线有 bar 交易日 4 根标准后缀判据（共享 minute60_bars 定义）。
 
     与 `minute60_completeness` 同口径：除行数=4 外还要求 4 个标准收盘时刻
     后缀（10:30/11:30/14:00/15:00）；4 根错误时刻/重复/非法 bar_time 的日期
-    计入 `incomplete_days`，不得判 complete。
+    计入 `incomplete_days`，不得判 complete。`suspended_days` 为经日线
+    `tradestatus=0` 确认的停牌日：其 0 行不计 `missing_days`，单列
+    `suspended_no_row_days`；停牌日有 bar 时照常按 4 个标准后缀校验（部分/错误
+    bar 不豁免，#346 P8 与 #372 实测双形态）。
     """
     summary = classify_minute60_bar_times(day_bars)
     counts = summary["days"]
@@ -131,7 +159,16 @@ def minute60_bar_time_completeness(
         bad_days.add(day)
     for day, _ in summary["invalid_bar_times"]:
         bad_days.add(day)
-    missing = [day for day in calendar if counts.get(day, 0) == 0]
+    suspended = set(suspended_days or ())
+    calendar_set = set(calendar)
+    missing = [
+        day for day in calendar
+        if counts.get(day, 0) == 0 and day not in suspended
+    ]
+    suspended_no_row_days = sorted(
+        day for day in suspended
+        if day in calendar_set and counts.get(day, 0) == 0
+    )
     incomplete = {
         day: int(count) for day, count in sorted(counts.items())
         if (0 < int(count) < MINUTE60_BARS_PER_DAY or day in bad_days)
@@ -143,6 +180,7 @@ def minute60_bar_time_completeness(
     return {
         "expected_bars_per_day": MINUTE60_BARS_PER_DAY,
         "missing_days": missing,
+        "suspended_no_row_days": suspended_no_row_days,
         "incomplete_days": incomplete,
         "excess_days": excess,
         "missing_bars": summary["missing_bars"],
@@ -207,13 +245,23 @@ def _minute60_section(conn, stock_codes: Sequence[str], start_d: str, end_d: str
                 (code, effective_start, end_d),
             )
             pending = sorted(str(row[0]) for row in cur.fetchall())
-        check = minute60_bar_time_completeness(day_bars, calendar)
+            cur.execute(
+                "SELECT trade_date FROM stock_daily_qfq"
+                " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+                " AND tradestatus = 0",
+                (code, effective_start, end_d),
+            )
+            suspended_days = sorted(str(row[0]) for row in cur.fetchall())
+        check = minute60_bar_time_completeness(
+            day_bars, calendar, suspended_days=suspended_days
+        )
         entry = {
             "code": code,
             "rows": int(rows or 0),
             "first_date": first_date,
             "last_date": last_date,
             "expected_bars_per_day": MINUTE60_BARS_PER_DAY,
+            "suspended_no_row_days": check["suspended_no_row_days"],
             "missing_days": check["missing_days"],
             "incomplete_days": check["incomplete_days"],
             "excess_days": check["excess_days"],
@@ -225,9 +273,13 @@ def _minute60_section(conn, stock_codes: Sequence[str], start_d: str, end_d: str
             "coverage": "complete" if check["complete"] else "partial",
             "window": {"start": effective_start, "end": end_d},
             "note": (
-                "完整性判据=每交易日 4 根且 bar 时刻为 4 个标准收盘后缀"
-                "（10:30/11:30/14:00/15:00；停牌全 0 行仍计 4 根，ADR 0030 §2.4）；"
-                "核验对象 stock_minute60_qfq 读模型"
+                "完整性判据=有 bar 交易日 4 根且 bar 时刻为 4 个标准收盘后缀"
+                "（10:30/11:30/14:00/15:00）；停牌日（stock_daily_qfq"
+                " tradestatus=0 确认）上游存在 0 行或返回 bar 双形态（ADR 0030"
+                " §2.4，#346 P8 / #372 实测），0 行停牌日不计缺口并单列"
+                " suspended_no_row_days，有 bar 仍照常校验；依赖日线 qfq 缺失被"
+                "分钟派生门禁跳过的日期不在本表、无独立覆盖证明；核验对象"
+                " stock_minute60_qfq 读模型"
             ),
         }
         if pending:
@@ -331,7 +383,8 @@ def verify_history_coverage(
 
     默认 `COVERAGE_SECTIONS` 保持既有七段不变；`stock_minute60` /
     `stock_weekly` 为 #367 新增的可选子段（需显式 `sections=`）：60 分钟线
-    判据=每交易日 4 根（含停牌全 0 行），周线判据=每自然周 1 行。
+    判据=有 bar 交易日 4 根标准收盘时刻（确认停牌日 0 行不计缺口、单列
+    `suspended_no_row_days`；有 bar 仍校验），周线判据=每自然周 1 行。
     """
     tool = "verify_history_coverage"
     params: dict = {"start": start, "end": end, "adj": adj}

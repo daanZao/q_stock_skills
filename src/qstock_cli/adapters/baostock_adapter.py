@@ -123,7 +123,8 @@ def map_minute60_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
     - `bar_time` 保存上游 17 位 `time` 原串（bar 收盘时刻 10:30/11:30/14:00/15:00）；
       `trade_date` 取 `time` 前 8 位派生（不取上游 `date` 列）；
     - `volume` 上游已是股原样透传（ADR 0008），`amount` 元 → 万元 ÷10000（ADR 0006）；
-    - 停牌日返回的 4 根全 0 行原样保留（#346 P8 实测，不过滤不臆造）；
+    - 停牌日上游存在 0 行或返回 bar（如 4 根全 0 行）双形态（#346 P8、#372 实测）；
+      返回的 bar 原样保留、不过滤不臆造；
     - 无来源列 `preclose`/`turnover_rate`/`change_percent`/`tradestatus`/`isST`
       显式置 None（能力降级，不得由近邻值臆造）。
     """
@@ -182,9 +183,11 @@ def map_weekly_rows(fields: list[str], rows: list[list[str]]) -> list[dict]:
     return bars
 
 
-# 60 分钟线完整性判据（#363，spec #354 §2.4 / #346 P8）：每交易日恰好 4 根，
-# bar 收盘时刻 10:30 / 11:30 / 14:00 / 15:00；bar_time 为上游 17 位原串
-# (YYYYMMDD + HHMMSSsss)，停牌日的 4 根全 0 bar 照常计为存在（不过滤）。
+# 60 分钟线完整性判据（#363，spec #354 §2.4；#346 P8 + #372 抽样纠偏）：
+# 有 bar 的交易日须恰好 4 根、收盘时刻 10:30 / 11:30 / 14:00 / 15:00；bar_time 为
+# 上游 17 位原串 (YYYYMMDD + HHMMSSsss)。停牌日上游存在双形态（0 行，或返回 bar
+# 如 4 根全 0 行）：有行仍照常校验标准后缀（不按价格/成交量判存在），经日线
+# tradestatus=0 确认的 0 行停牌日不计交易日缺口、单列 suspended_absent_days。
 # 标准后缀与合法性判据由 `qstock_cli.minute60_bars` 统一提供（coverage 共用）。
 
 
@@ -192,21 +195,28 @@ def minute60_completeness(
     rows: Sequence[dict],
     *,
     expected_days: Iterable[str] | None = None,
+    suspended_days: Iterable[str] | None = None,
 ) -> dict:
-    """60 分钟窗口完整性判据（纯函数）：每交易日 4 根，不看价格/成交量数值。
+    """60 分钟窗口完整性判据（纯函数）：有 bar 的交易日 4 根标准收盘时刻，不看价格/成交量数值。
 
     `rows` 为映射行或 DB 读回行（至少含 `trade_date` 与 `bar_time`）。
     `expected_days` 给出窗口内应出现的交易日全集（如
     `trading_days_between(start, end)`）；缺省只用行内出现的交易日，不推断
-    交易日历。停牌日的 4 根全 0 bar 照常计为完整。空行集不构成完整
-    （`complete=False`）。
+    交易日历。`suspended_days` 为经日线 `tradestatus=0` 确认的停牌日：
+    `expected_days` 中停牌日完全无行不计入 `missing_days`（仍单列
+    `suspended_absent_days` 披露）；停牌日有 bar 时照常按 4 个标准收盘时刻
+    校验（部分/错误 bar 不豁免）。未给 `suspended_days` 时 `missing_days` 与
+    `complete` 行为不变。停牌日有 bars 或 0 行两种形态均有实测依据
+    （#346 P8 与 #372，ADR 0030 §2.4）。空行集不构成完整（`complete=False`）。
 
     返回：
     - `complete`：无任何缺口/异常且行非空；
     - `row_count` / `days`：总行数与逐日行数；
     - `missing_bars`：出现的交易日缺失的标准 bar 后缀
       （`{trade_date: [suffix...]}`）；
-    - `missing_days`：`expected_days` 中完全无行的交易日（升序）；
+    - `missing_days`：`expected_days` 中完全无行且非确认停牌的交易日（升序）；
+    - `suspended_absent_days`：`suspended_days` 中完全无行的交易日（升序；
+      给了 `expected_days` 时只取落入窗口者，用于披露豁免的停牌缺行）；
     - `unexpected_bars`：非 4 个标准收盘时刻的 `[trade_date, bar_time]`；
     - `duplicate_bars`：重复的 `[trade_date, bar_time]`；
     - `invalid_bar_times`：非 17 位数字或前 8 位与 `trade_date` 不一致的
@@ -219,11 +229,19 @@ def minute60_completeness(
         day_bars.setdefault(day, []).append(bar_time)
     summary = classify_minute60_bar_times(day_bars)
     day_counts = summary["days"]
-    missing_days = (
-        sorted(set(expected_days) - set(day_counts))
-        if expected_days is not None
-        else []
-    )
+    present = set(day_counts)
+    suspended = set(suspended_days or ())
+    if expected_days is not None:
+        expected = set(expected_days)
+        missing_days = sorted(expected - present - suspended)
+        suspended_absent_days = sorted(
+            day for day in suspended if day in expected and day not in present
+        )
+    else:
+        missing_days = []
+        suspended_absent_days = sorted(
+            day for day in suspended if day not in present
+        )
     complete = bool(rows) and not (
         summary["missing_bars"]
         or missing_days
@@ -237,6 +255,7 @@ def minute60_completeness(
         "days": day_counts,
         "missing_bars": summary["missing_bars"],
         "missing_days": missing_days,
+        "suspended_absent_days": suspended_absent_days,
         "unexpected_bars": summary["unexpected_bars"],
         "duplicate_bars": summary["duplicate_bars"],
         "invalid_bar_times": summary["invalid_bar_times"],
