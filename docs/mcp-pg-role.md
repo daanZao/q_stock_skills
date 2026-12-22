@@ -91,7 +91,7 @@ WHERE d.defaclobjtype IN ('r', 'S')
 核对要点：
 
 - `current_database()` 与 `EXPECTED_DB` 一致，且当前连接具备创建/规范化角色和管理目标库授权的权限（建议使用超级用户管理员连接）。
-- active schema 的 32 张现役表与 `news_items_id_seq`、`conclusions_id_seq` 序列齐备；缺少对象时先由 CLI 完成 schema 初始化/迁移，或对空库执行 `scripts/qstock_schema.sql` 后执行 CLI 轻量数据初始化。
+- active schema 的 35 张现役表（含多频率三表 `stock_minute60_raw`/`stock_minute60_qfq`/`stock_weekly_qfq`）与 `news_items_id_seq`、`conclusions_id_seq` 序列齐备；缺少对象时先由 CLI 完成 schema 初始化/迁移，或对空库执行 `scripts/qstock_schema.sql` 后执行 CLI 轻量数据初始化。注意只读白名单仍为 **27 张表**（新三张多频率表不在白名单内：#352 决定本期不开放新频率 MCP 读面，`scripts/mcp_pg_role.sql` 未改动，`qstock_mcp` 对它们无任何权限）。
 - `qstock_mcp` 若已存在，不能拥有任何对象（包括函数、类型、表/序列/schema/数据库及其他库对象，由 `pg_shdepend` `deptype='o'` 覆盖），也不能属于任何角色成员关系；管理员须先手动转交所有权或 `REVOKE` 成员关系。脚本自身也会再次做对象存在、所有权和成员关系预检并拒绝执行。
 - 默认权限查询非空表示默认权限会向 PUBLIC 或 `qstock_mcp` 授予表/序列权限；脚本会明确报错拒绝，不会静默执行 `ALTER DEFAULT PRIVILEGES`。管理员须先单独撤销对应默认权限后再重跑。
 - 脚本不修改 PUBLIC 共享 ACL。若 PUBLIC 已使 `qstock_mcp` 获得白名单外表/序列/列权限、额外表权限、schema `CREATE`、数据库 `CREATE` 或非 `public` schema 访问，最终有效权限自检会明确报错并整事务回滚；管理员须按第 3 节单独排查并撤销 PUBLIC 授权。
@@ -238,7 +238,7 @@ PGOPTIONS="-c qstock.expected_database=$EXPECTED_DB" \
 ### 恢复后重授权
 
 - 数据库备份/恢复只覆盖数据库对象与 ACL；角色与密码属于 PostgreSQL cluster 级对象。恢复到新实例时角色可能不存在，授权 SQL 会创建固定受限角色；再执行 `\password qstock_mcp` 设置口令（或沿用原实例口令）。
-- 恢复到已有实例/目标库后，先完成 active schema 初始化与迁移（32 张现役表和要求序列必须齐备），再重新执行：
+- 恢复到已有实例/目标库后，先完成 active schema 初始化与迁移（35 张现役表和要求序列必须齐备；MCP 只读白名单仍 27 张、不含多频率三表），再重新执行：
 
 ```bash
 PGOPTIONS="-c qstock.expected_database=$EXPECTED_DB" \
@@ -258,7 +258,7 @@ PGOPTIONS="-c qstock.expected_database=$EXPECTED_DB" \
 
 以下步骤仅由操作者在生产库执行，顺序执行并留证：
 
-1. **schema 前置**：目标库已完成 `qstock-scheduler init` 及所需迁移，`public` schema 含 32 张现役表与 `news_items_id_seq`、`conclusions_id_seq` 序列齐备（见第 2 节预检）。
+1. **schema 前置**：目标库已完成 `qstock-scheduler init` 及所需迁移，`public` schema 含 35 张现役表与 `news_items_id_seq`、`conclusions_id_seq` 序列齐备（见第 2 节预检；只读白名单 27 张、多频率三表不在白名单，勿顺手扩大授权）。
 2. **预检**：完成第 2 节全部只读预检（库名 guard、对象、角色成员关系、所有权、默认权限）；任一不符先由管理员处置。
 3. **授权**：按第 3 节在独立连接执行 `scripts/mcp_pg_role.sql`，确认事务提交且自检通过。
 4. **密码**：按第 4 节用 `\password qstock_mcp` 设置口令，通过 `.pgpass`/service/密钥管理提供。
