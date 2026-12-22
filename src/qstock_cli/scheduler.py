@@ -587,7 +587,7 @@ def cmd_qfq_refresh(
             start=start, end=end, reason=reason, report_dir=report_dir,
             throttle=throttle, backup_dir=backup_dir,
             include_upstream=include_upstream_weekly,
-            adapters=adapters,
+            adapters=adapters, max_runtime_seconds=max_runtime_seconds,
         )
         _emit(result)
         if result.get("status") in ("ok", "partial"):
@@ -1662,7 +1662,7 @@ def _main(argv: list[str] | None = None,
                                help="同报告目录续跑；成功日跳过，失败日重试")
     p_qfq_catchup.add_argument(
         "--frequency", choices=("d", "w", "60"), default=None,
-        help="行情频率：d=日线（默认）/60=60 分钟线/w=周线；非 d 暂未实现",
+        help="行情频率：d=日线（默认）/60=60 分钟线（raw+qfq 追赶）/w=周线（本地有界重算）",
     )
     p_qfq_refresh = sub.add_parser(
         "qfq-refresh", help="人工单票 qfq 恢复（issue #214，ADR 0021）")

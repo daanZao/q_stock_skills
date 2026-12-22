@@ -785,7 +785,7 @@ def test_cli_weekly_all_market_include_upstream_weekly_source_b_and_lease(
     assert payload["status"] == "ok"
     assert payload["include_upstream_weekly"] is True
     assert payload["requests"] == 1
-    assert adapter.calls == [("301116", "20240101", "20240202")]
+    assert adapter.calls == [("301116", "20120101", "20240202")]
     # 上游路径必须持有实例租约；命令结束后 finally 释放
     assert adapter.lease_state is not None
     assert adapter.lease_state["leased"] is True
