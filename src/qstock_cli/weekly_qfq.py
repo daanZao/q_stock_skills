@@ -34,8 +34,9 @@
 
 from __future__ import annotations
 
+import json
 import math
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -63,6 +64,7 @@ from .qfq_backfill import (
 )
 
 WEEKLY_FREQUENCY = "w"
+_UTC = timezone.utc
 # 周线窗口与 stock_daily_qfq 可用窗口同窗（ADR 0030 §1 / spec #354 §1）。
 WEEKLY_DEFAULT_START = "20120101"
 SECTION = "stock_weekly_qfq"
@@ -913,14 +915,37 @@ def _refresh_error(
 def _write_summary(report_dir: str | None, payload: dict) -> None:
     if not report_dir:
         return
-    import json
-
     path = Path(report_dir)
     path.mkdir(parents=True, exist_ok=True)
     (path / "summary.json").write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n",
         encoding="utf-8",
     )
+
+
+def _backup_weekly_rows(
+    conn, stock_code: str, backup_dir: str
+) -> dict:
+    """单票周线写前逻辑备份（#367：schema 2 `frequency='w'`，按票整体可还原）。"""
+    from .qfq_backup import backup_frequency
+
+    stamp = datetime.now(_UTC).strftime("%Y%m%dT%H%M%SZ")
+    backup_path = Path(backup_dir) / (
+        f"qfq_backup_w_{stock_code}_{stamp}.json.gz"
+    )
+    backup = backup_frequency(
+        conn, backup_path, frequency=WEEKLY_FREQUENCY,
+        stock_codes=[stock_code], run_id=None,
+    )
+    Path(backup_dir).mkdir(parents=True, exist_ok=True)
+    (Path(backup_dir) / "backup.json").write_text(
+        json.dumps(
+            {**backup, "stock_code": stock_code, "frequency": WEEKLY_FREQUENCY},
+            ensure_ascii=False, indent=2, default=str,
+        ) + "\n",
+        encoding="utf-8",
+    )
+    return backup
 
 
 def _pending_statuses(
@@ -952,8 +977,12 @@ def run_weekly_refresh(
     budget_provider: Callable[[], dict | None] | None = None,
     progress: Callable[[dict], None] | None = None,
 ) -> dict:
-    """`qfq-refresh --frequency w --code ...`：按日线状态分流到来源 A/B。"""
-    del max_runtime_seconds, backup_dir, budget_provider  # 单票有界操作无需运行时上限
+    """`qfq-refresh --frequency w --code ...`：按日线状态分流到来源 A/B。
+
+    `backup_dir`（#367）：提供时在写库前用 schema 2 `frequency='w'` 备份该票
+    `stock_weekly_qfq` 全部旧行并写 `backup.json`；备份失败零写入退出。
+    """
+    del max_runtime_seconds, budget_provider  # 单票有界操作无需运行时上限
     import json
 
     if resume:
@@ -1083,10 +1112,24 @@ def run_weekly_refresh(
                 "mixed_isolated": False,
             }
         elif state == "clean":
+            backup_info = None
+            if backup_dir:
+                try:
+                    backup_info = _backup_weekly_rows(
+                        conn, stock_code, backup_dir
+                    )
+                except Exception as exc:  # noqa: BLE001 - 备份失败零写入退出
+                    return _refresh_error(
+                        f"周线写前备份失败: {type(exc).__name__}: {exc}",
+                        error_kind="backup_failed", stock_code=stock_code,
+                        start=start_d, end=end_d,
+                    )
             result = derive_weekly_for_stock(
                 conn, stock_code, start=start_d, end=end_d,
                 source=SOURCE_LOCAL_DERIVED,
             )
+            if backup_dir:
+                result["backup"] = backup_info
         else:  # mixed_isolated → 来源 B 上游直取（来源 A 门禁不拦截）
             try:
                 adapter = _pick_adapter(adapters, throttle)
@@ -1095,10 +1138,24 @@ def run_weekly_refresh(
                     str(exc), error_kind="invalid_args",
                     stock_code=stock_code, start=start_d, end=end_d,
                 )
+            backup_info = None
+            if backup_dir:
+                try:
+                    backup_info = _backup_weekly_rows(
+                        conn, stock_code, backup_dir
+                    )
+                except Exception as exc:  # noqa: BLE001 - 备份失败零上游零写入
+                    return _refresh_error(
+                        f"周线写前备份失败: {type(exc).__name__}: {exc}",
+                        error_kind="backup_failed", stock_code=stock_code,
+                        start=start_d, end=end_d,
+                    )
             result = refresh_weekly_from_upstream(
                 conn, adapter, stock_code, start=start_d, end=end_d,
                 source=str(getattr(adapter, "name", "") or "baostock"),
             )
+            if backup_dir:
+                result["backup"] = backup_info
         result.update({
             "job": REFRESH_TOOL,
             "frequency": WEEKLY_FREQUENCY,
@@ -1448,3 +1505,94 @@ def build_weekly_dual_source(
     finally:
         if own_conn and connection is not None:
             connection.close()
+
+
+# --------------------------------------------------- 全市场固定 CLI 入口（#367）
+
+def run_weekly_batch(
+    *,
+    start: str = WEEKLY_DEFAULT_START,
+    end: str | None = None,
+    reason: str | None = None,
+    report_dir: str | None = None,
+    throttle: float | None = None,
+    backup_dir: str | None = None,
+    include_upstream: bool = False,
+    adapters: Sequence[Any] | None = None,
+    now: datetime | None = None,
+    progress: Callable[[dict], None] | None = None,
+) -> dict:
+    """`qstock-scheduler qfq-refresh --frequency w --all-market` 固定批次入口。
+
+    生产批量写（spec #354 / AGENTS「大变更/批量回补」固定 CLI 入口）：
+    - 干净票：`build_weekly_dual_source` 纯 SQL 本地聚合（0 上游请求、0 租约）；
+    - 混合隔离票：仅当 `include_upstream=True`（CLI `--include-upstream-weekly`）
+      才逐票上游 `frequency=w adjustflag=2` 整票替换，租约由 baostock 适配层
+      首次实际抓取时自动 acquire（ADR 0019）；
+    - pending 票：不写、披露；
+    - 写前备份：全市场周线不在本入口做 JSON 逐表快照（260 万行物化），
+      用 `restore-backup`（pg_dump 全库，覆盖 35 张现役表含 `stock_weekly_qfq`）
+      作为生产前置备份；显式传入 `backup_dir` 返回结构化
+      `error_kind="backup_unsupported"`（不静默忽略）。
+    """
+    def _error(message: str, kind: str) -> dict[str, Any]:
+        return {
+            "status": "error",
+            "stage": STAGE_DUAL_SOURCE,
+            "job": REFRESH_TOOL,
+            "frequency": WEEKLY_FREQUENCY,
+            "scope": "all_market",
+            "all_market": True,
+            "include_upstream_weekly": include_upstream,
+            "error": message,
+            "error_kind": kind,
+            "requests": 0,
+            "rows_written": 0,
+        }
+
+    if not reason or not str(reason).strip():
+        return _error(
+            "周线全市场批量构建必须提供 --reason（写 manifest/汇总审计）",
+            "invalid_args",
+        )
+    if backup_dir is not None:
+        return _error(
+            "周线全市场批量不支持 --backup-dir（避免物化 ~260 万行 JSON 快照）；"
+            "写前备份请用 restore-backup（pg_dump 全库，已覆盖 stock_weekly_qfq）；"
+            "--backup-dir 仅支持单票 qfq-refresh --frequency w --code 与 "
+            "60 分钟回填",
+            "backup_unsupported",
+        )
+    result = build_weekly_dual_source(
+        start=start, end=end, codes=None, include_upstream=include_upstream,
+        adapters=adapters, throttle=throttle, now=now, progress=progress,
+    )
+    result.update({
+        "job": REFRESH_TOOL,
+        "scope": "all_market",
+        "all_market": True,
+        "include_upstream_weekly": include_upstream,
+        "reason": str(reason).strip(),
+        "resumed": False,
+        "backup": None,
+        "backup_note": (
+            "全市场周线写前备份用 restore-backup（pg_dump 全库，"
+            "已覆盖 stock_weekly_qfq）"
+        ),
+        "params": {
+            "start": result.get("start", start),
+            "end": result.get("end"),
+            "frequency": WEEKLY_FREQUENCY,
+            "reason": str(reason).strip(),
+            "all_market": True,
+            "include_upstream_weekly": include_upstream,
+        },
+    })
+    if report_dir:
+        path = Path(report_dir)
+        path.mkdir(parents=True, exist_ok=True)
+        (path / "weekly-batch-summary.json").write_text(
+            json.dumps(result, ensure_ascii=False, indent=2, default=str) + "\n",
+            encoding="utf-8",
+        )
+    return result

@@ -552,9 +552,54 @@ def cmd_qfq_refresh(
     resume: bool = False,
     backup_dir: str | None = None,
     frequency: str | None = None,
+    all_market: bool = False,
+    include_upstream_weekly: bool = False,
+    adapters: Sequence | None = None,
 ) -> int:
-    """人工单票 qfq 恢复（issue #214，ADR 0021）。"""
+    """人工单票 qfq 恢复（issue #214，ADR 0021）；#367 增周线全市场批量入口。
+
+    `--frequency w --all-market` 走 `weekly_qfq.run_weekly_batch`（干净票本地
+    SQL、混合票仅 `--include-upstream-weekly` 上游直取；`--code` 互斥）。
+    日线单票路径与参数校验保持不变。
+    """
     tool = "qfq-refresh"
+    if all_market:
+        if frequency != "w":
+            _emit({"status": "error", "job": tool, "error_kind": "invalid_args",
+                   "error": "--all-market 仅支持 --frequency w"})
+            return 2
+        if code:
+            _emit({"status": "error", "job": tool, "error_kind": "invalid_args",
+                   "error": "--all-market 与 --code 互斥"})
+            return 2
+        if resume:
+            _emit({"status": "error", "job": tool, "error_kind": "invalid_args",
+                   "error": "--all-market 不支持 --resume（周线批量可幂等重算，"
+                            "请新建运行）"})
+            return 2
+        if not reason or not reason.strip():
+            _emit({"status": "error", "job": tool, "error_kind": "invalid_args",
+                   "error": "新建 --all-market 周线批量必须提供 --reason"})
+            return 2
+        from .weekly_qfq import run_weekly_batch
+
+        result = run_weekly_batch(
+            start=start, end=end, reason=reason, report_dir=report_dir,
+            throttle=throttle, backup_dir=backup_dir,
+            include_upstream=include_upstream_weekly,
+            adapters=adapters,
+        )
+        _emit(result)
+        if result.get("status") in ("ok", "partial"):
+            return 0
+        if result.get("error_kind") == "invalid_args":
+            return 2
+        return 1
+    if include_upstream_weekly:
+        _emit({"status": "error", "job": tool, "error_kind": "invalid_args",
+               "error": "--include-upstream-weekly 只能与 --frequency w "
+                        "--all-market 一起使用"})
+        return 2
     if resume:
         if (
             code or reason or end is not None or start != "20120101"
@@ -578,6 +623,7 @@ def cmd_qfq_refresh(
         backup_dir=backup_dir,
         budget_provider=lambda: BaostockApi.get().budget.snapshot(),
         frequency=frequency or (None if resume else "d"),
+        adapters=adapters,
     )
     _emit(result)
     if result.get("status") == "ok":
@@ -1454,7 +1500,8 @@ def main(argv: list[str] | None = None,
          snapshot_adapters: Sequence[SnapshotAdapter] | None = None,
          index_adapters: Sequence | None = None,
          lhb_adapters: Sequence[BoardAdapter] | None = None,
-         list_adapters: Sequence | None = None) -> int:
+         list_adapters: Sequence | None = None,
+         qfq_adapters: Sequence | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     context = LeaseContext.create(
         "cli", "qstock-scheduler " + " ".join(raw_argv)
@@ -1474,6 +1521,7 @@ def main(argv: list[str] | None = None,
                     index_adapters=index_adapters,
                     lhb_adapters=lhb_adapters,
                     list_adapters=list_adapters,
+                    qfq_adapters=qfq_adapters,
                 )
             finally:
                 if raw_argv[:1] in (["qfq-backfill"], ["qfq-refresh"]) and any(
@@ -1510,7 +1558,8 @@ def _main(argv: list[str] | None = None,
           snapshot_adapters: Sequence[SnapshotAdapter] | None = None,
           index_adapters: Sequence | None = None,
           lhb_adapters: Sequence[BoardAdapter] | None = None,
-          list_adapters: Sequence | None = None) -> int:
+          list_adapters: Sequence | None = None,
+          qfq_adapters: Sequence | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="qstock-scheduler",
         description="调度 CLI：定时批采集（直调 tools_* 核心层，不经 MCP）")
@@ -1631,6 +1680,17 @@ def _main(argv: list[str] | None = None,
     p_qfq_refresh.add_argument(
         "--frequency", choices=("d", "w", "60"), default=None,
         help="行情频率：d=日线（默认）/60=60 分钟线/w=周线（非 d 经 seam 分派）",
+    )
+    p_qfq_refresh.add_argument(
+        "--all-market", action="store_true", dest="all_market",
+        help="周线全市场批量构建（仅 --frequency w；与 --code 互斥；"
+             "默认干净票本地 SQL 0 上游，混合票仅加 --include-upstream-weekly 才发请求）",
+    )
+    p_qfq_refresh.add_argument(
+        "--include-upstream-weekly", action="store_true",
+        dest="include_upstream_weekly",
+        help="周线 --all-market 时对混合隔离票逐票上游 frequency=w 整票替换"
+             "（默认关闭；触发 baostock 租约/节流）",
     )
     p_qfq_restore = sub.add_parser(
         "qfq-restore", help="从 qfq-backfill 逻辑备份恢复 stock_daily_qfq（issue #211）")
@@ -1759,7 +1819,8 @@ def _main(argv: list[str] | None = None,
     p_coverage.add_argument(
         "--sections", default=None,
         help="只核指定段（逗号分隔）：stock_daily,index_daily,market_boards,lhb,"
-             "zt_pool,strong_stocks,sw_board_valuation；缺省全部（issue #274）",
+             "zt_pool,strong_stocks,sw_board_valuation；多频率可选子段（#367，"
+             "需显式指定）：stock_minute60,stock_weekly；缺省既有七段（issue #274）",
     )
     p_lhb = sub.add_parser(
         "lhb", help="龙虎榜：沪深北交易所官方源抓取落库 / 历史回溯 / 新浪对拍")
@@ -1986,6 +2047,9 @@ def _main(argv: list[str] | None = None,
                 max_runtime_seconds=args.max_runtime_seconds,
                 resume=args.resume, backup_dir=args.backup_dir,
                 frequency=args.frequency,
+                all_market=args.all_market,
+                include_upstream_weekly=args.include_upstream_weekly,
+                adapters=qfq_adapters,
             )
         if args.command == "qfq-restore":
             return cmd_qfq_restore(backup=args.backup, dry_run=args.dry_run)

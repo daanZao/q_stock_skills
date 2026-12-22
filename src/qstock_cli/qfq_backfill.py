@@ -1702,15 +1702,21 @@ def _run_qfq_operation(
         codes_all = list(manifest["codes"])
         if backup_dir and not resume:
             try:
-                from .qfq_backup import backup_qfq
+                # #367：按频率备份（d=既有日线 schema 1；60=raw+qfq schema 2），
+                # 不再让 60 分钟运行用日线-only 备份冒充 minute60 已备份。
+                from .qfq_backup import backup_frequency
 
-                backup_path = Path(backup_dir) / f"qfq_backup_{manifest['run_id']}.json.gz"
-                backup = backup_qfq(
-                    conn, backup_path, stock_codes=codes_all,
-                    run_id=manifest["run_id"],
+                suffix = "" if config.frequency == "d" else f"__{config.frequency}"
+                backup_path = Path(backup_dir) / (
+                    f"qfq_backup_{manifest['run_id']}{suffix}.json.gz"
+                )
+                backup = backup_frequency(
+                    conn, backup_path, frequency=config.frequency,
+                    stock_codes=codes_all, run_id=manifest["run_id"],
                 )
                 _write_json(Path(backup_dir) / "backup.json", {
                     **backup, "run_id": manifest["run_id"],
+                    "frequency": config.frequency,
                 })
             except Exception as exc:  # noqa: BLE001 - 备份失败必须先于第一次写入停止
                 return _error(
