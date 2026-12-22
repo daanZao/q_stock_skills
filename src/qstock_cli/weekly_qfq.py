@@ -1,0 +1,1450 @@
+"""周线前复权读模型的双来源写入链（issue #366，spec #354 §2.3，ADR 0030 §3）。
+
+两条来源由**日线 qfq 状态**分流（不由人工选）：
+
+- 干净票（窗口内无 `adjustflag=3`、`adjustment_status` 为空）→ **来源 A
+  `local_derived`**：纯 SQL 由 `stock_daily_qfq` 按「股票 × 自然周（周一起）」
+  聚合，0 上游请求。`trade_date` = 该周最后一个有日线行的交易日；`open` = 首日
+  open、`high` = max、`low` = min、`close` = 末日 close；`volume`/`amount`/
+  `turnover_rate` 求和（整周停牌 → 0）；`change_percent =
+  (末日 close − 首日 preclose) / 首日 preclose × 100`（首日 preclose 缺失或为 0
+  时置 NULL，不除零崩溃）；`qfq_anchor_date` 继承日线锚（`max(qfq_anchor_date)`）。
+  换手率求和与区间涨跌幅是**本地计算口径**，不声称与上游周线恒等（#346 仅 7 个
+  非假期周样本逐字段一致，单轮样本不外推）。
+- 混合隔离票（窗口内存在 `adjustflag=3`）→ **来源 B `upstream_weekly`**：
+  不派生；`qfq-refresh --frequency w --code ...` 向上游请求 `frequency="w"`、
+  `adjustflag="2"` 的完整响应，单事务**整票替换**（`DELETE ... WHERE
+  stock_code=%s` + 批量 INSERT）。响应出现 `adjustflag=3` 混合窗口、分页/完整性
+  不可证明、字段/代码/日期非法、抓取失败或写后哈希不符 → 整票拒绝/回滚，旧行
+  保持不变。`trade_date` 取上游周 `date`；`qfq_anchor_date` 置 NULL（上游周线无
+  日线锚，不继承日线 pending/锚）；`source` 记适配器名（如 `baostock`）。
+- 非混合但 `adjustment_status` pending → **不派生、不写**，返回结构化 `blocked`
+  披露其日线 pending 状态（来源 A 门禁不拦截混合隔离票的来源 B 写入）。
+
+写库约定：
+- `source`：来源 A 写 `'local_derived'`（本地聚合是其直接来源）；来源 B 写适配器
+  `name`（如 `'baostock'`）；`value_origin` 分别写 `'local_derived'` /
+  `'upstream_weekly'`。
+- 每股单事务持 `qfq_stock:{code}` 咨询锁（与日线/60 分钟链共用），成功后追加一条
+  `collection_log`（`section='stock_weekly_qfq'`）审计记录。
+- 来源 A 重算的删/写窗口为调用方给定 `[start, end]`（按 `trade_date`）；可选
+  `derive_start` 允许追赶场景把**跨边界周的日线输入**扩到该周周一，但只插入
+  `[start, end]` 内的周行（避免半周口径）。
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+from psycopg2.extras import execute_values
+
+from qstock_core.domain.codes import is_bse_code
+from qstock_core.domain.errors import fetch_failure_kind
+from qstock_core.read_model.repository import select_qfq_business_rows
+from qstock_core.runtime.db import connect
+from qstock_core.runtime.runtime_policy import is_production_enabled
+from qstock_core.utils.dates import normalize_date, today_str
+
+from .adapters._num import _decimal
+from .ddl import ensure_schema
+from .ledger import record_collection
+from .qfq_backfill import (
+    REFRESH_TOOL,
+    _adapter_result,
+    _is_test_database,
+    business_hash,
+    database_name,
+    lock_qfq_stock,
+    resolve_end,
+    validate_qfq_payload,
+)
+
+WEEKLY_FREQUENCY = "w"
+# 周线窗口与 stock_daily_qfq 可用窗口同窗（ADR 0030 §1 / spec #354 §1）。
+WEEKLY_DEFAULT_START = "20120101"
+SECTION = "stock_weekly_qfq"
+
+SOURCE_LOCAL_DERIVED = "local_derived"
+SOURCE_UPSTREAM_WEEKLY = "upstream_weekly"
+
+STAGE_REFRESH = "weekly_refresh"
+STAGE_LOCAL_DERIVED = "weekly_local_derived"
+STAGE_UPSTREAM_REPLACED = "weekly_upstream_replaced"
+STAGE_LOCAL_BATCH = "weekly_local_derive"
+STAGE_CATCHUP = "weekly_catchup"
+STAGE_DUAL_SOURCE = "weekly_dual_source"
+
+COLUMNS = (
+    "stock_code", "trade_date", "open", "high", "low", "close", "preclose",
+    "volume", "amount", "adjustflag", "turnover_rate", "change_percent",
+    "tradestatus", "is_st", "source", "value_origin", "qfq_anchor_date",
+    "adjustment_status",
+)
+
+_CLASSIFY_SQL = (
+    "SELECT count(*),"
+    " count(*) FILTER (WHERE adjustflag=3),"
+    " count(*) FILTER (WHERE adjustment_status IS NOT NULL),"
+    " max(qfq_anchor_date), min(trade_date), max(trade_date)"
+    " FROM stock_daily_qfq"
+    " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+)
+
+_CLASSIFY_BATCH_SQL = (
+    "SELECT stock_code, count(*),"
+    " count(*) FILTER (WHERE adjustflag=3),"
+    " count(*) FILTER (WHERE adjustment_status IS NOT NULL),"
+    " max(qfq_anchor_date), min(trade_date), max(trade_date)"
+    " FROM stock_daily_qfq"
+    " WHERE trade_date BETWEEN %s AND %s"
+)
+
+# 来源 A 聚合：自然周按 Postgres `date_trunc('week', ...)`（周一起）。
+# 日线窗口 [derive_start, end] 供输入；输出只保留 max(trade_date) 落在
+# [output_start, end] 的周（追赶场景避免半周边界周）。参数顺序：
+# (stock_code, derive_start, end, output_start, end)。
+_DERIVED_SELECT = """
+WITH daily AS (
+    SELECT
+        stock_code, trade_date, open, high, low, close, preclose,
+        volume, amount, turnover_rate, qfq_anchor_date,
+        date_trunc('week', to_date(trade_date, 'YYYYMMDD')) AS week_start
+    FROM stock_daily_qfq
+    WHERE stock_code = %s AND trade_date BETWEEN %s AND %s
+),
+grouped AS (
+    SELECT
+        stock_code,
+        week_start,
+        max(trade_date) AS trade_date,
+        (array_agg(open ORDER BY trade_date ASC))[1] AS open,
+        max(high) AS high,
+        min(low) AS low,
+        (array_agg(close ORDER BY trade_date DESC))[1] AS close,
+        (array_agg(preclose ORDER BY trade_date ASC))[1] AS first_preclose,
+        COALESCE(sum(volume), 0) AS volume,
+        COALESCE(sum(amount), 0) AS amount,
+        COALESCE(sum(turnover_rate), 0) AS turnover_rate,
+        max(qfq_anchor_date) AS qfq_anchor_date
+    FROM daily
+    GROUP BY stock_code, week_start
+)
+SELECT
+    stock_code,
+    trade_date,
+    open,
+    high,
+    low,
+    close,
+    volume,
+    amount,
+    turnover_rate,
+    CASE
+        WHEN first_preclose IS NULL OR first_preclose = 0 THEN NULL
+        ELSE ((close - first_preclose) / first_preclose * 100)::double precision
+    END AS change_percent,
+    qfq_anchor_date
+FROM grouped
+WHERE trade_date BETWEEN %s AND %s
+ORDER BY trade_date
+"""
+
+_INSERT_DERIVED_SQL = (
+    "INSERT INTO stock_weekly_qfq ("
+    "stock_code, trade_date, open, high, low, close, preclose, volume, amount,"
+    " adjustflag, turnover_rate, change_percent, tradestatus, is_st, source,"
+    " value_origin, qfq_anchor_date, adjustment_status)"
+    " SELECT stock_code, trade_date, open, high, low, close, NULL, volume,"
+    " amount, 2, turnover_rate, change_percent, NULL, NULL, %s,"
+    f" '{SOURCE_LOCAL_DERIVED}', qfq_anchor_date, NULL"
+    f" FROM ({_DERIVED_SELECT}) AS derived"
+    " ORDER BY trade_date"
+    " RETURNING trade_date"
+)
+
+
+# --------------------------------------------------------------------- 分流
+
+def _classification(
+    stock_code: str,
+    start: str,
+    end: str,
+    counts: tuple[Any, Any, Any, Any, Any, Any],
+) -> dict:
+    daily_rows, mixed_rows, pending_rows, anchor, first_date, last_date = counts
+    daily = int(daily_rows or 0)
+    mixed = int(mixed_rows or 0)
+    pending = int(pending_rows or 0)
+    if mixed > 0:
+        state = "mixed_isolated"
+    elif pending > 0:
+        state = "pending"
+    elif daily == 0:
+        state = "no_daily_rows"
+    else:
+        state = "clean"
+    return {
+        "stock_code": stock_code,
+        "window_start": start,
+        "window_end": end,
+        "daily_rows": daily,
+        "mixed_rows": mixed,
+        "pending_rows": pending,
+        "state": state,
+        "source_mode": (
+            SOURCE_UPSTREAM_WEEKLY if state == "mixed_isolated"
+            else SOURCE_LOCAL_DERIVED if state == "clean"
+            else None
+        ),
+        "daily_anchor": str(anchor) if anchor is not None else None,
+        "first_daily_date": first_date,
+        "last_daily_date": last_date,
+    }
+
+
+def _classify_cursor(
+    cur, stock_code: str, start: str, end: str
+) -> dict:
+    cur.execute(_CLASSIFY_SQL, (stock_code, start, end))
+    return _classification(stock_code, start, end, cur.fetchone())
+
+
+def classify_daily_window(
+    conn, stock_code: str, start: str, end: str
+) -> dict:
+    """单票窗口日线 qfq 分流结论（只读）：clean / mixed_isolated / pending /
+    no_daily_rows；`source_mode` 给出来源 A/B 或 None（pending）。"""
+    window_start = normalize_date(start)
+    window_end = normalize_date(end)
+    with conn.cursor() as cur:
+        return _classify_cursor(cur, stock_code, window_start, window_end)
+
+
+def classify_daily_windows(
+    conn,
+    *,
+    codes: Sequence[str] | None = None,
+    start: str = WEEKLY_DEFAULT_START,
+    end: str = WEEKLY_DEFAULT_START,
+) -> list[dict]:
+    """窗口内全部（或指定）股票的日线 qfq 分流结论，按 stock_code 升序。"""
+    window_start = normalize_date(start)
+    window_end = normalize_date(end)
+    requested: list[str] | None = None
+    if codes is not None:
+        requested = sorted({str(code).strip() for code in codes if str(code).strip()})
+    with conn.cursor() as cur:
+        if requested is not None:
+            if not requested:
+                return []
+            cur.execute(
+                "SELECT stock_code, count(*),"
+                " count(*) FILTER (WHERE adjustflag=3),"
+                " count(*) FILTER (WHERE adjustment_status IS NOT NULL),"
+                " max(qfq_anchor_date), min(trade_date), max(trade_date)"
+                " FROM stock_daily_qfq"
+                " WHERE trade_date BETWEEN %s AND %s AND stock_code = ANY(%s)"
+                " GROUP BY stock_code ORDER BY stock_code",
+                (window_start, window_end, requested),
+            )
+        else:
+            cur.execute(
+                _CLASSIFY_BATCH_SQL + " GROUP BY stock_code ORDER BY stock_code",
+                (window_start, window_end),
+            )
+        result = [
+            _classification(row[0], window_start, window_end, row[1:])
+            for row in cur.fetchall()
+        ]
+    if requested is not None:
+        seen = {item["stock_code"] for item in result}
+        for code in requested:
+            if code not in seen:
+                result.append(
+                    _classification(
+                        code, window_start, window_end, (0, 0, 0, None, None, None)
+                    )
+                )
+        result.sort(key=lambda item: item["stock_code"])
+    return result
+
+
+# ------------------------------------------------------------- 来源 A（纯 SQL）
+
+def derive_weekly_rows(
+    conn,
+    stock_code: str,
+    *,
+    start: str,
+    end: str | None = None,
+    derive_start: str | None = None,
+    now: datetime | None = None,
+) -> list[dict]:
+    """纯 SQL 读出单票的周线派生行（不写库）；不判分流、不触达上游。
+
+    返回列：`stock_code, trade_date, open, high, low, close, volume, amount,
+    turnover_rate, change_percent, qfq_anchor_date`（价格保持 Decimal）。
+    """
+    output_start = normalize_date(start)
+    end_d = (
+        resolve_end(end, now=now) if end is not None else today_str(now)
+    )
+    input_start = normalize_date(derive_start) if derive_start else output_start
+    columns = (
+        "stock_code", "trade_date", "open", "high", "low", "close", "volume",
+        "amount", "turnover_rate", "change_percent", "qfq_anchor_date",
+    )
+    with conn.cursor() as cur:
+        cur.execute(
+            _DERIVED_SELECT, (stock_code, input_start, end_d, output_start, end_d)
+        )
+        return [dict(zip(columns, row)) for row in cur.fetchall()]
+
+
+def _blocked_local(
+    classification: dict,
+    *,
+    stock_code: str,
+    start: str,
+    end: str,
+    error_kind: str,
+    disclosure: str,
+) -> dict:
+    return {
+        "ok": False,
+        "status": "blocked",
+        "stage": STAGE_REFRESH,
+        "job": REFRESH_TOOL,
+        "frequency": WEEKLY_FREQUENCY,
+        "stock_code": stock_code,
+        "start": start,
+        "end": end,
+        "value_origin": None,
+        "source_mode": None,
+        "rows_written": 0,
+        "rows_deleted": 0,
+        "requests": 0,
+        "error_kind": error_kind,
+        "error": disclosure,
+        "disclosure": [disclosure],
+        "classification": classification,
+    }
+
+
+def derive_weekly_for_stock(
+    conn,
+    stock_code: str,
+    *,
+    start: str,
+    end: str,
+    derive_start: str | None = None,
+    source: str = SOURCE_LOCAL_DERIVED,
+) -> dict:
+    """来源 A：对干净票在单事务内替换 `[start, end]` 的周线派生行。
+
+    非干净票不派生、不写，返回结构化 blocked：`pending` → `pending_blocked`；
+    `mixed_isolated` → `mixed_isolated_source_b_required`（由来源 B 承接）；
+    `no_daily_rows` → `no_daily_rows`。写库异常回滚后上抛（由调用方结构化）。
+    """
+    output_start = normalize_date(start)
+    end_d = normalize_date(end)
+    input_start = normalize_date(derive_start) if derive_start else output_start
+    dates: list[str] = []
+    deleted = 0
+    with conn:
+        with conn.cursor() as cur:
+            lock_qfq_stock(cur, stock_code)
+            classification = _classify_cursor(
+                cur, stock_code, input_start, end_d
+            )
+            if classification["state"] == "mixed_isolated":
+                return _blocked_local(
+                    classification, stock_code=stock_code,
+                    start=output_start, end=end_d,
+                    error_kind="mixed_isolated_source_b_required",
+                    disclosure=(
+                        "日线窗口含 adjustflag=3 混合隔离行，来源 A 不派生；"
+                        "该票周线由来源 B（上游直连）承接"
+                    ),
+                )
+            if classification["state"] == "pending":
+                return _blocked_local(
+                    classification, stock_code=stock_code,
+                    start=output_start, end=end_d,
+                    error_kind="pending_blocked",
+                    disclosure=(
+                        "日线 qfq 存在 adjustment_status pending，"
+                        "周线不派生、不写入"
+                    ),
+                )
+            if classification["state"] == "no_daily_rows":
+                return _blocked_local(
+                    classification, stock_code=stock_code,
+                    start=output_start, end=end_d,
+                    error_kind="no_daily_rows",
+                    disclosure="窗口内无 stock_daily_qfq 日线行，无法分流/派生",
+                )
+            cur.execute(
+                "DELETE FROM stock_weekly_qfq"
+                " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s",
+                (stock_code, output_start, end_d),
+            )
+            deleted = cur.rowcount
+            cur.execute(
+                _INSERT_DERIVED_SQL,
+                (source, stock_code, input_start, end_d, output_start, end_d),
+            )
+            dates = [str(row[0]) for row in cur.fetchall()]
+    if dates:
+        record_collection(
+            conn,
+            trade_date=dates[-1],
+            section=SECTION,
+            status="ok",
+            source=source,
+            rows=len(dates),
+            detail=(
+                f"weekly local_derived code={stock_code}"
+                f" {output_start}~{end_d} weeks={len(dates)}"
+                f" anchor={classification['daily_anchor']}"
+            ),
+        )
+    return {
+        "ok": True,
+        "status": "ok",
+        "stage": STAGE_LOCAL_DERIVED,
+        "job": REFRESH_TOOL,
+        "frequency": WEEKLY_FREQUENCY,
+        "value_origin": SOURCE_LOCAL_DERIVED,
+        "source_mode": SOURCE_LOCAL_DERIVED,
+        "stock_code": stock_code,
+        "source": source,
+        "start": output_start,
+        "derive_start": input_start,
+        "end": end_d,
+        "rows_written": len(dates),
+        "rows_deleted": int(deleted),
+        "trade_dates": dates,
+        "first_date": dates[0] if dates else None,
+        "last_date": dates[-1] if dates else None,
+        "qfq_anchor_date": classification["daily_anchor"],
+        "daily_state": classification["state"],
+        "classification": classification,
+        "requests": 0,
+        "pages": 0,
+        "disclosure": [
+            "周线来源 A（local_derived）：由 stock_daily_qfq 本地 SQL 聚合派生"
+            "（0 上游请求）；换手率求和与区间涨跌幅为本地计算口径"
+        ],
+    }
+
+
+# ------------------------------------------------------- 来源 B（上游整票替换）
+
+def _fetch_error_kind(exc: Exception) -> str:
+    return "unsupported" if fetch_failure_kind(exc) == "unsupported" else "fetch_failed"
+
+
+def _upstream_failure(
+    stock_code: str,
+    *,
+    start: str,
+    end: str,
+    source: str,
+    error_kind: str,
+    error: str,
+    requests: int,
+    pages: int,
+    errors: Sequence[str] = (),
+    completeness: str | None = None,
+) -> dict:
+    return {
+        "ok": False,
+        "status": "error",
+        "stage": STAGE_REFRESH,
+        "job": REFRESH_TOOL,
+        "frequency": WEEKLY_FREQUENCY,
+        "stock_code": stock_code,
+        "start": start,
+        "end": end,
+        "source": source,
+        "value_origin": SOURCE_UPSTREAM_WEEKLY,
+        "source_mode": SOURCE_UPSTREAM_WEEKLY,
+        "rows_written": 0,
+        "requests": requests,
+        "pages": pages,
+        "error_kind": error_kind,
+        "error": error,
+        "errors": list(errors)[:20],
+        "completeness": completeness,
+        "disclosure": [
+            f"周线来源 B 上游响应被拒绝（{error_kind}）：旧周线行保持不变、不部分放行"
+        ],
+    }
+
+
+def _target_upstream_rows(
+    stock_code: str, source: str, mapped_rows: Sequence[dict]
+) -> list[dict]:
+    return [
+        {
+            "stock_code": stock_code,
+            "trade_date": str(row["trade_date"]),
+            "open": _decimal(row.get("open")),
+            "high": _decimal(row.get("high")),
+            "low": _decimal(row.get("low")),
+            "close": _decimal(row.get("close")),
+            "preclose": None,
+            "volume": row.get("volume"),
+            "amount": row.get("amount"),
+            "adjustflag": int(row["adjustflag"]),
+            "turnover_rate": row.get("turnover_rate"),
+            "change_percent": row.get("change_percent"),
+            "tradestatus": None,
+            "is_st": None,
+            "source": source,
+            "value_origin": SOURCE_UPSTREAM_WEEKLY,
+            "qfq_anchor_date": None,
+            "adjustment_status": None,
+        }
+        for row in mapped_rows
+    ]
+
+
+def refresh_weekly_from_upstream(
+    conn,
+    adapter: Any,
+    stock_code: str,
+    *,
+    start: str,
+    end: str,
+    source: str | None = None,
+) -> dict:
+    """来源 B：单票上游周线完整响应 → 校验 → 单事务整票替换。
+
+    混合规则/完整性/失败一律不写：`DELETE FROM stock_weekly_qfq WHERE
+    stock_code=%s` 与批量 INSERT 在同一个事务，异常回滚后旧行原样保留。
+    """
+    window_start = normalize_date(start)
+    window_end = normalize_date(end)
+    source_name = source or str(getattr(adapter, "name", "") or "baostock")
+    try:
+        payload = _adapter_result(
+            adapter, stock_code, window_start, window_end,
+            frequency=WEEKLY_FREQUENCY,
+        )
+    except Exception as exc:  # noqa: BLE001 - 上游失败结构化（失败保留旧版本）
+        return _upstream_failure(
+            stock_code, start=window_start, end=window_end, source=source_name,
+            error_kind=_fetch_error_kind(exc), error=str(exc),
+            requests=1, pages=0,
+        )
+    fields = list(payload["fields"])
+    raw_rows = list(payload["raw_rows"])
+    mapped_rows = list(payload["rows"])
+    pages = int(payload["pages"])
+
+    mixed_rows = [
+        row for row in mapped_rows if str(row.get("adjustflag")) == "3"
+    ]
+    if mixed_rows:
+        return _upstream_failure(
+            stock_code, start=window_start, end=window_end, source=source_name,
+            error_kind="mixed_adjustflag_response",
+            error=(
+                f"上游周线响应含 {len(mixed_rows)} 行 adjustflag=3 混合窗口；"
+                "整票拒绝写入，旧行保留"
+            ),
+            requests=1, pages=pages,
+        )
+
+    validation = validate_qfq_payload(
+        stock_code=stock_code,
+        start=window_start,
+        end=window_end,
+        source=source_name,
+        fields=fields,
+        raw_rows=raw_rows,
+        mapped_rows=mapped_rows,
+        pages=pages,
+        frequency=WEEKLY_FREQUENCY,
+    )
+    if not validation["ok"]:
+        errors = list(validation["errors"])
+        error_kind = str(validation["error_kind"] or "invalid_response")
+        if any("adjustflag" in item for item in errors):
+            error_kind = "mixed_adjustflag_response"
+        return _upstream_failure(
+            stock_code, start=window_start, end=window_end, source=source_name,
+            error_kind=error_kind,
+            error="; ".join(errors)[:500] or "上游周线响应校验失败",
+            requests=1, pages=pages, errors=errors,
+            completeness=validation.get("completeness"),
+        )
+
+    target_rows = _target_upstream_rows(
+        stock_code, source_name, validation["rows"]
+    )
+    target_hash = business_hash(target_rows, WEEKLY_FREQUENCY)
+    dates = [row["trade_date"] for row in target_rows]
+    values = [[row[column] for column in COLUMNS] for row in target_rows]
+    template = "(" + ", ".join(["%s"] * len(COLUMNS)) + ")"
+    deleted = 0
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                lock_qfq_stock(cur, stock_code)
+                cur.execute(
+                    "SELECT count(*) FROM stock_weekly_qfq WHERE stock_code=%s",
+                    (stock_code,),
+                )
+                previous_rows = int(cur.fetchone()[0])
+                cur.execute(
+                    "DELETE FROM stock_weekly_qfq WHERE stock_code=%s",
+                    (stock_code,),
+                )
+                deleted = int(cur.rowcount)
+                execute_values(
+                    cur,
+                    "INSERT INTO stock_weekly_qfq ("
+                    + ", ".join(COLUMNS)
+                    + ") VALUES %s",
+                    values,
+                    template=template,
+                )
+            post_rows = select_qfq_business_rows(
+                conn, stock_code, window_start, window_end,
+                frequency=WEEKLY_FREQUENCY,
+            )
+            post_hash = business_hash(post_rows, WEEKLY_FREQUENCY)
+            if post_hash != target_hash or len(post_rows) != len(target_rows):
+                raise ValueError(
+                    "周线上游写入后回读不一致:"
+                    f" rows={len(post_rows)}/{len(target_rows)}"
+                    f" hash={post_hash}/{target_hash}"
+                )
+    except Exception as exc:  # noqa: BLE001 - 整票回滚，旧行保留
+        return _upstream_failure(
+            stock_code, start=window_start, end=window_end, source=source_name,
+            error_kind="write_failed",
+            error=f"{type(exc).__name__}: {exc}",
+            requests=1, pages=pages,
+        )
+    record_collection(
+        conn,
+        trade_date=dates[-1],
+        section=SECTION,
+        status="ok",
+        source=source_name,
+        rows=len(dates),
+        detail=(
+            f"weekly upstream_weekly code={stock_code}"
+            f" {window_start}~{window_end} rows={len(dates)}"
+            f" pages={pages} anchor=NULL"
+        ),
+    )
+    return {
+        "ok": True,
+        "status": "ok",
+        "stage": STAGE_UPSTREAM_REPLACED,
+        "job": REFRESH_TOOL,
+        "frequency": WEEKLY_FREQUENCY,
+        "value_origin": SOURCE_UPSTREAM_WEEKLY,
+        "source_mode": SOURCE_UPSTREAM_WEEKLY,
+        "stock_code": stock_code,
+        "source": source_name,
+        "start": window_start,
+        "end": window_end,
+        "rows_written": len(target_rows),
+        "rows_deleted": deleted,
+        "previous_rows": previous_rows,
+        "trade_dates": dates,
+        "first_date": dates[0],
+        "last_date": dates[-1],
+        "qfq_anchor_date": None,
+        "adjustflag": 2,
+        "target_hash": target_hash,
+        "requests": 1,
+        "pages": pages,
+        "completeness": validation.get("completeness"),
+        "disclosure": [
+            "周线来源 B（upstream_weekly）：上游 frequency=w adjustflag=2 完整响应"
+            "整票替换全部旧周线行",
+            "qfq_anchor_date 置 NULL（上游周线无日线锚，不继承日线 pending/锚）",
+        ],
+    }
+
+
+# ---------------------------------------------------------- 批量本地重算
+
+def recompute_weekly_from_daily(
+    conn,
+    *,
+    codes: Sequence[str] | None = None,
+    start: str = WEEKLY_DEFAULT_START,
+    end: str | None = None,
+    derive_start: str | None = None,
+    classify_start: str | None = None,
+    now: datetime | None = None,
+    progress: Callable[[dict], None] | None = None,
+) -> dict:
+    """批量纯 SQL 本地重算干净票的周线（0 上游请求，混合/pending 只披露不写）。
+
+    混合隔离票不派生（由来源 B 单独承接，本函数不调用上游）；pending 票不写；
+    `derive_start` 可把跨窗口边界周的日线输入扩展到该周周一，但删/写窗口仍为
+    `[start, end]`。`classify_start` 给出分流判据的起点（默认同 `derive_start`）：
+    追赶场景用全历史窗口判「混合隔离 / pending」，避免窗口切片把隔离票误判为
+    干净票。
+    """
+    output_start = normalize_date(start)
+    end_d = resolve_end(end, now=now) if end is not None else today_str(now)
+    input_start = normalize_date(derive_start) if derive_start else output_start
+    if output_start > end_d:
+        return {
+            "status": "error",
+            "stage": STAGE_LOCAL_BATCH,
+            "frequency": WEEKLY_FREQUENCY,
+            "error": f"start({output_start}) 晚于 end({end_d})",
+            "error_kind": "invalid_window",
+            "requests": 0,
+            "rows_written": 0,
+            "rows_deleted": 0,
+            "stocks_written": 0,
+            "failures": [],
+        }
+    if classify_start is not None:
+        requested_codes = (
+            sorted({str(code).strip() for code in codes if str(code).strip()})
+            if codes is not None else None
+        )
+        with conn.cursor() as cur:
+            if requested_codes is not None:
+                if not requested_codes:
+                    candidates: list[str] = []
+                else:
+                    cur.execute(
+                        "SELECT DISTINCT stock_code FROM stock_daily_qfq"
+                        " WHERE trade_date BETWEEN %s AND %s"
+                        " AND stock_code = ANY(%s) ORDER BY stock_code",
+                        (input_start, end_d, requested_codes),
+                    )
+                    candidates = sorted(
+                        set(row[0] for row in cur.fetchall()) | set(requested_codes)
+                    )
+            else:
+                cur.execute(
+                    "SELECT DISTINCT stock_code FROM stock_daily_qfq"
+                    " WHERE trade_date BETWEEN %s AND %s ORDER BY stock_code",
+                    (input_start, end_d),
+                )
+                candidates = [row[0] for row in cur.fetchall()]
+        classifications = classify_daily_windows(
+            conn, codes=candidates, start=normalize_date(classify_start),
+            end=end_d,
+        )
+    else:
+        classifications = classify_daily_windows(
+            conn, codes=codes, start=input_start, end=end_d
+        )
+    counts = {"clean": 0, "mixed_isolated": 0, "pending": 0, "no_daily_rows": 0}
+    mixed_codes: list[dict] = []
+    pending_codes: list[dict] = []
+    no_daily_codes: list[str] = []
+    clean_codes: list[str] = []
+    for item in classifications:
+        counts[item["state"]] = counts.get(item["state"], 0) + 1
+        if item["state"] == "mixed_isolated":
+            mixed_codes.append({
+                "stock_code": item["stock_code"],
+                "mixed_rows": item["mixed_rows"],
+            })
+        elif item["state"] == "pending":
+            pending_codes.append({
+                "stock_code": item["stock_code"],
+                "pending_rows": item["pending_rows"],
+            })
+        elif item["state"] == "no_daily_rows":
+            no_daily_codes.append(item["stock_code"])
+        else:
+            clean_codes.append(item["stock_code"])
+
+    derived: list[dict] = []
+    failures: list[dict] = []
+    rows_written = 0
+    rows_deleted = 0
+    total = len(clean_codes)
+    for index, stock_code in enumerate(clean_codes, 1):
+        try:
+            result = derive_weekly_for_stock(
+                conn, stock_code, start=output_start, end=end_d,
+                derive_start=input_start,
+            )
+        except Exception as exc:  # noqa: BLE001 - 单票失败隔离
+            failures.append({
+                "stock_code": stock_code,
+                "stage": "deriving",
+                "error_kind": "unexpected",
+                "error": f"{type(exc).__name__}: {exc}",
+            })
+            continue
+        if not result["ok"]:
+            failures.append({
+                "stock_code": stock_code,
+                "stage": result.get("stage") or STAGE_LOCAL_BATCH,
+                "error_kind": result.get("error_kind") or "blocked",
+                "error": result.get("error") or "",
+            })
+            continue
+        rows_written += int(result["rows_written"])
+        rows_deleted += int(result["rows_deleted"])
+        if result["rows_written"]:
+            derived.append({
+                "stock_code": stock_code,
+                "rows_written": result["rows_written"],
+                "first_date": result["first_date"],
+                "last_date": result["last_date"],
+                "qfq_anchor_date": result["qfq_anchor_date"],
+            })
+        if progress is not None:
+            progress({
+                "index": index,
+                "total": total,
+                "stock_code": stock_code,
+                "rows_written": result["rows_written"],
+            })
+
+    disclosure = [
+        "周线来源 A 本地计算口径（换手率求和 / 区间涨跌幅公式），"
+        "不声称与上游周线恒等（#346 仅 7 个非假期周样本）"
+    ]
+    if mixed_codes:
+        disclosure.append(
+            f"{len(mixed_codes)} 只混合隔离票（窗口含 adjustflag=3）不派生；"
+            "来源 B 经 qfq-refresh --frequency w 逐票上游整票替换"
+        )
+    if pending_codes:
+        disclosure.append(
+            f"{len(pending_codes)} 只日线 pending 票不派生、不写"
+        )
+    if no_daily_codes:
+        disclosure.append(f"{len(no_daily_codes)} 只窗口内无日线行，未派生")
+    if failures:
+        status = "partial_error" if (derived or rows_written) else "error"
+    else:
+        status = "ok"
+    return {
+        "status": status,
+        "stage": STAGE_LOCAL_BATCH,
+        "frequency": WEEKLY_FREQUENCY,
+        "start": output_start,
+        "derive_start": input_start,
+        "end": end_d,
+        "value_origin": SOURCE_LOCAL_DERIVED,
+        "requests": 0,
+        "rows_written": rows_written,
+        "rows_deleted": rows_deleted,
+        "stocks_written": len(derived),
+        "classified": counts,
+        "derived": derived,
+        "mixed_codes": mixed_codes,
+        "pending_codes": pending_codes,
+        "no_daily_codes": no_daily_codes,
+        "failures": failures,
+        "disclosure": disclosure,
+    }
+
+
+# ------------------------------------------------------------ adapter 选择
+
+def _configure_real_throttle(throttle: float | None) -> None:
+    from qstock_core.runtime.baostock_api import BaostockApi
+    from qstock_core.runtime.baostock_throttle import ThrottlePolicy
+
+    policy = (
+        None if throttle == 0
+        else ThrottlePolicy.fixed(throttle, seed=0)
+        if throttle is not None
+        else ThrottlePolicy.default(seed=0)
+    )
+    BaostockApi.get(throttle_policy=policy)
+
+
+def _pick_adapter(
+    adapters: Sequence[Any] | None, throttle: float | None
+) -> Any:
+    if adapters is not None:
+        if not adapters:
+            raise ValueError("adapters 不能为空")
+        return adapters[0]
+    from .adapters import default_qfq_adapters
+
+    _configure_real_throttle(throttle)
+    return default_qfq_adapters()[0]
+
+
+# --------------------------------------------------------- 单票周线刷新
+
+def _refresh_error(
+    error: str, *, error_kind: str, stock_code: str | None = None,
+    start: str | None = None, end: str | None = None,
+) -> dict:
+    return {
+        "ok": False,
+        "status": "error",
+        "stage": STAGE_REFRESH,
+        "job": REFRESH_TOOL,
+        "frequency": WEEKLY_FREQUENCY,
+        "stock_code": stock_code,
+        "start": start,
+        "end": end,
+        "value_origin": None,
+        "source_mode": None,
+        "rows_written": 0,
+        "requests": 0,
+        "error": error,
+        "error_kind": error_kind,
+        "disclosure": [],
+    }
+
+
+def _write_summary(report_dir: str | None, payload: dict) -> None:
+    if not report_dir:
+        return
+    import json
+
+    path = Path(report_dir)
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "summary.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, default=str) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _pending_statuses(
+    conn, stock_code: str, start: str, end: str
+) -> list[str]:
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT DISTINCT adjustment_status FROM stock_daily_qfq"
+            " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+            " AND adjustment_status IS NOT NULL ORDER BY adjustment_status",
+            (stock_code, start, end),
+        )
+        return [str(row[0]) for row in cur.fetchall()]
+
+
+def run_weekly_refresh(
+    *,
+    code: str,
+    end: str | None = None,
+    reason: str | None = None,
+    start: str | None = None,
+    report_dir: str | None = None,
+    throttle: float | None = None,
+    max_runtime_seconds: int | None = None,
+    resume: bool = False,
+    backup_dir: str | None = None,
+    adapters: Sequence[Any] | None = None,
+    now: datetime | None = None,
+    budget_provider: Callable[[], dict | None] | None = None,
+    progress: Callable[[dict], None] | None = None,
+) -> dict:
+    """`qfq-refresh --frequency w --code ...`：按日线状态分流到来源 A/B。"""
+    del max_runtime_seconds, backup_dir, budget_provider  # 单票有界操作无需运行时上限
+    import json
+
+    if resume:
+        if not report_dir:
+            return _refresh_error(
+                "--resume 需要 --report-dir", error_kind="invalid_args"
+            )
+        summary_path = Path(report_dir) / "summary.json"
+        if not summary_path.exists():
+            return _refresh_error(
+                f"resume 缺少运行工件: {summary_path}",
+                error_kind="resume_manifest_required",
+            )
+        try:
+            stored = json.loads(summary_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return _refresh_error(
+                f"resume 工件不可读: {exc}", error_kind="resume_manifest_required"
+            )
+        if stored.get("status") != "ok":
+            return {
+                **stored,
+                "resumed": True,
+                "error_kind": stored.get("error_kind") or "resume_not_completed",
+                "error": "前次周线刷新未成功；单票刷新幂等无断点，请新建运行",
+            }
+        return {**stored, "resumed": True, "requests": 0}
+
+    stock_code = str(code or "").strip()
+    if not stock_code:
+        return _refresh_error(
+            "qfq-refresh --frequency w 必须提供 --code", error_kind="invalid_args"
+        )
+    if throttle is not None and (
+        not math.isfinite(throttle) or throttle < 0
+    ):
+        return _refresh_error(
+            "throttle 必须是有限的非负数", error_kind="invalid_args",
+            stock_code=stock_code,
+        )
+    if is_bse_code(stock_code):
+        return _refresh_error(
+            f"baostock 不支持北交所代码 {stock_code}（4/8/9 开头）",
+            error_kind="unsupported", stock_code=stock_code,
+        )
+    try:
+        start_d = normalize_date(start) if start else WEEKLY_DEFAULT_START
+        end_d = resolve_end(end, now=now) if end is not None else today_str(now)
+        if start_d > end_d:
+            raise ValueError(f"start({start_d}) 晚于 end({end_d})")
+    except ValueError as exc:
+        return _refresh_error(
+            str(exc), error_kind="invalid_args", stock_code=stock_code
+        )
+    conn, err = connect()
+    if err:
+        return _refresh_error(
+            err, error_kind="db_unavailable", stock_code=stock_code,
+            start=start_d, end=end_d,
+        )
+    try:
+        db = database_name(conn)
+        if not _is_test_database(db) and not is_production_enabled():
+            return _refresh_error(
+                f"目标库 {db} 不是 qstock_test*，且未启用生产写；零上游、零写入退出",
+                error_kind="production_disabled", stock_code=stock_code,
+                start=start_d, end=end_d,
+            )
+        try:
+            ensure_schema(conn)
+        except Exception as exc:  # noqa: BLE001
+            return _refresh_error(
+                f"建表失败: {exc}", error_kind="schema_failed",
+                stock_code=stock_code, start=start_d, end=end_d,
+            )
+        classification = classify_daily_window(conn, stock_code, start_d, end_d)
+        state = classification["state"]
+        if state == "pending":
+            statuses = _pending_statuses(conn, stock_code, start_d, end_d)
+            disclosure = (
+                f"日线 qfq 存在 {classification['pending_rows']} 行"
+                f" adjustment_status pending（{', '.join(statuses)}）；"
+                "周线不派生、不写入"
+            )
+            result: dict[str, Any] = {
+                "ok": False,
+                "status": "blocked",
+                "stage": STAGE_REFRESH,
+                "job": REFRESH_TOOL,
+                "frequency": WEEKLY_FREQUENCY,
+                "stock_code": stock_code,
+                "start": start_d,
+                "end": end_d,
+                "value_origin": None,
+                "source_mode": None,
+                "rows_written": 0,
+                "requests": 0,
+                "daily_state": state,
+                "classification": classification,
+                "pending_rows": classification["pending_rows"],
+                "pending_statuses": statuses,
+                "error": disclosure,
+                "error_kind": "pending_blocked",
+                "disclosure": [disclosure],
+                "mixed_isolated": False,
+            }
+        elif state == "no_daily_rows":
+            disclosure = "窗口内无 stock_daily_qfq 日线行，无法分流/派生、不写"
+            result = {
+                "ok": False,
+                "status": "error",
+                "stage": STAGE_REFRESH,
+                "job": REFRESH_TOOL,
+                "frequency": WEEKLY_FREQUENCY,
+                "stock_code": stock_code,
+                "start": start_d,
+                "end": end_d,
+                "value_origin": None,
+                "source_mode": None,
+                "rows_written": 0,
+                "requests": 0,
+                "daily_state": state,
+                "classification": classification,
+                "error": disclosure,
+                "error_kind": "no_daily_rows",
+                "disclosure": [disclosure],
+                "mixed_isolated": False,
+            }
+        elif state == "clean":
+            result = derive_weekly_for_stock(
+                conn, stock_code, start=start_d, end=end_d,
+                source=SOURCE_LOCAL_DERIVED,
+            )
+        else:  # mixed_isolated → 来源 B 上游直取（来源 A 门禁不拦截）
+            try:
+                adapter = _pick_adapter(adapters, throttle)
+            except ValueError as exc:
+                return _refresh_error(
+                    str(exc), error_kind="invalid_args",
+                    stock_code=stock_code, start=start_d, end=end_d,
+                )
+            result = refresh_weekly_from_upstream(
+                conn, adapter, stock_code, start=start_d, end=end_d,
+                source=str(getattr(adapter, "name", "") or "baostock"),
+            )
+        result.update({
+            "job": REFRESH_TOOL,
+            "frequency": WEEKLY_FREQUENCY,
+            "daily_state": state,
+            "mixed_isolated": state == "mixed_isolated",
+            "classification": classification,
+            "reason": reason,
+            "resumed": False,
+            "params": {
+                "code": stock_code,
+                "start": start_d,
+                "end": end_d,
+                "reason": reason,
+                "frequency": WEEKLY_FREQUENCY,
+            },
+        })
+        result.setdefault("value_origin", None)
+        result.setdefault("source_mode", None)
+        _write_summary(report_dir, result)
+        if progress is not None:
+            progress({
+                "stage": result.get("stage"),
+                "stock_code": stock_code,
+                "state": state,
+                "rows_written": result.get("rows_written", 0),
+            })
+        return result
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------------- 周线有界追赶
+
+def _day_after(yyyymmdd: str) -> str:
+    return (
+        datetime.strptime(yyyymmdd, "%Y%m%d") + timedelta(days=1)
+    ).strftime("%Y%m%d")
+
+
+def _week_monday(yyyymmdd: str) -> str:
+    day = datetime.strptime(yyyymmdd, "%Y%m%d").date()
+    return (day - timedelta(days=day.weekday())).strftime("%Y%m%d")
+
+
+def run_weekly_catchup(
+    *,
+    end: str,
+    report_dir: str | None = None,
+    backup_path: str | None = None,
+    restore_baseline: str | None = None,
+    max_runtime_seconds: int | None = None,
+    resume: bool = False,
+    codes: Sequence[str] | None = None,
+    now: datetime | None = None,
+) -> dict:
+    """`qfq-catchup --frequency w`：有界本地重算清洁票周线，绝不写日线表。
+
+    起点：提供 `restore_baseline`（schema 2、status ok）时取基线日次日，否则按
+    周线默认窗口 `20120101` 全窗重算（并在 disclosure 显式披露）。删/写窗口为
+    `[start, end]`；跨 `start` 的自然周按**完整周**（周一至 end）重算，避免半周
+    聚合。混合隔离票与 pending 票不写、披露；本入口**不发任何上游请求**。
+    """
+    import json
+
+    try:
+        end_d = normalize_date(end)
+    except ValueError as exc:
+        return {
+            "status": "error", "stage": STAGE_CATCHUP, "job": "qfq-catchup",
+            "frequency": WEEKLY_FREQUENCY, "error": str(exc),
+            "error_kind": "invalid_args", "requests": 0, "rows_written": 0,
+        }
+    disclosure: list[str] = []
+    baseline_date: str | None = None
+    start_d = WEEKLY_DEFAULT_START
+    if restore_baseline:
+        from .qfq_restore_baseline import load_restore_baseline
+
+        loaded = load_restore_baseline(restore_baseline, require_source=False)
+        if loaded["status"] != "ok":
+            return {
+                **loaded,
+                "status": "error", "stage": STAGE_CATCHUP,
+                "job": "qfq-catchup", "frequency": WEEKLY_FREQUENCY,
+                "requests": 0, "rows_written": 0,
+            }
+        baseline_date = str(loaded["baseline"]["baseline_date"])
+        start_d = _day_after(baseline_date)
+    else:
+        disclosure.append(
+            "未提供 restore_baseline：周线追赶按默认窗口"
+            f" {WEEKLY_DEFAULT_START}~{end_d} 全窗本地重算"
+        )
+    if start_d > end_d:
+        return {
+            "status": "error", "stage": STAGE_CATCHUP, "job": "qfq-catchup",
+            "frequency": WEEKLY_FREQUENCY, "start": start_d, "end": end_d,
+            "baseline_date": baseline_date,
+            "error": f"追赶窗口为空或反向: {start_d}~{end_d}",
+            "error_kind": "invalid_window", "requests": 0, "rows_written": 0,
+            "disclosure": disclosure,
+        }
+    summary_path = (
+        Path(report_dir) / "summary.json" if report_dir else None
+    )
+    if resume and summary_path is not None and summary_path.exists():
+        try:
+            stored = json.loads(summary_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            stored = None
+        if (
+            isinstance(stored, dict)
+            and stored.get("status") == "ok"
+            and stored.get("frequency") == WEEKLY_FREQUENCY
+            and stored.get("end") == end_d
+        ):
+            return {**stored, "resumed": True, "requests": 0}
+
+    derive_start_d = _week_monday(start_d)
+    conn, err = connect()
+    if err:
+        return {
+            "status": "error", "stage": STAGE_CATCHUP, "job": "qfq-catchup",
+            "frequency": WEEKLY_FREQUENCY, "error": err,
+            "error_kind": "db_unavailable", "requests": 0, "rows_written": 0,
+        }
+    try:
+        db = database_name(conn)
+        if not _is_test_database(db) and not is_production_enabled():
+            return {
+                "status": "error", "stage": STAGE_CATCHUP, "job": "qfq-catchup",
+                "frequency": WEEKLY_FREQUENCY,
+                "error": (
+                    f"目标库 {db} 不是 qstock_test*，且未启用生产写；"
+                    "零上游、零写入退出"
+                ),
+                "error_kind": "production_disabled",
+                "requests": 0, "rows_written": 0,
+            }
+        try:
+            ensure_schema(conn)
+        except Exception as exc:  # noqa: BLE001
+            return {
+                "status": "error", "stage": STAGE_CATCHUP, "job": "qfq-catchup",
+                "frequency": WEEKLY_FREQUENCY, "error": f"建表失败: {exc}",
+                "error_kind": "schema_failed", "requests": 0, "rows_written": 0,
+            }
+        summary = recompute_weekly_from_daily(
+            conn, codes=codes, start=start_d, end=end_d,
+            derive_start=derive_start_d, classify_start=WEEKLY_DEFAULT_START,
+            now=now,
+        )
+    finally:
+        conn.close()
+
+    result = {
+        "status": summary["status"],
+        "stage": STAGE_CATCHUP,
+        "job": "qfq-catchup",
+        "frequency": WEEKLY_FREQUENCY,
+        "start": start_d,
+        "derive_start": derive_start_d,
+        "end": end_d,
+        "baseline_date": baseline_date,
+        "backup_path": backup_path,
+        "max_runtime_seconds": max_runtime_seconds,
+        "resumed": bool(resume),
+        "requests": 0,
+        "daily_writes": 0,
+        "write_tables": [SECTION, "collection_log"],
+        "rows_written": summary["rows_written"],
+        "rows_deleted": summary["rows_deleted"],
+        "stocks_written": summary["stocks_written"],
+        "classified": summary["classified"],
+        "mixed_codes": summary["mixed_codes"],
+        "pending_codes": summary["pending_codes"],
+        "no_daily_codes": summary["no_daily_codes"],
+        "failures": summary["failures"],
+        "disclosure": disclosure + summary["disclosure"],
+    }
+    if summary.get("error_kind"):
+        result["error_kind"] = summary["error_kind"]
+        result["error"] = summary.get("error")
+    _write_summary(report_dir, result)
+    return result
+
+
+# --------------------------------------------------- 双来源批量构建固定入口
+
+def build_weekly_dual_source(
+    *,
+    start: str = WEEKLY_DEFAULT_START,
+    end: str | None = None,
+    codes: Sequence[str] | None = None,
+    include_upstream: bool = False,
+    adapters: Sequence[Any] | None = None,
+    throttle: float | None = None,
+    now: datetime | None = None,
+    conn: Any = None,
+    progress: Callable[[dict], None] | None = None,
+) -> dict:
+    """周线双来源批量构建固定入口（供 T6/生产 runbook 调用）。
+
+    1. 干净票：纯 SQL 本地聚合派生（0 上游请求，始终执行）；
+    2. 混合隔离票：**仅当 `include_upstream=True`** 时逐票上游 `frequency="w"`
+       `adjustflag="2"` 整票替换（并发/节奏纪律沿用串行逐票；生产执行前另立
+       备份/预检门禁）；默认 False 不静默发上游请求，状态记 `partial` 并披露；
+    3. pending 票：不写、披露。
+
+    返回合并 summary：`status` ∈ ok / partial / partial_error / error。
+    """
+    try:
+        start_d = normalize_date(start)
+        end_d = resolve_end(end, now=now) if end is not None else today_str(now)
+        if start_d > end_d:
+            raise ValueError(f"start({start_d}) 晚于 end({end_d})")
+    except ValueError as exc:
+        return {
+            "status": "error", "stage": STAGE_DUAL_SOURCE,
+            "frequency": WEEKLY_FREQUENCY, "error": str(exc),
+            "error_kind": "invalid_args", "requests": 0, "rows_written": 0,
+        }
+    own_conn = conn is None
+    connection = conn
+    if own_conn:
+        connection, err = connect()
+        if err:
+            return {
+                "status": "error", "stage": STAGE_DUAL_SOURCE,
+                "frequency": WEEKLY_FREQUENCY, "error": err,
+                "error_kind": "db_unavailable", "requests": 0,
+                "rows_written": 0,
+            }
+    try:
+        db = database_name(connection)
+        if not _is_test_database(db) and not is_production_enabled():
+            return {
+                "status": "error", "stage": STAGE_DUAL_SOURCE,
+                "frequency": WEEKLY_FREQUENCY,
+                "error": (
+                    f"目标库 {db} 不是 qstock_test*，且未启用生产写；"
+                    "零上游、零写入退出"
+                ),
+                "error_kind": "production_disabled", "requests": 0,
+                "rows_written": 0,
+            }
+        ensure_schema(connection)
+        local = recompute_weekly_from_daily(
+            connection, codes=codes, start=start_d, end=end_d, now=now,
+            progress=progress,
+        )
+        mixed_codes = [item["stock_code"] for item in local["mixed_codes"]]
+        upstream: dict[str, Any] = {
+            "skipped": not include_upstream,
+            "reason": (
+                None if include_upstream and mixed_codes
+                else "include_upstream=False" if not include_upstream
+                else "no_mixed_codes"
+            ),
+            "codes": mixed_codes,
+            "rows_written": 0,
+            "requests": 0,
+            "failures": [],
+            "results": [],
+        }
+        disclosure = list(local["disclosure"])
+        if include_upstream and mixed_codes:
+            try:
+                adapter = _pick_adapter(adapters, throttle)
+            except ValueError as exc:
+                return {
+                    "status": "error", "stage": STAGE_DUAL_SOURCE,
+                    "frequency": WEEKLY_FREQUENCY, "error": str(exc),
+                    "error_kind": "invalid_args",
+                    "requests": 0, "rows_written": 0,
+                }
+            source_name = str(getattr(adapter, "name", "") or "baostock")
+            results: list[dict] = []
+            upstream_failures: list[dict] = []
+            upstream_rows = 0
+            upstream_requests = 0
+            for stock_code in mixed_codes:
+                result = refresh_weekly_from_upstream(
+                    connection, adapter, stock_code,
+                    start=start_d, end=end_d, source=source_name,
+                )
+                upstream_requests += int(result.get("requests") or 0)
+                if result["ok"]:
+                    upstream_rows += int(result["rows_written"])
+                    results.append(result)
+                else:
+                    upstream_failures.append({
+                        "stock_code": stock_code,
+                        "stage": result.get("stage") or STAGE_DUAL_SOURCE,
+                        "error_kind": result.get("error_kind") or "failed",
+                        "error": result.get("error") or "",
+                    })
+            upstream = {
+                "skipped": False,
+                "codes": mixed_codes,
+                "rows_written": upstream_rows,
+                "requests": upstream_requests,
+                "failures": upstream_failures,
+                "results": results,
+            }
+            disclosure.append(
+                f"{len(mixed_codes)} 只混合隔离票逐票上游整票替换"
+                f"（frequency=w adjustflag=2，请求 {upstream_requests}）"
+            )
+        elif mixed_codes:
+            disclosure.append(
+                f"{len(mixed_codes)} 只混合隔离票未写（include_upstream=False）；"
+                "需显式 include_upstream=True 才发上游请求"
+            )
+        failures = list(local["failures"]) + list(upstream["failures"])
+        if failures:
+            any_success = bool(
+                local["stocks_written"] or upstream["rows_written"]
+            )
+            status = "partial_error" if any_success else "error"
+        elif mixed_codes and not include_upstream:
+            status = "partial"
+        else:
+            status = "ok"
+        return {
+            "status": status,
+            "stage": STAGE_DUAL_SOURCE,
+            "frequency": WEEKLY_FREQUENCY,
+            "start": start_d,
+            "end": end_d,
+            "value_origins": {
+                SOURCE_LOCAL_DERIVED: local["stocks_written"],
+                SOURCE_UPSTREAM_WEEKLY: len(
+                    [item for item in upstream["results"] if item["ok"]]
+                ),
+            },
+            "local": local,
+            "upstream": upstream,
+            "mixed_codes": local["mixed_codes"],
+            "pending_codes": local["pending_codes"],
+            "no_daily_codes": local["no_daily_codes"],
+            "failures": failures,
+            "requests": upstream["requests"],
+            "rows_written": local["rows_written"] + upstream["rows_written"],
+            "disclosure": disclosure,
+        }
+    finally:
+        if own_conn and connection is not None:
+            connection.close()

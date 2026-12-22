@@ -299,6 +299,8 @@ def run_minute60_catchup(**_kwargs: Any) -> dict:
     return _run(**_kwargs)
 
 
-def run_weekly_catchup(**_kwargs: Any) -> dict:
-    """T5 接缝：周线有界追赶（#366）尚未实现前明确拒绝。"""
-    return _catchup_not_implemented("w")
+def run_weekly_catchup(**kwargs: Any) -> dict:
+    """T5 周线有界追赶（#366）：干净票本地重算，实现见 weekly_qfq。"""
+    from .weekly_qfq import run_weekly_catchup as _run_weekly_catchup
+
+    return _run_weekly_catchup(**kwargs)
