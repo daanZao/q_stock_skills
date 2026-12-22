@@ -424,7 +424,7 @@ def test_minute60_backfill_commits_raw_ledger_and_readback_hash(pg_test, tmp_pat
     preflight = json.loads((run_dir / "preflight.json").read_text())
     assert preflight["frequency"] == "60"
     assert preflight["write_tables"] == [
-        "stock_minute60_raw", "qfq_backfill_commit", "collection_log",
+        "stock_minute60_raw", "stock_minute60_qfq", "qfq_backfill_commit", "collection_log",
     ]
     assert preflight["request_estimate"]["pages_estimate"] == 1.0
 

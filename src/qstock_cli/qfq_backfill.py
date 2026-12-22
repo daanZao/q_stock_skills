@@ -167,7 +167,7 @@ _FREQUENCY_CONFIGS: dict[str, FrequencyConfig] = {
             "仅作预检估算"
         ),
         write_tables=(
-            "stock_minute60_raw", "qfq_backfill_commit", "collection_log",
+            "stock_minute60_raw", "stock_minute60_qfq", "qfq_backfill_commit", "collection_log",
         ),
         value_origin=None,
     ),

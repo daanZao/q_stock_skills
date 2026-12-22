@@ -252,7 +252,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 | 生产开关 | 显式 `QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true`（未设 → `production_disabled` 零写入退出） |
 | 当前水位与行数 | 60 分钟：`SELECT count(*), min(trade_date), max(trade_date) FROM stock_minute60_raw`（及 `stock_minute60_qfq`）；周线：`stock_weekly_qfq` 与 `stock_daily_qfq` 当前最大日期/行数、混合隔离票数、pending 票数；日线当前最大日期须覆盖 60 分钟目标日（分钟 qfq 依赖日线比值） |
 | 预计断点命中与上游请求数 | 用 `--report-dir` 的 `preflight.json`（`qfq_max_date`、`checkpoints`、`request_estimate.logical_queries`/`pages_estimate`）或新建运行的 resume 矩阵估算；60 分钟全市场约 5,228 逻辑查询（单票 1 页，外推仅估算，不外推 TPS）；周线干净票 0 上游、混合票约 58 请求 |
-| 写入表 | 60 分钟：`stock_minute60_raw`、`stock_minute60_qfq`、`qfq_backfill_commit`、`collection_log`（**注意** `preflight.json` 的 `write_tables` 目前只列 `stock_minute60_raw`/`qfq_backfill_commit`/`collection_log`，实际事务同写 `stock_minute60_qfq`）；周线批量：`stock_weekly_qfq`、`collection_log`（不写提交台账） |
+| 写入表 | 60 分钟：`stock_minute60_raw`、`stock_minute60_qfq`、`qfq_backfill_commit`、`collection_log`（与 `preflight.json` 的 `write_tables` 四表清单一致；预检 `qfq_max_date` 读 `stock_minute60_raw` 最大日期作为回填水位）；周线批量：`stock_weekly_qfq`、`collection_log`（不写提交台账） |
 | 耗时上限 | 生产必填 `--max-runtime-seconds`（60 回填/刷新强制；catchup 缺省 7200；周线批量虽无缺省但执行应显式给上限），并记录到期点与 `--resume` 计划 |
 | 备份与恢复验证 | 写前用 `restore-backup --report-dir <dir>` 做全库 `pg_dump` 快照（覆盖 35 表含三新表），并在空隔离库 `restore-verify` 通过（三级检查 `status=ok`）——不得以「命令退出 0」代替恢复保真；60 回填/刷新另按 `--backup-dir` 生成 schema 2 逻辑备份（raw+qfq），并可用 `qfq-restore --dry-run` 校验；周线单票 `--backup-dir` 生成单票 schema 2 备份 |
 | 回滚方式 | 全库备份 + `pg_restore`/`restore-verify` 方案；单票/单频率逻辑备份用 `qstock-scheduler qfq-restore --backup <file>`；人工生产重置仅在停服、备份与确认后由操作者执行 `scripts/qfq_production_reset.sql`（清 5 表、保留 `stock_minute60_raw`、禁止旧 resume） |
