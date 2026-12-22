@@ -246,3 +246,57 @@ def run_incremental_acceptance(
         return {"status": "error", "stage": "incremental", "error": str(exc), "requests": summary["requests"]}
     finally:
         conn.close()
+
+
+def run_frequency_catchup(
+    *,
+    frequency: str,
+    end: str,
+    report_dir: str,
+    backup_path: str,
+    restore_baseline: str | None,
+    max_runtime_seconds: int | None,
+    resume: bool = False,
+) -> dict:
+    """非日线频率的追赶分派 seam（#364 接线；T4/T5 填实各自 hook）。
+
+    日线 `d` 继续由 scheduler 直接调用 `run_incremental_acceptance`；本入口只
+    承接 `60`/`w`，当前返回结构化 `unsupported`，不触碰日线 raw/qfq 表。
+    """
+    if frequency == "60":
+        return run_minute60_catchup(
+            end=end, report_dir=report_dir, backup_path=backup_path,
+            restore_baseline=restore_baseline,
+            max_runtime_seconds=max_runtime_seconds, resume=resume,
+        )
+    if frequency == "w":
+        return run_weekly_catchup(
+            end=end, report_dir=report_dir, backup_path=backup_path,
+            restore_baseline=restore_baseline,
+            max_runtime_seconds=max_runtime_seconds, resume=resume,
+        )
+    raise ValueError(f"不支持的 frequency: {frequency!r}")
+
+
+def _catchup_not_implemented(frequency: str) -> dict:
+    return {
+        "status": "error",
+        "stage": "unsupported",
+        "job": "qfq-catchup",
+        "frequency": frequency,
+        "error": (
+            f"qfq-catchup --frequency {frequency} 尚未实现（#365/#366 接入）；"
+            "尚无任何写入"
+        ),
+        "error_kind": "unsupported",
+    }
+
+
+def run_minute60_catchup(**_kwargs: Any) -> dict:
+    """T4 接缝：60 分钟线有界追赶（#365）尚未实现前明确拒绝。"""
+    return _catchup_not_implemented("60")
+
+
+def run_weekly_catchup(**_kwargs: Any) -> dict:
+    """T5 接缝：周线有界追赶（#366）尚未实现前明确拒绝。"""
+    return _catchup_not_implemented("w")
