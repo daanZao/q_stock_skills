@@ -1,4 +1,14 @@
-"""#250 恢复基线的生成与复验。"""
+"""#250 恢复基线的生成与复验。
+
+频率范围（#367，spec #354 / ADR 0030）：恢复基线 `schema_version=2` 只覆盖
+**日线**三表（`stock_daily_qfq` / `stock_daily_raw` / `stock_qfq_event`）与日线
+提交台账。`60` 分钟线（依赖日线比值）与 `w` 周线（日线聚合 / 混合票上游直取）
+**不纳入基线覆盖**，CLI 输出以 `frequency_scope="d"` 与
+`frequency_not_supported` 显式披露（不改变基线 JSON schema 2，兼容既有基线
+文件）；基线对齐不被当作分钟/周线覆盖证明。周线有界追赶
+（`weekly_qfq.run_weekly_catchup`）仅取基线 `baseline_date` 作本地重算起点，
+不校验、不证明 `stock_weekly_qfq` 行；其来源绑定沿基线 `source` 身份声明。
+"""
 
 from __future__ import annotations
 
@@ -18,6 +28,23 @@ from .qfq_backfill import (
     db_identity,
 )
 from qstock_core.read_model.repository import select_all_qfq_pending, select_qfq_business_rows, select_qfq_mixed_window
+
+FREQUENCY_SCOPE = "d"
+FREQUENCY_NOT_SUPPORTED: dict[str, str] = {
+    "60": (
+        "恢复基线仅覆盖日线三表；60 分钟线 qfq 依赖日线比值本地重建，"
+        "不由基线水位/哈希证明覆盖"
+    ),
+    "w": (
+        "恢复基线仅覆盖日线三表；周线为日线派生/混合票上游直取，"
+        "周线有界追赶只用 baseline_date 作本地重算起点，不证明周线覆盖"
+    ),
+}
+
+
+def frequency_scope() -> dict[str, Any]:
+    """恢复基线频率归属声明（d 覆盖；60/w 显式 not_supported）。"""
+    return {"scope": FREQUENCY_SCOPE, "not_supported": dict(FREQUENCY_NOT_SUPPORTED)}
 
 
 def _table_state(conn, table: str, date_column: str) -> dict[str, Any]:
@@ -378,6 +405,8 @@ def generate_restore_baseline(
             "status": "ok",
             "baseline_date": baseline["baseline_date"],
             "output": output,
+            "frequency_scope": FREQUENCY_SCOPE,
+            "frequency_not_supported": dict(FREQUENCY_NOT_SUPPORTED),
         }
     except Exception as exc:  # noqa: BLE001 - CLI 结构化错误
         return {"status": "error", "error": str(exc), "error_kind": "baseline_failed"}

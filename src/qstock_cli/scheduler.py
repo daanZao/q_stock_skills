@@ -217,7 +217,7 @@ from qstock_core.domain.output import aggregate_batch_status
 from .direct_delivery import run_direct_export, run_direct_restore
 from .derived_replay import run_derived_replay
 from .qfq_backfill import finalize_qfq_backfill_cleanup, run_qfq_backfill
-from .qfq_catchup_gate import run_incremental_acceptance
+from .qfq_catchup_gate import run_frequency_catchup, run_incremental_acceptance
 from .qfq_refresh import run_qfq_refresh
 from .qfq_restore_baseline import generate_restore_baseline
 from .restore_acceptance import run_restore_backup, run_restore_verify
@@ -392,7 +392,7 @@ def cmd_qfq_backfill(
     *,
     all_market: bool = False,
     codes: str | None = None,
-    start: str = "20120101",
+    start: str | None = None,
     end: str | None = None,
     report_dir: str | None = None,
     throttle: float | None = None,
@@ -401,14 +401,18 @@ def cmd_qfq_backfill(
     resume: bool = False,
     backup_dir: str | None = None,
     migrate_throttle: bool = False,
+    frequency: str | None = None,
 ) -> int:
     """qfq 全市场初始化/续跑（issue #211，ADR 0021）。"""
     tool = "qfq-backfill"
+    requested_frequency = frequency or (None if resume else "d")
+    default_start = "20260101" if requested_frequency == "60" else "20120101"
     code_list = [part.strip() for part in (codes or "").split(",") if part.strip()]
     if resume:
         if (
             all_market or code_list or limit is not None
-            or end is not None or start != "20120101"
+            or end is not None
+            or (start is not None and start != "20120101")
             or throttle is not None or backup_dir is not None
         ):
             _emit({"status": "error", "job": tool,
@@ -426,6 +430,8 @@ def cmd_qfq_backfill(
         if limit is not None and limit <= 0:
             _emit({"status": "error", "job": tool, "error": "--limit 必须为正整数"})
             return 2
+    if start is None and not resume:
+        start = default_start
     result = run_qfq_backfill(
         all_market=all_market,
         codes=code_list or None,
@@ -439,6 +445,7 @@ def cmd_qfq_backfill(
         backup_dir=backup_dir,
         budget_provider=lambda: BaostockApi.get().budget.snapshot(),
         migrate_throttle=migrate_throttle,
+        frequency=requested_frequency,
     )
     _emit(result)
     if result.get("status") == "ok":
@@ -490,8 +497,10 @@ def cmd_qfq_catchup(
     source_manifest: str | None,
     max_runtime_seconds: int | None,
     resume: bool = False,
+    frequency: str | None = None,
 ) -> int:
     """#250 从已复验恢复基线执行有界追赶。"""
+    requested_frequency = frequency or "d"
     if start is not None or acceptance_report is not None or source_manifest is not None:
         _emit({
             "status": "error", "job": "qfq-catchup",
@@ -506,16 +515,27 @@ def cmd_qfq_catchup(
             "error_kind": "restore_baseline_required",
         })
         return 1
-    result = run_incremental_acceptance(
-        end=end,
-        report_dir=report_dir,
-        backup_path=backup_path,
-        restore_baseline=restore_baseline,
-        prerequisites_ok=True,
-        max_runtime_seconds=max_runtime_seconds,
-        allow_production=True,
-        resume=resume,
-    )
+    if requested_frequency == "d":
+        result = run_incremental_acceptance(
+            end=end,
+            report_dir=report_dir,
+            backup_path=backup_path,
+            restore_baseline=restore_baseline,
+            prerequisites_ok=True,
+            max_runtime_seconds=max_runtime_seconds,
+            allow_production=True,
+            resume=resume,
+        )
+    else:
+        result = run_frequency_catchup(
+            frequency=requested_frequency,
+            end=end,
+            report_dir=report_dir,
+            backup_path=backup_path,
+            restore_baseline=restore_baseline,
+            max_runtime_seconds=max_runtime_seconds,
+            resume=resume,
+        )
     _emit({"job": "qfq-catchup", **result})
     return 0 if result.get("status") == "ok" else 1
 
@@ -531,9 +551,55 @@ def cmd_qfq_refresh(
     max_runtime_seconds: int | None = None,
     resume: bool = False,
     backup_dir: str | None = None,
+    frequency: str | None = None,
+    all_market: bool = False,
+    include_upstream_weekly: bool = False,
+    adapters: Sequence | None = None,
 ) -> int:
-    """人工单票 qfq 恢复（issue #214，ADR 0021）。"""
+    """人工单票 qfq 恢复（issue #214，ADR 0021）；#367 增周线全市场批量入口。
+
+    `--frequency w --all-market` 走 `weekly_qfq.run_weekly_batch`（干净票本地
+    SQL、混合票仅 `--include-upstream-weekly` 上游直取；`--code` 互斥）。
+    日线单票路径与参数校验保持不变。
+    """
     tool = "qfq-refresh"
+    if all_market:
+        if frequency != "w":
+            _emit({"status": "error", "job": tool, "error_kind": "invalid_args",
+                   "error": "--all-market 仅支持 --frequency w"})
+            return 2
+        if code:
+            _emit({"status": "error", "job": tool, "error_kind": "invalid_args",
+                   "error": "--all-market 与 --code 互斥"})
+            return 2
+        if resume:
+            _emit({"status": "error", "job": tool, "error_kind": "invalid_args",
+                   "error": "--all-market 不支持 --resume（周线批量可幂等重算，"
+                            "请新建运行）"})
+            return 2
+        if not reason or not reason.strip():
+            _emit({"status": "error", "job": tool, "error_kind": "invalid_args",
+                   "error": "新建 --all-market 周线批量必须提供 --reason"})
+            return 2
+        from .weekly_qfq import run_weekly_batch
+
+        result = run_weekly_batch(
+            start=start, end=end, reason=reason, report_dir=report_dir,
+            throttle=throttle, backup_dir=backup_dir,
+            include_upstream=include_upstream_weekly,
+            adapters=adapters, max_runtime_seconds=max_runtime_seconds,
+        )
+        _emit(result)
+        if result.get("status") in ("ok", "partial"):
+            return 0
+        if result.get("error_kind") == "invalid_args":
+            return 2
+        return 1
+    if include_upstream_weekly:
+        _emit({"status": "error", "job": tool, "error_kind": "invalid_args",
+               "error": "--include-upstream-weekly 只能与 --frequency w "
+                        "--all-market 一起使用"})
+        return 2
     if resume:
         if (
             code or reason or end is not None or start != "20120101"
@@ -556,6 +622,8 @@ def cmd_qfq_refresh(
         max_runtime_seconds=max_runtime_seconds, resume=resume,
         backup_dir=backup_dir,
         budget_provider=lambda: BaostockApi.get().budget.snapshot(),
+        frequency=frequency or (None if resume else "d"),
+        adapters=adapters,
     )
     _emit(result)
     if result.get("status") == "ok":
@@ -1432,7 +1500,8 @@ def main(argv: list[str] | None = None,
          snapshot_adapters: Sequence[SnapshotAdapter] | None = None,
          index_adapters: Sequence | None = None,
          lhb_adapters: Sequence[BoardAdapter] | None = None,
-         list_adapters: Sequence | None = None) -> int:
+         list_adapters: Sequence | None = None,
+         qfq_adapters: Sequence | None = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     context = LeaseContext.create(
         "cli", "qstock-scheduler " + " ".join(raw_argv)
@@ -1452,6 +1521,7 @@ def main(argv: list[str] | None = None,
                     index_adapters=index_adapters,
                     lhb_adapters=lhb_adapters,
                     list_adapters=list_adapters,
+                    qfq_adapters=qfq_adapters,
                 )
             finally:
                 if raw_argv[:1] in (["qfq-backfill"], ["qfq-refresh"]) and any(
@@ -1488,7 +1558,8 @@ def _main(argv: list[str] | None = None,
           snapshot_adapters: Sequence[SnapshotAdapter] | None = None,
           index_adapters: Sequence | None = None,
           lhb_adapters: Sequence[BoardAdapter] | None = None,
-          list_adapters: Sequence | None = None) -> int:
+          list_adapters: Sequence | None = None,
+          qfq_adapters: Sequence | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="qstock-scheduler",
         description="调度 CLI：定时批采集（直调 tools_* 核心层，不经 MCP）")
@@ -1532,8 +1603,9 @@ def _main(argv: list[str] | None = None,
                        help="沪深 A 股 Universe（排除北交所 4/8/9）；与 --codes 互斥")
     p_qfq.add_argument("--codes", default=None,
                        help="显式代码子集，仅 qstock_test*；与 --all 互斥")
-    p_qfq.add_argument("--start", default="20120101",
-                       help="起始日，缺省 20120101；生产另允许 20050101 全历史扩展")
+    p_qfq.add_argument("--start", default=None,
+                       help="起始日；缺省 20120101（60 分钟线缺省 20260101）；"
+                            "生产另允许 20050101 全历史扩展")
     p_qfq.add_argument("--end", default=None,
                        help="固定截止日；当日仅收盘后（15:00 起）允许")
     p_qfq.add_argument("--report-dir", default=None,
@@ -1550,6 +1622,11 @@ def _main(argv: list[str] | None = None,
                        help="显式将旧固定节流策略迁移为 #225 默认随机策略")
     p_qfq.add_argument("--backup-dir", default=None,
                        help="写前逻辑备份目录；生产必填")
+    p_qfq.add_argument(
+        "--frequency", choices=("d", "w", "60"), default=None,
+        help="行情频率：d=日线（默认）/60=60 分钟线（写 raw 事实）/w=周线"
+             "（不支持回填，刷新走 qfq-refresh --frequency w）",
+    )
     p_restore_backup = sub.add_parser(
         "restore-backup", help="备份数据库并固化表定义与固定种子抽样（issue #221）")
     p_restore_backup.add_argument("--report-dir", required=True)
@@ -1583,6 +1660,10 @@ def _main(argv: list[str] | None = None,
     )
     p_qfq_catchup.add_argument("--resume", action="store_true",
                                help="同报告目录续跑；成功日跳过，失败日重试")
+    p_qfq_catchup.add_argument(
+        "--frequency", choices=("d", "w", "60"), default=None,
+        help="行情频率：d=日线（默认）/60=60 分钟线（raw+qfq 追赶）/w=周线（本地有界重算）",
+    )
     p_qfq_refresh = sub.add_parser(
         "qfq-refresh", help="人工单票 qfq 恢复（issue #214，ADR 0021）")
     p_qfq_refresh.add_argument("--code", default=None, help="单票代码；resume 从 manifest 读取")
@@ -1596,6 +1677,21 @@ def _main(argv: list[str] | None = None,
     p_qfq_refresh.add_argument("--max-runtime-seconds", type=int, default=None)
     p_qfq_refresh.add_argument("--resume", action="store_true", help="从同一 manifest 续跑")
     p_qfq_refresh.add_argument("--backup-dir", default=None, help="生产写前备份目录")
+    p_qfq_refresh.add_argument(
+        "--frequency", choices=("d", "w", "60"), default=None,
+        help="行情频率：d=日线（默认）/60=60 分钟线/w=周线（非 d 经 seam 分派）",
+    )
+    p_qfq_refresh.add_argument(
+        "--all-market", action="store_true", dest="all_market",
+        help="周线全市场批量构建（仅 --frequency w；与 --code 互斥；"
+             "默认干净票本地 SQL 0 上游，混合票仅加 --include-upstream-weekly 才发请求）",
+    )
+    p_qfq_refresh.add_argument(
+        "--include-upstream-weekly", action="store_true",
+        dest="include_upstream_weekly",
+        help="周线 --all-market 时对混合隔离票逐票上游 frequency=w 整票替换"
+             "（默认关闭；触发 baostock 租约/节流）",
+    )
     p_qfq_restore = sub.add_parser(
         "qfq-restore", help="从 qfq-backfill 逻辑备份恢复 stock_daily_qfq（issue #211）")
     p_qfq_restore.add_argument("--backup", required=True,
@@ -1723,7 +1819,8 @@ def _main(argv: list[str] | None = None,
     p_coverage.add_argument(
         "--sections", default=None,
         help="只核指定段（逗号分隔）：stock_daily,index_daily,market_boards,lhb,"
-             "zt_pool,strong_stocks,sw_board_valuation；缺省全部（issue #274）",
+             "zt_pool,strong_stocks,sw_board_valuation；多频率可选子段（#367，"
+             "需显式指定）：stock_minute60,stock_weekly；缺省既有七段（issue #274）",
     )
     p_lhb = sub.add_parser(
         "lhb", help="龙虎榜：沪深北交易所官方源抓取落库 / 历史回溯 / 新浪对拍")
@@ -1913,6 +2010,7 @@ def _main(argv: list[str] | None = None,
                 limit=args.limit, resume=args.resume,
                 backup_dir=args.backup_dir,
                 migrate_throttle=args.migrate_throttle,
+                frequency=args.frequency,
             )
         if args.command == "restore-backup":
             return cmd_restore_backup(
@@ -1940,6 +2038,7 @@ def _main(argv: list[str] | None = None,
                 source_manifest=args.source_manifest,
                 max_runtime_seconds=args.max_runtime_seconds,
                 resume=args.resume,
+                frequency=args.frequency,
             )
         if args.command == "qfq-refresh":
             return cmd_qfq_refresh(
@@ -1947,6 +2046,10 @@ def _main(argv: list[str] | None = None,
                 report_dir=args.report_dir, throttle=args.throttle,
                 max_runtime_seconds=args.max_runtime_seconds,
                 resume=args.resume, backup_dir=args.backup_dir,
+                frequency=args.frequency,
+                all_market=args.all_market,
+                include_upstream_weekly=args.include_upstream_weekly,
+                adapters=qfq_adapters,
             )
         if args.command == "qfq-restore":
             return cmd_qfq_restore(backup=args.backup, dry_run=args.dry_run)

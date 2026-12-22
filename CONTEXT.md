@@ -133,6 +133,18 @@ _Avoid_: 跳过 section、禁用 section
 `query_daily_qfq` 对停牌交易日输出的占位行：`tradestatus=0` 为权威标注（其余源为 null），无标注时启发式兜底（OHLC 全等且 volume/change_percent 为 null），行带 `suspended`/`suspended_basis` 字段。消费方（indicator-tools 等）按"无该交易日数据"剔除，不填充不伪造，剔除明细记 `excluded_suspended`（决策见 `docs/adr/0009`）。
 _Avoid_: 停牌零值行
 
+**60 分钟停牌双形态**:
+60 分钟线停牌日上游的真实返回存在**两种形态**：#346 P8 观测到返回 4 根全 0 bar（OHLC=0、`volume=0`、`amount=0`），#372 抽样观测到 **0 行**（`300245` `20260428`、`600187` `20260430`，日线 `tradestatus=0`，上游 60 分钟无行）；官方文档的「分钟线停牌无数据」只对应后一种形态，不能普遍化。返回的 bar 属原始事实，**逐根原样落库、不过滤、不臆造**；0 行则无行、不补造。它与「停牌占位行」是两回事——后者是 `query_daily_qfq` 对停牌交易日输出的查询层占位行（消费方剔除），本条说的是上游原始返回有无行。覆盖/回填完备性：有 bar 交易日仍须 4 个标准收盘时刻，经日线 `tradestatus=0` 确认的 0 行停牌日不计交易日缺口并单列披露（见「每交易日 4 根」）。
+_Avoid_: 停牌零值行（指代 60 分钟原始事实）、把停牌日恒当 4 根全 0、把停牌日 0 行当缺口、把停牌占位行套到 60 分钟线
+
+**bar_time**:
+60 分钟线业务键的第三列，保存上游 `time` 原串（17 位 `YYYYMMDDHHMMSSsss`，经 #346 证实为 **bar 收盘时刻** `10:30/11:30/14:00/15:00`）；`trade_date` 由 `bar_time` 前 8 位派生并落列，使重锚边界与日线同形（决策 #348，ADR 0030 §1）。
+_Avoid_: 把 bar_time 截断或改写成 HH:MM、用 bar 开始时刻、把 trade_date 取上游 date 列
+
+**每交易日 4 根**:
+60 分钟线原始响应的完整性判据（ADR 0030 §2.4，2026-12-22 #372 抽样纠偏）：**有 bar 的交易日**恰有 4 根标准收盘时刻 bar（`10:30/11:30/14:00/15:00`，1,168 个抽样有 bar 交易日全部 4 后缀），不看价格/成交量；停牌日上游存在 0 行或返回 bar 双形态（见「60 分钟停牌双形态」），经日线 `tradestatus=0` 确认的 0 行停牌日允许无行、不计缺口并单列 `suspended_no_row_days`，停牌日有 bar 时照常校验（部分/错误 bar 不豁免）。仍以上游完整响应、分页完整性与逐票提交台账哈希为主证据。覆盖核验对 `stock_minute60_qfq` 使用同一判据（含 bar 时刻后缀检查），并披露依赖日线 qfq 缺失被分钟派生门禁跳过的日期不在本表、无独立覆盖证明。
+_Avoid_: 把停牌日恒当 4 根全 0、把确认停牌 0 行当缺口、把停牌日部分 bar 用停牌豁免、每交易日 1 根、以价格非零判存在
+
 ### 数据表语义
 
 **原始事实**:
@@ -226,7 +238,7 @@ baostock `foreAdjustFactor` 的分段前复权乘数；直接价格为 `qfq=raw�
 _Avoid_: 用 back 或 adjustFactor 代替 fore、永久缓存随新事件重锚的 fore 绝对值
 
 **前复权读模型**:
-以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。
+以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。ADR 0030 另在 PostgreSQL 内新增 60 分钟线（`stock_minute60_qfq`，本地自算）与周线（`stock_weekly_qfq`，双来源）两张 qfq 读表，但 MCP 公共读面本期仍只开放日线 `query_daily_qfq`（#352 决定，新频率无 MCP 查询工具）。
 _Avoid_: point-in-time qfq、固定历史前复权价、归档响应即 qfq 可用、对外 raw 日线
 
 **涨停池价格口径（未复权原值）**:
@@ -305,7 +317,7 @@ _Avoid_: 正常缺席、停牌证明、退市证明、全市场完整、刷新�
 _Avoid_: 任意起始日回填、恢复后重新全量抓取、以新窗口静默续跑
 
 **提交台账（qfq_backfill_commit）**:
-`qfq-backfill` 按 `(run_id, stock_code)` 记录的提交判据（target/pre 哈希、行数、首末日期、锚日期），与 `stock_daily_qfq` 窗口替换同事务写入；`collection_log` 只是 append-only 审计，不是断点判据。人工生产重置导出并清空活台账后，旧运行不得续跑。
+`qfq-backfill` 按 `(run_id, stock_code, frequency)`（`frequency` ∈ `d`/`w`/`60`，默认 `d`）记录的提交判据（target/pre 哈希、行数、首末日期、锚日期；`window_start/window_end` 为 text 窗口，分钟频率可为 bar 粒度时刻），与对应频率读表窗口替换同事务写入（`d` 写日线 qfq 替换、`60` 写分钟 raw 窗口替换并同事务派生分钟 qfq）；周线本地重算与上游整票替换不经该台账、不提供 resume 断点。`collection_log` 只是 append-only 审计，不是断点判据。人工生产重置导出并清空活台账后，旧运行不得续跑。
 _Avoid_: 用 collection_log 代替断点台账、只凭行内容判断已提交、重复写台账伪造第二次提交
 
 **前复权重锚**:
@@ -321,8 +333,12 @@ _Avoid_: 重复除权、把已含事件的基线再乘一次
 _Avoid_: 实际除权日、point-in-time 版本、逐行各自推断事件版本、最新 raw 日期与 F_latest 的组合、混合响应借 raw 行日期设锚
 
 **价格来源（value_origin）**:
-qfq 价格字段的来源分类：初始化响应行的 `upstream_qfq` 只表示来自 qfq 初始化请求，不证明单行实际为 qfq，单行口径以 `adjustflag` 为准；`raw_identity` 为最新 raw 恒等写入，`local_reanchor` 为本地事件乘算。不据此推断成交量、成交额等非价格字段也被本地计算。
+qfq 价格字段的来源分类：初始化响应行的 `upstream_qfq` 只表示来自 qfq 初始化请求，不证明单行实际为 qfq，单行口径以 `adjustflag` 为准；`raw_identity` 为最新 raw 恒等写入（60 分钟线中表示按已锚定日线水平求比初始化，不是上游分钟 qfq），`local_reanchor` 为本地事件乘算。不据此推断成交量、成交额等非价格字段也被本地计算。
 _Avoid_: upstream_qfq 即每行都是 qfq、整行本地计算、raw 恒等行即上游 qfq
+
+**周线双来源（local_derived / upstream_weekly）**:
+`stock_weekly_qfq` 的 `value_origin` 取值，由同票日线状态自动分流、不由人工选（ADR 0030 §3）：窗口内无 `adjustflag=3` 且 `adjustment_status` 为空（干净票）→ `local_derived`（由 `stock_daily_qfq` 本地 SQL 聚合派生，零上游请求）；窗口内存在 `adjustflag=3`（混合隔离票）→ `upstream_weekly`（逐票上游 `frequency="w"`、`adjustflag=2` 完整响应整票替换）。`value_origin` 是行来源标记，不是价格质量等级；两条来源的 `trade_date` 口径（A=周内最后一个有日线行的交易日，B=上游周 `date`）与本地计算口径（换手率求和、区间涨跌幅）差异须在消费时披露，不得声称 `local_derived` 与上游逐字段恒等。周线不建 raw 表。
+_Avoid_: 把 local_derived 当与上游逐字段恒等、把 upstream_weekly 套日线锚或 pending、用一个来源覆盖另一个、人工选来源
 
 **混合响应隔离（mixed_adjustflag）**:
 qfq 初始化窗口内出现任一 `adjustflag=3` 时，整窗响应原样归档但不可作为 qfq 使用，也不得参与事件重锚；全 `3` 同样隔离。混合窗口各行 `qfq_anchor_date=NULL`、`adjustment_status=NULL`，解除只能依靠可信纯 `2` 数据的整窗替换，不属于可自动补偿的 pending。

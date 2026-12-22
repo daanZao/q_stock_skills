@@ -15,6 +15,7 @@ from qstock_cli.ddl import ensure_schema
 from qstock_core.read_model.catalog import list_tables
 from qstock_core.runtime.pg_tools import pg_tool
 from qstock_cli.repository import replace_daily_qfq
+from tests.support.pg import TEST_DB
 
 
 @pytest.fixture
@@ -65,6 +66,29 @@ def _seed_qfq(conn, code="600519", day="20240103"):
     }], "baostock")
 
 
+def _seed_frequency_tables(conn, code="600519"):
+    """#367：三张多频率表各 1 行，纳入 35 表备份/恢复保真往返验证。"""
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO stock_minute60_raw (stock_code, trade_date, bar_time,"
+            " source) VALUES (%s, '20260105', '20260105103000000', 'baostock')",
+            (code,),
+        )
+        cur.execute(
+            "INSERT INTO stock_minute60_qfq (stock_code, trade_date, bar_time,"
+            " source, value_origin) VALUES (%s, '20260105',"
+            " '20260105103000000', 'baostock', 'raw_identity')",
+            (code,),
+        )
+        cur.execute(
+            "INSERT INTO stock_weekly_qfq (stock_code, trade_date, source,"
+            " value_origin) VALUES (%s, '20240105', 'local_derived',"
+            " 'local_derived')",
+            (code,),
+        )
+    conn.commit()
+
+
 def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path, capsys):
     conn = psycopg2.connect(pg_test)
     _seed_qfq(conn)
@@ -81,8 +105,8 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
         "status": "ok",
         "job": "restore-backup",
         "report_dir": str(report_dir),
-        "source_database": "qstock_test",
-        "tables": 32,
+        "source_database": TEST_DB,
+        "tables": 35,
         "upstream_requests": 0,
     }
     dump = report_dir / "backup.dump"
@@ -92,18 +116,26 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
     )
     manifest = json.loads((report_dir / "backup-manifest.json").read_text())
     assert manifest["status"] == "ok"
-    assert manifest["source_database"] == "qstock_test"
+    assert manifest["source_database"] == TEST_DB
     assert manifest["seed"] == 221
     assert manifest["sample_size"] == 20
     assert manifest["upstream_requests"] == 0
     assert manifest["backup"]["sha256"] == hashlib.sha256(dump.read_bytes()).hexdigest()
-    assert len(manifest["tables"]) == 32
+    assert len(manifest["tables"]) == 35
     conn = psycopg2.connect(pg_test)
     assert set(manifest["tables"]) == set(list_tables(conn))
     conn.close()
     qfq = manifest["tables"]["stock_daily_qfq"]
     assert qfq["key_columns"] == ["stock_code", "trade_date"]
     assert qfq["rows"] == 1
+    for table in ("stock_minute60_raw", "stock_minute60_qfq", "stock_weekly_qfq"):
+        assert table in manifest["tables"]
+    assert manifest["tables"]["stock_minute60_qfq"]["key_columns"] == [
+        "stock_code", "trade_date", "bar_time",
+    ]
+    assert manifest["tables"]["stock_weekly_qfq"]["key_columns"] == [
+        "stock_code", "trade_date",
+    ]
     assert qfq["samples"][0]["key"] == {
         "stock_code": "600519", "trade_date": "20240103",
     }
@@ -182,6 +214,7 @@ def test_restore_verify_restores_schema_and_sample_hashes(
 ):
     conn = psycopg2.connect(pg_test)
     _seed_qfq(conn)
+    _seed_frequency_tables(conn)
     conn.close()
     report_dir = tmp_path / "restore-acceptance"
     assert scheduler.main(["restore-backup", "--report-dir", str(report_dir)]) == 0
@@ -203,18 +236,23 @@ def test_restore_verify_restores_schema_and_sample_hashes(
     assert payload["upstream_requests"] == 0
     report = json.loads((report_dir / "restore-report.json").read_text())
     assert report["status"] == "ok"
-    assert report["source_database"] == "qstock_test"
+    assert report["source_database"] == TEST_DB
     assert report["target_database"] == "qstock_test_restore_acceptance"
     assert report["backup_manifest_sha256"] == hashlib.sha256(
         (report_dir / "backup-manifest.json").read_bytes()
     ).hexdigest()
     assert report["schema_check"]["status"] == "ok"
-    assert report["schema_check"]["tables"] == 32
+    assert report["schema_check"]["tables"] == 35
     assert report["schema_check"]["mismatches"] == []
     assert report["sample_check"]["status"] == "ok"
-    assert report["sample_check"]["tables"] == 32
-    assert report["sample_check"]["sampled_rows"] == 1
+    assert report["sample_check"]["tables"] == 35
+    assert report["sample_check"]["sampled_rows"] == 4
     assert report["sample_check"]["mismatches"] == []
+    for table in ("stock_minute60_raw", "stock_minute60_qfq", "stock_weekly_qfq"):
+        table_result = report["sample_check"]["table_results"][table]
+        assert table_result["status"] == "ok"
+        assert table_result["rows"] == 1
+        assert table_result["samples"] == 1
     assert report["mcp_check"] == {
         "status": "ok",
         "tools": 8,
