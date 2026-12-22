@@ -9,16 +9,22 @@
 历史日期拒绝与盘中禁写在 test_realtime_section_guard.py。
 """
 
-from datetime import date
-
 import psycopg2
+import pytest
 
 from qstock_cli.ddl import ensure_schema
 from qstock_cli.tools_board import fetch_board_snapshot
 
 from tests.support.fakes import BOARD_ROWS, INDEX_ROWS, LHB_ROWS, STRONG_ROWS, ZT_POOL_ROWS, FakeBoardAdapter
 
-TODAY = date.today().strftime("%Y%m%d")
+# 固定龙虎榜口径切换日（20261221，ADR 0027）之前的交易日：由下方夹具同步冻结
+# `tools_board.today_str`，既满足 #78 实时 section 当日防线，又不随墙钟漂移触发混合窗口披露。
+TODAY = "20261220"
+
+
+@pytest.fixture(autouse=True)
+def _freeze_today(monkeypatch):
+    monkeypatch.setattr("qstock_cli.tools_board.today_str", lambda: TODAY)
 
 
 def _init(pg_test):
