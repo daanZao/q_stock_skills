@@ -9,7 +9,7 @@
 - #214 只交付 SQL 和手册；实现 agent 不执行生产清表或生产 refresh。
 - 生产执行归 #218，必须由操作者独立确认。清表前停止相关服务及 morning/close/qfq-catchup 等写入方。
 - 从清表开始，到 #218 导入/追赶和 #219 切读验收完成前保持停服；`stock_daily_qfq` 无数据即不提供服务，不启用第二套价格服务，不增加程序空表检测。
-- 固定 SQL：`scripts/qfq_production_reset.sql`。它只清 `stock_daily_raw`、`stock_daily_qfq`、`qfq_backfill_commit`，不使用 `CASCADE`；保留 `stock_qfq_event`、`collection_log` 等现役审计。active schema 只创建现役表。
+- 固定 SQL：`scripts/qfq_production_reset.sql`。它只清 `stock_daily_raw`、`stock_daily_qfq`、`stock_minute60_qfq`、`stock_weekly_qfq`、`qfq_backfill_commit`（#367 起扩为五表），不使用 `CASCADE`；**保留 `stock_minute60_raw`**（不复权上游原始事实、不依赖日线 qfq/锚，避免 5,228 个动作重抓）；保留 `stock_qfq_event`、`collection_log` 等现役审计。active schema 只创建现役表。多频率归属与清后重建边界见 [多频率 K 线 CLI 手册](minute-weekly-qfq-cli.md) §7 与数据库字典 §3.3。
 - 清空 qfq 造成的零 pending 不是健康证据。清表后禁止旧 manifest/resume；生产导入必须使用 #223 新冻结的交付工件和独立审计，不得续跑旧回填。
 
 ## 2. 预检
@@ -74,7 +74,7 @@ PY
 
 ```bash
 psql "$PG_DSN" --set=ON_ERROR_STOP=1 -c \
-  "\\COPY (SELECT run_id, stock_code, target_hash, pre_hash, rows, first_date, last_date, anchor_date, window_start, window_end, committed_at FROM qfq_backfill_commit ORDER BY run_id, stock_code) TO '$RUN_DIR/qfq_backfill_commit.csv' WITH CSV HEADER"
+  "\\COPY (SELECT run_id, stock_code, frequency, target_hash, pre_hash, rows, first_date, last_date, anchor_date, window_start, window_end, committed_at FROM qfq_backfill_commit ORDER BY run_id, stock_code, frequency) TO '$RUN_DIR/qfq_backfill_commit.csv' WITH CSV HEADER"
 ```
 
 ## 4. 清表
@@ -87,7 +87,7 @@ psql "$PG_DSN" --set=ON_ERROR_STOP=1 -f scripts/qfq_production_reset.sql
 unset PGOPTIONS
 ```
 
-SQL 会拒绝数据库名不符或确认令牌缺失的执行，并在事务内复核三表为零。清后记录三表行数、schema 保留情况以及 `stock_qfq_event`、`collection_log` 和其他表未受影响的证据。
+SQL 会拒绝数据库名不符或确认令牌缺失的执行，并在事务内复核五表为零（`stock_daily_raw`、`stock_daily_qfq`、`stock_minute60_qfq`、`stock_weekly_qfq`、`qfq_backfill_commit`）；**`stock_minute60_raw` 按设计保留**（不复权上游原始事实，避免重抓），清后须显式重建 `stock_minute60_qfq`/`stock_weekly_qfq`，且旧 manifest/resume 禁止。清后记录五表行数、`stock_minute60_raw` 保留行数、schema 保留情况以及 `stock_qfq_event`、`collection_log` 和其他表未受影响的证据。
 
 ## 5. 导入、追赶与恢复服务
 
@@ -111,10 +111,10 @@ PGOPTIONS="-c qstock.expected_database=$EXPECTED_DB -c qstock.reset_confirmation
 pg_restore --dbname="$PG_DSN" --data-only "$RUN_DIR/stock_daily_raw.dump"
 qstock-scheduler qfq-restore --backup "$RUN_DIR/qfq_backup_reset.json.gz"
 psql "$PG_DSN" --set=ON_ERROR_STOP=1 -c \
-  "\\COPY qfq_backfill_commit (run_id, stock_code, target_hash, pre_hash, rows, first_date, last_date, anchor_date, window_start, window_end, committed_at) FROM '$RUN_DIR/qfq_backfill_commit.csv' WITH CSV HEADER"
+  "\\COPY qfq_backfill_commit (run_id, stock_code, frequency, target_hash, pre_hash, rows, first_date, last_date, anchor_date, window_start, window_end, committed_at) FROM '$RUN_DIR/qfq_backfill_commit.csv' WITH CSV HEADER"
 ```
 
-恢复后逐票比较 raw/qfq/提交台账的行数、首末日期、业务哈希和 pending 快照；不一致则继续停止，不开始新的导入或追赶。`collection_log` 保留追加审计，不因回滚删除。
+恢复后逐票比较 raw/qfq/提交台账的行数、首末日期、业务哈希和 pending 快照；不一致则继续停止，不开始新的导入或追赶。`collection_log` 保留追加审计，不因回滚删除。**多频率补充（#367 起）**：上述 §3/§6 的导出/恢复命令只覆盖日线 raw/qfq/台账；`stock_minute60_qfq` 与 `stock_weekly_qfq` 被重置清空，而 `stock_minute60_raw` 保留——若库内已有分钟/周线数据，回滚或恢复服务前须用 `restore-backup` 全库备份恢复这两表，或按 [多频率 K 线 CLI 手册](minute-weekly-qfq-cli.md) §7/§9 显式重建（新运行，禁止旧 manifest/resume）。
 
 ## 7. 隔离测试证据边界
 
