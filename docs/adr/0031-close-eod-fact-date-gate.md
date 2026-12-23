@@ -2,7 +2,7 @@
 
 Status: Accepted
 Baseline: 0.1.0rc1
-Implementation: Pending（设计已确认，代码待实施）
+Implementation: Implemented（#379 代码与测试已交付）
 Spec: #377
 
 ## Context

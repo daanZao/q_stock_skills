@@ -268,7 +268,12 @@ def test_degrade_after_close_uses_same_day(fuyao):
 
 
 # ---------------------------------------------------------------- CLI
-def test_cli_close_sections_and_fallback(pg_test, capsys, fuyao):
+def test_cli_close_sections_and_fallback(pg_test, capsys, fuyao, monkeypatch):
+    from qstock_core.utils.dates import last_closed_trading_day as real_lct
+
+    closed = real_lct()
+    monkeypatch.setattr("qstock_cli.tools_board.today_str", lambda: closed)
+    monkeypatch.setattr("qstock_cli.tools_board.last_closed_trading_day", lambda: closed)
     rc = scheduler.main(
         ["close", "--sections", "indices", "--fallback", "fuyao"],
         adapters=[FailingIndicesAdapter()],

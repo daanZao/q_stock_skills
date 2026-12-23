@@ -9,7 +9,7 @@ tools_* 核心层、不经 MCP 协议层）。本文件给出 macOS launchd 的�
 | 子命令 | 用途 | 建议执行时机 |
 | --- | --- | --- |
 | `init` | 首次安装与轻量初始化：幂等建表、股票清单、全市场快照和 9 大指数历史日线；MCP 不执行 DDL 或初始化写入 | 首次安装与 schema 迁移时手动执行 |
-| `close [--date YYYYMMDD] [--sections A,B]` | 收盘后批：盘面五 section（boards/zt_pool/strong_stocks/lhb/indices）快照采集，逐 section 落采集台账；另只读汇总 qfq pending 的数量、代码、事件日期和状态原因（`adjustment_pending`，零上游请求，不因此改变退出码）；boards 行业段走申万官网单源链（issue #118，三字段 planned_absent_fields 声明）；概念成分积累已随概念维度退役摘除（issue #119，准入闸未过）。**ADR 0029 目标态（#355 文档 / #356 实施）**：close 还要承接非核心部分 `snapshot`（全市场快照）、`index_daily`（9 大指数当日行）与 `stock_daily`（当日 raw/qfq 增量，内部顺序 raw/qfq → `strong_stocks` 自算），`--sections` 取值扩到这三面；实施前仍只跑盘面五 section | 交易日 **20:30** 起（晚间，等 baostock 当日全市场 raw 就绪；ADR 0029，该时点为保守缺省、**待验证**，见下） |
+| `close [--date YYYYMMDD] [--sections A,B]` | 收盘后批：盘面五 section（boards/zt_pool/strong_stocks/lhb/indices）快照采集，逐 section 落采集台账；另只读汇总 qfq pending 的数量、代码、事件日期和状态原因（`adjustment_pending`，零上游请求，不因此改变退出码）；**ADR 0031（#379 已实现）统一收盘门禁**：目标日（`--date` 或缺省当天，缺省不改为最近已收盘日）须为交易日且不晚于 `last_closed_trading_day()`，否则盘中/开盘前/非交易日零上游零业务写、exit 1（`close_target_not_closed`）；显式历史交易日 `boards` 走申万 trend 逐行验证 `bargaindate` 写 `source='swsresearch'`（部分失败仍 error 不就绪），`boards`/`indices` 当日路径与 `--fallback fuyao` 当日灾备规则不变（fuyao 历史不降级），详见 `docs/daily-source-cli.md` 的 close 附章；概念成分积累已随概念维度退役摘除（issue #119，准入闸未过）。**ADR 0029 目标态（#355 文档 / #356 实施）**：close 还要承接非核心部分 `snapshot`（全市场快照）、`index_daily`（9 大指数当日行）与 `stock_daily`（当日 raw/qfq 增量，内部顺序 raw/qfq → `strong_stocks` 自算），`--sections` 取值扩到这三面；实施前仍只跑盘面五 section | 交易日 **20:30** 起（晚间，等 baostock 当日全市场 raw 就绪；ADR 0029，该时点为保守缺省、**待验证**，见下） |
 | `morning [--date YYYYMMDD]` | 次晨批：baostock 一把抓前一交易日全市场内部 raw（volume 股、amount 万元），为已初始化股票追加 qfq、处理前向事件并初始化新增股票。另含 9 大指数尾行补采与申万板块分析报表估值维度（issue #118，sw_board_valuation part，T+1），逐部分落采集台账。**ADR 0029**：当日 raw/qfq 的第一生产者转为收盘后批，morning 的四个 part 与 08:30 定时不变，定位收窄为 T+1 面与失败兜底，其当日面在 close 已成功后由共享的「当日台账已 ok 则跳过」守卫跳过（#356 实施） | 交易日开盘前（如 08:30）；baostock 当日 bar 发布较晚，不要用于当日 |
 | `backfill [--start D] [--end D] [--source sw]` | 板块历史回补（issue #121 定稿申万单源）：申万官网 trend 全历史回补申万双级口径行（issue #118，默认 19990101 起、深至 1999，回补行 source='swsresearch'）；东财 push2his 回补已随 issue #121 摘除 | 手动/灾难恢复；非定时任务。手册见 [`sw-boards-cli.md`](sw-boards-cli.md) |
 | `sw-boards [--date D] [--check] [--valuation] [--level 1\|2\|all] [--limit N]` | 申万板块固定入口（issue #118）：双级实时快照落库（收盘后=当日收盘截面）；`--check` 官网 vs 库内 vs 自算三方位对拍（不落库）；`--valuation` 申万每日分析报表（T+1 估值维度）**单日**落 `sw_board_valuation` + 台账（issue #274） | 收盘后；对拍/估值按需。手册见 [`sw-boards-cli.md`](sw-boards-cli.md) |
@@ -31,9 +31,15 @@ close 的晚间定时是两条腿：close 未跑或失败时 morning 补上，cl
 （实测 18:00 前后尚无当日 bar，次日已有；2026-12-21 22:07 实测已有当日
 全市场 5223 行），morning 的目标日恒为前一交易日，不要用 `--date` 指当日。
 
-非交易日执行不会崩溃：上游当日无数据时 section 报告 empty 并落台账
-（`error_kind=no_data_for_date`），退出码 0。如需严格只在交易日运行，
-在 launchd 层用日历排除节假日，或先查 `query_collection_log` 就绪状态。
+非交易日执行不会崩溃：除 `close` 外上游当日无数据时 section 报告 empty 并落台账
+（`error_kind=no_data_for_date`），退出码 0。**`close` 例外（ADR 0031 / #379）**：
+目标日必须是交易日且不晚于 `last_closed_trading_day()`（交易日 15:00 起含 15:00
+整点视为已收盘）；在盘中、开盘前或非交易日（含周末/节假日）运行 `close` 会被统一
+收盘门禁整体拒绝，退出码 1、所有请求段 `detail="close_target_not_closed"`、零上游
+请求与零业务表写入、仅落 `collection_log` 审计台账（status=error, error_kind=unsupported）。
+launchd 默认挂在交易日 20:30 满足门禁；不要给 `close` 加非交易日触发，如需手动在周末
+补历史已收盘交易日用显式 `close --date <已收盘交易日>`（缺省日期仍是当天、不会自动改成
+最近已收盘交易日）。
 
 ## launchd 安装（macOS）
 
