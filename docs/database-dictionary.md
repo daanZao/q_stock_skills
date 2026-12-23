@@ -77,7 +77,7 @@
 | 表 | 分类 | 日期轴 | 获取方式 | 一致性验证 |
 | --- | --- | --- | --- | --- |
 | `index_daily` | 原始事实（混合） | `trade_date` | 按日期重取，T+0/补抓可修订 | 未专项验证 |
-| `market_indices` | 原始事实（混合） | `trade_date` | 仅取当前 | 未专项验证 |
+| `market_indices` | 原始事实（混合） | `trade_date` | 当日 current 截面；close 显式已收盘历史单日可按上游行级行情日期验证重取（其他入口仍仅取当前） | 未专项验证 |
 | `market_snapshot` | 原始事实（混合） | `trade_date` | 仅取当前 | 未专项验证 |
 | `stock_daily_raw` | 原始事实（混合） | `trade_date` | 常规按日期重取、允许修订；人工生产重置后不补冻结截止日前历史，只追赶冻结后缺口并持续积累 | #218/#219 已验证冻结后追赶边界 |
 | `stock_daily_qfq` | 上游响应归档（含隔离行）+ 事件驱动派生读模型 | `trade_date` | 初始化/人工刷新按单票完整窗口重取；日常 raw_identity 与事件重锚；人工生产重置后由 #218 导入 #223 冻结产物并追赶冻结后缺口 | #210/#212/#214 fake + 测试库；#214 单票 171 天真实短窗；#211/#226 已完成 qstock_test_qfq 全市场响应归档与混合隔离验收；#227/#217 干净库三日增量与 18 事件硬验收通过；#218 已在 qstock_prod 导入并追赶至 20261211，pending 为 0；#219 已完成只读切读验收 |
@@ -184,11 +184,11 @@
 
 - **含义/键**：指数实时/收盘截面，键 `(trade_date, index_code)`；不是指数历史日线，也不要求连续交易日覆盖。
 - **角色**：盘中报价、原始量比和当前 SEPA 降级快照。当前生产适配器只取 9 大指数，旧东财路径曾留下更广泛指数代码，不能把存量代码数当作当前采集 Universe。
-- **何时写/来源**：CLI `close` 经 `fetch_board_snapshot(indices)` 核心调用触发（当前仅 CLI 写），当前链为腾讯批量报价 → 新浪，并含主要指数白名单补漏。显式 `close --sections indices --fallback fuyao` 时主源链全败才降级取 fuyao 当日截面，本表无 `source` 列 → 每次降级写一行 `collection_log` 归因。
+- **何时写/来源**：CLI `close` 经 `fetch_board_snapshot(indices, close_eod=True)` 核心调用触发（当前仅 CLI 写；`close` 先受 ADR 0031 收盘门禁约束），当日链为腾讯批量报价 → 新浪，并含主要指数白名单补漏；显式已收盘历史单日（`effective < today`）逐源验证主源与源内补漏行 `trade_date` 非空且等于目标日后再 upsert。显式 `close --sections indices --fallback fuyao` 仅当日目标且主源链全败才降级取 fuyao 当日截面（历史目标禁用降级），本表无 `source` 列 → 每次降级写一行 `collection_log` 归因。
 - **读方**：当前 daily-review、SEPA 指数降级和 query_board_data。
 - **字段来源**：腾讯行情和量比为 U/UD，新浪部分涨跌字段为 L；本表没有行级 source。
-- **获取边界**：仅取当前，历史日期被实时 section 防线拒绝。目标 close 不消费本表，其当日 0 行不得被用来判定 `index_daily` 或 close 指数数据缺失。
-- **fuyao 分级**：**B**——指数快照能填 OHLC/涨跌/振幅，但缺 `volume_ratio`（量比）、`data.timestamp` 是响应时刻而非行情日；显式降级时 `volume_ratio` 置 NULL 并披露、`trade_date` 取本地交易日历，本表无 source 列（ADR 0026 §5.5/§5.7）。
+- **获取边界**：`close` 当日目标取当前；`close --date <D>` 在 `D` 为已收盘交易日（且 `D <= last_closed_trading_day()`，非交易日拒）时可补采单日历史，按业务键 `(trade_date, index_code)` 幂等 upsert（不删旧行、全源未证明 `date_mismatch` 时本段零写且既有行不动；源日期不符不做同源重试直接转下一源，空列表 `[]` 为正常 `no_data_for_date` 不触发 fallback）。非 close 入口（不传 `close_eod`）历史日期仍被 `realtime_section_no_backfill` 防线拒绝。目标 close 不消费本表，其当日 0 行不得被用来判定 `index_daily` 或 close 指数数据缺失。
+- **fuyao 分级**：**B**——指数快照能填 OHLC/涨跌/振幅，但缺 `volume_ratio`（量比）、`data.timestamp` 是响应时刻而非行情日；显式降级时 `volume_ratio` 置 NULL 并披露、`trade_date` 取本地交易日历，本表无 source 列（ADR 0026 §5.5/§5.7）；ADR 0031 起显式历史 close 禁用 fuyao 降级，只有当日降级可用。
 - **覆盖差异示例（2026-11-18 只读核验）**：000905 在 `index_daily` 有 5,311 行（20050104–20261117），在 `market_indices` 只有 5 个采集日（20261009–20261019）；5 个重叠日收盘点位全部一致，成交额仅小数舍入差。这是历史日线与有限快照采集范围不同，不是同一数据集的行数冲突。
 
 #### `market_snapshot`
@@ -272,11 +272,11 @@
 
 - **含义/键**：持久化的**上游发布板块指数行情**，物理键 `(trade_date, board_type, board_name)`，**不是 board_code**。现役申万一级/二级发布口径与退役行业/概念留档可并存；本表不是成分股本地聚合结果表。
 - **current 当日截面入库链**：`sw-boards` / close → `fetch_board_snapshot(boards)` → `SwSResearchAdapter.fetch_boards` → 申万 current → `map_sw_current_rows` → 通用 `upsert_board_rows`。`latest_price=官网 l8`、`pre_close=官网 l3`，本地计算 `change_percent=(l8-l3)/l3×100`、`change_amount=l8-l3`，振幅也由官网指数高/低/昨收计算；这些 L 列的输入是**官网指数点位**，不是成分股。代码：`adapters/sw_adapter.py:138-178`、`adapters/_sw_board.py:60-99`、`tools_board.py:284-292`。
-- **trend 历史回补入库链**：`backfill --source sw` → `fetch_sw_board_history` → 申万 trend → `map_sw_trend_rows` → `upsert_board_history`。`change_percent=官网 markup`、`change_amount=官网 hike`，为 U；preclose 取上一行、振幅本地计算，为 L。代码：`adapters/sw_adapter.py:180-195`、`adapters/_sw_board.py:102-142`、`repository.py:749-765`。
-- **source 的三个层级**：`SwSResearchAdapter.name='swsresearch'` 可出现在工具响应和采集台账，无论 current 还是 trend。表内 `market_boards.source` 则不同：current 经 `BOARD_FIELDS` 通用 upsert，字段集不含 source，故为 `NULL`；trend 由 `upsert_board_history` 显式写 `swsresearch`。手册冒烟中的“source=swsresearch”若指工具响应，不能据此推断表内 current 行也有该值。
+- **trend 历史回补入库链**：`backfill --source sw` → `fetch_sw_board_history` → 申万 trend → `map_sw_trend_rows` → `upsert_board_history`；另有 **close 显式历史单日链（ADR 0031 / #379 已实现）**：`close --date <D>`（`D < today` 且通过收盘门禁）→ `fetch_board_snapshot(boards, close_eod=True)` → 板块清单 `fetch_sw_board_list` + 逐板串行 `fetch_sw_board_history(board, D, D)`（trend 客户端过滤 `bargaindate` 映射 `trade_date == D`）→ 逐行验证 `trade_date`/`board_code`/`board_type` → 一次性 `upsert_board_history`（`source='swsresearch'`，台账 section=`boards` 而非 `market_boards`，detail 披露 `fetch_method=trend`）。`change_percent=官网 markup`、`change_amount=官网 hike`，为 U；preclose 取上一行、振幅本地计算，为 L。代码：`adapters/sw_adapter.py:184-199`、`adapters/_sw_board.py:102-142`、`repository.py:1108-1124`、`tools_board.py` `_close_hist_boards_section`。
+- **source 的三个层级**：`SwSResearchAdapter.name='swsresearch'` 可出现在工具响应和采集台账，无论 current 还是 trend。表内 `market_boards.source` 则不同：current 经 `BOARD_FIELDS` 通用 upsert（含 close 当日 boards），字段集不含 source，故为 `NULL`；trend（`backfill --source sw` 与 close 显式历史 boards）由 `upsert_board_history` 显式写 `swsresearch`，同日重跑有效 trend 覆盖同键 current 行时 `source` 同步更新为 `swsresearch`。手册冒烟中的“source=swsresearch”若指工具响应，不能据此推断表内 current 行也有该值。
 - **与自算板块的区别**：`query_sw_board_daily` 是“申万成分字典 × 库内个股 qfq”的查询时成交额加权聚合，`basis=sw_amount_weighted`，不写 `market_boards`。#224/#215 交付的计算与公共入口仅保留研究/诊断用途；2026-12-10 起正式报告和四个 skill 在任何日期都不消费自算，恢复消费须 #228 对齐研究和新的明确决策。两条链不能混称，也不能拼接序列。
 - **读方**：query_board_data、daily-review 和 limit-up-analysis；#223 `direct-export` 只冻结 industry_l1/l2 的 trend 历史与 current 截止日行，`direct-restore` 恢复同一来源口径。daily-review 当日只读 current、历史只读 trend；current/trend 缺失只披露，官网结构性不提供的涨跌平家数/成分覆盖/停牌统计不设报告栏目。
-- **获取边界**：trend 可按日期重取，current 仅取当前。实时、回补和退役留档不能混成同口径；`NULL` 还可能包含旧东财实时留档，必须结合 `board_type`、业务日期和台账判断。upsert 不清理改名或消失板块。
+- **获取边界**：trend 可按日期重取，current 仅取当前。close 历史 trend 单日重跑不使用 backfill 的台账跳过守卫、不因库内已有行而跳过上游日期验证；日期/结构污染整段零业务写入（内存收集 + 发现即 rollback/中止，既有行不删不改），部分逐板上游失败或熔断可保留已验证行但 section=`error`、进 `failed_sections` 且 `close` exit 1（不就绪）。实时、回补和退役留档不能混成同口径；`NULL` 还可能包含旧东财实时留档，必须结合 `board_type`、业务日期和台账判断。upsert 不清理改名或消失板块；close 历史清单取当前申万清单（不等于历史全时点板块全集），trend 深度受上游当前能力限制。
 - **fuyao 分级**：**C（口径不同）**——申万分类体系与同花顺指数体系不可互换；唯一键不含 source，复用 `board_type` 会被 `ON CONFLICT DO UPDATE` 静默覆盖申万行、复用 `industry/concept` 会覆盖 ADR 0013 只读留档；同花顺指数还缺涨跌家数/领涨股/资金流/量比/换手率（D5 拍板先不动，ADR 0026 §4）。
 - **时点证据（2026-11-19 只读核验）**：表内 `swsresearch` 的 industry_l1/l2 合计 16,120 行；`NULL` 的 concept/industry 合计 1,002 行且均为 20261013 留档。该分布只描述当前库，不改变上述 current/trend 代码契约。
 
@@ -547,7 +547,7 @@
 
 ## 7. 常见误用
 
-1. 用 `market_snapshot` 或 `market_indices` 请求历史日期；把 `market_snapshot` 当物理临时表，或把它当 close 必需输入并因当日 0 行误判复盘数据缺失。
+1. 非 close 入口用 `market_snapshot` 或 `market_indices` 请求历史日期（close 显式历史 `market_indices` 也须先过收盘门禁并经上游行级日期证明）；把 `market_snapshot` 当物理临时表，或把它当 close 必需输入并因当日 0 行误判复盘数据缺失。
 2. 把 `index_daily` 与 `market_indices` 混称为同一指数行情，比较两表总行数判断冲突，或因 `market_indices` 当日 0 行而忽略 `index_daily` 已就绪、误判 close 指数数据缺失。
 3. 把业务键 upsert 当成整日集合替换、历史可重取或本地可重算。
 4. 把 `market_boards.board_code` 当物理唯一键；混合申万双级与退役行业/概念口径；把申万官网发布行当本地自算，或把 `query_sw_board_daily` 自算结果当 `market_boards` 落库行；只用 `source='swsresearch'` 判断全部申万官网数据。
