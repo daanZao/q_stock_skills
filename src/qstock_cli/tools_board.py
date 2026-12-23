@@ -151,19 +151,44 @@ from .tools_backfill import CIRCUIT_BREAKER_CONSECUTIVE_FAILURES, SW_BACKFILL_SO
 
 log = logging.getLogger(__name__)
 
-ALL_SECTIONS = ("indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity", "strong_stocks", "lhb")
+ALL_SECTIONS = (
+    "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
+    "strong_stocks", "lhb", "snapshot", "index_daily", "stock_daily",
+)
+# 缺省 section 集（sections=None）：保持既有盘面七段；ADR 0029 的 snapshot /
+# index_daily / stock_daily 只在显式列出时抓取（CLI `close` 的 CLOSE_SECTIONS 含齐）。
+DEFAULT_SECTIONS = (
+    "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
+    "strong_stocks", "lhb",
+)
 
 # 核心 section 集（issue #47）：任一核心 section 因 upstream_unreachable 失败
 # 即整体 error。lhb 永不进核心集（盘中"未发布"是常态）；新增 section 默认非核心，
-# 入核心集需显式更新本常量。
+# 入核心集需显式更新本常量。ADR 0029 的三个新增面（snapshot/index_daily/
+# stock_daily）明确为非核心，不进本集合。
 CORE_SECTIONS = ("indices", "boards", "zt_pool", "strong_stocks")
 
 # 实时语义 section（issue #78，ADR 0007 补记）：上游接口只有当日实时口径，
 # 历史日期回补不支持——对历史日期调用返回 unsupported + detail，零落库。
-REALTIME_SECTIONS = ("indices", "boards", "auction_snapshot", "auction_opportunity")
-# ADR 0031 仅豁免 close 的 boards/indices 历史补采；竞价等其余实时段仍拒历史
+# snapshot（全市场快照）仅当日可得，历史日期同样拒收（ADR 0031 只豁免 close
+# 的 boards/indices 历史补采）。
+REALTIME_SECTIONS = (
+    "indices", "boards", "auction_snapshot", "auction_opportunity",
+    "snapshot", "index_daily", "stock_daily",
+)
+# ADR 0031 仅豁免 close 的 boards/indices 历史补采；竞价两段与 ADR 0029 新增
+# 三段（snapshot 实时截面 / index_daily / stock_daily 当日增量）在 close
+# 历史目标一律拒收（零上游、零业务写入；历史补数走 index/morning 固定入口）
 CLOSE_EOD_HISTORY_SECTIONS = ("indices", "boards")
 REALTIME_NO_BACKFILL = "realtime_section_no_backfill"
+
+# close 新增段的台账 section 映射（ADR 0029 / issue #356）：snapshot 面落
+# market_snapshot（与独立 snapshot 命令/复盘就绪探针同一台账 section）。
+SECTION_LEDGER_NAMES = {"snapshot": "market_snapshot"}
+# close 内部顺序（ADR 0029 §2）：仅把 stock_daily（raw+qfq）提前到最前，其余
+# section 保持传入/CLOSE_SECTIONS 原相对顺序——zt_pool 仍先于 strong_stocks，
+# strong_stocks 自算同时依赖当日 zt_pool 台账与 stock_daily_qfq 行。
+CLOSE_INTERNAL_PRIORITY = {"stock_daily": 0}
 
 # 第四态登记处（issue #113，spec #111/#102）：已定方向待接线的
 # section → 缺席原因（决策依据）。在册 section 占位不抓：响应 status=
@@ -738,9 +763,9 @@ def _auction_opportunity_section(
 
 
 def _parse_sections(sections) -> list[str]:
-    """None → 全部；CSV 字符串或列表 → 子集。未知 section 抛 ValueError。"""
+    """None → DEFAULT_SECTIONS（盘面七段）；CSV 字符串或列表 → 子集。未知 section 抛 ValueError。"""
     if sections is None:
-        return list(ALL_SECTIONS)
+        return list(DEFAULT_SECTIONS)
     if isinstance(sections, str):
         selected = [s.strip() for s in sections.split(",") if s.strip()]
     else:
@@ -1572,6 +1597,183 @@ def _lhb_all_markets_failure_result(exc: AllSourcesFailed) -> dict:
     }
 
 
+def _ledger_section(name: str) -> str:
+    """close section 名 → 采集台账 section 名（`snapshot` 面落 `market_snapshot`）。"""
+    return SECTION_LEDGER_NAMES.get(name, name)
+
+
+def _close_snapshot_section(effective, snapshot_adapters):
+    """close 的 snapshot 面（ADR 0029 / #356）：复用全市场快照固定抓取核心。"""
+    from .tools_snapshot import fetch_market_snapshot
+
+    result = fetch_market_snapshot(
+        trade_date=effective, adapters=snapshot_adapters
+    )
+    if result.get("status") == "error":
+        entry = {
+            "rows": 0,
+            "status": "error",
+            "error": result.get("error") or "market snapshot 采集失败",
+            "error_kind": result.get("error_kind") or "fetch_failed",
+        }
+        for key in ("detail", "attempted_sources", "retry_advice"):
+            if result.get(key) is not None:
+                entry[key] = result[key]
+        return entry
+    rows = int(result.get("rows_upserted") or 0)
+    entry = {"rows": rows, "status": "ok", "source": result.get("source")}
+    if rows == 0:
+        entry["empty_kind"] = "no_data_for_date"
+    return entry
+
+
+def _close_index_daily_section(conn, effective, index_adapters):
+    """close 的 index_daily 面（ADR 0029 / #356）：9 大指数尾行缺失即补。"""
+    from .adapters import default_index_daily_adapters
+    from .tools_morning import _index_daily_part
+
+    adapters = (
+        index_adapters
+        if index_adapters is not None
+        else default_index_daily_adapters()
+    )
+    try:
+        part = _index_daily_part(conn, adapters, effective)
+    except Exception as exc:  # noqa: BLE001 - 非核心新面逐段独立成败
+        conn.rollback()
+        record_collection(
+            conn,
+            trade_date=effective,
+            section="index_daily",
+            status="error",
+            rows=0,
+            error_kind="fetch_failed",
+            detail=f"index_daily section 异常: {type(exc).__name__}: {exc}",
+            started_at=datetime.now(timezone.utc),
+        )
+        return {
+            "rows": 0,
+            "status": "error",
+            "error_kind": "fetch_failed",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    items = list(part.get("filled") or [])
+    failed = [item for item in items if item.get("status") != "ok"]
+    rows = int(part.get("rows") or 0)
+    if failed or part.get("status") == "error":
+        kinds = [item.get("error_kind") or "fetch_failed" for item in failed]
+        return {
+            "rows": rows,
+            "status": "error",
+            "error_kind": kinds[0] if kinds else "fetch_failed",
+            "error": "index_daily 抓取失败: " + ", ".join(
+                str(item.get("index_code") or "?") for item in failed
+            ),
+            "filled": items,
+        }
+    sources = sorted({item["source"] for item in items if item.get("source")})
+    entry = {"rows": rows, "status": "ok"}
+    if sources:
+        entry["source"] = ",".join(sources)
+    return entry
+
+
+def _close_stock_daily_section(conn, effective, started, stock_daily_adapter):
+    """close 的 stock_daily 面（ADR 0029 / #356）：当日 raw + qfq 增量，复用 morning 核心。"""
+    from qstock_core.runtime.baostock_errors import BaostockError
+    from qstock_core.runtime.baostock_lock import baostock_error
+
+    from .tools_morning import _stock_qfq_parts
+
+    if stock_daily_adapter is None:
+        from .adapters.baostock_adapter import BaostockAdapter
+
+        stock_daily_adapter = BaostockAdapter()
+    try:
+        stock_part, qfq_part = _stock_qfq_parts(
+            conn, stock_daily_adapter, effective
+        )
+    except BaostockError as exc:
+        err = baostock_error(
+            "close", {"trade_date": effective, "section": "stock_daily"}, exc
+        )
+        record_collection(
+            conn,
+            trade_date=effective,
+            section="stock_daily",
+            status="error",
+            rows=0,
+            error_kind=err.get("error_kind") or "fetch_failed",
+            detail=str(exc)[:300],
+            started_at=started,
+        )
+        return {
+            "rows": 0,
+            "status": "error",
+            "error": err.get("error") or str(exc),
+            "error_kind": err.get("error_kind") or "fetch_failed",
+        }
+    except Exception as exc:  # noqa: BLE001 - 非核心新面逐段独立成败
+        conn.rollback()
+        record_collection(
+            conn,
+            trade_date=effective,
+            section="stock_daily",
+            status="error",
+            rows=0,
+            error_kind="fetch_failed",
+            detail=f"stock_daily section 异常: {type(exc).__name__}: {exc}",
+            started_at=started,
+        )
+        return {
+            "rows": 0,
+            "status": "error",
+            "error_kind": "fetch_failed",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    if stock_part.get("status") == "skipped":
+        return {
+            "rows": 0,
+            "status": "skipped",
+            "source": None,
+            "detail": stock_part.get("detail"),
+            "skip_detail": stock_part.get("skip_detail"),
+            "parts": {
+                "stock_daily": stock_part,
+                "stock_daily_qfq": qfq_part,
+            },
+        }
+    raw_status = stock_part.get("status")
+    qfq_status = qfq_part.get("status")
+    failure_kinds: list[str] = []
+    if raw_status == "error":
+        failure_kinds.append(stock_part.get("error_kind") or "fetch_failed")
+    if qfq_status in ("error", "partial_error"):
+        failure_kinds.append(qfq_part.get("error_kind") or "fetch_failed")
+    entry = {
+        "rows": int(stock_part.get("rows") or 0),
+        "source": stock_part.get("source"),
+        "appended": qfq_part.get("appended", 0),
+        "parts": {
+            "stock_daily": stock_part,
+            "stock_daily_qfq": qfq_part,
+        },
+    }
+    if failure_kinds:
+        entry["status"] = "error"
+        entry["error_kind"] = failure_kinds[0]
+        entry["error"] = (
+            stock_part.get("error")
+            or qfq_part.get("error")
+            or "; ".join(failure_kinds)
+        )
+        return entry
+    entry["status"] = "ok"
+    if raw_status == "empty":
+        entry["empty_kind"] = "no_data_for_date"
+    return entry
+
+
 def fetch_board_snapshot(
     trade_date: str | None = None,
     sections: str | Sequence[str] | None = None,
@@ -1584,6 +1786,9 @@ def fetch_board_snapshot(
     lhb_basic_source: str | None = None,
     fallback: str | None = None,
     close_eod: bool = False,
+    snapshot_adapters: Sequence | None = None,
+    index_adapters: Sequence | None = None,
+    stock_daily_adapter=None,
 ) -> dict:
     """抓取盘面快照并落库：各 section 独立 fallback 重试、独立成败报告。
 
@@ -1601,6 +1806,13 @@ def fetch_board_snapshot(
     default_lhb_adapters()（交易所官方单源，东财 legacy 兜底已摘除），其余
     section 用 adapters。调用方显式传 adapters 而未传 lhb_adapters 时，lhb 随
     adapters（测试 fake 注入的既有接缝保持兼容）；显式传 lhb_adapters 时 lhb 以它为准。
+
+    收盘后批整合（ADR 0029 / issue #356）：`close_eod=True` 时新增非核心三段
+    `snapshot`（`market_snapshot`）/ `index_daily` / `stock_daily`（raw + qfq），
+    内部顺序固定 `stock_daily` → `strong_stocks` → 其余保持传入顺序；三段不参与
+    `CORE_SECTIONS` fail-fast，逐段独立成败（`snapshot` 仍按实时语义拒历史日期）；
+    `stock_daily` 复用 `tools_morning` 的共享当日守卫（已 ok 且 qfq 覆盖当日则
+    跳过并记 skip 明细）。其余调用方不传 `close_eod` 时契约不变。
     """
     tool = "fetch_board_snapshot"
     params = {"trade_date": trade_date, "sections": sections}
@@ -1643,13 +1855,17 @@ def fetch_board_snapshot(
                 close_gate_error = (
                     f"目标日 {effective} 尚未收盘（最近已收盘交易日 {last_closed}）"
                 )
+        if close_eod:
+            selected = sorted(
+                selected, key=lambda name: CLOSE_INTERNAL_PRIORITY.get(name, 2)
+            )
         for name in selected:
             started = datetime.now(timezone.utc)
             if close_gate_error is not None:
                 record_collection(
                     conn,
                     trade_date=effective,
-                    section=name,
+                    section=_ledger_section(name),
                     status="error",
                     rows=0,
                     error_kind="unsupported",
@@ -1694,7 +1910,7 @@ def fetch_board_snapshot(
                 record_collection(
                     conn,
                     trade_date=effective,
-                    section=name,
+                    section=_ledger_section(name),
                     status="error",
                     error_kind="unsupported",
                     detail=f"guard_reject: {name} 为实时语义 section，拒绝历史日期回补",
@@ -1707,6 +1923,21 @@ def fetch_board_snapshot(
                     "error_kind": "unsupported",
                     "detail": REALTIME_NO_BACKFILL,
                 }
+                continue
+            if name == "snapshot":
+                results[name] = _close_snapshot_section(
+                    effective, snapshot_adapters
+                )
+                continue
+            if name == "index_daily":
+                results[name] = _close_index_daily_section(
+                    conn, effective, index_adapters
+                )
+                continue
+            if name == "stock_daily":
+                results[name] = _close_stock_daily_section(
+                    conn, effective, started, stock_daily_adapter
+                )
                 continue
             # 生产链按 section 解析：indices 走腾讯→新浪指数快照链（issue #117），
             # boards 行业段走申万官网单源链（issue #118，申万故障时 daily-review
@@ -2107,7 +2338,8 @@ def fetch_board_snapshot(
     finally:
         conn.close()
     failed = [
-        k for k, v in results.items() if v["status"] not in ("ok", "planned_absent")
+        k for k, v in results.items()
+        if v["status"] not in ("ok", "planned_absent", "skipped")
     ]
     payload = {
         "tool": tool,

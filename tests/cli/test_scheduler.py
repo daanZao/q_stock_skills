@@ -14,7 +14,8 @@ import pytest
 from qstock_cli import scheduler, tools_auction, tools_daily
 from qstock_cli.ddl import ensure_schema
 from tests.support.fakes import (
-    FakeAdapter, FakeBoardAdapter, FakeSnapshotAdapter, INDEX_ROWS, SNAPSHOT_ROWS,
+    FakeAdapter, FakeBoardAdapter, FakeInitAdapter, FakeSnapshotAdapter,
+    FakeStockDailyAdapter, INDEX_ROWS, SNAPSHOT_ROWS,
 )
 
 TODAY = date.today().strftime("%Y%m%d")
@@ -47,7 +48,18 @@ def pg_ready(pg_test):
 
 
 def _run(capsys, argv, adapters=None):
-    rc = scheduler.main(argv, adapters=adapters)
+    kwargs = {}
+    if argv and argv[0] == "close":
+        # ADR 0029 / #356：close 默认含 snapshot / index_daily / stock_daily 三段，
+        # 注入 fake 三面适配器保持零网络；各用例可另在响应/台账断言覆盖。
+        kwargs = {
+            "snapshot_adapters": [
+                FakeSnapshotAdapter("fake_snapshot", trade_date=TODAY)
+            ],
+            "index_adapters": [FakeInitAdapter("fake_index", index_rows=[])],
+            "stock_daily_adapter": FakeStockDailyAdapter(),
+        }
+    rc = scheduler.main(argv, adapters=adapters, **kwargs)
     out = json.loads(capsys.readouterr().out)
     return rc, out
 
@@ -110,7 +122,12 @@ class TestCloseHappyPath:
         assert out["trade_date"] == TODAY
         assert set(out["sections"]) == {
             "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
-            "strong_stocks", "lhb"}
+            "strong_stocks", "lhb", "snapshot", "index_daily", "stock_daily"}
+        # ADR 0029 §2 内部顺序：仅 stock_daily 提前；zt_pool 仍先于 strong_stocks
+        assert list(out["sections"]) == [
+            "stock_daily", "indices", "boards", "zt_pool", "auction_snapshot",
+            "auction_opportunity", "strong_stocks", "lhb", "snapshot", "index_daily",
+        ]
         assert out["failed_sections"] == []
         assert all(s["status"] == "ok" for s in out["sections"].values())
         assert out["adjustment_pending"] == {"count": 0, "items": []}

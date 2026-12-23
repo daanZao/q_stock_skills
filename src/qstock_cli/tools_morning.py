@@ -2,14 +2,17 @@
 
 股票部分复用 qfq_incremental：baostock 全市场 raw 单源采集，为已初始化股票
 追加 raw_identity、处理前向事件，并显式初始化新增股票。各部分独立成败、
-独立落采集台账；close 不承担本模块的日线采集职责。
+独立落采集台账。自 #356（ADR 0029）起 close 的 `stock_daily` / `index_daily`
+面复用本模块的 `_stock_qfq_parts` / `_index_daily_part`，并与 morning 共享
+「当日台账已 ok 且 qfq 覆盖当日则跳过」守卫（今日面由收盘后批先采，morning
+保留为失败兜底与 T+1 申万估值面）。
 
 盘中禁写防线（issue #78）延伸：显式指定目标日为当日且正在交易时段时报错
 零落库。调度入口见 scheduler.py morning 子命令；本层不注册 MCP 工具。
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Sequence
 
 from .adapters import (
@@ -40,7 +43,91 @@ from qstock_core.domain.indices import MAJOR_INDICES
 log = logging.getLogger(__name__)
 
 
+def stock_daily_day_guard(conn, day: str) -> dict:
+    """共享当日守卫（ADR 0029 §5 / issue #356）：`stock_daily` 面跳过条件判定。
+
+    条件 = 当日采集台账已有 `stock_daily_raw` ok 行、`stock_daily_qfq` ok 行与
+    `stock_daily` 聚合 ok 行，且 `stock_daily_qfq` 当日行存在（>0；mixed 隔离等
+    合法缺行不阻断覆盖）。`close` 与 `morning` 共用本判定：收盘后批已完成的当日不再重复抓
+    baostock 全市场 raw 与 qfq 追加。raw 发布时点仍属待验证（ADR 0029），本守卫按
+    该 ADR 口径判定；聚合行非 ok（含 partial_error）时不跳过、留给重试/次晨兜底。
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT EXISTS(SELECT 1 FROM collection_log"
+            " WHERE trade_date=%s AND section='stock_daily_raw' AND status='ok')",
+            (day,),
+        )
+        raw_ledger_ok = bool(cur.fetchone()[0])
+        cur.execute(
+            "SELECT EXISTS(SELECT 1 FROM collection_log"
+            " WHERE trade_date=%s AND section='stock_daily_qfq' AND status='ok')",
+            (day,),
+        )
+        qfq_ledger_ok = bool(cur.fetchone()[0])
+        cur.execute(
+            "SELECT status FROM collection_log"
+            " WHERE trade_date=%s AND section='stock_daily'"
+            " ORDER BY id DESC LIMIT 1",
+            (day,),
+        )
+        aggregate_row = cur.fetchone()
+        aggregate_ok = bool(aggregate_row and aggregate_row[0] == "ok")
+        cur.execute(
+            "SELECT count(*) FROM stock_daily_raw WHERE trade_date=%s", (day,)
+        )
+        raw_rows = int(cur.fetchone()[0])
+        cur.execute(
+            "SELECT count(*) FROM stock_daily_qfq WHERE trade_date=%s", (day,)
+        )
+        qfq_rows = int(cur.fetchone()[0])
+    return {
+        "skip": (
+            raw_ledger_ok
+            and qfq_ledger_ok
+            and aggregate_ok
+            and raw_rows > 0
+            and qfq_rows > 0
+        ),
+        "raw_ledger_ok": raw_ledger_ok,
+        "qfq_ledger_ok": qfq_ledger_ok,
+        "aggregate_ok": aggregate_ok,
+        "raw_rows": raw_rows,
+        "qfq_rows": qfq_rows,
+    }
+
+
+def _skipped_stock_parts(guard: dict) -> tuple[dict, dict]:
+    detail = (
+        "skip: 当日台账已 ok 且 qfq 已覆盖当日（ADR 0029 共享当日守卫）；"
+        f"raw_ledger_ok={guard['raw_ledger_ok']}, "
+        f"qfq_ledger_ok={guard['qfq_ledger_ok']}, "
+        f"aggregate_ok={guard['aggregate_ok']}, "
+        f"raw_rows={guard['raw_rows']}, qfq_rows={guard['qfq_rows']}"
+    )
+    stock_part = {
+        "status": "skipped", "rows": 0, "source": None,
+        "detail": detail, "skip_detail": guard,
+    }
+    qfq_part = {
+        "status": "skipped", "appended": 0, "new_initialized": 0,
+        "expected_quarantined": 0, "applied_events": 0,
+        "expected_absent": [], "requests": 0, "source": None,
+        "detail": detail, "skip_detail": guard,
+    }
+    return stock_part, qfq_part
+
+
 def _stock_qfq_parts(conn, adapter, target: str) -> tuple[dict, dict]:
+    guard = stock_daily_day_guard(conn, target)
+    if guard["skip"]:
+        stock_part, qfq_part = _skipped_stock_parts(guard)
+        record_collection(
+            conn, trade_date=target, section="stock_daily", status="ok",
+            source=None, rows=0, detail=stock_part["detail"],
+            started_at=datetime.now(UTC),
+        )
+        return stock_part, qfq_part
     summary = run_daily_qfq_increment(conn, adapter, start=target, end=target)
     day = summary["days"][0] if summary["days"] else {}
     raw_status = day.get("raw_status", "error")
@@ -105,6 +192,32 @@ def _stock_qfq_parts(conn, adapter, target: str) -> tuple[dict, dict]:
             "status": "error", "requests": 0, "rows_written": 0,
             "error_kind": "weekly_local_sync_failed", "error": str(exc),
         }
+    part_errors: list[str] = []
+    if stock_part.get("status") == "error":
+        part_errors.append(stock_part.get("error_kind") or "fetch_failed")
+    if qfq_part.get("status") in ("error", "partial_error"):
+        part_errors.append(qfq_part.get("error_kind") or "fetch_failed")
+    failures = qfq_part.get("failures") or []
+    detail = (
+        f"stock_parts: stock_daily={stock_part.get('status')}, "
+        f"stock_daily_qfq={qfq_part.get('status')}, "
+        f"appended={qfq_part.get('appended', 0)}, "
+        f"new_initialized={qfq_part.get('new_initialized', 0)}, "
+        f"requests={qfq_part.get('requests', 0)}"
+    )
+    if failures:
+        detail += f", failures={len(failures)}"
+    record_collection(
+        conn,
+        trade_date=target,
+        section="stock_daily",
+        status="error" if part_errors else "ok",
+        source=adapter.name,
+        rows=int(stock_part.get("rows") or 0),
+        error_kind=part_errors[0] if part_errors else None,
+        detail=detail,
+        started_at=datetime.now(UTC),
+    )
     return stock_part, qfq_part
 
 

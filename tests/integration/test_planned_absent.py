@@ -26,7 +26,10 @@ from qstock_cli.tools_board import fetch_board_snapshot
 from qstock_mcp.tools_ledger import query_collection_log
 
 from tests.support.pg import reset_test_schema
-from tests.support.fakes import FakeBoardAdapter, INDEX_ROWS
+from tests.support.fakes import (
+    FakeBoardAdapter, FakeInitAdapter, FakeSnapshotAdapter,
+    FakeStockDailyAdapter, INDEX_ROWS,
+)
 
 TODAY = date.today().strftime("%Y%m%d")
 _TZ8 = timezone(timedelta(hours=8))
@@ -263,7 +266,12 @@ def test_existing_db_three_value_check_migrated_by_016(pg_test):
 
 
 def _run_close(capsys, adapters):
-    rc = scheduler.main(["close"], adapters=adapters)
+    rc = scheduler.main(
+        ["close"], adapters=adapters,
+        snapshot_adapters=[FakeSnapshotAdapter("fake_snapshot", trade_date=TODAY)],
+        index_adapters=[FakeInitAdapter("fake_index", index_rows=[])],
+        stock_daily_adapter=FakeStockDailyAdapter(),
+    )
     return rc, json.loads(capsys.readouterr().out)
 
 

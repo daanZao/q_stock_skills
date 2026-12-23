@@ -802,3 +802,47 @@ class FakeMxClient:
         if self._search_error is not None:
             raise self._search_error
         return self._search_body
+
+
+class FakeStockDailyAdapter:
+    """stock_daily 面（baostock AStockDailyAdapter）fake：记录调用、零网络。
+
+    rows 为 raw 行（含 trade_date）；fetch_qfq_daily 按票返回同形行（补 adjustflag=2）。
+    exc 非 None 时调用即抛该异常（模拟 baostock 锁/网络故障）。
+    """
+
+    name = "baostock"
+
+    def __init__(self, rows=None, exc=None):
+        self._rows = list(rows or [])
+        self._exc = exc
+        self.calls = []
+
+    def _record(self, kind, target):
+        self.calls.append((kind, target))
+        if self._exc is not None:
+            raise self._exc
+
+    def fetch_astock_daily(self, trade_date):
+        self._record("raw", trade_date)
+        return [row for row in self._rows if row["trade_date"] == trade_date]
+
+    def fetch_qfq_daily_events(self, trade_date):
+        self._record("events", trade_date)
+        return []
+
+    def fetch_qfq_daily(self, stock_code, start, end):
+        self._record("qfq_daily", stock_code)
+        return [
+            {
+                **row, "stock_code": stock_code, "trade_date": end,
+                "adjustflag": 2, "isST": 0,
+            }
+            for row in self._rows
+            if row["stock_code"] == stock_code
+            and start <= row["trade_date"] <= end
+        ]
+
+    def fetch_daily(self, stock_code, start, end, adj="none"):
+        self._record("daily", stock_code)
+        return []
