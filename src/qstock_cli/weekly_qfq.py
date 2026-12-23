@@ -858,16 +858,15 @@ def sync_weekly_after_daily_increment(
 
     1. `history_changed_codes`（历史重锚、全窗刷新恢复或新初始化的票）：用当前已重锚
        `stock_daily_qfq` 重算 `< 本周周一` 的已完成历史周线（幂等覆盖最早受影响周到前周）。
-    2. 本周未收完：不写本周新行，并清理当前自然周可能残留的旧 `local_derived` 周线行
-       （防旧尺度或提前落库半周残留）；本周已收完：对 `max(trade_date)=target` 的票聚合本周，
-       其余截至目标日有历史但未达目标日的票全部列入 `skipped_missing_target_day`。
+    2. 本周是否收完严格按目标日 `target` 的交易日历判定；未收完时不写本周新行，且只清理
+       `history_changed_codes` 内、`trade_date <= target` 的残留 `local_derived` 行（绝不碰
+       其他票或 `trade_date > target` 的有效周行，兼容历史乱序回补）；收完时聚合本周日线到达
+       `target` 的票，其余截至目标日有历史但未达目标日的票列入 `skipped_missing_target_day`。
     3. 逐票失败不被吞掉：汇总 `recompute_weekly_from_daily` 的 failures，顶层与本周子段
        如实返回 `partial_error`，并写一条汇总级 `collection_log`（ok/error 词表）。
     """
     target_d = normalize_date(target_trade_date)
     week_monday = _week_monday(target_d)
-    day_obj = datetime.strptime(target_d, "%Y%m%d").date()
-    sunday_d = (day_obj + timedelta(days=6 - day_obj.weekday())).strftime("%Y%m%d")
     hist_codes = sorted({
         str(c).strip() for c in (history_changed_codes or []) if str(c).strip()
     })
@@ -890,14 +889,16 @@ def sync_weekly_after_daily_increment(
     mixed_codes: list[dict] = []
     pending_codes: list[dict] = []
     if not complete:
-        with conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    "DELETE FROM stock_weekly_qfq"
-                    " WHERE trade_date BETWEEN %s AND %s AND value_origin=%s",
-                    (week_monday, sunday_d, SOURCE_LOCAL_DERIVED),
-                )
-                deleted_stale = int(cur.rowcount or 0)
+        if hist_codes:
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "DELETE FROM stock_weekly_qfq"
+                        " WHERE stock_code = ANY(%s)"
+                        " AND trade_date BETWEEN %s AND %s AND value_origin=%s",
+                        (hist_codes, week_monday, target_d, SOURCE_LOCAL_DERIVED),
+                    )
+                    deleted_stale = int(cur.rowcount or 0)
         current_out: dict[str, Any] = {
             "status": "skipped", "reason": reason,
             "rows_written": 0, "stocks_written": 0,

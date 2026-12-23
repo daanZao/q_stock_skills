@@ -531,3 +531,70 @@ def test_per_stock_failure_propagates_status_and_error_ledger(pg_test, monkeypat
             assert cur.fetchone()[0] >= 1
     finally:
         lconn.close()
+
+
+def test_out_of_order_historical_target_preserves_valid_week_rows(pg_test):
+    # 库里本周日线已完整到周五 20261218，周线也已生成；再用周三 20261216 回补增量不得删行
+    days = ["20261214", "20261215", "20261216", "20261217", "20261218"]
+    _seed_index_days(pg_test, days + ["20261221"])
+    for d in days:
+        _seed_priced_daily(pg_test, "600519", d, 10, 12, 100, 10)
+        _seed_priced_daily(pg_test, "000001", d, 20, 22, 100, 20)
+    conn = psycopg2.connect(pg_test)
+    try:
+        first = _sync(conn, "20261218")
+        assert first["current_week"]["status"] == "ok"
+        snap_600519 = _weekly_map_codes(pg_test, "600519")
+        snap_000001 = _weekly_map_codes(pg_test, "000001")
+        assert sorted(snap_600519) == ["20261218"]
+        assert sorted(snap_000001) == ["20261218"]
+
+        # 乱序回补：history_changed 只含 600519
+        out = _sync(conn, "20261216", history_changed=["600519"])
+        assert out["current_week"]["status"] == "skipped", out["current_week"]
+        assert out["current_week"]["reason"] == "week_in_progress"
+        assert out["current_week"]["deleted_stale_rows"] == 0
+        assert _weekly_map_codes(pg_test, "600519") == snap_600519
+        assert _weekly_map_codes(pg_test, "000001") == snap_000001
+
+        # history_changed 为空也不误删且不改数值
+        out2 = _sync(conn, "20261216")
+        assert out2["current_week"]["deleted_stale_rows"] == 0
+        assert _weekly_map_codes(pg_test, "600519") == snap_600519
+        assert _weekly_map_codes(pg_test, "000001") == snap_000001
+    finally:
+        conn.close()
+
+
+def test_surgical_cleanup_only_scope_codes_and_not_after_target(pg_test):
+    # 真正周中（库里日线只有周一~周三）：只清 history_changed 内且 <= target 的行
+    days = ["20240304", "20240305", "20240306"]
+    _seed_index_days(pg_test, days + ["20240307", "20240308"])
+    for d in days:
+        _seed_priced_daily(pg_test, "600519", d, 10, 10, 100, 10)
+        _seed_priced_daily(pg_test, "000001", d, 20, 20, 100, 20)
+    conn = psycopg2.connect(pg_test)
+    try:
+        with conn.cursor() as cur:
+            for code, td in (
+                ("600519", "20240306"),  # A 在 scope 内、<= target → 清
+                ("600519", "20240308"),  # A 但 > target → 保留
+                ("000001", "20240306"),  # B 不在 scope 内 → 保留
+            ):
+                cur.execute(
+                    "INSERT INTO stock_weekly_qfq (stock_code, trade_date, open,"
+                    " high, low, close, volume, amount, adjustflag, source,"
+                    " value_origin) VALUES (%s,%s,1,1,1,1,1,1,2,"
+                    " 'local_derived','local_derived')",
+                    (code, td),
+                )
+        conn.commit()
+        out = _sync(conn, "20240306", history_changed=["600519"])
+        assert out["current_week"]["status"] == "skipped"
+        assert out["current_week"]["deleted_stale_rows"] == 1, out["current_week"]
+        a_dates = sorted(_weekly_map_codes(pg_test, "600519"))
+        b_dates = sorted(_weekly_map_codes(pg_test, "000001"))
+        assert a_dates == ["20240308"], a_dates
+        assert b_dates == ["20240306"], b_dates
+    finally:
+        conn.close()
