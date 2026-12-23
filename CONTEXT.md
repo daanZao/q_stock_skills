@@ -230,7 +230,7 @@ _Avoid_: 强制整窗重抓、逐席位 upsert、详情缺失即采集失败
 _Avoid_: 抓取日即交易日、历史营业部榜回补
 
 **收盘后批**:
-`qstock-scheduler close` 执行的交易日收盘后采集，目标是**一次跑完当日全部可得数据**：盘面五 section（boards/zt_pool/strong_stocks/lhb/indices）、全市场快照（market_snapshot）、9 大指数当日日线（index_daily）与当日个股 raw/qfq 增量（stock_daily_raw / stock_daily_qfq）；内部顺序为 raw/qfq 增量先于 strong_stocks 自算（后者的输入是当日 qfq 行）。核心 section 集（indices/boards/zt_pool/strong_stocks）维持抓取故障即整体 error 的口径，其余面为非核心部分、逐部分独立成败并落采集台账；`--sections` 按面分段幂等重试。直调 tools_* 核心层、不经 MCP 协议层；调度安装（launchd）为用户侧动作，见 `docs/scheduler-launchd.md`。T+1 发布的面（申万板块估值）与执行时刻快照（热榜）不属于收盘后批。定于 2026-12-21（ADR 0029），CLI 实施见 issue #356。
+`qstock-scheduler close` 执行的交易日收盘后采集，目标是**一次跑完当日全部可得数据**：盘面五 section（boards/zt_pool/strong_stocks/lhb/indices）、全市场快照（market_snapshot）、9 大指数当日日线（index_daily）与当日个股 raw/qfq 增量（stock_daily_raw / stock_daily_qfq）；内部顺序为 raw/qfq 增量先于 strong_stocks 自算（后者的输入是当日 qfq 行）。核心 section 集（indices/boards/zt_pool/strong_stocks）维持抓取故障即整体 error 的口径，其余面为非核心部分、逐部分独立成败并落采集台账；`--sections` 按面分段幂等重试。直调 tools_* 核心层、不经 MCP 协议层；调度安装（launchd）为用户侧动作，见 `docs/scheduler-launchd.md`。T+1 发布的面（申万板块估值）与执行时刻快照（热榜）不属于收盘后批。定于 2026-12-21（ADR 0029），CLI 实施见 #356（已实施）。
 _Avoid_: 定时任务（不加限定时）
 
 **次晨批**:

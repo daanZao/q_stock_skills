@@ -2,10 +2,13 @@
 
 子命令：
   close [--date YYYYMMDD] [--sections A,B] [--fallback fuyao]
-                             收盘后批：盘面七 section（indices/boards/zt_pool/
-                             auction_snapshot/auction_opportunity/strong_stocks/lhb）快照采集，各 section
-                             独立成败报告、逐 section 落采集台账（台账由
-                             tools_board 内联记录，本层不重复落账）。
+                             收盘后批（ADR 0029）：盘面七 section（indices/boards/zt_pool/
+                             auction_snapshot/auction_opportunity/strong_stocks/lhb）
+                             + 非核心三段 snapshot（market_snapshot）/ index_daily /
+                             stock_daily（当日 raw + qfq 增量，复用 morning 核心与共享
+                             当日守卫）；内部顺序 stock_daily → strong_stocks 自算 →
+                             其余。各 section 独立成败报告、逐 section 落采集台账（台账
+                             由 tools_board 内联记录，本层不重复落账）。
                              boards 行业段走申万官网单源链（issue #118，
                              spec #111），申万不发布字段以
                              planned_absent_fields 声明；概念成分积累已摘除
@@ -245,7 +248,7 @@ from .tools_snapshot import fetch_market_snapshot
 
 CLOSE_SECTIONS = (
     "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
-    "strong_stocks", "lhb",
+    "strong_stocks", "lhb", "snapshot", "index_daily", "stock_daily",
 )
 
 cli_output = CliOutput()
@@ -299,11 +302,17 @@ def cmd_close(date_arg: str | None,
               adapters: Sequence[BoardAdapter] | None = None,
               lhb_adapters: Sequence[BoardAdapter] | None = None,
               sections_arg: str | None = None,
-              fallback: str | None = None) -> int:
-    """收盘后批：七 section 盘面快照（含 auction_snapshot / auction_opportunity 竞价段）。任一 section 失败 exit 1。
+              fallback: str | None = None,
+              snapshot_adapters: Sequence | None = None,
+              index_adapters: Sequence | None = None,
+              stock_daily_adapter=None) -> int:
+    """收盘后批：ADR 0029 当日全量数据（盘面七段 + snapshot / index_daily / stock_daily）。任一 section 失败 exit 1。
 
-    `--sections` 只抓指定段（缺省 CLOSE_SECTIONS 全部）；开启 ADR 0031
-    统一收盘门禁与已收盘历史单日 boards/indices 补采（`close_eod=True`）。
+    新增三段为非核心部分（不进核心 fail-fast）：`snapshot`（`market_snapshot`）/
+    `index_daily`（9 大指数当日行）/ `stock_daily`（当日 raw + qfq 增量，复用
+    morning 核心与共享当日守卫）；内部顺序 stock_daily → strong_stocks → 其余。
+    `--sections` 只抓指定段（缺省 CLOSE_SECTIONS 全部）；开启 ADR 0031 统一收盘
+    门禁与已收盘历史单日 boards/indices 补采（`close_eod=True`）。
     `--fallback fuyao`＝显式灾备开关（ADR 0026 §5，默认关闭）：只对当日 indices
     段生效（`market_indices`），显式历史目标不降级。
     """
@@ -311,7 +320,9 @@ def cmd_close(date_arg: str | None,
         trade_date=date_arg,
         sections=sections_arg if sections_arg else list(CLOSE_SECTIONS),
         adapters=adapters, lhb_adapters=lhb_adapters, fallback=fallback,
-        close_eod=True)
+        close_eod=True, snapshot_adapters=snapshot_adapters,
+        index_adapters=index_adapters,
+        stock_daily_adapter=stock_daily_adapter)
     failed = result.get("failed_sections")
     if failed is None:
         # 参数解析等前置失败（fetch_board_snapshot 的 error 契约，无 sections）
@@ -1624,7 +1635,8 @@ def main(argv: list[str] | None = None,
          index_adapters: Sequence | None = None,
          lhb_adapters: Sequence[BoardAdapter] | None = None,
          list_adapters: Sequence | None = None,
-         qfq_adapters: Sequence | None = None) -> int:
+         qfq_adapters: Sequence | None = None,
+         stock_daily_adapter=None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     context = LeaseContext.create(
         "cli", "qstock-scheduler " + " ".join(raw_argv)
@@ -1645,6 +1657,7 @@ def main(argv: list[str] | None = None,
                     lhb_adapters=lhb_adapters,
                     list_adapters=list_adapters,
                     qfq_adapters=qfq_adapters,
+                    stock_daily_adapter=stock_daily_adapter,
                 )
             finally:
                 if raw_argv[:1] in (["qfq-backfill"], ["qfq-refresh"]) and any(
@@ -1682,7 +1695,8 @@ def _main(argv: list[str] | None = None,
           index_adapters: Sequence | None = None,
           lhb_adapters: Sequence[BoardAdapter] | None = None,
           list_adapters: Sequence | None = None,
-          qfq_adapters: Sequence | None = None) -> int:
+          qfq_adapters: Sequence | None = None,
+          stock_daily_adapter=None) -> int:
     ap = argparse.ArgumentParser(
         prog="qstock-scheduler",
         description="调度 CLI：定时批采集（直调 tools_* 核心层，不经 MCP）")
@@ -1690,12 +1704,16 @@ def _main(argv: list[str] | None = None,
     sub.add_parser(
         "init", help="首次安装与轻量初始化：schema、股票清单、快照和主要指数日线")
     p_close = sub.add_parser(
-        "close", help="收盘后批：盘面七 section 快照采集并落台账")
+        "close",
+        help="收盘后批：盘面七 section + snapshot / index_daily / stock_daily"
+             "（ADR 0029）全量当日数据采集并落台账",
+    )
     p_close.add_argument("--date", default=None,
                          help="交易日 yyyymmdd，缺省当日")
     p_close.add_argument(
         "--sections", default=None,
-        help="只抓指定段（逗号分隔）：indices,boards,zt_pool,strong_stocks,lhb；"
+        help="只抓指定段（逗号分隔）：indices,boards,zt_pool,strong_stocks,lhb,"
+             "auction_snapshot,auction_opportunity,snapshot,index_daily,stock_daily；"
              "缺省 CLOSE_SECTIONS 全部")
     p_close.add_argument(
         "--fallback", choices=("fuyao",), default=None,
@@ -2119,9 +2137,14 @@ def _main(argv: list[str] | None = None,
                 index_adapters=index_adapters,
             )
         if args.command == "close":
-            return cmd_close(args.date, adapters=adapters,
-                             lhb_adapters=lhb_adapters,
-                             sections_arg=args.sections, fallback=args.fallback)
+            return cmd_close(
+                args.date, adapters=adapters,
+                lhb_adapters=lhb_adapters,
+                sections_arg=args.sections, fallback=args.fallback,
+                snapshot_adapters=snapshot_adapters,
+                index_adapters=index_adapters,
+                stock_daily_adapter=stock_daily_adapter,
+            )
         if args.command == "morning":
             return cmd_morning(args.date)
         if args.command == "daily":

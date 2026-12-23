@@ -77,6 +77,8 @@ qstock-scheduler daily --check --codes 600519,000001 --date 20261023
 
 `qstock-scheduler close` 是收盘后批写库入口，参数仍为 `close [--date D] [--sections A,B] [--fallback fuyao]`（不新增 CLI flag，不支持区间或 `--force`）。内部 `cmd_close` 显式传 `close_eod=True` 调 `fetch_board_snapshot`；`sw-boards`、`limitpool`、`lhb` 等其他入口不传该开关，现役契约（含历史 `realtime_section_no_backfill` 拒收）完全不变。
 
+**ADR 0029（#356 已实施）**：同一 `close` 入口同时承载三个非核心面——`snapshot`（全市场快照，台账 section=`market_snapshot`）、`index_daily`（9 大指数尾行缺失即补，台账 section=`index_daily`）与 `stock_daily`（当日 `stock_daily_raw` + `stock_daily_qfq` 增量，复用 `tools_morning._stock_qfq_parts` 与共享当日守卫：当日台账已 ok 且 qfq 覆盖当日则跳过并记 skip 明细）。三段在显式历史目标下按 `realtime_section_no_backfill` 拒收（ADR 0031 历史放行仍仅 `boards`/`indices`；历史补数走 `index`/`morning` 固定入口）。内部顺序仅 `stock_daily` 提前到最前，其余保持原相对次序（`zt_pool` 仍先于 `strong_stocks` 自算）；`--sections` 取值含 `snapshot`/`index_daily`/`stock_daily`；三者不进 `CORE_SECTIONS` fail-fast，逐段独立成败并落采集台账。
+
 ### 1. 统一收盘门禁（所有 close 调用先生效）
 
 目标日 `effective` 取 `--date`（支持 `YYYYMMDD`/`YYYY-MM-DD`），缺省为执行当天 `today_str()`——**缺省不自动改成最近已收盘交易日**。`effective` 必须同时满足 `is_trading_day(effective)` 且 `effective <= last_closed_trading_day()`（交易日 15:00 起，含 15:00 整点，当天视为已收盘；不额外硬编码等到 15:30）。任一不满足即整体拒绝本次 close（覆盖交易日开盘前与 09:30–15:00 盘中、以及过去或当天的非交易日目标）：
