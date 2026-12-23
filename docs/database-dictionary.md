@@ -531,17 +531,17 @@
 
 ## 5. 每日复盘：当前实现与目标消费
 
-> 本节是已确认的目标使用边界，不表示当前 skill 已完成改造。后续实施从[数据库字典地图 #189](https://github.com/daanZao/q_stock_skills/issues/189)另起 issue；本字典不代替实施验收。
+> 本节列出每日复盘的现役消费实现与已确认目标边界。目标边界不等于当前 skill 已完成改造：「当前实现」列描述改造前仍在运行的代码行为；ADR 0034 的目标规则需随实现票同步更新 `review_runner.py` 与 `SKILL.md` 后才生效（本字典不代替实施验收，实施状态见知识图谱与对应 issue）。
 
 | 逻辑事实 | 当前实现 | 目标消费 |
 | --- | --- | --- |
 | 个股前复权日线 | `query_daily_qfq` 纯读 `stock_daily_qfq` | 初始化来自 baostock 纯 `2` 响应；每日新增使用 raw_identity，事件重锚使用 local_reanchor；pending、混合隔离和 Universe 排除必须披露 |
-| 指数收盘与历史 | 当日读 `market_indices`，历史读 `index_daily`，因此快照缺失会被误判为指数未就绪；#288 票 2 起 close 的指数表现段收盘/涨跌幅/振幅/成交额改取 `index_daily` 复盘日当日行，历史指标、MA5/MA20、20 日均额与近 5 日序列复用同一条 60 根 `index_daily` 序列 | close 统一以 `index_daily` 为指数事实；就绪检查查当日行及所需历史窗口，`market_indices` 0 行不参与判定；量比另定派生或删除（#288 D9 定：close 的量比仍取 `market_indices.volume_ratio`，`index_daily` 无此列、唯一来源，缺则「—」并记缺口） |
-| 市场广度与成交额 | `market_snapshot` 聚合，快照缺失会阻断 close | 从全市场个股日线事实本地聚合；`market_snapshot` 0 行不参与判定 |
-| 成交额前 75 | `market_snapshot` 排序 | 从个股日线事实排序，`stock_list` 补名称，不依赖快照表 |
-| 个股时点截面 | close 将 `market_snapshot` 当核心输入 | `market_snapshot` 仅用于盘中/午市时点分析和明确增强，不进入 close 数据源或就绪检查 |
-| 指数实时截面 | close 必需 `market_indices` | 不进入 close 数据源或就绪检查；#288 D9 例外：close 指数表现段的「量比」列仍取本表 `volume_ratio`（`index_daily` 无该列，唯一来源，缺则「—」记缺口）；midday 如保留则单独定义 |
-| 涨停/连板 | `zt_pool` + 物化 `strong_stocks` + `limit_up.close` | zt_pool 是事件事实；强势股和 limit_up 是派生结果，不冒充独立上游 |
+| 指数收盘与历史 | 当日读 `market_indices`，历史读 `index_daily`，因此快照缺失会被误判为指数未就绪；#288 票 2 起 close 的指数表现段收盘/涨跌幅/振幅/成交额改取 `index_daily` 复盘日当日行，历史指标、MA5/MA20、20 日均额与近 5 日序列复用同一条 60 根 `index_daily` 序列 | **收盘复盘（`mode=close`，ADR 0034）**：指数核心事实统一以 `index_daily` 为准；9 个白名单指数目标日当日行齐全即该核心槽位就绪（不被旧 error 台账推翻），当日行不齐时查 `section="index_daily"` 台账归因（未采集/采集失败/上游确认无数据/台账 ok 但缺行异常披露）。60 根窗口深度单独检查，不足只降级受影响长窗指标并记缺口，不回判未采集；不用快照 `latest_price` 兜底收盘价或区间计算。`market_indices` 0 行不参与核心判定 |
+| 市场广度与成交额 | `market_snapshot` 聚合，快照缺失会阻断 close | **ADR 0034 阶段性保留**：本次仍属收盘复盘核心输入（快照缺失仍按核心规则归因/确认），因全市场个股日线当晚稳定入库依赖 #356；「改由全市场个股日线本地聚合、快照 0 行不参与判定」为 #356 落地后另立决策评估的远期方向 |
+| 成交额前 75 | `market_snapshot` 排序 | **随市场广度同步阶段性处理（ADR 0034）**：本次仍读快照排序；待 #356 后全市场个股日线窗口与本地排序口径验证后，再另立决策改为从个股日线事实排序并以 `stock_list` 补名称 |
+| 个股时点截面 | close 将 `market_snapshot` 当核心输入 | **收盘复盘现阶段仍保留为核心输入（ADR 0034）**；`midday` 午市时点快照用法不变，本次不改 |
+| 指数实时截面 | close 必需 `market_indices` | **不进收盘复盘核心输入或就绪判定（ADR 0034）**；仅保留 #288 D9 的量比列原值来源（有则显示、缺则「—」并只记一条汇总量比缺口，当日不自动触发补采，禁用 K 线附带实时报价块量比与换手率冒充）。`midday` 模式仍按现行整表截面读取 |
+| 涨停/连板 | `zt_pool` 与 `strong_stocks` 同列核心探针；正文连板梯队与晋级率读 `limit_up.close` | **`zt_pool` 保留为核心输入（ADR 0034）**；`strong_stocks` 移出收盘复盘核心探针、核心补采与核心中止（CLI 采集段保留），作为非核心参考项，不引入自算跳过特殊归因标签，也不进永久缺失分子；连板结论仍以 `limit_up.close` 为准 |
 | 龙虎榜 | basic + statistic + 两个 yyb 累计榜 | basic/detail 是按日期事实；统计和排行目标为查询时派生 |
 | 市值/PE 归因 | limit-up-analysis 读 `market_snapshot` | 删除、独立增强，或另找明确基本面/股本事实；不得保留隐藏快照依赖 |
 | 资讯 | `news_items` 可选 | 保持可选，不作为行情数字来源 |
@@ -550,15 +550,15 @@
 
 | 使用方 | 当前入口 | 数据使用规则 |
 | --- | --- | --- |
-| **daily-review** | MCP query + 当日缺失时固定 CLI 补采后经 MCP 重查（历史模式与盘中禁一切采集/写 CLI）+ indicator-tools 管道 | 读取逻辑事实，不直连 PG。历史模式禁用采集/写 CLI 与 `mx_search`；目标 close 的就绪检查以 `index_daily` 当日行和窗口、全市场个股日线及必要板块/事件事实为准，不以 `market_indices` 或 `market_snapshot` 是否采集为门槛，报告必须标注实际数据口径。 |
+| **daily-review** | MCP query + 当日缺失时固定 CLI 补采后经 MCP 重查（历史模式与盘中禁一切采集/写 CLI）+ indicator-tools 管道 | 读取逻辑事实，不直连 PG。历史模式禁用采集/写 CLI 与 `mx_search`。**ADR 0034 目标（实现票落地后生效）**：收盘复盘核心输入为 `market_snapshot`（阶段性保留）/`market_boards`/`zt_pool`/`index_daily` 4 槽，不以 `market_indices` 或 `strong_stocks` 是否采集为门槛；当日模式核心 `index_daily` 缺行经 `qstock-scheduler index` 补采后 MCP 重查，量比缺则「—」记一条缺口，历史模式禁补采。实施前现役 `review_runner.py`/`SKILL.md` 仍按旧 5 核心探针运行。 |
 | **limit-up-analysis** | MCP query + 当日缺失时固定 CLI（`limitpool`/`snapshot`/`sw-boards`）补采后经 MCP 重查（历史模式与盘中禁一切采集/写 CLI）+ promote/deviation 管道 | zt_pool 是核心事件事实；strong、梯队、晋级率和营业部统计是派生结果。市值/PE 快照依赖需单独收口。 |
 | **SEPA** | query_daily_qfq、query_index_daily、基本面透传、market_indices 降级、会话资讯 | 个股只读固定 qfq；不自动补抓，缺数据仅提示用户用固定 CLI 补齐后重跑。指数历史不足时才以快照近似并标注降级。pending、混合隔离和 Universe 排除必须进入结论。 |
 | **indicator-tools** | stdin/stdout 管道 | 不访问数据库，不物化指标。输入契约由 `query_daily_qfq` 输出和技能文档共同维护；corr/deviation 分标的传递披露。 |
 
 ## 7. 常见误用
 
-1. 用 `market_snapshot` 或 `market_indices` 请求历史日期；把 `market_snapshot` 当物理临时表，或把它当 close 必需输入并因当日 0 行误判复盘数据缺失。
-2. 把 `index_daily` 与 `market_indices` 混称为同一指数行情，比较两表总行数判断冲突，或因 `market_indices` 当日 0 行而忽略 `index_daily` 已就绪、误判 close 指数数据缺失。
+1. 在非授权入口用 `market_snapshot` 或 `market_indices` 请求历史日期（`market_snapshot` 快照不按历史日期回补；`market_indices` 非 close 入口仍被历史防线拒）；把 `market_snapshot` 当物理临时表，或误以为 `market_snapshot` 已按 ADR 0034 移出收盘复盘核心输入（ADR 0034 现阶段仍保留它，待 #356 后另立决策）。
+2. 把 `index_daily` 与 `market_indices` 混称为同一指数行情、比较两表总行数判断冲突；在 ADR 0034 目标生效后仍因 `market_indices` 当日 0 行或 `date_mismatch` 判收盘复盘指数核心缺失（指数核心看 `index_daily` 9 指数当日行，缺行查 `section="index_daily"` 台账；`strong_stocks` 0 行/缺失同样不进核心永久缺失分子）。
 3. 把业务键 upsert 当成整日集合替换、历史可重取或本地可重算。
 4. 把 `market_boards.board_code` 当物理唯一键；混合申万双级与退役行业/概念口径；把申万官网发布行当本地自算，或把 `query_sw_board_daily` 自算结果当 `market_boards` 落库行；只用 `source='swsresearch'` 判断全部申万官网数据。
 5. 把 `lhb_basic.total_amount` 当全日成交额；它是买前五 + 卖前五席位合计。
