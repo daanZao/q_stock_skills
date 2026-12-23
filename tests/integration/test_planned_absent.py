@@ -255,6 +255,8 @@ def test_close_batch_treats_planned_absent_as_success(pg_test, monkeypatch, caps
     占位 section 出现在出批 JSON 但不计 failed_sections。"""
     _init(pg_test)
     _registry(monkeypatch, {"zt_pool": REASON_ZT})
+    monkeypatch.setattr("qstock_cli.tools_board.last_closed_trading_day", lambda: TODAY)
+    monkeypatch.setattr("qstock_cli.tools_board.is_trading_day", lambda _d: True)
     rc, out = _run_close(capsys, [FakeBoardAdapter("fake")])
 
     assert rc == 0
