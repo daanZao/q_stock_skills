@@ -40,12 +40,18 @@ ADR [0028](0028-fuyao-increment-data-faces.md) 决策 1 把竞价机会
 3. **独立表 `auction_opportunity`**（不改 `abnormal_monitor`、不与之混表）：业务键
    `(trade_date, thscode, warn_type, warn_timestamp)`，UNIQUE 约束；`trade_date` 取**信封**
    `trade_date` 的 `YYYY-MM-DD` 去连字符（缺失/非法、与请求日不符 → 整批拒绝，不伪造）；
-   `warn_timestamp` 落**毫秒原值**。同键重跑 upsert 覆盖上游最新值、**不删旧行**；真实数据
+   `warn_timestamp` 落**毫秒原值**。**2026-12-22 决策 B（#374）**：历史数据实测 `thscode=null`
+   （`2026-01-05` 2/20 行）→ 由 6 位 `ticker` 经 `market_of` 推导后缀落库并披露
+   `derived_thscode=N`，推不出仍整批拒绝。同键重跑 upsert 覆盖上游最新值、**不删旧行**；真实数据
    出现同键多行 → 整批幂等覆盖（last-wins）并计数披露（台账 `duplicates=N`），不静默丢行。
 4. **采集**：进 `close` 每日批（`auction_opportunity` 段）+ 独立固定入口
-   `qstock-scheduler auction-opportunity`；**不做历史回补**（一年 242 日 × 42 页 ≈ 1 万请求，
-   不可行，另立票）。时点门沿用同族：非交易日 / 交易日 09:25 前 → `planned_absent`
-   （零请求、占位台账）。
+   `qstock-scheduler auction-opportunity`；时点门沿用同族：非交易日 / 交易日 09:25 前 →
+   `planned_absent`（零请求、占位台账）。**2026-12-22 用户决策改判（issue #360）**：本
+   决策原写「不做历史回补（一年 242 日 × 42 页 ≈ 1 万请求，不可行，另立票）」；实测上游
+   按 `date` 返回历史日（`mode=history`、历史日 958–1136 条 > 当日 840 → ≈48–57 页/日），
+   故新增 `--date` / `--start --end` 回补入口：日期轴用**本地交易日历**、历史日不走 09:25
+   门、已成功日跳过（`--force` 重跑）、`daily_limited`/配置错误立即停轮、连续 3 日失败
+   熔断；请求规模（一年 ≈1.1–1.3 万）仍属**未验证**额度假设，串行 0.5 秒不变。
 5. **成本拍板（用户 2026-12-21）**：**接受约 42 请求/日**（单日 840 条 ÷ size 上限 20），
    不做 `partial_run` 截断、不改独立子命令。该决策是在**日额度/秒限额未公布**（ADR 0024
    未验证缺省）的前提下作出的：实现保持**串行、单线程、相邻请求最短间隔 0.5 秒、网络/限流

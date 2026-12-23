@@ -18,10 +18,18 @@
 重试次数不计入页数、在内核预算内）。
 
 **时点门（与集合竞价快照同族）**：非交易日 / 交易日 09:25 前 `date=今天` 的上游行为
-**未验证** → 门槛沿用 `tools_auction._auction_gate` 思路，在发请求**之前**判：
+**未验证** → 门槛沿用 `tools_auction._auction_gate`，在发请求**之前**判：
 非交易日或未到 09:25 定盘 → `planned_absent` 占位台账（零请求、零业务行、退出码 0）。
 
-**不做历史回补**（一年 242 日 × 42 页 ≈ 1 万请求，不可行；另立票）。
+**历史回补（issue #360，用户 2026-12-22 决策）**：上游同一端点支持历史日期
+（2026-12-22 实测 `date=2026-06-02` → `mode=history`、`total=1136`；`2026-01-05` →
+`total=958`，历史日体量大于当日 840 → 单日约 **48–57 页**；`auction-opportunity-dates`
+回 243 个日期的**一年滚动窗口**）。`backfill_auction_opportunity` 按**本地交易日历**
+逐日串行回补 `[start, end]`：历史日期不走 09:25 门（该门只对当日成立），非交易日
+不请求；**已成功日（台账 `ok`/`empty`）默认跳过**（`force=True` 重跑，业务键 upsert
+幂等）；任一页失败该日计失败并**继续下一日**，`daily_limited`/`2003`（配置错误）与
+连续 3 日失败**熔断停轮**。披露口径与当日采集一致，不把请求规模写成已验证结论。
+
 """
 
 import logging
@@ -32,6 +40,7 @@ from qstock_core.domain.errors import fetch_failure_kind
 from qstock_core.domain.output import error as _error
 from qstock_core.runtime.db import connect
 from qstock_core.runtime.fallback import aggregate_error_kind
+from qstock_core.utils.dates import add_days, normalize_date, today_str
 
 from .ledger import record_collection, summarize_attempted
 from .repository import upsert_auction_opportunity_rows
@@ -55,13 +64,22 @@ COST_DISCLOSURE = (
 )
 
 
-def fetch_auction_opportunity(*, adapter: Any = None, now: datetime | None = None) -> dict:
-    """采当日集合竞价个股机会并落 `auction_opportunity`（语义见模块头注）。
+def fetch_auction_opportunity(
+    *,
+    adapter: Any = None,
+    now: datetime | None = None,
+    trade_date: str | None = None,
+) -> dict:
+    """采单个交易日的集合竞价个股机会并落 `auction_opportunity`（语义见模块头注）。
 
     `adapter` 是测试接缝（缺省 `FuyaoOpportunityAdapter()`，只需实现
     `fetch_auction_opportunities(trade_date)` → `{"rows", "pages", "total", "mode",
-    "trade_date"}`）；`now` 是时点门接缝（缺省本地此刻）。无日期参数（不做历史
-    回补）。返回结构化 dict，不向调用方抛异常。写路径的 `ensure_schema` 由调用方
+    "trade_date"}`）；`now` 是时点门接缝（缺省本地此刻）。
+
+    `trade_date`（issue #360）：缺省 = 当日（走 `_auction_gate` 的 09:25 定盘点门）；
+    给定历史交易日 = 回补该日（只判本地交易日历，不再叠加 09:25 门——09:25 只约束
+    「当日能不能读」，历史日早已定盘）。future 日期直接拒收（零请求、零落库）。
+    返回结构化 dict，不向调用方抛异常。写路径的 `ensure_schema` 由调用方
     （CLI 入口 / `close` 段）显式执行。
     """
     from .adapters._num import _int
@@ -69,7 +87,7 @@ def fetch_auction_opportunity(*, adapter: Any = None, now: datetime | None = Non
     from .tools_auction import _auction_gate
 
     tool = "fetch_auction_opportunity"
-    params: dict[str, Any] = {"date": None}
+    params: dict[str, Any] = {"date": trade_date}
     conn, err = connect()
     if err:
         return _error(tool, params, err)
@@ -78,7 +96,19 @@ def fetch_auction_opportunity(*, adapter: Any = None, now: datetime | None = Non
     source = getattr(adapter, "name", "fuyao")
     try:
         started = datetime.now(timezone.utc)
-        trade_date, absent_reason = _auction_gate(now)
+        if trade_date is not None:
+            trade_date = normalize_date(trade_date)
+            if trade_date > today_str(now):
+                return {
+                    "status": "error",
+                    "tool": tool,
+                    "params": {"date": trade_date},
+                    "source": source,
+                    "rows": 0,
+                    "error": f"未来日期 {trade_date} 不支持采集（零请求、零落库）",
+                    "error_kind": "unsupported",
+                }
+        trade_date, absent_reason = _auction_gate(now, trade_date=trade_date)
         params["date"] = trade_date
         if absent_reason is not None:
             record_collection(
@@ -172,6 +202,9 @@ def fetch_auction_opportunity(*, adapter: Any = None, now: datetime | None = Non
         )
         if duplicates:
             detail = f"{detail} duplicates={duplicates}"
+        derived = _int(result.get("derived_thscode"))
+        if derived:
+            detail = f"{detail} derived_thscode={derived}"
         empty = written == 0
         record_collection(
             conn,
@@ -195,6 +228,7 @@ def fetch_auction_opportunity(*, adapter: Any = None, now: datetime | None = Non
             "rows": written,
             "rows_fetched": len(rows),
             "duplicates": duplicates,
+            "derived_thscode": derived,
             "upstream_total": total,
             "disclosure": COST_DISCLOSURE,
         }
@@ -203,3 +237,126 @@ def fetch_auction_opportunity(*, adapter: Any = None, now: datetime | None = Non
         return out
     finally:
         conn.close()
+
+
+# 回补熔断：连续这么多个交易日失败即停轮（daily_limited / 配置错误则第 1 次就停）
+MAX_BACKFILL_CONSECUTIVE_FAILURES = 3
+
+
+def _trading_days_between(start: str, end: str) -> list[str]:
+    """`[start, end]` 内的本地交易日（升序）——用 `tools_auction.is_trading_day`（同一日历）。"""
+    from .tools_auction import is_trading_day
+
+    days: list[str] = []
+    cursor = start
+    while cursor <= end:
+        if is_trading_day(cursor):
+            days.append(cursor)
+        cursor = add_days(cursor, 1)
+    return days
+
+
+def _fatal_error(result: dict) -> bool:
+    """致命错误：配置错误（缺 Key / 上游 `2003`）或 `daily_limited`（今日额度已上限）。"""
+    if result.get("error_kind") == "config_error":
+        return True
+    return "daily_limited" in str(result.get("error") or "")
+
+
+def backfill_auction_opportunity(
+    start: str,
+    end: str,
+    *,
+    adapter: Any = None,
+    now: datetime | None = None,
+    force: bool = False,
+) -> dict:
+    """按本地交易日历逐日回补 `[start, end]` 的历史集合竞价个股机会（issue #360）。
+
+    - 日期轴 = **本地交易日历**（`is_trading_day`），非交易日不发请求；不接受未来日期
+      （`ValueError`，CLI 在发请求前拒收）；`end < start` 同样 `ValueError`。
+    - 逐日串行调 `fetch_auction_opportunity(trade_date=day)`（同一核心、同一台账
+      `section`、同一单位换算），历史日不走 09:25 定盘点门。
+    - **断点续跑**：台账 `already_collected(conn, day, SECTION)`＝该日已有 `ok`/`empty`
+      行 → 跳过（`force=True` 重跑；业务键 upsert 幂等，重跑不产生重复行）。
+    - 单日失败记 `failures` 并**继续下一日**；`daily_limited`/`config_error` 立即停轮，
+      或连续 `MAX_BACKFILL_CONSECUTIVE_FAILURES` 个交易日失败熔断停轮。
+    - 披露口径与当日采集一致（`COST_DISCLOSURE`）：请求规模随历史日体量变化，不是
+      已验证结论。
+    """
+    start_date = normalize_date(start)
+    end_date = normalize_date(end)
+    if end_date < start_date:
+        raise ValueError(f"--end {end_date} 早于 --start {start_date}")
+    today = today_str(now)
+    if end_date > today:
+        raise ValueError(f"--end {end_date} 晚于今天 {today}：不做未来日期")
+
+    days = _trading_days_between(start_date, end_date)
+    conn, err = connect()
+    if err:
+        return _error(
+            "backfill_auction_opportunity",
+            {"start": start_date, "end": end_date},
+            err,
+        )
+    # 长轮次：自动提交，否则跳过判定一直读同一快照（本轮自己写的台账都看不见）
+    conn.autocommit = True
+    skipped: list[str] = []
+    failures: list[dict] = []
+    rows = requests = processed = empty_days = derived_thscode = 0
+    stopped_reason: str | None = None
+    consecutive = 0
+    try:
+        from qstock_core.read_model.ledger import already_collected
+
+        for day in days:
+            if not force and already_collected(conn, day, SECTION):
+                skipped.append(day)
+                continue
+            result = fetch_auction_opportunity(adapter=adapter, now=now, trade_date=day)
+            status = result.get("status")
+            if status in ("ok", "empty", "planned_absent"):
+                processed += 1
+                consecutive = 0
+                rows += int(result.get("rows") or 0)
+                requests += int(result.get("requests") or 0)
+                derived_thscode += int(result.get("derived_thscode") or 0)
+                if status == "empty":
+                    empty_days += 1
+                continue
+            failures.append({
+                "trade_date": day,
+                "error": str(result.get("error") or "")[:200],
+                "error_kind": result.get("error_kind"),
+            })
+            consecutive += 1
+            if _fatal_error(result):
+                stopped_reason = f"致命停轮（daily_limited / config_error）于 {day}"
+                break
+            if consecutive >= MAX_BACKFILL_CONSECUTIVE_FAILURES:
+                stopped_reason = (
+                    f"连续 {consecutive} 个交易日失败熔断于 {day}"
+                )
+                break
+    finally:
+        conn.close()
+
+    return {
+        "status": "ok" if not failures and stopped_reason is None else "error",
+        "tool": "backfill_auction_opportunity",
+        "start": start_date,
+        "end": end_date,
+        "trading_days": len(days),
+        "processed_days": processed,
+        "empty_days": empty_days,
+        "skipped_day_count": len(skipped),
+        "skipped_days": skipped[:50],
+        "failed_day_count": len(failures),
+        "failures": failures[:50],
+        "rows": rows,
+        "requests": requests,
+        "derived_thscode": derived_thscode,
+        "stopped_reason": stopped_reason,
+        "disclosure": COST_DISCLOSURE,
+    }

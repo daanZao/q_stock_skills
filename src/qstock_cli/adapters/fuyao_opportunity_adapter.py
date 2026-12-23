@@ -27,16 +27,23 @@
   `1xxx`/`2xxx` 立即致命不重试——分派全在 `FuyaoRestClient._request`；翻页中途任何
   一页失败即 **抛错停整轮**（已落库页不撤、已取到的行不落 —— 本轮整批失败，下一轮
   幂等重跑）。
-- 不做历史回补（一年 242 日 × 42 页 ≈ 1 万请求，不可行）；不调 `auction-opportunity-dates`
-  （242 个交易日的滚动一年窗口，本票不消费）。
+- 历史回补（issue #360，用户 2026-12-22 决策）：同一端点按 `date` 返回历史日期
+  （`mode=history`；实测 `2026-06-02` total=1136、`2026-01-05` total=958 → ≈48–57 页/日），
+  入口 `auction-opportunity --date` / `--start --end`（`tools_opportunity.backfill_auction_opportunity`）；
+  不调 `auction-opportunity-dates`（日期轴用本地交易日历）。
+- `thscode` 缺失（issue #374，用户决策 B）：历史行实测有 `thscode=null` 但 `ticker` 齐全
+  （`2026-01-05` 2/20 行）→ `_derive_thscode_from_ticker` 按 `market_of` 推导后缀落库并计数
+  `derived_thscode` 披露；推导不出或 `warn_type`/`warn_timestamp` 缺 → 整批拒绝。
 """
 
 import urllib.parse
 from typing import Any
 
-from ._num import _int, _num, _wan
+from qstock_core.domain.codes import market_of
 from qstock_core.domain.errors import FetchError
 from qstock_core.runtime.fuyao import BASE_URL, FuyaoRestClient, resolve_api_key
+
+from ._num import _int, _num, _wan
 
 AUCTION_OPPORTUNITY_PATH = "/api/a-share/special-data/auction-stock-opportunities"
 # 探针见过的 dates 端点（242 个交易日滚动一年窗口）；本票不消费，仅记录入口
@@ -68,8 +75,28 @@ def _envelope_trade_date(value: Any) -> str | None:
     return compact
 
 
+def _derive_thscode_from_ticker(ticker: Any) -> str | None:
+    """`thscode` 缺失时由 6 位 `ticker` 按本地 A 股市场规则推导后缀（issue #374）。
+
+    用户决策 B（2026-12-22）：上游历史行 `thscode=null` 但 `ticker`/`name`/数值齐全
+    （实测 `2026-01-05` 2/20 行、`2026-07-01` 1/20 行；`603007`/`600730`/`603778` 等）。
+    规则复用 `qstock_core.domain.codes.market_of`：`6*→SH`、`0*/3*→SZ`、
+    `920/4/8→BJ`（北交所旧码经官方对照表归一到 920 再判市场，**thscode 字符串保留上游
+    ticker 原值 + 后缀**）；`9*/2*`（B 股等）→ `market_of` 拒绝 → None（不伪造）。
+    `ticker` 非 6 位数字 → None。
+    """
+    code = str(ticker or "").strip()
+    if len(code) != 6 or not code.isdigit():
+        return None
+    try:
+        market = market_of(code)
+    except FetchError:
+        return None
+    return f"{code}.{market.upper()}"
+
+
 def map_auction_opportunity_rows(
-    items: list[dict], trade_date: str
+    items: list[dict], trade_date: str, *, stats: dict | None = None
 ) -> list[dict]:
     """fuyao `auction-stock-opportunities` `item[]` → `auction_opportunity` 落库行。
 
@@ -79,20 +106,30 @@ def map_auction_opportunity_rows(
     `warn_timestamp` 毫秒原值。`warn_type`/`warn_name`/`grade`/`explain`/
     `related_block` **逐字落库、不二次分类、不翻译**（O3 上游归类）。
     缺失 / `null` / `-` / 空串 → None（不补造）。
-    **业务键缺/非法（`thscode` / `warn_type` / `warn_timestamp`）→ `ValueError`
-    （整批拒绝，不伪造键）**。
+
+    `thscode` 缺失/空白（issue #374，用户决策 B）：`ticker` 可判市场时**推导**
+    `<ticker>.<SH|SZ|BJ>` 落库，计数进 `stats["derived_thscode"]`（披露，不是静默补全）；
+    推导不出来（ticker 非法/不可判市场）或 `warn_type`/`warn_timestamp` 缺失 →
+    仍 `ValueError` **整批拒绝**（业务键无法成立，不伪造）。
     """
     rows: list[dict] = []
+    derived = 0
     for index, item in enumerate(items):
         if not isinstance(item, dict):
             raise ValueError(f"集合竞价个股机会 item #{index} 非对象：整批拒绝")
         thscode = str(item.get("thscode") or "").strip().upper()
+        if not thscode:
+            derived_code = _derive_thscode_from_ticker(item.get("ticker"))
+            if derived_code is not None:
+                thscode = derived_code
+                derived += 1
         warn_type = _text(item.get("warn_type"))
         warn_timestamp = _int(item.get("warn_timestamp"))
         if not thscode or warn_type is None or warn_timestamp is None:
             raise ValueError(
                 "集合竞价个股机会业务键缺失/非法"
                 f"（item #{index}: thscode={item.get('thscode')!r} "
+                f"ticker={item.get('ticker')!r} "
                 f"warn_type={item.get('warn_type')!r} "
                 f"warn_timestamp={item.get('warn_timestamp')!r}）：整批拒绝"
             )
@@ -116,6 +153,8 @@ def map_auction_opportunity_rows(
                 "related_block": _text(item.get("related_block")),
             }
         )
+    if stats is not None:
+        stats["derived_thscode"] = derived
     return rows
 
 
@@ -214,11 +253,13 @@ class FuyaoOpportunityAdapter(FuyaoRestClient):
                 f"fuyao 集合竞价个股机会信封 trade_date={resolved} 与请求日 "
                 f"{trade_date} 不符：不落库（不把别的交易日盖到请求日上）"
             )
-        rows = map_auction_opportunity_rows(items, resolved)
+        stats: dict = {}
+        rows = map_auction_opportunity_rows(items, resolved, stats=stats)
         return {
             "rows": rows,
             "pages": pages,
             "total": total,
             "mode": mode,
             "trade_date": resolved,
+            "derived_thscode": stats.get("derived_thscode", 0),
         }

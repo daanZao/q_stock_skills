@@ -425,3 +425,215 @@ def test_query_board_data_reads_auction_opportunity(pg_ready):
     )
     assert miss["status"] == "ok"
     assert miss["count"] == 0
+
+
+# 历史回补（issue #360）：本地交易日历、断点续跑、未来日期拒收、熔断
+HIST_DAY_A = "20260105"
+HIST_DAY_B = "20260106"
+TODAY_FIXED = "20261222"
+
+
+def _patch_history_clock(monkeypatch, days=(HIST_DAY_A, HIST_DAY_B),
+                         today=TODAY_FIXED):
+    """把交易日历与"今天"钉死（不读墙钟）：只有 `days` 是交易日。"""
+    from qstock_cli import tools_opportunity
+
+    monkeypatch.setattr(tools_auction, "is_trading_day", lambda day: day in days)
+    monkeypatch.setattr(tools_auction, "_local_now", lambda: NOW_AFTER_FINAL)
+    monkeypatch.setattr(tools_opportunity, "today_str", lambda now=None: today)
+
+
+class TestAuctionOpportunityBackfill:
+    def test_backfill_lands_rows_and_ledger_per_day(
+        self, pg_ready, monkeypatch, capsys
+    ):
+        adapter = FakeOpportunityAdapter(
+            lambda day: [_row(trade_date=day)],
+            as_callable=True, pages=48, total=958, mode="history",
+        )
+        monkeypatch.setattr(
+            fuyao_opportunity_adapter, "FuyaoOpportunityAdapter",
+            lambda *a, **k: adapter,
+        )
+        _patch_history_clock(monkeypatch)
+        rc, out = _run(
+            capsys, ["auction-opportunity", "--start", HIST_DAY_A, "--end", HIST_DAY_B]
+        )
+        assert rc == 0
+        assert out["mode"] == "backfill"
+        assert out["status"] == "ok"
+        assert out["trading_days"] == 2
+        assert out["processed_days"] == 2
+        assert out["rows"] == 2
+        assert out["requests"] == 96
+        assert adapter.calls == [HIST_DAY_A, HIST_DAY_B]
+        assert len(_table_rows(pg_ready, trade_date=HIST_DAY_A)) == 1
+        assert len(_table_rows(pg_ready, trade_date=HIST_DAY_B)) == 1
+        ledger = _ledger(pg_ready)
+        assert {row["trade_date"] for row in ledger} == {HIST_DAY_A, HIST_DAY_B}
+        assert all(row["status"] == "ok" for row in ledger)
+
+    def test_backfill_skips_done_days_on_rerun(self, pg_ready, monkeypatch, capsys):
+        adapter = FakeOpportunityAdapter(
+            lambda day: [_row(trade_date=day)],
+            as_callable=True, pages=48, total=958, mode="history",
+        )
+        monkeypatch.setattr(
+            fuyao_opportunity_adapter, "FuyaoOpportunityAdapter",
+            lambda *a, **k: adapter,
+        )
+        _patch_history_clock(monkeypatch)
+        argv = ["auction-opportunity", "--start", HIST_DAY_A, "--end", HIST_DAY_B]
+        _run(capsys, argv)
+        adapter.calls.clear()
+        rc, out = _run(capsys, argv)
+        assert rc == 0
+        assert out["skipped_day_count"] == 2
+        assert out["processed_days"] == 0
+        assert out["rows"] == 0
+        assert adapter.calls == []
+
+    def test_backfill_force_reruns_done_days(self, pg_ready, monkeypatch, capsys):
+        adapter = FakeOpportunityAdapter(
+            lambda day: [_row(trade_date=day)],
+            as_callable=True, pages=48, total=958, mode="history",
+        )
+        monkeypatch.setattr(
+            fuyao_opportunity_adapter, "FuyaoOpportunityAdapter",
+            lambda *a, **k: adapter,
+        )
+        _patch_history_clock(monkeypatch)
+        argv = [
+            "auction-opportunity", "--start", HIST_DAY_A, "--end", HIST_DAY_B,
+        ]
+        _run(capsys, argv)
+        adapter.calls.clear()
+        rc, out = _run(capsys, argv + ["--force"])
+        assert rc == 0
+        assert out["skipped_day_count"] == 0
+        assert adapter.calls == [HIST_DAY_A, HIST_DAY_B]
+        # 业务键 upsert：重跑不产生重复行
+        assert len(_table_rows(pg_ready, trade_date=HIST_DAY_A)) == 1
+
+    def test_backfill_single_day_via_date_flag(self, pg_ready, monkeypatch, capsys):
+        adapter = FakeOpportunityAdapter(
+            lambda day: [_row(trade_date=day)],
+            as_callable=True, pages=48, total=958, mode="history",
+        )
+        monkeypatch.setattr(
+            fuyao_opportunity_adapter, "FuyaoOpportunityAdapter",
+            lambda *a, **k: adapter,
+        )
+        _patch_history_clock(monkeypatch)
+        rc, out = _run(capsys, ["auction-opportunity", "--date", HIST_DAY_A])
+        assert rc == 0
+        assert out["mode"] == "history"
+        assert out["trading_days"] == 1
+        assert adapter.calls == [HIST_DAY_A]
+        assert len(_table_rows(pg_ready, trade_date=HIST_DAY_A)) == 1
+
+    def test_backfill_non_trading_day_makes_no_request(
+        self, pg_ready, monkeypatch, capsys
+    ):
+        adapter = FakeOpportunityAdapter([_row()])
+        monkeypatch.setattr(
+            fuyao_opportunity_adapter, "FuyaoOpportunityAdapter",
+            lambda *a, **k: adapter,
+        )
+        # 该日不是交易日 → 日期轴里直接没有这一天
+        _patch_history_clock(monkeypatch, days=(HIST_DAY_B,))
+        rc, out = _run(capsys, ["auction-opportunity", "--date", HIST_DAY_A])
+        assert rc == 0
+        assert out["trading_days"] == 0
+        assert adapter.calls == []
+        assert _ledger(pg_ready) == []
+
+    def test_backfill_rejects_future_end(self, pg_ready, monkeypatch, capsys):
+        adapter = FakeOpportunityAdapter([_row()])
+        monkeypatch.setattr(
+            fuyao_opportunity_adapter, "FuyaoOpportunityAdapter",
+            lambda *a, **k: adapter,
+        )
+        _patch_history_clock(monkeypatch, days=("20261231",), today="20261222")
+        rc, out = _run(
+            capsys, ["auction-opportunity", "--start", "20261231", "--end", "20261231"]
+        )
+        assert rc == 1
+        assert out["status"] == "error"
+        assert "未来日期" in out["error"]
+        assert adapter.calls == []
+
+    def test_backfill_requires_paired_start_end(self, pg_ready, capsys):
+        rc, out = _run(capsys, ["auction-opportunity", "--start", HIST_DAY_A])
+        assert rc == 1
+        assert "--start 与 --end" in out["error"]
+
+    def test_backfill_date_flag_and_range_are_exclusive(self, pg_ready, capsys):
+        rc, out = _run(capsys, [
+            "auction-opportunity", "--date", HIST_DAY_A, "--start", HIST_DAY_A,
+            "--end", HIST_DAY_B,
+        ])
+        assert rc == 1
+        assert "互斥" in out["error"]
+
+    def test_backfill_daily_limited_stops_round(self, pg_ready, monkeypatch, capsys):
+        adapter = FakeOpportunityAdapter(
+            exc=FetchError("fuyao 今日额度已上限 daily_limited"),
+        )
+        monkeypatch.setattr(
+            fuyao_opportunity_adapter, "FuyaoOpportunityAdapter",
+            lambda *a, **k: adapter,
+        )
+        _patch_history_clock(monkeypatch)
+        rc, out = _run(
+            capsys, ["auction-opportunity", "--start", HIST_DAY_A, "--end", HIST_DAY_B]
+        )
+        assert rc == 1
+        assert out["status"] == "error"
+        assert out["failed_day_count"] == 1
+        assert "daily_limited" in out["stopped_reason"]
+        assert adapter.calls == [HIST_DAY_A]
+
+    def test_backfill_consecutive_failures_breaker(self, pg_ready, monkeypatch, capsys):
+        days = ("20260105", "20260106", "20260107", "20260108")
+        adapter = FakeOpportunityAdapter(exc=FetchError("boom"))
+        monkeypatch.setattr(
+            fuyao_opportunity_adapter, "FuyaoOpportunityAdapter",
+            lambda *a, **k: adapter,
+        )
+        _patch_history_clock(monkeypatch, days=days)
+        rc, out = _run(
+            capsys, ["auction-opportunity", "--start", days[0], "--end", days[-1]]
+        )
+        assert rc == 1
+        assert out["failed_day_count"] == 3
+        assert adapter.calls == list(days[:3])
+        assert "熔断" in out["stopped_reason"]
+
+    def test_derived_thscode_counted_in_output_and_ledger(
+        self, pg_ready, monkeypatch, capsys
+    ):
+        """issue #374：thscode 由 ticker 推导的数量在 CLI 输出与台账 detail 披露。"""
+
+        class DerivingAdapter(FakeOpportunityAdapter):
+            def fetch_auction_opportunities(self, trade_date):
+                out = super().fetch_auction_opportunities(trade_date)
+                out["derived_thscode"] = 2
+                return out
+
+        adapter = DerivingAdapter(
+            lambda day: [_row(trade_date=day)],
+            as_callable=True, pages=48, total=958, mode="history",
+        )
+        monkeypatch.setattr(
+            fuyao_opportunity_adapter, "FuyaoOpportunityAdapter",
+            lambda *a, **k: adapter,
+        )
+        _patch_history_clock(monkeypatch)
+        rc, out = _run(capsys, ["auction-opportunity", "--date", HIST_DAY_A])
+        assert rc == 0
+        assert out["derived_thscode"] == 2
+        ledger = _ledger(pg_ready)
+        assert any(
+            "derived_thscode=2" in (row.get("detail") or "") for row in ledger
+        )
