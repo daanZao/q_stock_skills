@@ -2,8 +2,8 @@
 
 子命令：
   close [--date YYYYMMDD] [--sections A,B] [--fallback fuyao]
-                             收盘后批：盘面五 section（boards/zt_pool/
-                             strong_stocks/lhb/indices）快照采集，各 section
+                             收盘后批：盘面七 section（indices/boards/zt_pool/
+                             auction_snapshot/auction_opportunity/strong_stocks/lhb）快照采集，各 section
                              独立成败报告、逐 section 落采集台账（台账由
                              tools_board 内联记录，本层不重复落账）。
                              boards 行业段走申万官网单源链（issue #118，
@@ -152,18 +152,20 @@
                             **池外公司的公告本表没有**；每票游标持久化（无游标不
                             深翻历史），--limit 只截断本轮实发票数并披露
                             partial_run；手册见 docs/stock-notice-cli.md。
- auction-snapshot --codes A,B | --all-market
+ auction-snapshot --codes A,B | --all-market | --pool
                             集合竞价快照固定入口（issue #328，Spec #309 簇 B 行 B1）：
                             同花顺官方 fuyao `a-share/auction/snapshot`（**只落
                             `stage=final`**，live 不落库）→ `auction_snapshot`，
                             业务键 (trade_date, thscode)。trade_date 取**本地交易日历
                             判定**；非交易日或未到 09:25 定盘点本轮 `planned_absent`
-                            （不发请求、只落占位台账）。--codes 显式代码列表用于小范围
-                            采集/冒烟（与 --all-market 互斥、必须二选一）；--all-market
-                            读库内 stock_list → 按 thscodes ≤100 分批（全市场 5,500+
-                            = ≥55 请求/轮、串行 0.5s 间隔、单轮 10 分钟量级）；任何
-                            批次失败即停整轮；不做历史回填；手册见
-                            docs/auction-snapshot-cli.md。
+                            （不发请求、只落占位台账）。范围三选一（互斥）：--codes 显式
+                            代码列表用于小范围采集/冒烟；--all-market 读库内 stock_list
+                            → 按 thscodes ≤100 分批（全市场 5,500+ = ≥55 请求/轮、串行
+                            0.5s 间隔、单轮 10 分钟量级）；--pool 用当日采集池（issue
+                            #340：当日 zt_pool 三池 ∪ 当日成交额前 75，不含指数；与
+                            `close` 的 auction_snapshot 段同一份定义，缺源按已有源照落
+                            并披露、全源无池才落 error）。任何批次失败即停整轮；不做
+                            历史回填；手册见 docs/auction-snapshot-cli.md。
   parity [--date D] [--faces LIST] [--window N] [--limit N] [--no-probe]
                              迁移总验收对拍（issue #122，spec #111）：五核心面
                              （boards/snapshot/indices/lhb/zt_pool）逐面对拍 +
@@ -241,7 +243,10 @@ from .tools_lhb import compare_lhb_sources, fetch_lhb_backfill, fetch_lhb_day
 from .tools_morning import fetch_morning_batch
 from .tools_snapshot import fetch_market_snapshot
 
-CLOSE_SECTIONS = ("indices", "boards", "zt_pool", "strong_stocks", "lhb")
+CLOSE_SECTIONS = (
+    "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
+    "strong_stocks", "lhb",
+)
 
 cli_output = CliOutput()
 _EMIT_CAPTURE: ContextVar[list[dict] | None] = ContextVar(
@@ -295,7 +300,7 @@ def cmd_close(date_arg: str | None,
               lhb_adapters: Sequence[BoardAdapter] | None = None,
               sections_arg: str | None = None,
               fallback: str | None = None) -> int:
-    """收盘后批：五 section 盘面快照。任一 section 失败 exit 1。
+    """收盘后批：七 section 盘面快照（含 auction_snapshot / auction_opportunity 竞价段）。任一 section 失败 exit 1。
 
     `--sections` 只抓指定段（缺省 CLOSE_SECTIONS 全部，行为不变）；
     `--fallback fuyao`＝显式灾备开关（ADR 0026 §5，默认关闭）：只对 indices
@@ -1297,8 +1302,10 @@ def cmd_abnormal_monitor(state: str = "current") -> int:
 def cmd_financials_store(
     codes_arg: str | None = None,
     period_arg: str = "both",
-    limit: int = 4,
+    limit: int | None = None,
     statements_arg: str | None = None,
+    start_arg: str | None = None,
+    end_arg: str | None = None,
 ) -> int:
     """三大报表落库固定入口（issue #331，Spec #309 D8）：fuyao 三报表 → 三张事实表。
 
@@ -1322,6 +1329,36 @@ def cmd_financials_store(
     statements: list[str] | None = None
     if statements_arg:
         statements = [part.strip() for part in statements_arg.split(",") if part.strip()]
+    window: tuple[int, int] | None = None
+    if start_arg or end_arg:
+        if not (start_arg and end_arg):
+            _emit({"status": "error", "job": tool,
+                   "error": "--start 与 --end 必须成对给出（区间是闭区间）"})
+            return 1
+        if limit is not None:
+            _emit({"status": "error", "job": tool,
+                   "error": "--limit 与 --start/--end 互斥：一次执行只能选一种窗口"})
+            return 1
+        try:
+            start_date = normalize_date(start_arg)
+            end_date = normalize_date(end_arg)
+        except ValueError as exc:
+            _emit({"status": "error", "job": tool, "error": str(exc)})
+            return 1
+        if end_date < start_date:
+            _emit({"status": "error", "job": tool,
+                   "error": f"--end {end_date} 早于 --start {start_date}"})
+            return 1
+        from .adapters.fuyao_financials_adapter import (
+            window_bounds_ms, validate_window_ms,
+        )
+        try:
+            window = validate_window_ms(*window_bounds_ms(start_date, end_date))
+        except Exception as exc:  # noqa: BLE001 - 区间参数非法：结构化错误不试探上游
+            _emit({"status": "error", "job": tool, "error": str(exc)})
+            return 1
+    elif limit is None:
+        limit = 4
     if not _ensure_schema_for_write(tool):
         return 1
     from .tools_financials import fetch_financial_statements
@@ -1331,6 +1368,8 @@ def cmd_financials_store(
         report_types=report_types,
         limit=limit,
         statements=statements,
+        start_ms=window[0] if window else None,
+        end_ms=window[1] if window else None,
     )
     _emit({"job": tool, "mode": "store", **result})
     return 0 if result.get("status") == "ok" else 1
@@ -1360,17 +1399,23 @@ def cmd_stock_notice(
     return 0 if result.get("status") == "ok" else 1
 
 
-def cmd_auction_snapshot(codes_arg: str | None = None, all_market: bool = False) -> int:
-    """集合竞价快照固定入口（issue #328，Spec #309 簇 B 行 B1 / §5.2，D2 拍板）。
+def cmd_auction_snapshot(
+    codes_arg: str | None = None,
+    all_market: bool = False,
+    pool: bool = False,
+) -> int:
+    """集合竞价快照固定入口（issue #328，Spec #309 簇 B 行 B1，D2 拍板）。
 
     同花顺官方 fuyao `GET /api/a-share/auction/snapshot`（**只落 `stage=final`**）→
     `auction_snapshot`（业务键 `(trade_date, thscode)`）。日期轴 `trade_date` 取
     **本地交易日历判定**：非交易日或未到 09:25 定盘点本轮按 `planned_absent` 占位
-    （不发请求、不落行）。范围二选一：`--codes A,B`（显式代码列表，小范围采集/
-    冒烟）或 `--all-market`（读库内 `stock_list` → 按 `thscodes ≤100` 分批，
-    全市场 5,500+ = ≥55 请求/轮、串行、单轮 10 分钟量级）。任何批次失败即停整轮；
-    缺 Key / `2003` 配置错误不写行。写路径显式 `ensure_schema`（ADR 0022）；
-    本轮不加 MCP 查询面（固定 13 工具）。手册见 `docs/auction-snapshot-cli.md`。
+    （不发请求、不落行）。范围三选一（互斥）：`--codes A,B`（显式代码列表，小范围
+    采集/冒烟）、`--all-market`（读库内 `stock_list` → 按 `thscodes ≤100` 分批，
+    全市场 5,500+ = ≥55 请求/轮、串行、单轮 10 分钟量级）或 `--pool`（当日采集池：
+    `zt_pool` 三池 ∪ 当日成交额前 75，**不含指数**，定义只写一份在
+    `auction_pool.compute_auction_pool`，与 `close` 的 `auction_snapshot` 段共用，
+    issue #340）。任何批次失败即停整轮；缺 Key / `2003` 配置错误不写行。写路径显式
+    `ensure_schema`（ADR 0022）；手册见 `docs/auction-snapshot-cli.md`。
     """
     tool = "auction-snapshot"
     codes: list[str] | None = None
@@ -1380,8 +1425,30 @@ def cmd_auction_snapshot(codes_arg: str | None = None, all_market: bool = False)
         return 1
     from .tools_auction import fetch_auction_snapshot
 
-    result = fetch_auction_snapshot(codes=codes, all_market=all_market)
+    result = fetch_auction_snapshot(codes=codes, all_market=all_market, pool=pool)
     _emit({"job": tool, "mode": "snapshot", **result})
+    return 0 if result.get("status") in ("ok", "planned_absent") else 1
+
+
+def cmd_auction_opportunity() -> int:
+    """集合竞价个股机会固定入口（issue #341，Spec #309 簇 B 续）。
+
+    同花顺官方 fuyao `GET /api/a-share/special-data/auction-stock-opportunities`
+    按**当日**串行翻页（`size` 上限 20 → 单日 840 条约 **42 请求/轮**，用户
+    2026-12-21 决策接受；日额度/秒限额未公布 → **不是已验证结论**）→
+    `auction_opportunity`（业务键 `(trade_date, thscode, warn_type, warn_timestamp)`，
+    按业务键 upsert 覆盖上游最新值、不删旧行）。术语是**集合竞价个股机会**（上游
+    O3 归类，逐字落库不二次分类；与 `abnormal_monitor` 禁止互称）。非交易日或
+    09:25 前 → `planned_absent`（零请求、占位台账）；不做历史回补；写路径显式
+    `ensure_schema`。手册见 `docs/auction-opportunity-cli.md`。
+    """
+    tool = "auction-opportunity"
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_opportunity import fetch_auction_opportunity
+
+    result = fetch_auction_opportunity()
+    _emit({"job": tool, "mode": "daily", **result})
     return 0 if result.get("status") in ("ok", "planned_absent") else 1
 
 
@@ -1570,7 +1637,7 @@ def _main(argv: list[str] | None = None,
     sub.add_parser(
         "init", help="首次安装与轻量初始化：schema、股票清单、快照和主要指数日线")
     p_close = sub.add_parser(
-        "close", help="收盘后批：盘面五 section 快照采集并落台账")
+        "close", help="收盘后批：盘面七 section 快照采集并落台账")
     p_close.add_argument("--date", default=None,
                          help="交易日 yyyymmdd，缺省当日")
     p_close.add_argument(
@@ -1881,8 +1948,16 @@ def _main(argv: list[str] | None = None,
         help="报告类型：annual（年度累计，仅 FY）/ quarterly（年累计到该季）/ "
              "both（缺省，两批都取）；同一报告期末两类型口径不同，是两行")
     p_fin.add_argument(
-        "--limit", type=int, default=4,
-        help="每个（报表×报告类型×批次）取最近 N 期，官方 1..20、缺省 4")
+        "--limit", type=int, default=None,
+        help="每个（报表×报告类型×批次）取最近 N 期，官方 1..20、缺省 4；"
+             "与 --start/--end 互斥")
+    p_fin.add_argument(
+        "--start", default=None,
+        help="区间模式起点交易日 yyyymmdd（issue #342；与 --end 成对、与 --limit 互斥；"
+             "转东八区 00:00:00 毫秒戳；10 年季报 40 期 + 年报 10 期实测可，跨度 ≤10 自然年）")
+    p_fin.add_argument(
+        "--end", default=None,
+        help="区间模式终点交易日 yyyymmdd（含当日，转东八区 23:59:59 毫秒戳）")
     p_fin.add_argument(
         "--statements", default=None,
         help="只取指定报表（逗号分隔）：income,balance,cash_flow；缺省三张都取")
@@ -1903,11 +1978,21 @@ def _main(argv: list[str] | None = None,
     p_auction.add_argument(
         "--codes", default=None,
         help="显式代码列表（逗号分隔 6 位代码或 thscode，如 600519,000001）：小范围采集/冒烟；"
-             "与 --all-market 互斥且必须二选一")
+             "与 --all-market / --pool 互斥且必须三选一")
     p_auction.add_argument(
         "--all-market", action="store_true",
         help="全市场：读库内 stock_list 全量代码 → 按 thscodes ≤100 分批（全市场 5,500+ "
              "= ≥55 请求/轮、串行、单轮 10 分钟量级）")
+    p_auction.add_argument(
+        "--pool", action="store_true",
+        help="当日采集池（issue #340）：当日 zt_pool 三池 ∪ 当日成交额前 75"
+             "（stock_daily_qfq，不含指数）；与 close 的 auction_snapshot 段同一份定义，"
+             "缺源按已有源照落并披露，全源无池才落 error")
+    sub.add_parser(
+        "auction-opportunity",
+        help="集合竞价个股机会（issue #341）：fuyao special-data/auction-stock-opportunities "
+             "按当日串行翻页落 auction_opportunity（size 上限 20 → ≈42 请求/轮，用户接受、"
+             "非已验证结论；非交易日/09:25 前 planned_absent；不做历史回补）")
     p_witness = sub.add_parser(
         "qfq-event-witness",
         help="stock_qfq_event 事后旁证（只读）：比对同期有无分红/送转事件以抓漏登记，"
@@ -2119,7 +2204,11 @@ def _main(argv: list[str] | None = None,
             return cmd_limitpool(args.date, probe=args.probe,
                                  start_arg=args.start, end_arg=args.end)
         if args.command == "auction-snapshot":
-            return cmd_auction_snapshot(args.codes, all_market=args.all_market)
+            return cmd_auction_snapshot(
+                args.codes, all_market=args.all_market, pool=args.pool
+            )
+        if args.command == "auction-opportunity":
+            return cmd_auction_opportunity()
         if args.command == "hotpool":
             return cmd_hotpool(args.list)
         if args.command == "ipo-calendar":
@@ -2132,6 +2221,8 @@ def _main(argv: list[str] | None = None,
                 period_arg=args.period,
                 limit=args.limit,
                 statements_arg=args.statements,
+                start_arg=args.start,
+                end_arg=args.end,
             )
         if args.command == "stock-notice":
             return cmd_stock_notice(args.date, args.limit)

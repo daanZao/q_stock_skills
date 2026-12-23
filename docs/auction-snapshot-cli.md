@@ -5,21 +5,41 @@
 行 B1 与 §5.2；拍板 #310 D2「做，数据可以全面一点」；实施票
 [#328](https://github.com/daanZao/q_stock_skills/issues/328)。
 
-> 职责时点（#238/#328）：CLI 是市场数据与 schema 的固定写入口；MCP 固定 14 工具、
-> 只做查询，`auction_snapshot` **本轮没有 MCP 查询面**（新增读面要改 ADR 0022 的工具数，
-> 另立票）。本轮读面只 CLI。
+> 职责时点（#238/#328/#340）：CLI 是市场数据与 schema 的固定写入口；MCP 固定 14 工具、
+> 只做查询。#340 起 `auction_snapshot` 进 `query_board_data` 只读表白名单（日期列
+> `trade_date`、代码列 `thscode`，值带交易所后缀如 `600519.SH`），**不新增 MCP 工具**
+> （工具数仍 14，ADR 0022 不变）。
 
 ## 适用场景
 
-- **每个交易日开盘集合竞价定盘后保存一份全市场快照**：同花顺官方 fuyao
-  `GET /api/a-share/auction/snapshot`（`stage=final`），一条 `thscodes` 请求最多 100 个
-  token（**去重前校验**）→ 全市场 5,500+ 代码 = **≥55 请求/轮**。
-- **小范围采集 / 冒烟**：`--codes 600519,000001` 只打 1 批（1 请求）。
+- **每个交易日 `close` 每日批自动采一次（#340，推荐）**：`close` 的新 section
+  `auction_snapshot` 按**当日采集池**落库，无需人工维护 code 列表：
+  - **池 = 当日 `zt_pool` 三池（zt/dt/zb）∪ 当日成交额前 75**（`stock_daily_qfq` 当日
+    `amount` 降序，`select_amount_rank`；**`stock_daily_raw` 未参与**）；
+    **不含指数**（2026-12-21 探针实测 `auction/snapshot` 对指数代码返回
+    `HTTP 200 code=3001 message='Target not found'`，按拍板降级不做）。
+  - 池定义**只写一份**：`qstock_cli/auction_pool.compute_auction_pool`，`close` 段与
+    `auction-snapshot --pool` 共用；`--codes` / `--all-market` 既有语义不变。
+  - prod `20261218` 规模参考：三池 79 只（zt 50 / dt 12 / zb 17）∪ 成交额前 75 ≈
+    **130–160 只** → `thscodes ≤100`/批 → **2 请求/轮**。
+  - **缺源策略**（2026-12-21 grilling 拍板）：按已有源建池照落，漏了哪些源进
+    `pool.missing_sources` 与台账 `detail`（`missing_sources=...`）披露；**只有全源无池**
+    才落 `error`（`error_kind=fetch_failed`、零请求零落行）——竞价快照不可回补，
+    能落一点是一点。
+  - 段登记：进 `ALL_SECTIONS` / `CLOSE_SECTIONS` / `REALTIME_SECTIONS`
+    （历史日期 `close --date` 走 section 级 `unsupported` + `realtime_section_no_backfill`、
+    零请求零落库），**不进 `CORE_SECTIONS`**（与 lhb 同族可选段），段序在 `zt_pool`
+    之后（先建池再采）。
+- **全市场一次性快照**：同花顺官方 fuyao `GET /api/a-share/auction/snapshot`
+  （`stage=final`），一条 `thscodes` 请求最多 100 个 token（**去重前校验**）→ 全市场
+  5,500+ 代码 = **≥55 请求/轮**。
+- **小范围采集 / 冒烟**：`--codes 600519,000001` 只打 1 批（1 请求）；或 `--pool`
+  手工重采当日池（与 `close` 段同一份池，2 请求量级）。
 - **不适用于**：
   - 历史回填 —— 上游只按当时取，**没有历史端点**；错过的竞价就是没有（不可回补，
     ADR 0025 同族语义），CLI 不提供改期参数；
   - `stage=live`（未定盘）—— `live` 不落库、也不发请求（适配器在发请求前就拒绝）；
-  - 竞价机会（`auction-stock-opportunities`，O4 主观）、短线风向标 `tags[]`（O4）——
+  - 竞价机会（`auction-stock-opportunities`，另立票见 #341）、短线风向标 `tags[]`（O4）——
     非目标，不抓不落库（#310 D5）。
 
 ## 执行命令
@@ -32,20 +52,28 @@ export HITHINK_FINANCE_API_KEY=...                 # 或写进仓库根 .env，�
 qstock-scheduler auction-snapshot --codes 600519,000001
 qstock-scheduler auction-snapshot --codes 600519.SH,000001.SZ     # thscode 也接受
 
+# 当日采集池（#340）：与 close 的 auction_snapshot 段同一份定义（2 请求量级）
+qstock-scheduler auction-snapshot --pool
+
 # 全市场：读库内 stock_list 全量代码 → 按 thscodes ≤100 分批（≥55 请求/轮）
 qstock-scheduler auction-snapshot --all-market
 ```
 
-- `--codes` / `--all-market` **互斥且必须二选一**（不设缺省，避免误发 55+ 请求）：
-  两者都不给或都给均以结构化错误拒绝（exit 1，不连库、不发请求、不入台账）。
+- 范围**三选一且必须给一种**（`--codes` / `--all-market` / `--pool`，不设缺省，避免误发
+  55+ 请求）：都不给或给多种均以结构化错误拒绝（exit 1，不连库、不发请求、不入台账）。
+  `close` 每日批走 `--pool` 那一种（段内调用，不经本命令）。
 - `--codes`：逗号分隔，接受 6 位纯代码（`600519` → `600519.SH`）或 `thscode`
   （`600519.SH`）；空值/非法/重复在发请求前以结构化错误拒绝。
 - `--all-market`：从**本地库** `stock_list` 读全量代码（0 上游请求）；映射不到
   `thscode` 的非 A 股代码（如沪 B `900xxx`）跳过并计数（`codes.skipped_invalid`），
   不伪造、不猜。`stock_list` 为空 → 结构化错误，不发请求（先跑 `init` / `stock-list`）。
+- `--pool`：读**本地库**两个源（`zt_pool` 当日三池 + `stock_daily_qfq` 当日成交额前 75），
+  零上游请求建池；输出带 `pool={size, composition, missing_sources, unmapped,
+  disclosure}`，未映射 `thscode` 的 code 进 `pool.unmapped` 不伪造。全源无池 → exit 1
+  （`error_kind=fetch_failed`，零请求零写行）。
 - 退出码：0 = 采集成功（含空响应 `empty_kind=no_data_for_date`）**或计划缺席
-  `planned_absent`**；1 = 本轮 `error`（首批即失败 / 配置错误）或参数/输入非法；
-  2 = argparse 参数错误。
+  `planned_absent`**；1 = 本轮 `error`（首批即失败 / 配置错误 / 全源无池）或参数/输入
+  非法；2 = argparse 参数错误。
 - 输出：stderr 日志、stdout 单行结构化 JSON。
 
 ```json
@@ -200,7 +228,7 @@ qstock-scheduler auction-snapshot --all-market
 
 ## 数据库变更脚本与回滚（AGENTS.md 数据库纪律）
 
-- 新库：`scripts/qstock_schema.sql`（已按 35 表重生成）或 `qstock-scheduler init`。
+- 新库：`scripts/qstock_schema.sql`（已按 36 表重生成）或 `qstock-scheduler init`。
 - 存量库迁移（幂等，`CREATE TABLE/INDEX IF NOT EXISTS`）：
 
 ```bash

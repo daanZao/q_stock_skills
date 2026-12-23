@@ -17,6 +17,7 @@ from psycopg2.extras import execute_values
 from .adapters._num import _decimal
 from qstock_core.domain.fields import (
     ABNORMAL_MONITOR_FIELDS,
+    AUCTION_OPPORTUNITY_FIELDS,
     AUCTION_SNAPSHOT_FIELDS,
     BAR_FIELDS,
     BOARD_FIELDS,
@@ -804,6 +805,73 @@ def upsert_auction_snapshot(
         conn.rollback()
         raise
     return written
+
+
+def upsert_auction_opportunity_rows(conn, rows: list[dict] | None) -> tuple[int, int]:
+    """auction_opportunity 按业务键 upsert（issue #341）→ `(written, duplicates)`。
+
+    业务键 `(trade_date, thscode, warn_type, warn_timestamp)`（与表 UNIQUE 约束同名）：
+    同一键在多次执行间指同一条事实 → `INSERT ... ON CONFLICT DO UPDATE` 覆盖上游最新值，
+    **不删除任何行**（上游撤下不等于从未发生；竞价机会不只按当时取，但这张表不做整日
+    替换——重跑幂等覆盖同键、旧键保留）。空 `rows` → 返回 `(0, 0)`，不写不删。
+    - 同键重复行 last-wins 去重（上游脏数据防御），丢弃数如实返回 + log.warning
+      （调用方把它写进台账 `detail`，不静默丢行）；
+    - 业务键缺/非法（`trade_date`/`thscode`/`warn_type`/`warn_timestamp` 任一缺失）→
+      `ValueError`（整批拒绝，不伪造键）；
+    - `source` 取行内值，缺失补 `'fuyao'`（不写空串）；缺失列保持 None 不补造。
+    """
+    if not rows:
+        return 0, 0
+    cols = ("trade_date",) + AUCTION_OPPORTUNITY_FIELDS + ("source",)
+    key_cols = ("trade_date", "thscode", "warn_type", "warn_timestamp")
+    deduped: dict[tuple, list] = {}
+    for row in rows:
+        trade_date = str(row.get("trade_date") or "").strip()
+        thscode = str(row.get("thscode") or "").strip().upper()
+        warn_type = row.get("warn_type")
+        warn_timestamp = row.get("warn_timestamp")
+        if (
+            not trade_date
+            or not thscode
+            or warn_type is None
+            or str(warn_type).strip() == ""
+            or warn_timestamp is None
+        ):
+            raise ValueError(
+                "upsert_auction_opportunity_rows: 行缺业务键"
+                "（trade_date/thscode/warn_type/warn_timestamp 不可伪造）→ 整批拒绝"
+            )
+        key = (trade_date, thscode, str(warn_type), int(warn_timestamp))
+        deduped[key] = [
+            ("fuyao" if field == "source" and not row.get(field) else row.get(field))
+            for field in cols
+        ]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_auction_opportunity_rows: 丢弃 %d 行业务键重复行（last-wins）",
+            dropped,
+        )
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}" for field in cols if field not in key_cols
+    )
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            execute_values(
+                cur,
+                f"INSERT INTO auction_opportunity ({', '.join(cols)}) VALUES %s"
+                f" ON CONFLICT (trade_date, thscode, warn_type, warn_timestamp)"
+                f" DO UPDATE SET {updates}",
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+            )
+            written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written, dropped
 
 
 def _insert_lhb_details(

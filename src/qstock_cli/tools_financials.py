@@ -25,8 +25,10 @@
   （`qstock_core.runtime.fuyao.FuyaoRestClient`）统一守 0.5 秒（ADR 0024 未验证缺省，
   待验证）；
 - 单次执行请求数 = 报表数 × 报告类型数 × ceil(代码数 / 10)（缺省 3 × 2 × 1 = 6）；
-- 历史窗口由 `limit` 上限 20 期覆盖（**不接** `start`/`end` 区间模式：取值格式未验证，
-  理由与证据见适配器模块头注）；
+- 历史窗口**两种互斥模式**（issue #342）：`limit`（1..20 期上限）或 `start_ms`/`end_ms`
+  区间（毫秒戳东八区闭区间、须成对、跨度 ≤10 自然年、与 `limit` 互斥；10 年实测
+  `quarterly` 40 行 + `annual` 10 行，**不受 `limit ≤20` 约束**）。参数校验全部在发请求
+  之前本地完成（不试探上游 `1003`/`1004`）；
 - 写路径幂等：`repository.upsert_financial_statement_rows` 按业务键
   `(thscode, report_period, report_type)` upsert（重跑覆盖上游最新值，不删旧键）；
   写路径由 CLI 显式 `ensure_schema`（ADR 0022）。
@@ -102,20 +104,30 @@ def _batches(items: list[str], size: int = BATCH_SIZE) -> list[list[str]]:
     return [items[i : i + size] for i in range(0, len(items), size)]
 
 
+def _window_label(start_ms: int, end_ms: int) -> str:
+    """区间台账标签 `window=yyyymmdd-yyyymmdd`（东八区折算）。"""
+    from .adapters.fuyao_adapter import _date_from_ms
+
+    return f"window={_date_from_ms(start_ms)}-{_date_from_ms(end_ms)}"
+
+
 def fetch_financial_statements(
     codes: Sequence[str],
     *,
     report_types: Sequence[str] | None = None,
-    limit: int = DEFAULT_LIMIT,
+    limit: int | None = None,
+    start_ms: int | None = None,
+    end_ms: int | None = None,
     statements: Sequence[str] | None = None,
     adapter: Any = None,
 ) -> dict:
     """抓取三大报表并落 `income_statement`/`balance_sheet`/`cash_flow_statement`。
 
     `codes` 是 6 位 A 股代码（`--codes` 的逗号清单）；`report_types` 缺省两个都取
-    （`annual`+`quarterly`）；`limit` 1..20（缺省 4）；`statements` 缺省三个报表都取
-    （仅内部/测试接缝，CLI 不暴露）。`adapter` 为测试接缝（缺省
-    `FuyaoFinancialsAdapter()`）。参数非法在发任何请求/连库之前以结构化错误返回。
+    （`annual`+`quarterly`）；取数窗口两种互斥模式：`limit` 1..20（缺省 4）或
+    `start_ms`/`end_ms`（毫秒戳东八区闭区间、须成对、跨度 ≤10 自然年、与 limit 互斥）；
+    `statements` 缺省三个报表都取（仅内部/测试接缝，CLI 不暴露）。`adapter` 为测试接缝
+    （缺省 `FuyaoFinancialsAdapter()`）。参数非法在发任何请求/连库之前以结构化错误返回。
     返回结构化 dict，不向调用方抛异常（语义见模块头注）。
     """
     from .adapters.fuyao_financials_adapter import FuyaoFinancialsAdapter
@@ -127,6 +139,8 @@ def fetch_financial_statements(
         "codes": [str(code) for code in codes],
         "report_types": selected_types,
         "limit": limit,
+        "start_ms": start_ms,
+        "end_ms": end_ms,
     }
     if (
         not selected_types
@@ -148,8 +162,27 @@ def fetch_financial_statements(
             f"未知或重复的 statements: {selected_statements!r}"
             f"（可选: {', '.join(STATEMENTS)}）",
         )
-    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
-        return _error(tool, params, f"limit={limit!r} 越界（官方 1..{MAX_LIMIT}）")
+    from .adapters.fuyao_financials_adapter import validate_window_ms
+
+    window_text: str | None = None
+    if start_ms is not None or end_ms is not None:
+        if start_ms is None or end_ms is None:
+            return _error(tool, params, "start_ms 与 end_ms 必须成对（区间是闭区间，两端都要给）")
+        if limit is not None:
+            return _error(tool, params, "limit 与 start_ms/end_ms 互斥：一次执行只能选一种窗口")
+        try:
+            start_ms, end_ms = validate_window_ms(start_ms, end_ms)
+        except FetchError as exc:
+            return _error(tool, params, str(exc))
+        window_text = _window_label(start_ms, end_ms)
+    else:
+        if limit is None:
+            limit = DEFAULT_LIMIT
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_LIMIT:
+            return _error(tool, params, f"limit={limit!r} 越界（官方 1..{MAX_LIMIT}）")
+    params["limit"] = limit
+    params["start_ms"] = start_ms
+    params["end_ms"] = end_ms
     if not [code for code in codes if str(code).strip()]:
         return _error(tool, params, "codes 为空：至少给 1 个 6 位 A 股代码")
     try:
@@ -169,9 +202,10 @@ def fetch_financial_statements(
     exec_date = today_str()
     try:
         started = datetime.now(timezone.utc)
+        window_part = window_text or f"limit={limit}"
         scope = (
             f"codes={len(thscodes)} batches={len(chunks)} "
-            f"periods={','.join(selected_types)} limit={limit}"
+            f"periods={','.join(selected_types)} {window_part}"
         )
         if dropped:
             scope += f" dropped_duplicate_codes={dropped}"
@@ -205,7 +239,8 @@ def fetch_financial_statements(
                     total_requests += 1
                     try:
                         result = adapter.fetch_batch(
-                            statement, report_type, batch, limit=limit
+                            statement, report_type, batch,
+                            limit=limit, start_ms=start_ms, end_ms=end_ms,
                         )
                     except Exception as e:  # noqa: BLE001 - 逐报表失败不拖累其他报表
                         kind = fetch_failure_kind(e)

@@ -26,13 +26,18 @@
 - `period` ∈ `{annual, quarterly}`：`annual` 只有 Q4/FY 的**年度累计**值，`quarterly`
   是**年累计到该季**的值 → 同一 `report_period` 的两个 `report_type` 是不同口径的两行，
   故 `report_type` 是业务键成员。
-- 取数窗口只用 `limit`（1..20，官方默认 4）：单次请求返回该代码最近 `limit` 期（按
-  `period_end` 降序）。**不接 `start`/`end` 区间模式**——官方文档写明「跨度 ≤10 自然年」
-  且与 `limit` 互斥（混用/半开 → `code=1004`），但区间参数的**取值格式未验证**：
-  2026-12-20 一次探针按年份形态传 `start=2024&end=2025` 返回 `code=0` 且 `data.item=[]`
-  （既不是报错也不是预期行），不猜格式、不写没验证的参数。历史深度由 `limit` 上限 20 期
-  覆盖（年度最多 20 个年度 ≈ 20 年、季度 20 季 = 5 年），该深度**不超过**官方 10 自然年
-  区间上限之外的任何承诺。
+- 取数窗口**两种互斥模式**（官方「`limit` 与 `start`/`end` 混用/半开 → `code=1004`」）：
+  1. `limit`（1..20，官方默认 4）：单次请求返回该代码最近 `limit` 期（按 `period_end` 降序）；
+  2. **`start`/`end` 区间**（issue #342，2026-12-21 探针核实）：**正确格式 = 毫秒戳（东八区）、
+     闭区间、跨度 ≤10 自然年**——连字符 `2025-01-01` → `code=1002 Invalid parameter format:
+     start`（显式报错）；8 位 `20250101` → `code=0` + **静默空 item**（不是「区间无数据」）；
+     毫秒戳 `1735660800000`..`1767196799000`（2025-01-01 00:00 → 2025-12-31 23:59:59 CST）
+     → `code=0` 4 行（2025 Q1–Q4）。10 年实测（600519.SH）：`quarterly` 2016-01-01→2025-12-31
+     → **40 行**（2016-03-31…2025-12-31，Q1–Q4 全覆盖）；`annual` 同窗口 → **10 行**（FY）；
+     **区间模式不受 `limit ≤20` 约束**。`-batch` 端点同样接受毫秒戳（`thscodes=600519.SH,
+     000001.SZ&period=quarterly` + 2025 窗口 → 2 块各 4 行）。上游行内**没有 `report_period`**
+     （只有 `period_end_ms`/`report_date_ms`/`fiscal_period`），`report_period` 仍由 CLI 侧按
+     东八区从 `period_end_ms` 折算。
 - 响应信封 `{code, message, request_id, data}`（成功 = HTTP 200 且 `code == 0`）；
   `-batch` 的 `data = {item: [{thscode, timestamp, item: [报表记录, ...]}, ...]}`——
   每个代码一块，块内 `item[]` 是该代码的记录（按 `period_end` 降序）；块内元素块级
@@ -63,6 +68,7 @@
 
 import logging
 import urllib.parse
+from datetime import datetime, timedelta, timezone
 
 from qstock_core.domain.errors import FetchError
 from qstock_core.domain.fields import (
@@ -90,11 +96,14 @@ STATEMENT_BATCH_PATHS = {
 }
 
 # 官方参数级上限（2026-12-20 一手探针核对，非实测结论）：批量 `thscodes` ≤10 个代码、
-# `limit` 1..20（默认 4）。历史深度由 `limit` 上限覆盖（本票不接 `start`/`end` 区间：
-# 取值格式未验证，见模块头注）。
+# `limit` 1..20（默认 4）。
+# 区间模式（issue #342，2026-12-21 探针）：`start`/`end` = **毫秒戳（东八区）闭区间**，
+# 跨度 ≤10 自然年（超限官方 `1003`，本模块在发请求前本地拒绝，不试探上游）；
+# 与 `limit` **互斥**。
 MAX_BATCH_CODES = 10
 MAX_LIMIT = 20
 DEFAULT_LIMIT = 4
+MAX_WINDOW_YEARS = 10
 
 SOURCE = "fuyao"
 
@@ -222,6 +231,58 @@ def _records_of(blocks: list[dict]) -> list[dict]:
     return records
 
 
+_CST = timezone(timedelta(hours=8))
+
+
+def window_bounds_ms(start_date: str, end_date: str) -> tuple[int, int]:
+    """`yyyymmdd` 闭区间 → 东八区 00:00:00 / 23:59:59 毫秒戳（区间模式入参）。
+
+    对齐 2026-12-21 探针口径（`2025-01-01 00:00` → `1735660800000`、
+    `2025-12-31 23:59:59` → `1767196799000`）。
+    """
+    start = datetime.strptime(start_date, "%Y%m%d").replace(tzinfo=_CST)
+    end = datetime.strptime(end_date, "%Y%m%d").replace(
+        hour=23, minute=59, second=59, tzinfo=_CST
+    )
+    return int(start.timestamp() * 1000), int(end.timestamp() * 1000)
+
+
+def window_years(start_ms: int, end_ms: int) -> int:
+    """闭区间毫秒戳覆盖的自然年数（按东八区折算 `yyyymmdd` 后取年份差 + 1）。"""
+    start = _date_from_ms(start_ms)
+    end = _date_from_ms(end_ms)
+    if start is None or end is None:
+        raise FetchError(
+            f"fuyao 报表区间起点/终点毫秒戳非法：start={start_ms!r} end={end_ms!r}"
+        )
+    return int(end[:4]) - int(start[:4]) + 1
+
+
+def validate_window_ms(start_ms, end_ms) -> tuple[int, int]:
+    """区间参数校验 → `(start_ms, end_ms)`；越界在发请求之前以 `FetchError` 拒绝。
+
+    规则：两端都必须是正整数毫秒戳；`end >= start`；覆盖自然年数 ≤ `MAX_WINDOW_YEARS`
+    （官方上限 10 自然年，超限官方 `1003` —— 本模块本地拒绝，**不试探上游**）。
+    """
+    for name, value in (("start", start_ms), ("end", end_ms)):
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise FetchError(
+                f"fuyao 报表区间 {name} 必须是毫秒戳正整数（收到 {value!r}）："
+                "8 位 yyyymmdd / 连字符日期都会被上游静默当空或报 1002，不猜格式"
+            )
+    if end_ms < start_ms:
+        raise FetchError(
+            f"fuyao 报表区间 end 早于 start（start={start_ms} end={end_ms}）"
+        )
+    years = window_years(start_ms, end_ms)
+    if years > MAX_WINDOW_YEARS:
+        raise FetchError(
+            f"fuyao 报表区间跨度 {years} 自然年超过上限 {MAX_WINDOW_YEARS} 年"
+            f"（start={start_ms} end={end_ms}）：发请求前拒绝，不试探上游 1003"
+        )
+    return start_ms, end_ms
+
+
 class FuyaoFinancialsAdapter(FuyaoRestClient):
     """fuyao 三大报表落库源（`name="fuyao"`，issue #331 / Spec #309 D8）。
 
@@ -239,13 +300,17 @@ class FuyaoFinancialsAdapter(FuyaoRestClient):
         report_type: str,
         codes,
         *,
-        limit: int = DEFAULT_LIMIT,
+        limit: int | None = None,
+        start_ms: int | None = None,
+        end_ms: int | None = None,
     ) -> dict:
         """一次 `-batch` 请求 → 落库行与采集元信息（语义见模块头注与类注释）。
 
-        `codes` 是已带交易所后缀的 `thscode` 序列（1..10 个，不重复）；`limit` 1..20。
-        参数越界在发请求之前以 `FetchError` 拒绝（不猜上游行为）。响应缺 `data` /
-        `data.item` → `FetchError`（不静默当空）；块内 `item: []` 是该代码无数据（正常）。
+        `codes` 是已带交易所后缀的 `thscode` 序列（1..10 个，不重复）。取数窗口两种互斥
+        模式：`limit`（1..20，缺省 4）或 `start_ms`/`end_ms`（毫秒戳东八区闭区间，须成对、
+        跨度 ≤10 自然年，**与 limit 互斥**）。参数越界/混用在发请求之前以 `FetchError`
+        拒绝（不猜上游行为、不试探 `1003`/`1004`）。响应缺 `data` / `data.item` →
+        `FetchError`（不静默当空）；块内 `item: []` 是该代码无数据（正常）。
         """
         if statement not in STATEMENTS:
             raise FetchError(
@@ -268,20 +333,41 @@ class FuyaoFinancialsAdapter(FuyaoRestClient):
                 f"fuyao 报表请求 thscodes={len(code_list)} 超过官方上限 {MAX_BATCH_CODES}"
                 "：调用方先分批"
             )
-        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_LIMIT:
-            raise FetchError(
-                f"fuyao 报表请求 limit={limit!r} 越界（官方 1..{MAX_LIMIT}）"
-            )
+        window = start_ms is not None or end_ms is not None
+        if window:
+            if start_ms is None or end_ms is None:
+                raise FetchError(
+                    "fuyao 报表区间 start/end 必须成对（半开区间官方 1004，不接受）"
+                )
+            if limit is not None:
+                raise FetchError(
+                    "fuyao 报表 limit 与 start/end 互斥（混用官方 1004）：一次请求只能选一种窗口"
+                )
+            start_ms, end_ms = validate_window_ms(start_ms, end_ms)
+        else:
+            if limit is None:
+                limit = DEFAULT_LIMIT
+            if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_LIMIT:
+                raise FetchError(
+                    f"fuyao 报表请求 limit={limit!r} 越界（官方 1..{MAX_LIMIT}）"
+                )
         api_key = resolve_api_key(self._api_key)  # 配置错误：发任何请求之前就抛
-        params = urllib.parse.urlencode(
-            {"thscodes": ",".join(code_list), "period": report_type, "limit": limit}
-        )
+        query: dict = {"thscodes": ",".join(code_list), "period": report_type}
+        if window:
+            query["start"] = start_ms
+            query["end"] = end_ms
+            window_context = f" window={start_ms}..{end_ms}"
+        else:
+            query["limit"] = limit
+            window_context = f" limit={limit}"
+        params = urllib.parse.urlencode(query)
         url = f"{BASE_URL}{STATEMENT_BATCH_PATHS[statement]}?{params}"
         payload = self._request(
             api_key,
             url,
             context=(
                 f"statement={statement} period={report_type} codes={len(code_list)}"
+                f"{window_context}"
             ),
         )
         data = payload.get("data")
@@ -318,6 +404,10 @@ __all__ = [
     "MAX_BATCH_CODES",
     "MAX_LIMIT",
     "DEFAULT_LIMIT",
+    "MAX_WINDOW_YEARS",
+    "window_bounds_ms",
+    "window_years",
+    "validate_window_ms",
     "SOURCE",
     "AMOUNT_FIELDS",
     "FuyaoFinancialsAdapter",
