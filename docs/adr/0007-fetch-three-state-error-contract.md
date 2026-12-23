@@ -27,9 +27,7 @@ Baseline: 0.1.0rc1
 
 ### 3. 实时与日期防线
 
-> 2026-12-23 修订：close 的 boards/indices 历史日期规则由 ADR 0031 取代；该决策尚待代码实施，完成前现役行为仍是本段旧规则。全市场快照和其他入口不因 ADR 0031 改变。
-
-- 除 ADR 0031 指定的 close boards/indices 目标态外，实时 boards/indices 和全市场快照不支持历史日期回补，返回 `unsupported`、`detail="realtime_section_no_backfill"` 且零落库。
+- `close` 的 boards/indices 按 ADR 0031 的收盘状态与行情日期证据规则执行；其他入口（如 `sw-boards`、`limitpool`）的实时 boards/indices 以及全市场快照不支持历史日期回补，返回 `unsupported`、`detail="realtime_section_no_backfill"` 且零落库。
 - 写库前校验上游生效日期与请求日期；不一致时返回 `date_mismatch` 且零落库。
 - 交易时段内当日日线写路径遵守盘中禁写；查询和上游对拍可正常执行。
 

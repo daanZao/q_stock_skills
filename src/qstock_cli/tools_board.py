@@ -39,14 +39,17 @@ indices section 在**主源链（腾讯 → 新浪）全败之后**才按显式�
 不是行情日期）；`market_indices` 无 `source` 列 → 每次降级写一行 `collection_log`
 （detail 记降级面、原因、缺失字段）归因，不得从单条台账反推整表来源。
 白名单只有 indices 段：其余 section 一律不降级。默认关闭（`fallback=None`）时
-行为与现役完全一致，fuyao 不进任何 `default_*` 自动链；实时 section 的历史日期
-防线不解除（ADR 0007 §3）。
+行为与现役完全一致，fuyao 不进任何 `default_*` 自动链；非 close 实时 section 的
+历史日期防线不解除（ADR 0007 §3）。
 
-服务端防线（issue #78，ADR 0007 补记）：boards/indices 为实时语义 section
+服务端防线（issue #78，ADR 0007）：boards/indices 为实时语义 section
 （REALTIME_SECTIONS），非 close 入口对历史日期调用返回 section 级 unsupported
-（detail=realtime_section_no_backfill）零落库；当日 indices 段落库前校验非空
-行级日期==请求日期（不符 detail=date_mismatch 零落库）。CLI `close` 经显式
-`close_eod=True` 走 ADR 0031 收盘门禁与历史逐源日期证明（见 fetch_board_snapshot）。
+（detail=realtime_section_no_backfill）零落库；非 close 当日 indices 段落库前校验
+非空行级日期==请求日期（不符 detail=date_mismatch 零落库，但容忍 trade_date=None）。
+CLI `close` 经显式 `close_eod=True` 走 ADR 0031 收盘门禁：indices（当日及已收盘
+历史）统一逐源验证主源与源内补漏行 `trade_date == effective`，主源不符换源、全源
+不符零写 `date_mismatch`（正常空 `[]` 按 `no_data_for_date`），fuyao 仅当日主源链
+全败可降级、显式历史禁用；显式历史 boards 走申万 trend 验证（见 fetch_board_snapshot）。
 
 boards 行业段申万承接（issue #118，spec #111）：boards section 的 fallback
 链独立解析为申万官网单源（default_boards_adapters，一级 31 + 二级 124 双级
@@ -126,7 +129,6 @@ from qstock_core.runtime.fallback import (
 from .fetch_chain import (
     fetch_index_spot_with_fallback,
     fetch_section_with_fallback,
-    fetch_sw_board_history_with_fallback,
     fetch_sw_board_list_with_fallback,
 )
 from .fuyao_fallback import (
@@ -624,8 +626,145 @@ def _patch_major_indices(
         report["failed"] = failed
     return rows, report
 
-def _close_hist_indices_rows_verified(data, effective: str) -> bool:
-    """close 历史 indices 日期/结构验证：list[dict] 且每行 trade_date 非空且 == effective。"""
+def _close_section_error(
+    conn,
+    section: str,
+    effective: str,
+    started,
+    *,
+    kind: str,
+    error: str,
+    ledger_detail: str,
+    extra: dict | None = None,
+    ledger_source: str | None = None,
+) -> dict:
+    """构造 close section error 响应并落 error 台账（典型错误返回共用）。"""
+    res: dict = {
+        "rows": 0,
+        "status": "error",
+        "error": error,
+        "error_kind": kind,
+    }
+    if kind == "date_mismatch":
+        res["detail"] = "date_mismatch"
+    if kind == "upstream_unreachable":
+        res["retry_advice"] = UPSTREAM_RETRY_ADVICE
+    if extra:
+        res.update(extra)
+    record_collection(
+        conn,
+        trade_date=effective,
+        section=section,
+        status="error",
+        source=ledger_source,
+        rows=0,
+        error_kind=kind,
+        detail=ledger_detail,
+        started_at=started,
+    )
+    return res
+
+
+def _indices_fuyao_degrade(
+    conn,
+    effective: str,
+    started,
+    attempted: list[dict],
+    *,
+    require_target_date: bool = False,
+    extra_note: str | None = None,
+) -> dict:
+    """主源链全败后的 fuyao 当日降级写入与披露（非 close 与 close 当日共用）。
+
+    `require_target_date=True`（close 当日）时，若本地日历判定的降级 trade_date
+    与目标 effective 不等（时钟异常），拒绝写入并报 `date_mismatch`。
+    """
+    try:
+        deg = degrade_market_indices(main_attempted=attempted)
+    except FuyaoDegradeError as fde:
+        entry = {
+            "rows": 0,
+            "status": "error",
+            "error": str(fde),
+            "error_kind": fde.error_kind,
+            "attempted_sources": attempted + fde.fuyao_attempted,
+        }
+        if fde.retry_advice:
+            entry["retry_advice"] = fde.retry_advice
+        ledger_detail = f"{summarize_attempted(attempted)}; {fde.detail}"
+        if extra_note:
+            ledger_detail = f"{extra_note}; {ledger_detail}"
+        record_collection(
+            conn,
+            trade_date=effective,
+            section="indices",
+            status="error",
+            error_kind=fde.error_kind,
+            detail=ledger_detail,
+            started_at=started,
+        )
+        return entry
+    if require_target_date and deg["trade_date"] != effective:
+        reason = (
+            f"fuyao 降级 trade_date={deg['trade_date']} 与目标 {effective} 不一致"
+            "（本地交易日历异常），拒绝写入"
+        )
+        record_collection(
+            conn,
+            trade_date=effective,
+            section="indices",
+            status="error",
+            rows=0,
+            error_kind="date_mismatch",
+            detail=f"{reason}; {summarize_attempted(attempted)}",
+            started_at=started,
+        )
+        return {
+            "rows": 0,
+            "status": "error",
+            "error": reason,
+            "error_kind": "date_mismatch",
+            "detail": "date_mismatch",
+            "attempted_sources": attempted,
+        }
+    written = _upsert_section(conn, "indices", deg["rows"], deg["trade_date"])
+    # 本表无 source 列：每次降级写一行台账归因（detail=动作摘要，不是原始响应）
+    ledger_detail = (
+        f"{summarize_attempted(attempted)}; "
+        + market_indices_degrade_detail(deg["trade_date"], effective)
+    )
+    if extra_note:
+        ledger_detail = f"{extra_note}; {ledger_detail}"
+    record_collection(
+        conn,
+        trade_date=deg["trade_date"],
+        section="indices",
+        status="ok",
+        source=deg["source"],
+        rows=written,
+        detail=ledger_detail,
+        started_at=started,
+    )
+    res = {
+        "rows": written,
+        "source": deg["source"],
+        "status": "ok",
+        "fallback": deg["source"],
+        "degraded": True,
+        "trade_date": deg["trade_date"],
+        "missing_fields": deg["missing_fields"],
+        "disclosure": deg["disclosure"],
+        "attempted_sources": attempted,
+    }
+    if written == 0:
+        res["empty_kind"] = "no_data_for_date"
+    if extra_note:
+        res["note"] = extra_note
+    return res
+
+
+def _close_indices_rows_verified(data, effective: str) -> bool:
+    """close indices 日期/结构验证：list[dict] 且每行 trade_date 非空且 == effective。"""
     return isinstance(data, list) and all(
         isinstance(row, dict)
         and isinstance(row.get("trade_date"), str)
@@ -635,24 +774,29 @@ def _close_hist_indices_rows_verified(data, effective: str) -> bool:
     )
 
 
-def _close_hist_indices_section(
-    conn, chain: Sequence[Any], effective: str, fallback: str | None, started
+def _close_indices_section(
+    conn, chain: Sequence[Any], effective: str, today: str, fallback: str | None, started
 ) -> dict:
-    """ADR 0031 §3（issue #379）：close 显式历史目标 indices 逐源日期证明。
+    """ADR 0031 §3（issue #379）：close 当日及已收盘历史 indices 逐源日期证明。
 
     - 单源抓取异常沿用 DEFAULT_MAX_RETRIES 同源重试；返回后日期缺失/不符/
-      结构不可验证（含白名单补漏行）即整源作废、不做同源重试、零写入并转下一源。
-    - 空列表 [] 沿用正常空不触发 fallback；fuyao 历史目标禁用降级。
-    - 所有源未证明：有连接故障归 upstream_unreachable，否则有日期不符归
-      date_mismatch，本段零业务写入并保留库内既有行。
+      结构不可验证（含白名单补漏行）即整源作废、不做同源重试、零写入并转下一源，
+      逐源 `failure_kind` 按 ADR 0007 词表记 `other`（`reason=date_mismatch`）。
+    - 空列表 [] 沿用正常空不触发 fallback；fuyao 仅当日主源链全败（含网络全败与
+      日期证明全败）且显式 fallback="fuyao" 时降级，历史目标禁用降级。
+    - 所有源未证明：混有连接故障且无成功源归 upstream_unreachable，否则有日期
+      不符归 date_mismatch，本段零业务写入并保留库内既有行。
     """
     attempted: list[dict] = []
     saw_date_mismatch = False
+    is_today = effective == today
     fuyao_note = (
         "fuyao 灾备历史禁用：close 显式历史目标缺行情日期证据，不按本地日历降级"
-        if fallback == "fuyao"
+        if fallback == "fuyao" and not is_today
         else None
     )
+    scope_label = "close 当日" if is_today else "close 历史"
+    detail_label = "close_today_indices" if is_today else "close_history_indices"
     for adapter in chain:
         try:
             r = with_retry_fallback(
@@ -665,7 +809,7 @@ def _close_hist_indices_section(
             continue
         data = r["result"]
         if isinstance(data, list) and not data:
-            detail = f"close_eod_history_indices empty no_data_for_date source={adapter.name}"
+            detail = f"{detail_label} empty no_data_for_date source={adapter.name}"
             if fuyao_note:
                 detail = f"{detail}; {fuyao_note}"
             record_collection(
@@ -690,11 +834,11 @@ def _close_hist_indices_section(
             return res
         bad_reason = None
         patch = None
-        if not _close_hist_indices_rows_verified(data, effective):
+        if not _close_indices_rows_verified(data, effective):
             bad_reason = f"返回行 trade_date 缺失/不符/结构不可验证（须全部等于 {effective}）"
         else:
             data, patch = _patch_major_indices([adapter], data)
-            if not _close_hist_indices_rows_verified(data, effective):
+            if not _close_indices_rows_verified(data, effective):
                 bad_reason = f"补漏后行 trade_date 缺失/不符/结构不可验证（须全部等于 {effective}）"
         if bad_reason is not None:
             saw_date_mismatch = True
@@ -703,13 +847,14 @@ def _close_hist_indices_section(
                     "source": adapter.name,
                     "attempts": 1,
                     "error": bad_reason,
-                    "failure_kind": "date_mismatch",
+                    "failure_kind": "other",
+                    "reason": "date_mismatch",
                 }
             )
             continue
         written = _upsert_section(conn, "indices", data, effective)
         detail_parts = [
-            f"close_eod_history_indices date_verified={effective} rows={written}",
+            f"{detail_label} date_verified={effective} rows={written}",
         ]
         if fuyao_note:
             detail_parts.append(fuyao_note)
@@ -717,7 +862,15 @@ def _close_hist_indices_section(
         if attempted_summary:
             detail_parts.append(attempted_summary)
         if patch and patch.get("failed"):
-            detail_parts.append(f"patch_failed={','.join(patch['failed'])}")
+            failed = patch["failed"]
+            if isinstance(failed, dict):
+                failed_desc = [
+                    f"{code}:{info.get('error_kind', 'fetch_failed') if isinstance(info, dict) else info}"
+                    for code, info in failed.items()
+                ]
+            else:
+                failed_desc = [str(item) for item in failed]
+            detail_parts.append(("patch_failed=" + ",".join(failed_desc))[:400])
         record_collection(
             conn,
             trade_date=effective,
@@ -752,35 +905,38 @@ def _close_hist_indices_section(
         if saw_date_mismatch
         else aggregated
     )
+    if is_today and fallback == "fuyao":
+        main_reason = (
+            "主源日期证明未通过（含 trade_date 缺失/不符）"
+            if saw_date_mismatch
+            else "主源抓取失败"
+        )
+        return _indices_fuyao_degrade(
+            conn,
+            effective,
+            started,
+            attempted,
+            require_target_date=True,
+            extra_note=f"{main_reason}，按 ADR 0026/0031 降级 fuyao 当日截面（缺失字段见 missing_fields）",
+        )
     detail = (
         ("fuyao 灾备历史禁用（ADR 0031）; " if fuyao_note else "")
-        + f"guard_reject: close 历史 indices 全源未通过日期证明 "
-        + f"{summarize_attempted(attempted) or '无候选源'}"
+        + f"guard_reject: {scope_label} indices 全源未通过日期证明 "
+        + (summarize_attempted(attempted) or "无候选源")
     )
-    record_collection(
-        conn,
-        trade_date=effective,
-        section="indices",
-        status="error",
-        rows=0,
-        error_kind=kind,
-        detail=detail,
-        started_at=started,
-    )
-    res = {
-        "rows": 0,
-        "status": "error",
-        "error": f"indices 全源无法证明目标日 {effective} 行情归属",
-        "error_kind": kind,
-        "attempted_sources": attempted,
-    }
-    if kind == "date_mismatch":
-        res["detail"] = "date_mismatch"
-    if kind == "upstream_unreachable":
-        res["retry_advice"] = UPSTREAM_RETRY_ADVICE
+    extra: dict = {"attempted_sources": attempted}
     if fuyao_note:
-        res["note"] = fuyao_note
-    return res
+        extra["note"] = fuyao_note
+    return _close_section_error(
+        conn,
+        "indices",
+        effective,
+        started,
+        kind=kind,
+        error=f"indices 全源无法证明目标日 {effective} 行情归属",
+        ledger_detail=detail,
+        extra=extra,
+    )
 
 
 def _close_hist_boards_rows_verified(rows, board: dict, effective: str) -> bool:
@@ -805,8 +961,11 @@ def _close_hist_boards_section(
 ) -> dict:
     """ADR 0031 §4–§5（issue #379）：close 显式历史 boards 申万 trend 单日补采。
 
-    - 清单 `fetch_sw_board_list_with_fallback`；逐板串行
-      `fetch_sw_board_history_with_fallback(sw_chain, b, effective, effective)`，
+    - 清单 `fetch_sw_board_list_with_fallback`；逐板串行 `with_retry_fallback`：
+      优先 `fetch_sw_board_trend_rows(b)` 取未过滤全历史，先验全部行 bargaindate
+      映射 `trade_date` 为非空字符串（任何缺失/不可解析即整段拒收），再筛
+      `trade_date == effective` 的行验 board_code/board_type（筛后为空为正常空）；
+      适配器未实现该方法（测试 fake）回退 `fetch_sw_board_history(b, D, D)` 切片验证。
       自带串行节流（生产 SwSResearchAdapter 0.4s/请求），不并发。
     - 日期/结构污染：循环期只存内存已验证行、不 upsert；任一板污染立即
       `conn.rollback()` 并中止剩余板块，本段零业务写入、台账 section="boards"。
@@ -832,51 +991,31 @@ def _close_hist_boards_section(
         board_result = fetch_sw_board_list_with_fallback(sw_chain)
     except AllSourcesFailed as e:
         kind = aggregate_error_kind(e.attempted)
-        res = {
-            **base,
-            "rows": 0,
-            "written_rows": 0,
-            "status": "error",
-            "error_kind": kind,
-            "error": f"申万板块清单抓取失败: {e}",
-            "attempted_sources": e.attempted,
-        }
-        if kind == "upstream_unreachable":
-            res["retry_advice"] = UPSTREAM_RETRY_ADVICE
-        record_collection(
+        return _close_section_error(
             conn,
-            trade_date=effective,
-            section="boards",
-            status="error",
-            source=SW_BACKFILL_SOURCE,
-            rows=0,
-            error_kind=kind,
-            detail=f"fetch_method=trend; board_list 失败: {summarize_attempted(e.attempted)}",
-            started_at=started,
+            "boards",
+            effective,
+            started,
+            kind=kind,
+            error=f"申万板块清单抓取失败: {e}",
+            ledger_detail=f"fetch_method=trend; board_list 失败: {summarize_attempted(e.attempted)}",
+            extra={**base, "written_rows": 0, "attempted_sources": e.attempted},
+            ledger_source=SW_BACKFILL_SOURCE,
         )
-        return res
     boards = board_result["boards"]
     if not boards:
-        res = {
-            **base,
-            "rows": 0,
-            "written_rows": 0,
-            "status": "error",
-            "error_kind": "fetch_failed",
-            "error": "申万板块清单为空",
-        }
-        record_collection(
+        return _close_section_error(
             conn,
-            trade_date=effective,
-            section="boards",
-            status="error",
-            source=SW_BACKFILL_SOURCE,
-            rows=0,
-            error_kind="fetch_failed",
-            detail="fetch_method=trend; board_list 为空",
-            started_at=started,
+            "boards",
+            effective,
+            started,
+            kind="fetch_failed",
+            error="申万板块清单为空",
+            ledger_detail="fetch_method=trend; board_list 为空",
+            extra={**base, "written_rows": 0},
+            ledger_source=SW_BACKFILL_SOURCE,
         )
-        return res
+    trend_sources: dict[str, None] = {}
 
     all_verified: list[dict] = []
     failed_boards: list[dict] = []
@@ -887,8 +1026,14 @@ def _close_hist_boards_section(
     abort_reason = None
     total = len(boards)
     for idx, b in enumerate(boards, 1):
+        def _fetch_one(a, board=b):
+            fn = getattr(a, "fetch_sw_board_trend_rows", None)
+            if callable(fn):
+                return fn(board), True
+            return a.fetch_sw_board_history(board, effective, effective), False
+
         try:
-            r = fetch_sw_board_history_with_fallback(sw_chain, b, effective, effective)
+            r = with_retry_fallback(sw_chain, _fetch_one, DEFAULT_MAX_RETRIES)
         except AllSourcesFailed as e:
             bkind = aggregate_error_kind(e.attempted)
             failed_boards.append(
@@ -910,44 +1055,54 @@ def _close_hist_boards_section(
                 log.warning("close 历史 boards aborted：%s", abort_reason)
                 break
             continue
-        rows = r["rows"]
-        if not _close_hist_boards_rows_verified(rows, b, effective):
+        raw_rows, unfiltered = r["result"]
+        trend_sources[r["source"]] = None
+        if unfiltered:
+            # 未过滤全历史：先验全序列 bargaindate 映射非空，再筛目标日；
+            # 合法的其他历史日期 trade_date != effective 不触发「不等于 D」拒收
+            if isinstance(raw_rows, list) and all(
+                isinstance(row, dict)
+                and isinstance(row.get("trade_date"), str)
+                and bool(row["trade_date"])
+                for row in raw_rows
+            ):
+                rows = [row for row in raw_rows if row["trade_date"] == effective]
+                rows_ok = _close_hist_boards_rows_verified(rows, b, effective)
+            else:
+                rows, rows_ok = [], False
+        else:
+            rows = raw_rows
+            rows_ok = _close_hist_boards_rows_verified(rows, b, effective)
+        if not rows_ok:
             conn.rollback()
             reason = (
                 f"板块 {b['board_code']}/{b['board_name']} trend 行 trade_date/board_code/"
-                f"board_type 与目标 {effective} 不符或结构不可验证"
+                f"board_type 缺失、与目标 {effective} 不符或结构不可验证"
             )
             discarded = len(all_verified)
-            res = {
-                **base,
-                "rows": 0,
-                "written_rows": 0,
-                "status": "error",
-                "error_kind": "date_mismatch",
-                "detail": "date_mismatch",
-                "error": reason,
-                "polluted_board": {
-                    "board_code": b["board_code"],
-                    "board_name": b["board_name"],
-                    "reason": reason,
-                },
-                "discarded_verified_rows": discarded,
-            }
-            record_collection(
+            return _close_section_error(
                 conn,
-                trade_date=effective,
-                section="boards",
-                status="error",
-                source=SW_BACKFILL_SOURCE,
-                rows=0,
-                error_kind="date_mismatch",
-                detail=(
+                "boards",
+                effective,
+                started,
+                kind="date_mismatch",
+                error=reason,
+                ledger_detail=(
                     f"guard_reject: fetch_method=trend; {reason}; "
                     f"内存已验证 {discarded} 行全部未写入，整段零业务写入"
                 ),
-                started_at=started,
+                extra={
+                    **base,
+                    "written_rows": 0,
+                    "polluted_board": {
+                        "board_code": b["board_code"],
+                        "board_name": b["board_name"],
+                        "reason": reason,
+                    },
+                    "discarded_verified_rows": discarded,
+                },
+                ledger_source=SW_BACKFILL_SOURCE,
             )
-            return res
         all_verified.extend(rows)
         if rows:
             ok_boards += 1
@@ -962,6 +1117,7 @@ def _close_hist_boards_section(
     )
     res_base = {
         **base,
+        "trend_sources": list(trend_sources),
         "rows": written,
         "written_rows": written,
         "board_summary": {
@@ -1258,9 +1414,10 @@ def fetch_board_snapshot(
 
     `close_eod=True`（仅 CLI `close` 传入，ADR 0031 / issue #379）：
     统一收盘门禁（目标日须为交易日且不晚于 `last_closed_trading_day()`，否则
-    零上游请求、零业务写入，整批拒绝并落审计台账）；已收盘历史目标日的
-    indices 逐源验证行级日期与补漏行日期，boards 改用申万 trend 并验证
-    `trade_date`。默认 `False` 时其他入口契约完全不变。
+    零上游请求、零业务写入，整批拒绝并落审计台账）；indices（当日及已收盘历史）
+    统一逐源验证主源行与源内补漏行 `trade_date == effective`，全源不能证明时
+    当日可按显式 `fallback="fuyao"` 降级、历史禁用 fuyao；已收盘历史目标日的
+    boards 改用申万 trend 验证。默认 `False` 时其他入口契约完全不变。
 
     lhb section 专用链（issue #114/#121，spec #111 定稿）：默认走
     default_lhb_adapters()（交易所官方单源，东财 legacy 兜底已摘除），其余
@@ -1405,9 +1562,9 @@ def fetch_board_snapshot(
                 )
             else:
                 chain = default_adapters()
-            if close_eod and effective < today and name == "indices":
-                results[name] = _close_hist_indices_section(
-                    conn, chain, effective, fallback, started
+            if close_eod and name == "indices":
+                results[name] = _close_indices_section(
+                    conn, chain, effective, today, fallback, started
                 )
                 continue
             try:
@@ -1423,65 +1580,9 @@ def fetch_board_snapshot(
                 if name == "indices" and fallback is not None:
                     # 显式降级（ADR 0026 §5.2/§5.4）：仅 indices section、仅主源链
                     # （腾讯 → 新浪）全败时；白名单外的 section 不走这里
-                    try:
-                        deg = degrade_market_indices(main_attempted=e.attempted)
-                    except FuyaoDegradeError as fde:
-                        entry = {
-                            "rows": 0,
-                            "status": "error",
-                            "error": str(fde),
-                            "error_kind": fde.error_kind,
-                            "attempted_sources": e.attempted + fde.fuyao_attempted,
-                        }
-                        if fde.retry_advice:
-                            entry["retry_advice"] = fde.retry_advice
-                        record_collection(
-                            conn,
-                            trade_date=effective,
-                            section=name,
-                            status="error",
-                            error_kind=fde.error_kind,
-                            detail=(
-                                f"{summarize_attempted(e.attempted)}; {fde.detail}"
-                            ),
-                            started_at=started,
-                        )
-                        results[name] = entry
-                        continue
-                    written = _upsert_section(
-                        conn, name, deg["rows"], deg["trade_date"]
+                    results[name] = _indices_fuyao_degrade(
+                        conn, effective, started, e.attempted
                     )
-                    # 本表无 source 列：每次降级写一行台账归因（detail=动作摘要，
-                    # 不是原始响应）；trade_date 用本地交易日历判定值
-                    record_collection(
-                        conn,
-                        trade_date=deg["trade_date"],
-                        section=name,
-                        status="ok",
-                        source=deg["source"],
-                        rows=written,
-                        detail=(
-                            f"{summarize_attempted(e.attempted)}; "
-                            + market_indices_degrade_detail(
-                                deg["trade_date"], effective
-                            )
-                        ),
-                        started_at=started,
-                    )
-                    res = {
-                        "rows": written,
-                        "source": deg["source"],
-                        "status": "ok",
-                        "fallback": deg["source"],
-                        "degraded": True,
-                        "trade_date": deg["trade_date"],
-                        "missing_fields": deg["missing_fields"],
-                        "disclosure": deg["disclosure"],
-                        "attempted_sources": e.attempted,
-                    }
-                    if written == 0:
-                        res["empty_kind"] = "no_data_for_date"
-                    results[name] = res
                     continue
                 if name == "lhb" and lhb_history and lhb_fallback is not None:
                     r = _lhb_all_markets_failure_result(e)

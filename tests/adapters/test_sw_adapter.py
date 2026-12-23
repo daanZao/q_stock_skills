@@ -152,3 +152,21 @@ def test_history_window_filter(monkeypatch):
     rows = adapter.fetch_sw_board_history(board, "20261020", "20261023")
     assert [r["trade_date"] for r in rows] == ["20261022", "20261023"]
     assert adapter.fetch_sw_board_history(board, "19990101", "19990131") == []
+
+
+def test_fetch_sw_board_trend_rows_keeps_unparseable_bargaindate(monkeypatch):
+    """未过滤全量 trend 行保留 bargaindate 无法解析（trade_date=None）的行供 close 先验。"""
+    adapter = SwSResearchAdapter(request_interval_s=0)
+    payload = _load("trend_801010.json")
+    records = list(payload["data"])
+    bad = dict(records[0], bargaindate=None)
+    monkeypatch.setattr(
+        adapter, "_get_json", lambda *a, **k: {"code": "200", "data": [bad] + records}
+    )
+    board = {"board_code": "801010", "board_name": "农林牧渔", "level": 1}
+    trend_rows = adapter.fetch_sw_board_trend_rows(board)
+    assert len(trend_rows) == len(records) + 1
+    assert trend_rows[0]["trade_date"] is None
+    hist = adapter.fetch_sw_board_history(board, "19990101", "20991231")
+    assert all(r["trade_date"] is not None for r in hist)
+    assert len(hist) == len(records)

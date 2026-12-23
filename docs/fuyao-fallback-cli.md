@@ -18,7 +18,7 @@ ADR 0026 §5.3）。参数名与取值风格与既有 `qstock-scheduler lhb --fa
 | 作用面 | 命令（实际入口） | 触发条件 | 硬边界 |
 | --- | --- | --- | --- |
 | `index_daily` | `qstock-scheduler index --codes .. --start .. --end .. --fallback fuyao`（`tools_index.fetch_index_backfill(fallback="fuyao")`） | 主源链（腾讯 → baostock）**全败**、且目标区间起点在「查询基准日向前滚动 5 个自然年」下界内 | 窗口外**不降级只报错**（不发请求、不返回部分行）；行写 `source='fuyao'`；`amplitude`/`change_percent`/`change_amount`/`turnover_rate` 上游无源 → 恒 NULL 并披露 |
-| `market_indices` | `qstock-scheduler close --sections indices --fallback fuyao`（`tools_board.fetch_board_snapshot(fallback="fuyao")`） | 主源链（腾讯 → 新浪）**全败** | 仅 `indices` section；降级行 `volume_ratio = NULL` 并在响应与台账同时披露；`trade_date` 取**本地交易日历**；本表无 `source` 列 → 每次降级写一行 `collection_log` 归因；仅当日已收盘目标可降级（ADR 0031/#379：close 盘中/非交易日被收盘门禁拒，显式历史日期禁用 fuyao 降级并披露） |
+| `market_indices` | `qstock-scheduler close --sections indices --fallback fuyao`（`tools_board.fetch_board_snapshot(fallback="fuyao")`） | 主源链（腾讯 → 新浪）**全败**（close 下含网络全败与逐源日期证明全败） | 仅 `indices` section；降级行 `volume_ratio = NULL` 并在响应与台账同时披露；`trade_date` 取**本地交易日历**；本表无 `source` 列 → 每次降级写一行 `collection_log` 归因；仅当日已收盘目标可降级（ADR 0031：close 盘中/非交易日被收盘门禁拒，显式历史日期禁用 fuyao 降级并披露；close indices 当日及已收盘历史均逐源验证 `trade_date`，fuyao 不替代历史证明） |
 | `stock_qfq_event` 事后旁证 | `qstock-scheduler qfq-event-witness --codes 600519 --start .. --end .. --fallback fuyao` | 显式 `--fallback fuyao` 才执行 | **只输出比对结果**：不写 `stock_qfq_event` 行、不参与重锚、不写任何表 |
 
 **不包含**（ADR 0026 §5.2）：`stock_daily_raw`（六列缺口与停牌无行未解，D1 另票）、

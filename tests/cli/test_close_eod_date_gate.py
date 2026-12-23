@@ -235,8 +235,13 @@ def test_close_hist_indices_primary_mismatch_falls_back_without_same_source_retr
     tencent_attempts = [
         a for a in sec.get("attempted_sources", []) if a["source"] == "tencent"
     ]
-    assert tencent_attempts and tencent_attempts[0]["failure_kind"] == "date_mismatch"
+    assert tencent_attempts and tencent_attempts[0]["failure_kind"] == "other"
+    assert tencent_attempts[0]["reason"] == "date_mismatch"
     assert tencent_attempts[0]["attempts"] == 1
+    assert all(
+        a["failure_kind"] in {"unsupported", "connection", "other"}
+        for a in sec.get("attempted_sources", [])
+    )
     assert _count(pg_test, "market_indices") == len(INDEX_ROWS)
 
 
@@ -754,3 +759,323 @@ def test_close_today_boards_still_current_path(pg_test, monkeypatch):
     rows = _rows(pg_test, "market_boards")
     assert rows and all(r["source"] is None for r in rows)
 
+
+# ---------------------------------------------------------------- D. close 当日 indices 逐源日期证明与 fuyao 降级
+
+_FAILURE_KIND_VOCAB = {"unsupported", "connection", "other"}
+
+
+def test_close_today_indices_none_date_falls_back(pg_test, monkeypatch):
+    _set_clock(monkeypatch, today=DAY2, last_closed=DAY2)
+    bad = _idx_rows(DAY2)
+    bad[0]["trade_date"] = None
+    primary = FakeBoardAdapter("tencent", rows={"indices": bad})
+    secondary = FakeBoardAdapter("sina", rows={"indices": _idx_rows(DAY2)})
+    result = fetch_board_snapshot(
+        trade_date=DAY2, sections="indices", adapters=[primary, secondary], close_eod=True
+    )
+    sec = result["sections"]["indices"]
+    assert sec["status"] == "ok" and sec["source"] == "sina"
+    assert primary.calls.count("indices") == 1
+    assert _count(pg_test, "market_indices") == len(INDEX_ROWS)
+    assert all(r["trade_date"] == DAY2 for r in _rows(pg_test, "market_indices"))
+    assert all(a["failure_kind"] in _FAILURE_KIND_VOCAB for a in sec["attempted_sources"])
+
+
+def test_non_close_today_indices_none_date_keeps_old_behavior(pg_test, monkeypatch):
+    _set_clock(monkeypatch, today=DAY2, last_closed=DAY2)
+    bad = _idx_rows(DAY2)
+    bad[0]["trade_date"] = None
+    primary = FakeBoardAdapter("tencent", rows={"indices": bad})
+    secondary = FakeBoardAdapter("sina", rows={"indices": _idx_rows(DAY2)})
+    result = fetch_board_snapshot(
+        trade_date=DAY2, sections="indices", adapters=[primary, secondary], close_eod=False
+    )
+    sec = result["sections"]["indices"]
+    assert sec["status"] == "ok" and sec["source"] == "tencent"
+    assert secondary.calls == []
+
+
+def test_close_today_indices_primary_mismatch_no_retry_falls_back(pg_test, monkeypatch):
+    _set_clock(monkeypatch, today=DAY2, last_closed=DAY2)
+    stale = _idx_rows(DAY1)
+    primary = FakeBoardAdapter("tencent", rows={"indices": stale})
+    secondary = FakeBoardAdapter("sina", rows={"indices": _idx_rows(DAY2)})
+    result = fetch_board_snapshot(
+        trade_date=DAY2, sections="indices", adapters=[primary, secondary], close_eod=True
+    )
+    sec = result["sections"]["indices"]
+    assert sec["status"] == "ok" and sec["source"] == "sina"
+    assert primary.calls.count("indices") == 1
+    assert _count(pg_test, "market_indices") == len(INDEX_ROWS)
+    assert all(a["failure_kind"] in _FAILURE_KIND_VOCAB for a in sec["attempted_sources"])
+
+
+def test_close_today_indices_all_date_unproven_zero_write_ledger(pg_test, monkeypatch, capsys):
+    _set_clock(monkeypatch, today=DAY2, last_closed=DAY2)
+    conn = psycopg2.connect(pg_test)
+    for table, date_col, key_cols, fcols in BOARD_SECTION_TABLES["indices"]:
+        upsert_board_rows(
+            conn, table, date_col, key_cols, fcols, DAY2,
+            [{**INDEX_ROWS[0], "index_code": "999999", "latest_price": 4321.0, "trade_date": DAY2}],
+        )
+    conn.close()
+
+    p_rows = _idx_rows(DAY2)
+    p_rows[2]["trade_date"] = DAY1
+    s_rows = _idx_rows(DAY2)
+    s_rows[1]["trade_date"] = None
+    primary = FakeBoardAdapter("tencent", rows={"indices": p_rows})
+    secondary = FakeBoardAdapter("sina", rows={"indices": s_rows})
+
+    rc = scheduler.main(
+        ["close", "--date", DAY2, "--sections", "indices"],
+        adapters=[primary, secondary],
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    sec = out["sections"]["indices"]
+    assert sec["status"] == "error"
+    assert sec["error_kind"] == "date_mismatch"
+    assert sec["detail"] == "date_mismatch"
+    assert primary.calls.count("indices") == 1
+    assert secondary.calls.count("indices") == 1
+    assert all(a["failure_kind"] in _FAILURE_KIND_VOCAB for a in sec["attempted_sources"])
+
+    rows = _rows(pg_test, "market_indices")
+    assert len(rows) == 1 and rows[0]["index_code"] == "999999"
+    assert rows[0]["latest_price"] == pytest.approx(4321.0)
+    logs = _ledger(pg_test, "indices")
+    assert logs[-1]["status"] == "error" and logs[-1]["error_kind"] == "date_mismatch"
+
+
+def test_close_today_indices_mixed_connection_and_date_mismatch_upstream_unreachable(
+    pg_test, monkeypatch
+):
+    _set_clock(monkeypatch, today=DAY2, last_closed=DAY2)
+    primary = FakeBoardAdapter(
+        "tencent", fail_sections=("indices",),
+        exc=FetchError("conn reset", kind="connection"),
+    )
+    secondary = FakeBoardAdapter("sina", rows={"indices": _idx_rows(DAY1)})
+    result = fetch_board_snapshot(
+        trade_date=DAY2, sections="indices", adapters=[primary, secondary], close_eod=True
+    )
+    sec = result["sections"]["indices"]
+    assert sec["status"] == "error"
+    assert sec["error_kind"] == "upstream_unreachable"
+    assert sec.get("retry_advice")
+    assert all(a["failure_kind"] in _FAILURE_KIND_VOCAB for a in sec["attempted_sources"])
+    assert _count(pg_test, "market_indices") == 0
+
+
+@pytest.mark.parametrize("patch_date", [DAY1, None])
+def test_close_today_indices_patch_bad_date_discards_source(pg_test, monkeypatch, patch_date):
+    _set_clock(monkeypatch, today=DAY2, last_closed=DAY2)
+    spot688 = {
+        **next(r for r in INDEX_ROWS if r["index_code"] == "000688"),
+        "trade_date": patch_date,
+    }
+    primary_rows = [
+        {**r, "latest_price": 1111.0}
+        for r in _idx_rows(DAY2, missing=("000688",))
+    ]
+    primary = FakeBoardAdapter("tencent", rows={"indices": primary_rows}, spot_rows=[spot688])
+    secondary_rows = [{**r, "latest_price": 5555.0} for r in _idx_rows(DAY2)]
+    secondary = FakeBoardAdapter("sina", rows={"indices": secondary_rows})
+    result = fetch_board_snapshot(
+        trade_date=DAY2, sections="indices", adapters=[primary, secondary], close_eod=True
+    )
+    sec = result["sections"]["indices"]
+    assert sec["status"] == "ok" and sec["source"] == "sina"
+    rows = _rows(pg_test, "market_indices")
+    assert len(rows) == len(INDEX_ROWS)
+    assert all(r["latest_price"] == pytest.approx(5555.0) for r in rows)
+    assert all(r["trade_date"] == DAY2 for r in rows)
+    assert primary.calls.count("indices") == 1
+
+
+@pytest.mark.parametrize("fail_mode", ["network", "date_mismatch"])
+def test_close_today_indices_fuyao_degrade_allowed_after_main_failures(
+    pg_test, monkeypatch, fail_mode
+):
+    _set_clock(monkeypatch, today=DAY2, last_closed=DAY2)
+    calls = []
+
+    def _fake_degrade(*, main_attempted):
+        calls.append(list(main_attempted))
+        return {
+            "rows": _idx_rows(DAY2),
+            "trade_date": DAY2,
+            "source": "fuyao",
+            "missing_fields": ["volume_ratio"],
+            "disclosure": {
+                "face": "market_indices", "fallback": "fuyao", "degraded": True,
+                "trade_date": DAY2, "missing_fields": ["volume_ratio"],
+            },
+        }
+
+    monkeypatch.setattr(tools_board, "degrade_market_indices", _fake_degrade)
+    if fail_mode == "network":
+        primary = FakeBoardAdapter(
+            "tencent", fail_sections=("indices",),
+            exc=FetchError("conn down", kind="connection"),
+        )
+        secondary = FakeBoardAdapter(
+            "sina", fail_sections=("indices",),
+            exc=FetchError("conn down 2", kind="connection"),
+        )
+    else:
+        primary = FakeBoardAdapter("tencent", rows={"indices": _idx_rows(DAY1)})
+        secondary = FakeBoardAdapter("sina", rows={"indices": [] + [{**r, "trade_date": None} for r in _idx_rows(DAY2)]})
+
+    result = fetch_board_snapshot(
+        trade_date=DAY2, sections="indices", adapters=[primary, secondary],
+        fallback="fuyao", close_eod=True,
+    )
+    sec = result["sections"]["indices"]
+    assert sec["status"] == "ok" and sec["degraded"] is True and sec["fallback"] == "fuyao"
+    assert sec["trade_date"] == DAY2 and "volume_ratio" in sec["missing_fields"]
+    assert len(calls) == 1 and calls[0]
+    assert sec["attempted_sources"]
+    assert _count(pg_test, "market_indices") == len(INDEX_ROWS)
+    logs = _ledger(pg_test, "indices")
+    assert len(logs) == 1 and logs[0]["status"] == "ok"
+    assert "volume_ratio" in logs[0]["detail"] and "fuyao" in logs[0]["detail"]
+
+
+def test_close_today_indices_fuyao_trade_date_clock_mismatch_rejected(pg_test, monkeypatch):
+    _set_clock(monkeypatch, today=DAY2, last_closed=DAY2)
+    monkeypatch.setattr(
+        tools_board, "degrade_market_indices",
+        lambda **kw: {
+            "rows": _idx_rows(DAY1), "trade_date": DAY1, "source": "fuyao",
+            "missing_fields": ["volume_ratio"], "disclosure": {},
+        },
+    )
+    primary = FakeBoardAdapter("tencent", fail_sections=("indices",))
+    result = fetch_board_snapshot(
+        trade_date=DAY2, sections="indices", adapters=[primary],
+        fallback="fuyao", close_eod=True,
+    )
+    sec = result["sections"]["indices"]
+    assert sec["status"] == "error" and sec["error_kind"] == "date_mismatch"
+    assert _count(pg_test, "market_indices") == 0
+
+
+# ---------------------------------------------------------------- E. close boards trend 原始 bargaindate 与断点重跑
+
+
+def _raw_trend_item(bargaindate, close=1000.0):
+    return {
+        "swindexcode": "801010",
+        "bargaindate": bargaindate,
+        "openindex": close - 1,
+        "maxindex": close + 5,
+        "minindex": close - 5,
+        "closeindex": close,
+        "hike": 5.0,
+        "markup": 0.5,
+        "bargainamount": 1.5,
+        "bargainsum": 10.0,
+    }
+
+
+def _real_sw_adapter(monkeypatch, raw_by_code):
+    from qstock_cli.adapters.sw_adapter import SwSResearchAdapter
+
+    adapter = SwSResearchAdapter(request_interval_s=0)
+    monkeypatch.setattr(
+        adapter, "fetch_sw_board_list",
+        lambda: [
+            {"board_code": code, "board_name": f"板块{code}", "level": 1}
+            for code in raw_by_code
+        ],
+    )
+    calls = []
+
+    def _fake_get_json(url, params, context):
+        calls.append(params["swindexcode"])
+        return {"code": "200", "message": "ok", "data": raw_by_code[params["swindexcode"]]}
+
+    monkeypatch.setattr(adapter, "_get_json", _fake_get_json)
+    return adapter, calls
+
+
+@pytest.mark.parametrize("bad_bargaindate", [None, ""])
+def test_close_hist_boards_real_sw_adapter_missing_bargaindate_rejects_section(
+    pg_test, monkeypatch, bad_bargaindate
+):
+    _set_clock(monkeypatch, today=DAY2, last_closed=DAY1)
+    adapter, calls = _real_sw_adapter(
+        monkeypatch,
+        {
+            "801010": [_raw_trend_item(bad_bargaindate), _raw_trend_item("2026-10-15", 1010.0)],
+            "801020": [_raw_trend_item("2026-10-15", 1020.0)],
+        },
+    )
+    result = fetch_board_snapshot(
+        trade_date=DAY1, sections="boards", adapters=[adapter], close_eod=True
+    )
+    sec = result["sections"]["boards"]
+    assert sec["status"] == "error" and sec["error_kind"] == "date_mismatch"
+    assert calls == ["801010"]  # 第 1 板 bargaindate 缺失即中止，第 2 板不再请求
+    assert _count(pg_test, "market_boards") == 0
+    logs = _ledger(pg_test, "boards")
+    assert logs[-1]["status"] == "error" and logs[-1]["error_kind"] == "date_mismatch"
+
+
+def test_close_hist_boards_real_sw_adapter_multi_history_keeps_only_target_day(
+    pg_test, monkeypatch
+):
+    _set_clock(monkeypatch, today=DAY2, last_closed=DAY1)
+    adapter, _ = _real_sw_adapter(
+        monkeypatch,
+        {"801010": [_raw_trend_item("2026-10-14", 990.0), _raw_trend_item("2026-10-15", 1010.0)]},
+    )
+    result = fetch_board_snapshot(
+        trade_date=DAY1, sections="boards", adapters=[adapter], close_eod=True
+    )
+    sec = result["sections"]["boards"]
+    assert sec["status"] == "ok"
+    rows = _rows(pg_test, "market_boards")
+    assert len(rows) == 1
+    assert rows[0]["trade_date"] == DAY1
+    assert rows[0]["board_code"] == "801010"
+    assert rows[0]["source"] == "swsresearch"
+    assert rows[0]["latest_price"] == pytest.approx(1010.0)
+
+
+def test_close_hist_boards_partial_failure_then_rerun_recovers_all(pg_test, monkeypatch, capsys):
+    _set_clock(monkeypatch, today=DAY2, last_closed=DAY1)
+    codes = [b["board_code"] for b in SW_BOARD_LIST]
+    sw = _ScriptedSwAdapter(
+        history_by_code={codes[1]: FetchError("sw 500", kind="other")}
+    )
+    rc1 = scheduler.main(["close", "--date", DAY1, "--sections", "boards"], adapters=[sw])
+    out1 = json.loads(capsys.readouterr().out)
+    assert rc1 == 1
+    sec1 = out1["sections"]["boards"]
+    assert sec1["status"] == "error"
+    assert [b["board_code"] for b in sec1["failed_boards"]] == [codes[1]]
+    rows1 = _rows(pg_test, "market_boards")
+    assert len(rows1) == len(SW_BOARD_LIST) - 1
+    assert all(r["source"] == "swsresearch" for r in rows1)
+    logs1 = _ledger(pg_test, "boards")
+    assert logs1[-1]["status"] == "error"
+
+    # 修复上游后重跑同一日期：已成功板块也重新请求，缺失板块补齐且无重复业务键
+    sw._history_by_code = {}
+    sw.history_boards.clear()
+    rc2 = scheduler.main(["close", "--date", DAY1, "--sections", "boards"], adapters=[sw])
+    out2 = json.loads(capsys.readouterr().out)
+    assert rc2 == 0 and out2["status"] == "ok"
+    assert len(sw.history_boards) == len(SW_BOARD_LIST)
+    assert set(sw.history_boards) == set(codes)
+    rows2 = _rows(pg_test, "market_boards")
+    assert len(rows2) == len(SW_BOARD_LIST)
+    assert len({(r["board_type"], r["board_name"]) for r in rows2}) == len(SW_BOARD_LIST)
+    assert all(r["trade_date"] == DAY1 and r["source"] == "swsresearch" for r in rows2)
+    assert codes[1] in {r["board_code"] for r in rows2}
+    logs2 = _ledger(pg_test, "boards")
+    assert logs2[-1]["status"] == "ok"

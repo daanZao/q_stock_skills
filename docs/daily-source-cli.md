@@ -73,7 +73,7 @@ qstock-scheduler daily --check --codes 600519,000001 --date 20261023
 
 ---
 
-## 附：`close` 收盘门禁与历史单日补采（ADR 0031 / issue #379 已实现）
+## 附：`close` 收盘门禁与单日补采（ADR 0031）
 
 `qstock-scheduler close` 是收盘后批写库入口，参数仍为 `close [--date D] [--sections A,B] [--fallback fuyao]`（不新增 CLI flag，不支持区间或 `--force`）。内部 `cmd_close` 显式传 `close_eod=True` 调 `fetch_board_snapshot`；`sw-boards`、`limitpool`、`lhb` 等其他入口不传该开关，现役契约（含历史 `realtime_section_no_backfill` 拒收）完全不变。
 
@@ -83,26 +83,26 @@ qstock-scheduler daily --check --codes 600519,000001 --date 20261023
 
 - 响应所有请求段 `status="error"`、`detail="close_target_not_closed"`、`error_kind="unsupported"`（非 `upstream_unreachable`），全部进 `failed_sections`；CLI 退出码 1，响应顶层带 `detail="close_target_not_closed"`。
 - **零上游请求、零业务表写入**；每个请求段只落一条审计 `collection_log`（`status="error"`、`error_kind="unsupported"`、detail 含 `close_target_not_closed` 与原因）。
-- 门禁放行后按目标日分两类：当日目标（`effective == today`）继续原现役路径；显式历史目标（`effective < today`，且必为已收盘交易日）走下方历史路径。
+- 门禁放行后：`indices`（当日及已收盘历史）统一走逐源日期证明；`boards` 当日走 current，显式历史目标（`effective < today`）走下方历史 trend 路径；zt_pool/strong_stocks/lhb 不变。
 
-### 2. 当日目标（`effective == today`）行为不变
+### 2. 当日目标（`effective == today`）行为
 
-- `boards` 继续 `fetch_boards` current（生产申万官网单源），表内 `source` 为 `NULL`；`indices` 继续腾讯→新浪链与原行级日期校验（现役容忍 `trade_date=None` 回填目标日）及白名单补漏；zt_pool/strong_stocks/lhb 不变。
-- `--fallback fuyao` 仅当日 `indices` 主源链全败后按 ADR 0026 灾备降级（`trade_date` 取本地交易日历并披露），规则不变。
+- `boards` 继续 `fetch_boards` current（生产申万官网单源），表内 `source` 为 `NULL`；`indices` 走第 3 节逐源日期证明（不再沿用非 close 路径对 `trade_date=None` 的容忍）；zt_pool/strong_stocks/lhb 不变。
+- `--fallback fuyao` 仅当日 `indices` 主源链全败（含网络全败与日期证明全败）后按 ADR 0026 灾备降级（`trade_date` 取本地交易日历并披露缺失字段；若降级日期与目标日因时钟异常不等则拒绝写入并报 `date_mismatch`）。非 close 当日 indices 路径完全不变。
 
-### 3. 显式历史目标（已收盘交易日 `D < today`）
+### 3. indices 逐源日期证明（当日 `D == today` 与已收盘历史 `D < today` 通用）
 
 **indices（腾讯→新浪逐源日期证明）**
 
-- 逐源串行候选验证（单源连接/普通异常沿用 `DEFAULT_MAX_RETRIES=2` 同源重试，异常失败记 `attempted_sources` 后转下一源）。非空列表须**每个元素都是 dict 且 `trade_date` 非空并等于 `D`**：任一行日期缺失/不符/结构不可验证即该源结果作废、**不做同源重试**（`attempted_sources` 记 `failure_kind="date_mismatch"`、`attempts=1`）、不写任何行并转下一源。
-- 主源验证通过后在**当前候选源内**做白名单补漏 `_patch_major_indices([当前源], data)`；补漏返回的所有行同样须 `trade_date == D` 且结构有效，否则整源作废、零写入并转下一源。补漏自身的网络/上游失败沿用 `patch.failed` 非致命披露，不拖垮已通过验证的主源行。
-- 空列表 `[]` 沿用现役「正常空、不触发 fallback」：section `status="ok"` + `empty_kind="no_data_for_date"`、`rows=0`、台账 `status="empty"` / `error_kind="no_data_for_date"`，不再请求后续源。
-- 全部源都无法提供有效日期证明：section `status="error"`；纯日期/结构失败时 `error_kind="date_mismatch"`、`detail="date_mismatch"`（错误说明在 `error` 字段），若 `attempted_sources` 中混有连接故障则聚合为 `upstream_unreachable`（不把上游不可达伪报成日期不符）。`market_indices` **本段零业务写入**，库内既有旧行不删不改；台账 `section="indices", status="error"`。
-- **`fuyao` 历史不降级**：历史目标即使传 `--fallback fuyao` 也不调用 `degrade_market_indices`、不写本地日历猜测行，响应 `note` 与台账 `detail` 披露 fuyao 历史禁用。
+- 逐源串行候选验证（单源连接/普通异常沿用 `DEFAULT_MAX_RETRIES=2` 同源重试，异常失败记 `attempted_sources` 后转下一源）。非空列表须**每个元素都是 dict 且 `trade_date` 非空并等于 `D`**：任一行日期缺失/不符/结构不可验证即该源结果作废、**不做同源重试**（`attempted_sources` 记 `failure_kind="other"`（ADR 0007 词表）与 `reason="date_mismatch"`、`attempts=1`）、不写任何行并转下一源。
+- 主源验证通过后在**当前候选源内**做白名单补漏 `_patch_major_indices([当前源], data)`；补漏返回的所有行同样须 `trade_date == D` 且结构有效，否则整源作废、零写入并转下一源。补漏自身的网络/上游失败沿用 `patch.failed` 非致命披露（成功台账 detail 记 `patch_failed=code:error_kind`），不拖垮已通过验证的主源行。
+- 空列表 `[]` 为正常空、不触发 fallback：section `status="ok"` + `empty_kind="no_data_for_date"`、`rows=0`、台账 `status="empty"` / `error_kind="no_data_for_date"`，不再请求后续源，也不误报为 `date_mismatch`。
+- 全部源都无法提供有效日期证明：section `status="error"`；纯日期/结构失败时 `error_kind="date_mismatch"`、`detail="date_mismatch"`（错误说明在 `error` 字段），若 `attempted_sources` 中混有连接故障且无成功源则聚合为 `upstream_unreachable`（不把上游不可达伪报成日期不符）。`market_indices` **本段零业务写入**，库内既有旧行不删不改；台账 `section="indices", status="error"`。
+- **`fuyao` 降级边界**：当日目标在主源链全败（网络或日期证明）且显式 `fallback="fuyao"` 时可执行 `degrade_market_indices`，响应与台账披露主源失败原因、`missing_fields`（`volume_ratio=NULL`）与本地日历归因；历史目标即使传 `--fallback fuyao` 也不调用 `degrade_market_indices`、不写本地日历猜测行，响应 `note` 与台账 `detail` 披露 fuyao 历史禁用。
 
-**boards（申万官方 trend，验证 `bargaindate` 映射的 `trade_date`）**
+**boards（申万官方 trend，仅显式历史 `D < today`，验证 `bargaindate` 映射的 `trade_date`）**
 
-- 适配器：生产实例化 `SwSResearchAdapter`（自带 0.4s 串行节流、≤2 req/s、串行不并发）；测试注入 `adapters` 时用注入链实现申万专属协议。先 `fetch_sw_board_list_with_fallback` 取板块清单（失败则 section `boards` error、台账 `section="boards", status="error"`、零业务写），再逐板串行 `fetch_sw_board_history_with_fallback(sw_chain, board, D, D)`。
+- 适配器：生产实例化 `SwSResearchAdapter`（自带 0.4s 串行节流、≤2 req/s、串行不并发）；测试注入 `adapters` 时用注入链实现申万专属协议。先 `fetch_sw_board_list_with_fallback` 取板块清单（失败则 section `boards` error、台账 `section="boards", status="error"`、零业务写），再逐板串行 `with_retry_fallback(..., DEFAULT_MAX_RETRIES)`：优先调用 `fetch_sw_board_trend_rows(board)` 取未过滤全历史，**先验全部行 `trade_date`（由 `bargaindate` 映射）均为非空字符串**（任何 `bargaindate` 缺失/无法解析即日期/结构不可验证，触发整段拒收；其他合法历史日期 `trade_date != D` 不触发不符拒收），再筛出 `trade_date == D` 的行验证 `board_code`/`board_type`（筛后为空为该板正常空）；适配器未实现 `fetch_sw_board_trend_rows` 时回退 `fetch_sw_board_history(board, D, D)` 并要求返回切片每行 `trade_date == D`。
 - **日期/结构污染 → 整段零业务写入**：循环期间只把已验证行存内存（不写库），验证每行均为 dict、`trade_date == D`、`board_code`/`board_type` 与该目标板一致。一旦发现任一行不符/不可验证：立即停止剩余板块请求（响应 `polluted_board` 披露污染板块与原因）、`conn.rollback()`，绝不调用 `upsert_board_history`/`_upsert_section`；section `status="error"`、`error_kind="date_mismatch"`、进 `failed_sections`、CLI exit 1，落一条台账 `section="boards", status="error", error_kind="date_mismatch"`，库内既有行不动。
 - **部分逐板上游失败 / 熔断 → 保留已验证行但不就绪**：某板 `AllSourcesFailed` 不丢弃其他已验证成功行；记录 `failed_boards`（code/name/error/error_kind）、维护连续失败计数并在 ok/empty 响应时重置；连续失败达 `CIRCUIT_BREAKER_CONSECUTIVE_FAILURES=10` 时熔断停止剩余板块并披露 `aborted=True`/`abort_reason`。循环结束一次性 `upsert_board_history(conn, verified_rows, "swsresearch")` 幂等写入：有任何失败或熔断时 section `status="error"`、`error_kind` 由失败 attempted 聚合（非 None）、`written_rows` 为本轮实际写入行数、进 `failed_sections`、**CLI exit 1**（不因库里有行而就绪）；台账一条汇总 `section="boards", status="error", source="swsresearch", rows=written, error_kind=<聚合>`（detail 含 `trend`、失败板块与熔断信息）。
 - **正常成功 / 正常空**：无上游失败且写入 >0 → section `status="ok", source="swsresearch", fetch_method="trend"`，`planned_absent_fields` 与现役 boards 相同，台账 `section="boards", status="ok", source="swsresearch"`（detail 含 `trend`）；无失败且全空 → section `status="ok", empty_kind="no_data_for_date", source="swsresearch"`，台账 `status="empty", error_kind="no_data_for_date"`。台账 section 名统一为 `boards`（readiness 读取口径），不写 backfill 的 `market_boards` section 台账。

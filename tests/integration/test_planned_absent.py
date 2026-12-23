@@ -257,7 +257,8 @@ def test_close_batch_treats_planned_absent_as_success(pg_test, monkeypatch, caps
     _registry(monkeypatch, {"zt_pool": REASON_ZT})
     monkeypatch.setattr("qstock_cli.tools_board.last_closed_trading_day", lambda: TODAY)
     monkeypatch.setattr("qstock_cli.tools_board.is_trading_day", lambda _d: True)
-    rc, out = _run_close(capsys, [FakeBoardAdapter("fake")])
+    indices_rows = [{**r, "trade_date": TODAY} for r in INDEX_ROWS]
+    rc, out = _run_close(capsys, [FakeBoardAdapter("fake", rows={"indices": indices_rows})])
 
     assert rc == 0
     assert out["status"] == "ok"

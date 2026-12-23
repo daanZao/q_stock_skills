@@ -41,11 +41,17 @@ def _run(capsys, argv, adapters=None):
 def close_after_hours(monkeypatch):
     """固定 close 当日时钟为已收盘（避免测试在盘中墙钟运行触发 ADR 0031 门禁）。"""
     from qstock_cli import tools_board
+    from tests.support import fakes as fakes_mod
     monkeypatch.setattr(
         tools_board, "last_closed_trading_day", lambda: tools_board.today_str()
     )
     monkeypatch.setattr(tools_board, "is_trading_day", lambda _d: True)
-
+    # ADR 0031 close indices（含当日）逐源验证行级 trade_date == effective
+    monkeypatch.setitem(
+        fakes_mod._BOARD_DEFAULTS,
+        "indices",
+        [{**r, "trade_date": tools_board.today_str()} for r in INDEX_ROWS],
+    )
 
 def test_live_sample_command_is_retired(capsys):
     with pytest.raises(SystemExit) as exc:
