@@ -1,4 +1,4 @@
-# ADR 0031：fuyao 抓取最安全保底策略（保守基线，后续加压只能从其上加）
+# ADR 0033：fuyao 抓取最安全保底策略（保守基线，后续加压只能从其上加）
 
 Status: Accepted
 Baseline: 0.1.0rc1
