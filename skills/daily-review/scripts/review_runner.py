@@ -23,6 +23,10 @@
     zt_pool → lhb → top_daily → top_industry → amount_rank → indicators
 （#294 票 B：top_daily 拉 365 自然日，amount_rank 步逐日 query_amount_rank 30 次算
 30 日上榜次数；#317：board-days 40 交易日供 20 日 RS 曲线）
+收盘复盘核心输入 4 槽位（ADR 0034 / #385，`CORE_INPUT_SLOTS`）：`market_snapshot` /
+`market_boards` / `zt_pool` / `index_daily`（由 index_history 已取回的 9 指数序列派生
+就绪判定与台账归因，零额外 MCP 查询）；`market_indices` 仅作量比列可选原值来源
+（缺则「—」+ 单条汇总缺口），`strong_stocks` 为非核心参考项，均不进核心探针/永久缺失。
 口径与非目标：不改变任何数据口径、三态语义、历史模式禁写规则或指标公式；
 runner 只调用 MCP 只读查询工具（不调 CLI、不写库、不新增 MCP 工具）；历史日
 与当日走同一批只读调用，缺失由 data_gaps 与就绪台账归因。
@@ -143,25 +147,48 @@ _LEDGER_PARTIAL_ERROR_MARKER = "partial_error="
 DEFAULT_STEP_TIMEOUT_S = 60.0
 DEFAULT_TOTAL_TIMEOUT_S = 900.0
 
-# 就绪检查探针（唯一登记处）：表 → 台账 section 名、是否核心、查询工具与参数工厂。
-# 就绪台账、"永久缺失"判定与探针调用都从本表派生，新增就绪表只改这一处。
+# 收盘复盘核心输入槽位（ADR 0034 / #385，唯一登记处）：顺序即就绪台账展示顺序与
+# 「永久缺失」统计口径。`market_indices` 只作量比列可选值来源、`strong_stocks` 为
+# 非核心参考项，两者都不进本集合（不进核心探针、补采触发、中止线或永久缺失分子）。
+CORE_INPUT_SLOTS: tuple[str, ...] = (
+    "market_snapshot", "market_boards", "zt_pool", "index_daily",
+)
+# 就绪检查探针（close 模式唯一登记处）：表 → 台账 section 名、查询工具与参数工厂。
+# `index_daily` 核心槽位不在本表：它复用 step_index_history 已取回的 9 指数序列派生
+# （零额外 MCP 查询），见 `_index_daily_readiness`。`midday` 午市沿用既有探针清单
+# （`MIDDAY_EXTRA_PROBES` 追加 strong_stocks / market_indices），ADR 0034 只约束 close。
 READINESS_PROBES: tuple[
-    tuple[str, str, bool, str, Callable[[str], dict]], ...
+    tuple[str, str, str, Callable[[str], dict]], ...
 ] = (
-    ("market_snapshot", "market_snapshot", True, "query_snapshot",
+    ("market_snapshot", "market_snapshot", "query_snapshot",
      lambda day: {"trade_date": day, "aggregate": "breadth,amount"}),
-    ("market_boards", "boards", True, "query_board_data",
+    ("market_boards", "boards", "query_board_data",
      lambda day: {"table": "market_boards", "trade_date": day}),
-    ("zt_pool", "zt_pool", True, "query_board_data",
+    ("zt_pool", "zt_pool", "query_board_data",
      lambda day: {"table": "zt_pool", "trade_date": day}),
-    ("strong_stocks", "strong_stocks", True, "query_board_data",
-     lambda day: {"table": "strong_stocks", "trade_date": day}),
-    ("market_indices", "indices", True, "query_board_data",
-     lambda day: {"table": "market_indices", "trade_date": day,
-                  "code": MAJOR_INDICES[0]}),
-    ("lhb_basic", "lhb", False, "query_board_data",
+    ("lhb_basic", "lhb", "query_board_data",
      lambda day: {"table": "lhb_basic", "trade_date": day}),
 )
+# midday 午市追加探针与旧核心集（ADR 0034 §1：午市就绪口径与行为不变）。
+MIDDAY_EXTRA_PROBES: tuple[
+    tuple[str, str, str, Callable[[str], dict]], ...
+] = (
+    ("strong_stocks", "strong_stocks", "query_board_data",
+     lambda day: {"table": "strong_stocks", "trade_date": day}),
+    ("market_indices", "indices", "query_board_data",
+     lambda day: {"table": "market_indices", "trade_date": day,
+                  "code": MAJOR_INDICES[0]}),
+)
+MIDDAY_CORE_SLOTS: tuple[str, ...] = (
+    "market_snapshot", "market_boards", "zt_pool", "strong_stocks", "market_indices",
+)
+INDEX_DAILY_LEDGER_SECTION = "index_daily"
+# 采集台账 status → 就绪判定中文标签（`_verdict` / `_index_daily_verdict` 共用）
+_LEDGER_STATUS_VERDICT = {
+    "error": "采集失败",
+    "empty": "上游确认无数据",
+    "planned_absent": "计划缺席",
+}
 LHB_TABLES = ("lhb_basic", "lhb_stock_statistic", "lhb_yyb_capital", "lhb_yyb_most")
 
 
@@ -480,7 +507,13 @@ class ReviewRunner:
             if section and section not in self.ledger_latest:
                 self.ledger_latest[section] = row
 
-        for table, section, _core, tool, params_for in READINESS_PROBES:
+        probes = READINESS_PROBES
+        if self.mode != "close":
+            # midday 午市保留旧探针顺序（strong_stocks / market_indices 在 lhb_basic 之前）
+            probes = (
+                *READINESS_PROBES[:3], *MIDDAY_EXTRA_PROBES, READINESS_PROBES[3],
+            )
+        for table, section, tool, params_for in probes:
             payload = self.call_ok(tool, params_for(day))
             count = 0
             if payload is not None:
@@ -511,15 +544,9 @@ class ReviewRunner:
         if ledger_row is None:
             return "未采集"
         status = ledger_row.get("status")
-        if status == "error":
-            return "采集失败"
-        if status == "empty":
-            return "上游确认无数据"
-        if status == "planned_absent":
-            return "计划缺席"
         if status == "ok":
             return "台账 ok 但查询为空"
-        return f"未知台账状态:{status}"
+        return _LEDGER_STATUS_VERDICT.get(status, f"未知台账状态:{status}")
 
     def step_index_history(self) -> None:
         day = self.trade_date
@@ -540,9 +567,58 @@ class ReviewRunner:
                     f"指数 {code} 历史仅 {len(rows)} 根（不足 {INDEX_HISTORY_LIMIT} 根），"
                     "相关性/区间位置窗口不足"
                 )
+        # close 模式核心就绪槽位派生自本轮已取回的 9 条序列（零额外 MCP 查询）；
+        # midday 午市不套用收盘复盘核心输入口径（ADR 0034 §1）
+        if self.mode == "close":
+            self._index_daily_readiness()
+
+    def _index_daily_readiness(self) -> None:
+        """`index_daily` 核心槽位（ADR 0034 §3）：当日行齐全即就绪，不被旧台账推翻。
+
+        当日行不齐或缺 code 时按 `section="index_daily"` 最新台账归因：无行=未采集、
+        `error`=采集失败、`empty`=上游确认无数据、`ok` 但缺行=异常缺口披露。
+        `rows` 记当日行齐全的指数个数（9 = 全部齐全），不是表内总行数。
+        """
+        day = self.trade_date
+        missing = [
+            code
+            for code in MAJOR_INDICES
+            if not any(
+                str(row.get("trade_date")) == day
+                for row in self.index_rows.get(code) or []
+            )
+        ]
+        ready = len(MAJOR_INDICES) - len(missing)
+        ledger_row = self.ledger_latest.get(INDEX_DAILY_LEDGER_SECTION)
+        verdict = (
+            "就绪"
+            if not missing
+            else self._index_daily_verdict(ledger_row)
+        )
+        self.readiness["index_daily"] = {
+            "rows": ready,
+            "verdict": verdict,
+            "ledger": _ledger_summary(ledger_row),
+        }
+        if missing:
+            self.gap(
+                f"index_daily 核心输入当日行 {ready}/{len(MAJOR_INDICES)}，"
+                f"缺 {', '.join(missing)}（台账判定：{verdict}）"
+            )
+
+    @staticmethod
+    def _index_daily_verdict(ledger_row: dict | None) -> str:
+        """`index_daily` 缺当日行时的台账归因（与 `_verdict` 共用状态词汇）。"""
+        if ledger_row is None:
+            return "未采集"
+        status = ledger_row.get("status")
+        if status == "ok":
+            return "台账 ok 但当日行缺失"
+        return _LEDGER_STATUS_VERDICT.get(status, f"未知台账状态:{status}")
 
     def step_market_indices(self) -> None:
         day = self.trade_date
+        missing: list[str] = []
         for code in MAJOR_INDICES:
             payload = self.call_ok(
                 "query_board_data",
@@ -550,9 +626,15 @@ class ReviewRunner:
             )
             rows = (payload or {}).get("rows") or []
             if not rows:
-                self.gap(f"market_indices 缺 {code}（今日快照无该指数行）")
+                missing.append(code)
                 continue
             self.market_indices[code] = rows[0]
+        if missing:
+            # 量比是可选项，不进核心：只记一条汇总缺口，不逐 code 刷屏
+            self.gap(
+                f"market_indices 量比快照缺 {len(missing)}/{len(MAJOR_INDICES)} 个指数"
+                f"（{', '.join(missing)}）：表 1 量比列显示「—」"
+            )
 
     def step_snapshot(self) -> None:
         day = self.trade_date
@@ -1106,11 +1188,9 @@ class ReviewRunner:
                     )
                     metrics[key] = value
             low, high = metrics.get("rolling_min20"), metrics.get("rolling_max20")
-            # 区间位置用同一条指数日线序列的末日收盘（与滚动窗口同源）；
-            # 序列缺行时退回 market_indices 当日快照的收盘点位
-            close = rows[-1].get("close") if rows else None
-            if close is None:
-                close = (self.market_indices.get(code) or {}).get("latest_price")
+            # 区间位置用同一条指数日线序列的末日收盘（与滚动窗口同源）；close 模式
+            # 不以 market_indices.latest_price 兜底（ADR 0034 §3），midday 保留既有回退
+            close = _index_range_close(rows, self.market_indices.get(code), self.mode)
             if (
                 isinstance(low, (int, float))
                 and isinstance(high, (int, float))
@@ -1883,6 +1963,24 @@ class ReviewRunner:
         return self.summary(status)
 
     def summary(self, status: str) -> dict:
+        if self.mode == "close":
+            readiness = {
+                slot: self.readiness[slot]
+                for slot in CORE_INPUT_SLOTS
+                if slot in self.readiness
+            }
+            readiness.update(
+                {
+                    table: info
+                    for table, info in self.readiness.items()
+                    if table not in readiness
+                }
+            )
+            core_slots = CORE_INPUT_SLOTS
+        else:
+            # midday 午市维持既有就绪台账顺序与旧核心集（ADR 0034 §1）
+            readiness = dict(self.readiness)
+            core_slots = MIDDAY_CORE_SLOTS
         return {
             "status": status,
             "tool": "review_runner",
@@ -1900,12 +1998,11 @@ class ReviewRunner:
                 **self.totals,
             },
             "steps": self.steps,
-            "readiness": self.readiness,
+            "readiness": readiness,
             "core_missing_permanent": [
-                table
-                for table, _section, core, _tool, _params in READINESS_PROBES
-                if core
-                and (self.readiness.get(table) or {}).get("verdict")
+                slot
+                for slot in core_slots
+                if (self.readiness.get(slot) or {}).get("verdict")
                 in ("未采集", "采集失败")
             ],
             "snapshot": {
@@ -2188,6 +2285,20 @@ def _last5_sequence(
             }
         )
     return sequence, missing
+
+
+def _index_range_close(
+    rows: list[dict] | None, market_row: dict | None, mode: str
+) -> Any:
+    """区间位置用的收盘价（ADR 0034 §3）：取 `index_daily` 末日行收盘。
+
+    close 模式不用 `market_indices.latest_price` 兜底当日收盘/区间位置；`midday`
+    保留既有快照回退（午市单表行为不变）。
+    """
+    close = rows[-1].get("close") if rows else None
+    if close is None and mode != "close":
+        close = (market_row or {}).get("latest_price")
+    return close
 
 
 def _market_row(row: dict | None) -> dict | None:

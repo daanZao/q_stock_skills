@@ -100,7 +100,7 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
     index_history_positions = [
         i for i, e in enumerate(calls) if e["tool"] == "query_index_daily"
     ]
-    assert index_history_positions == list(range(7, 16))  # 就绪 7 次之后 9 次连续调用
+    assert index_history_positions == list(range(5, 14))  # 就绪 5 次之后 9 次连续调用
     daily_positions = [i for i, e in enumerate(calls) if e["tool"] == "query_daily_qfq"]
     # 前 75 归属在个股日线之后；三池（#291）当日个股归属另有 6 次（zt_pool 步内，更早）
     industry_positions = [
@@ -129,6 +129,13 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
     # 就绪台账与指数/板块/前 75 数据齐备
     assert summary["readiness"]["market_snapshot"]["verdict"] == "就绪"
     assert summary["readiness"]["lhb_basic"]["rows"] == 2
+    # 收盘复盘核心输入 4 槽位（ADR 0034）：market_indices / strong_stocks 不进就绪台账
+    assert list(summary["readiness"]) == [
+        "market_snapshot", "market_boards", "zt_pool", "index_daily", "lhb_basic",
+    ]
+    assert summary["readiness"]["index_daily"]["verdict"] == "就绪"
+    assert summary["readiness"]["index_daily"]["rows"] == 9
+    assert summary["core_missing_permanent"] == []
     assert len(summary["indices"]) == 9
     assert all(i["market"] for i in summary["indices"])
     assert summary["index_corr"]["window_20"]["symbols"]
@@ -514,6 +521,259 @@ def test_stale_index_daily_row_marks_gaps_not_yesterdays_numbers(
     render = (out_dir / "render.md").read_text(encoding="utf-8")
     # 表 1 收盘/涨跌幅/振幅/成交额/20 日均额/20 日涨跌/区间位置/区间全「—」，量比仍取 market_indices
     assert "| 指数000001 | — | — | — | 1.10 | — | — | — | — | — |" in render
+
+
+# ------------------------------------------- 收盘复盘核心输入（ADR 0034 / #385）
+
+
+def _market_indices_cells(render: str, index_code: str) -> dict:
+    """解析 close 模式表 1 某指数行的单元格（列：指数/收盘/涨跌幅/振幅/量比/…）。"""
+    line = next(
+        row for row in render.splitlines() if row.startswith(f"| 指数{index_code} |")
+    )
+    cells = [cell.strip() for cell in line.strip("|").split("|")]
+    return {
+        "close": cells[1],
+        "change_percent": cells[2],
+        "amplitude": cells[3],
+        "volume_ratio": cells[4],
+        "amount": cells[5],
+    }
+
+
+@pytest.mark.parametrize("injection", ["error", "empty"])
+def test_index_daily_ready_when_market_indices_missing(
+    monkeypatch, capsys, tmp_path, injection
+):
+    """核心输入对齐 index_daily：快照缺失/date_mismatch 不影响指数就绪，量比「—」+ 单条缺口。"""
+    if injection == "error":
+        monkeypatch.setenv("FAKE_MCP_MARKET_INDICES_ERROR", "20261222")
+    else:
+        monkeypatch.setenv("FAKE_MCP_MARKET_INDICES_EMPTY", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    assert summary["readiness"]["index_daily"]["verdict"] == "就绪"
+    assert "market_indices" not in summary["readiness"]
+    assert "strong_stocks" not in summary["readiness"]
+    assert summary["core_missing_permanent"] == []
+    # market_indices 仍按 9 code 探测（量比原值来源），但只是可选列
+    by_step = {step["step"]: step for step in summary["steps"]}
+    assert by_step["market_indices"]["requests"] == 9
+    for item in summary["indices"]:
+        assert item["market"] is None
+        assert item["daily"]["trade_date"] == TRADE_DATE
+    # data_gaps 只记一条汇总量比快照缺口（无逐 code market_indices 缺刷屏）
+    gaps = [gap for gap in summary["data_gaps"] if "market_indices" in gap]
+    assert len(gaps) == 1
+    assert "量比" in gaps[0] and "—" in gaps[0]
+    assert not any("market_indices 缺 " in gap for gap in summary["data_gaps"])
+    # 表 1 量比列「—」，其余当日行情仍来自 index_daily
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    cells = _market_indices_cells(render, "000001")
+    assert cells["volume_ratio"] == "—"
+    assert cells["close"] != "—" and cells["change_percent"] != "—"
+    assert cells["amount"] != "—"
+
+
+def test_index_daily_missing_today_rows_not_masked_by_snapshot(
+    monkeypatch, capsys, tmp_path
+):
+    """当日行缺失且快照有最新价：index_daily 仍判未就绪，daily/长窗指标 null 不兜底。"""
+    monkeypatch.setenv("FAKE_MCP_INDEX_END", "20261215")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    assert summary["readiness"]["index_daily"]["verdict"] == "未采集"
+    assert summary["readiness"]["index_daily"]["rows"] == 0
+    assert summary["core_missing_permanent"] == ["index_daily"]
+    for item in summary["indices"]:
+        assert item["daily"] is None
+        assert item["ma5"] is None and item["ma20"] is None
+        assert item["ma20_amount"] is None and item["ma_order"] is None
+        assert item["ma20_spread_pct"] is None and item["last5_change_pct"] is None
+        for key in ("chg20", "rolling_min20", "rolling_max20", "range_position_pct"):
+            assert item["history"].get(key) is None
+        # 快照行虽有最新价，但只供量比列，不参与指数核心与区间位置兜底
+        assert item["market"]["latest_price"] == 3000.0
+    assert any(
+        "index_daily" in gap and "未采集" in gap for gap in summary["data_gaps"]
+    )
+
+
+@pytest.mark.parametrize(
+    "ledger_status,expected_verdict,in_core_missing",
+    [
+        (None, "未采集", True),
+        ("error", "采集失败", True),
+        ("empty", "上游确认无数据", False),
+        ("ok", "台账 ok 但当日行缺失", False),
+    ],
+)
+def test_index_daily_missing_today_rows_attributed_by_ledger(
+    monkeypatch, capsys, tmp_path, ledger_status, expected_verdict, in_core_missing
+):
+    """按 section="index_daily" 最新台账归因四态；永久缺失分子只收未采集/采集失败。"""
+    monkeypatch.setenv("FAKE_MCP_INDEX_END", "20261215")
+    if ledger_status:
+        monkeypatch.setenv("FAKE_MCP_INDEX_DAILY_LEDGER", ledger_status)
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    info = summary["readiness"]["index_daily"]
+    assert info["verdict"] == expected_verdict
+    ledger = info["ledger"]
+    if ledger_status is None:
+        assert ledger is None
+    else:
+        assert ledger["status"] == ledger_status
+    assert ("index_daily" in summary["core_missing_permanent"]) is in_core_missing
+    assert any(
+        expected_verdict in gap and "index_daily" in gap
+        for gap in summary["data_gaps"]
+    )
+
+
+def test_index_daily_partial_missing_code_uses_ledger(monkeypatch, capsys, tmp_path):
+    """当日行只缺一个指数也不判就绪；分子与归因按台账。"""
+    monkeypatch.setenv("FAKE_MCP_INDEX_OMIT_CODE", "000680")
+    monkeypatch.setenv("FAKE_MCP_INDEX_DAILY_LEDGER", "error")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    info = summary["readiness"]["index_daily"]
+    assert info["rows"] == 8
+    assert info["verdict"] == "采集失败"
+    assert summary["core_missing_permanent"] == ["index_daily"]
+    assert any("000680" in gap for gap in summary["data_gaps"])
+
+
+def test_index_daily_complete_today_rows_win_over_stale_error_ledger(
+    monkeypatch, capsys, tmp_path
+):
+    """当日行 9 指数齐全即就绪，不被历史遗留 error 台账推翻。"""
+    monkeypatch.setenv("FAKE_MCP_INDEX_DAILY_LEDGER", "error")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    info = summary["readiness"]["index_daily"]
+    assert info["rows"] == 9
+    assert info["verdict"] == "就绪"
+    assert summary["core_missing_permanent"] == []
+    assert not any("核心输入" in gap for gap in summary["data_gaps"])
+
+
+def test_index_daily_short_window_still_ready_but_degrades_long_window(
+    monkeypatch, capsys, tmp_path
+):
+    """窗口不足 60 根：核心槽位仍就绪，只降级长窗指标并记窗口深度缺口。"""
+    monkeypatch.setenv("FAKE_MCP_INDEX_COUNT", "30")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    info = summary["readiness"]["index_daily"]
+    assert info["rows"] == 9
+    assert info["verdict"] == "就绪"
+    assert summary["core_missing_permanent"] == []
+    window_gaps = [
+        gap for gap in summary["data_gaps"] if "不足 60 根" in gap
+    ]
+    assert len(window_gaps) == 9
+    assert all("历史仅 30 根" in gap for gap in window_gaps)
+
+
+def test_strong_stocks_not_probed_or_counted_in_core(
+    monkeypatch, capsys, tmp_path
+):
+    """strong_stocks 移出核心：不探测、不进就绪台账/永久缺失分子/补采判定。"""
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "calls.jsonl"))
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    assert "strong_stocks" not in summary["readiness"]
+    assert "strong_stocks" not in summary["core_missing_permanent"]
+    calls = _call_log(tmp_path)
+    strong_calls = [
+        event for event in calls
+        if event["event"] == "tools/call"
+        and event["arguments"].get("table") == "strong_stocks"
+    ]
+    assert strong_calls == []
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "strong_stocks" not in render
+
+
+def test_close_mode_does_not_use_snapshot_price_for_range_close():
+    """close 不再用 market_indices.latest_price 兜底区间位置收盘；midday 保持既有回退。"""
+    rows = [{"trade_date": TRADE_DATE, "close": None}]
+    market_row = {"latest_price": 3000.0}
+    assert review_runner._index_range_close(rows, market_row, "close") is None
+    assert review_runner._index_range_close(rows, market_row, "midday") == 3000.0
+    assert review_runner._index_range_close(
+        [{"trade_date": TRADE_DATE, "close": 3007.0}], market_row, "close"
+    ) == 3007.0
+
+
+def test_midday_keeps_market_indices_snapshot_reading(monkeypatch, capsys, tmp_path):
+    """midday 回归：量比与单表仍整表读 market_indices；午市就绪口径保持旧探针集。"""
+    rc, _, out_dir = _run(capsys, tmp_path, "--mode", "midday")
+    assert rc == 0
+    summary = _summary(out_dir)
+    # ADR 0034 只约束 close：午市不就 index_daily 判就绪、仍保留旧 6 探针台账与旧核心集
+    assert list(summary["readiness"]) == [
+        "market_snapshot", "market_boards", "zt_pool",
+        "strong_stocks", "market_indices", "lhb_basic",
+    ]
+    assert "index_daily" not in summary["readiness"]
+    assert "index_daily" not in summary["core_missing_permanent"]
+    assert summary["readiness"]["strong_stocks"]["verdict"] == "就绪"
+    assert summary["readiness"]["market_indices"]["verdict"] == "就绪"
+    assert not any("index_daily 核心输入" in gap for gap in summary["data_gaps"])
+    for item in summary["indices"]:
+        assert item["market"]["latest_price"] == 3000.0
+        assert item["market"]["volume_ratio"] == 1.1
+        assert item["daily"] is None
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "| 指数 | 收盘 | 涨跌幅% | 振幅% | 量比 |" in render
+    assert "| 指数000001 | 3000.00 | 0.50 | 1.20 | 1.10 |" in render
+
+
+def test_midday_market_indices_missing_records_single_summary_gap(
+    monkeypatch, capsys, tmp_path
+):
+    """量比快照缺失（含 midday）：仍填字典不丢数据，缺口只记一条汇总。"""
+    monkeypatch.setenv("FAKE_MCP_MARKET_INDICES_ERROR", "20261222")
+    rc, _, out_dir = _run(capsys, tmp_path, "--mode", "midday")
+    assert rc == 0
+    summary = _summary(out_dir)
+    assert all(item["market"] is None for item in summary["indices"])
+    assert summary["readiness"]["market_indices"]["verdict"] == "台账 ok 但查询为空"
+    assert summary["core_missing_permanent"] == []
+    gaps = [gap for gap in summary["data_gaps"] if "market_indices" in gap]
+    assert len(gaps) == 1
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "| 指数000001 | — | — | — | — |" in render
+
+
+def test_runner_only_calls_read_only_mcp_query_tools(
+    monkeypatch, capsys, tmp_path
+):
+    """历史/当日只读边界：runner 全流程只调 MCP 只读查询工具。"""
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "calls.jsonl"))
+    rc, _, _ = _run(capsys, tmp_path)
+    assert rc == 0
+    calls = _call_log(tmp_path)
+    tools = {
+        event["tool"] for event in calls if event["event"] == "tools/call"
+    }
+    assert tools == {
+        "query_collection_log",
+        "query_snapshot",
+        "query_board_data",
+        "query_index_daily",
+        "query_daily_qfq",
+        "query_amount_rank",
+    }
 
 
 

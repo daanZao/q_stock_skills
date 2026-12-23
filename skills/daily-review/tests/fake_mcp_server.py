@@ -9,6 +9,13 @@
   环境变量 FAKE_MCP_HANG_ON=<tool> → 该工具的请求不响应（挂起检测测试用）。
   环境变量 FAKE_MCP_INDEX_END=<yyyymmdd> → query_index_daily 序列末日改为该日
   （模拟 index_daily 当日行尚未落库的滞后，验证「不以前一日行冒充当日」）。
+  环境变量 FAKE_MCP_INDEX_COUNT=<n> → query_index_daily 序列根数改为 n（窗口深度不足场景）。
+  环境变量 FAKE_MCP_INDEX_OMIT_CODE=<code> → 该指数序列去掉末行（当日行只缺一个指数）。
+  环境变量 FAKE_MCP_INDEX_DAILY_LEDGER=<status> → 采集台账追加 section="index_daily" 行
+  （status ∈ error/empty/ok/planned_absent；缺省无该 section 行，模拟「未采集」）。
+  环境变量 FAKE_MCP_MARKET_INDICES_ERROR=<text> → market_indices 查询返回 status=error
+  （模拟 quote 报价行日期不符的 date_mismatch）。
+  环境变量 FAKE_MCP_MARKET_INDICES_EMPTY=1 → market_indices 查询返回 0 行（截面缺失）。
   环境变量 FAKE_MCP_CALL_LOG=<path> → 每次 tools/call 追加一行 JSON（会话数与调用顺序断言用）。
 
   工具分派：
@@ -155,9 +162,9 @@ def _stock_bars(end: str, code: str) -> list[dict]:
     return _bars(end, count=count, seed=seed, step=-step if num % 2 == 0 else step)
 
 
-def _index_rows(end: str, index_code: str) -> list[dict]:
+def _index_rows(end: str, index_code: str, count: int = 60) -> list[dict]:
     rows = []
-    for i, row in enumerate(_bars(end, 60, seed=3000.0 + int(index_code) % 100)):
+    for i, row in enumerate(_bars(end, count, seed=3000.0 + int(index_code) % 100)):
         rows.append(
             {
                 "index_code": index_code,
@@ -394,6 +401,13 @@ def _ledger_rows() -> list[dict]:
         ("indices", "ok"),
         ("lhb", "empty"),
     ]
+    index_daily_status = os.environ.get("FAKE_MCP_INDEX_DAILY_LEDGER")
+    if index_daily_status:
+        sections.append(("index_daily", index_daily_status))
+    error_kind_by_status = {
+        "error": "upstream_unreachable",
+        "empty": "no_data_for_date",
+    }
     return [
         {
             "trade_date": "20261217",
@@ -401,7 +415,7 @@ def _ledger_rows() -> list[dict]:
             "status": status,
             "source": "fake",
             "rows": 10,
-            "error_kind": None,
+            "error_kind": error_kind_by_status.get(status),
             "detail": None,
         }
         for section, status in sections
@@ -436,7 +450,10 @@ def _dispatch(tool: str, args: dict) -> dict:
     if tool == "query_index_daily":
         end = os.environ.get("FAKE_MCP_INDEX_END") or args.get("end") or "20261014"
         index_code = str(args.get("index_code") or "")
-        rows = _index_rows(end, index_code)
+        count = int(os.environ.get("FAKE_MCP_INDEX_COUNT") or 60)
+        rows = _index_rows(end, index_code, count)
+        if index_code == os.environ.get("FAKE_MCP_INDEX_OMIT_CODE"):
+            rows = rows[:-1]  # 该指数当日行缺失（其余指数齐全）
         limit = args.get("limit")
         if isinstance(limit, int):
             rows = rows[-limit:]
@@ -452,6 +469,25 @@ def _dispatch(tool: str, args: dict) -> dict:
         table = args.get("table")
         if table == "market_indices":
             code = str(args.get("code") or "")
+            indices_error = os.environ.get("FAKE_MCP_MARKET_INDICES_ERROR")
+            if indices_error:
+                return {
+                    "status": "error",
+                    "tool": tool,
+                    "table": table,
+                    "trade_date": trade_date,
+                    "error": f"date_mismatch: {indices_error}",
+                    "error_kind": "date_mismatch",
+                }
+            if os.environ.get("FAKE_MCP_MARKET_INDICES_EMPTY"):
+                return {
+                    "status": "ok",
+                    "tool": tool,
+                    "table": table,
+                    "trade_date": trade_date,
+                    "count": 0,
+                    "rows": [],
+                }
             return {
                 "status": "ok",
                 "tool": tool,
