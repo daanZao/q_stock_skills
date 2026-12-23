@@ -4,7 +4,6 @@
 
 import json
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 
 import psycopg2
 import pytest
@@ -14,18 +13,13 @@ from qstock_cli.qfq_refresh import run_weekly_refresh
 from qstock_cli.qfq_catchup_gate import run_weekly_catchup
 from qstock_cli.tools_coverage import verify_history_coverage
 from qstock_cli.weekly_qfq import (
-    build_weekly_dual_source,
+    build_weekly_local_only,
     recompute_weekly_from_daily,
 )
-from qstock_core.domain.errors import FetchError
-from qstock_core.runtime.baostock_errors import (
-    BaostockBlacklisted,
-    BaostockBudgetExhausted,
-    BaostockLocked,
-    BaostockLoginLimit,
-)
 
-from tests.cli.qfq_workbench import NOW, weekly_payload
+from tests.cli.qfq_workbench import (
+    NOW,
+)
 
 TZ8 = timezone(timedelta(hours=8))
 T0 = datetime(2026, 11, 20, 20, 0, tzinfo=TZ8)
@@ -198,112 +192,23 @@ class FakeClock:
         return self.values[index]
 
 
-# ------------------------------------- C：来源 B 窄 start 不得丢历史（全窗替换）
+# ----------------------------------------- C/D：窄窗分类混合票仍本地拦截
 
 
-def test_source_b_narrow_start_fetches_full_history_and_keeps_2015_rows(pg_test):
-    _seed_daily(pg_test, _mixed_daily_rows("301116"))
-    _seed_weekly(pg_test, "301116", [
-        {"date": "20150109", "close": 1.5, "value_origin": "upstream_weekly",
-         "source": "baostock"},
-        {"date": "20240105", "close": 2.0, "value_origin": "upstream_weekly",
-         "source": "baostock"},
-    ])
-    payload = weekly_payload(
-        "301116", ["2015-01-09", "2024-01-05", "2024-01-12"], close="11.5"
-    )
-    adapter = RecordingWeeklyAdapter({"301116": payload})
-
-    out = run_weekly_refresh(
-        code="301116", start="20240101", end="20240112", reason="narrow start",
-        adapters=[adapter], now=NOW,
-    )
-
-    assert out["status"] == "ok", out
-    assert out["start"] == "20240101"
-    assert out["effective_start"] == "20120101"
-    assert out["requests"] == 1
-    # 上游必须以周线全窗 20120101 起抓取，而非调用方窄窗
-    assert adapter.calls == [("301116", "20120101", "20240112")]
-    assert any("20120101" in item for item in out["disclosure"])
-    rows = _weekly_rows(pg_test, "301116")
-    assert [row["trade_date"] for row in rows] == [
-        "20150109", "20240105", "20240112",
-    ]
-    assert float(rows[0]["close"]) == pytest.approx(11.5)
-
-
-def test_source_b_narrow_start_failure_keeps_all_old_rows(pg_test):
-    _seed_daily(pg_test, _mixed_daily_rows("301116"))
-    _seed_weekly(pg_test, "301116", [
-        {"date": "20150109", "close": 1.5, "value_origin": "upstream_weekly",
-         "source": "baostock"},
-        {"date": "20240105", "close": 2.0, "value_origin": "upstream_weekly",
-         "source": "baostock"},
-    ])
-    adapter = RecordingWeeklyAdapter({
-        "301116": FetchError("连接断开", kind="connection"),
-    })
-
-    out = run_weekly_refresh(
-        code="301116", start="20240101", end="20240112",
-        adapters=[adapter], now=NOW,
-    )
-
-    assert out["status"] == "error"
-    assert out["error_kind"] == "upstream_unreachable"
-    assert adapter.calls == [("301116", "20120101", "20240112")]
-    assert [r["trade_date"] for r in _weekly_rows(pg_test, "301116")] == [
-        "20150109", "20240105",
-    ]
-
-
-def test_source_b_whole_replace_matches_full_response_not_old_narrow_window(pg_test):
-    _seed_daily(pg_test, _mixed_daily_rows("301116"))
-    seed_rows = [
-        {"date": "20150109", "close": 1.5, "value_origin": "upstream_weekly",
-         "source": "baostock"},
-        {"date": "20240105", "close": 2.0, "value_origin": "upstream_weekly",
-         "source": "baostock"},
-    ]
-    _seed_weekly(pg_test, "301116", seed_rows)
-    # 上游全窗请求只回 2024：请求参数仍证明全窗，写入与整票响应一致
-    payload = weekly_payload("301116", ["2024-01-05", "2024-01-12"])
-    adapter = RecordingWeeklyAdapter({"301116": payload})
-
-    out = run_weekly_refresh(
-        code="301116", start="20240101", end="20240112",
-        adapters=[adapter], now=NOW,
-    )
-
-    assert out["status"] == "ok", out
-    assert adapter.calls == [("301116", "20120101", "20240112")]
-    assert [r["trade_date"] for r in _weekly_rows(pg_test, "301116")] == [
-        "20240105", "20240112",
-    ]
-
-
-# ----------------------------------------- D：来源 B 分流判据必须是完整日线窗
-
-
-def test_narrow_refresh_classifies_full_window_mixed_and_routes_source_b(pg_test):
+def test_narrow_refresh_classifies_full_window_mixed_and_blocks_local(pg_test):
     _seed_daily(pg_test, _mixed_daily_rows("301116", mixed_date="20160104"))
-    payload = weekly_payload("301116", ["2024-01-05", "2024-01-12"], close="11.5")
-    adapter = RecordingWeeklyAdapter({"301116": payload})
-
+    adapter = RecordingWeeklyAdapter(fail_on_call=True)
     out = run_weekly_refresh(
         code="301116", start="20240101", end="20240112", reason="full classify",
         adapters=[adapter], now=NOW,
     )
-
-    assert out["status"] == "ok", out
+    assert out["status"] == "blocked", out
+    assert out["error_kind"] == "mixed_isolated_no_weekly"
     assert out["classification"]["state"] == "mixed_isolated"
-    assert out["classification"]["mixed_rows"] == 1
     assert out["classification"]["window_start"] == "20120101"
-    assert out["source_mode"] == "upstream_weekly"
-    assert adapter.calls == [("301116", "20120101", "20240112")]
-    rows = _weekly_rows(pg_test, "301116")
-    assert rows and all(row["value_origin"] == "upstream_weekly" for row in rows)
+    assert out["source_mode"] is None
+    assert out["requests"] == 0 and adapter.calls == []
+    assert _weekly_rows(pg_test, "301116") == []
 
 
 def test_narrow_batch_recompute_classifies_mixed_in_old_window_not_clean(pg_test):
@@ -311,22 +216,18 @@ def test_narrow_batch_recompute_classifies_mixed_in_old_window_not_clean(pg_test
     _seed_daily(pg_test, _clean_2024_rows("600519"))
     adapter = RecordingWeeklyAdapter(fail_on_call=True)
 
-    out = build_weekly_dual_source(
+    out = build_weekly_local_only(
         start="20240101", end="20240112", codes=["301116", "600519", "000002"],
-        include_upstream=False, adapters=[adapter], now=NOW,
+        now=NOW,
     )
-
-    # 历史 2016 混合行 → 窄 2024 窗也必须判 mixed，绝不写 local_derived
     assert out["mixed_codes"] == [{"stock_code": "301116", "mixed_rows": 1}]
     assert out["local"]["classified"]["clean"] == 1
     assert out["local"]["classified"]["mixed_isolated"] == 1
     assert out["local"]["classified"]["no_daily_rows"] == 1
     assert "000002" in out["no_daily_codes"]
     assert _weekly_rows(pg_test, "301116") == []
-    assert [r["trade_date"] for r in _weekly_rows(pg_test, "600519")] == [
-        "20240105",
-    ]
-    assert out["status"] == "partial"
+    assert [r["trade_date"] for r in _weekly_rows(pg_test, "600519")] == ["20240105"]
+    assert out["status"] == "ok"
     assert adapter.calls == []
 
 
@@ -435,6 +336,9 @@ def test_weekly_coverage_discloses_daily_pending_and_mixed(pg_test):
     mixed = entries["301116"]
     assert mixed["mixed_isolated"] is True
     assert mixed["mixed_trade_date"] == "20160104"
+    assert mixed["coverage"] == "not_applicable"
+    assert mixed["status"] == "ok"
+    assert mixed["missing_weeks"] == []
 
 
 # ----------------------------------------- F2：换手率 NULL vs 零量停牌 0
@@ -472,149 +376,18 @@ def test_weekly_turnover_stays_null_when_volume_positive_and_turns_all_null(
     assert float(written[1]["turnover_rate"]) == 0.0
 
 
-# ----------------------------------------------- A2：周线批次致命错误与熔断
+# ----------------------------------------------- A2：本地批量永不请求上游
 
 
-@pytest.mark.parametrize(
-    "exc_factory,expected_kind,expected_stopped",
-    [
-        (lambda: BaostockLocked("无租约"), "baostock_locked", "fatal"),
-        (
-            lambda: BaostockBudgetExhausted({"total": 50000, "stop_at": 50000}),
-            "baostock_budget_exhausted",
-            "budget",
-        ),
-        (lambda: BaostockBlacklisted("黑名单"), "baostock_blacklisted", "fatal"),
-        (lambda: BaostockLoginLimit("登录上限"), "baostock_login_limit", "fatal"),
-    ],
-)
-def test_weekly_batch_fatal_baostock_error_stops_upstream_loop(
-    pg_test, exc_factory, expected_kind, expected_stopped
-):
+def test_weekly_batch_mixed_stocks_never_call_upstream(pg_test):
     for code in ("301101", "301102", "301103"):
         _seed_daily(pg_test, _mixed_daily_rows(code))
-    ok_payload = weekly_payload("301101", ["2024-01-05", "2024-01-12"])
-    adapter = RecordingWeeklyAdapter({
-        "301101": ok_payload,
-        "301102": exc_factory(),
-        "301103": weekly_payload("301103", ["2024-01-05", "2024-01-12"]),
-    })
-
-    out = build_weekly_dual_source(
-        start=START, end="20240112", include_upstream=True,
-        adapters=[adapter], now=NOW,
-    )
-
-    assert out["status"] == "partial_error", out
-    assert out["error_kind"] == expected_kind
-    assert out["stopped"] == expected_stopped
-    assert out["stopped_at"] == "301102"
-    assert out["upstream"]["requests"] == 2
-    assert adapter.calls == [
-        ("301101", "20120101", "20240112"),
-        ("301102", "20120101", "20240112"),
-    ]
-    failures = out["upstream"]["failures"]
-    assert failures and failures[0]["error_kind"] == expected_kind
-    assert _weekly_rows(pg_test, "301102") == []
-    assert _weekly_rows(pg_test, "301103") == []
-    assert len(_weekly_rows(pg_test, "301101")) == 2
-
-
-def test_weekly_batch_three_consecutive_connection_failures_stop(pg_test):
-    codes = ["301101", "301102", "301103", "301104", "301105"]
-    for code in codes:
-        _seed_daily(pg_test, _mixed_daily_rows(code))
-    conn_err = lambda: FetchError("连接断开", kind="connection")  # noqa: E731
-    adapter = RecordingWeeklyAdapter({
-        "301101": weekly_payload("301101", ["2024-01-05", "2024-01-12"]),
-        "301102": conn_err(),
-        "301103": conn_err(),
-        "301104": conn_err(),
-        "301105": weekly_payload("301105", ["2024-01-05", "2024-01-12"]),
-    })
-
-    out = build_weekly_dual_source(
-        start=START, end="20240112", include_upstream=True,
-        adapters=[adapter], now=NOW,
-    )
-
-    assert out["status"] == "partial_error", out
-    assert out["stopped"] == "upstream_unreachable"
-    assert out["error_kind"] == "upstream_unreachable"
-    assert adapter.calls == [
-        ("301101", "20120101", "20240112"),
-        ("301102", "20120101", "20240112"),
-        ("301103", "20120101", "20240112"),
-        ("301104", "20120101", "20240112"),
-    ]
-    assert out["upstream"]["requests"] == 4
-    assert all(
-        item["error_kind"] == "upstream_unreachable"
-        for item in out["upstream"]["failures"]
-    )
-    assert _weekly_rows(pg_test, "301105") == []
-
-
-def test_weekly_batch_success_resets_connection_failure_counter(pg_test):
-    codes = ["301101", "301102", "301103", "301104", "301105", "301106"]
-    for code in codes:
-        _seed_daily(pg_test, _mixed_daily_rows(code))
-    conn_err = lambda: FetchError("连接断开", kind="connection")  # noqa: E731
-    adapter = RecordingWeeklyAdapter({
-        "301101": conn_err(),
-        "301102": conn_err(),
-        "301103": weekly_payload("301103", ["2024-01-05", "2024-01-12"]),
-        "301104": conn_err(),
-        "301105": conn_err(),
-        "301106": weekly_payload("301106", ["2024-01-05", "2024-01-12"]),
-    })
-
-    out = build_weekly_dual_source(
-        start=START, end="20240112", include_upstream=True,
-        adapters=[adapter], now=NOW,
-    )
-
-    assert out["stopped"] is None, out
-    assert len(adapter.calls) == 6
-    assert out["upstream"]["requests"] == 6
-    assert len(out["upstream"]["failures"]) == 4
-    assert len(out["upstream"]["results"]) == 2
-
-
-@pytest.mark.parametrize(
-    "exc_factory,expected_kind",
-    [
-        (lambda: BaostockLocked("无租约"), "baostock_locked"),
-        (
-            lambda: BaostockBudgetExhausted({"total": 50000, "stop_at": 50000}),
-            "baostock_budget_exhausted",
-        ),
-        (lambda: BaostockBlacklisted("黑名单"), "baostock_blacklisted"),
-        (lambda: BaostockLoginLimit("登录上限"), "baostock_login_limit"),
-    ],
-)
-def test_single_weekly_refresh_reports_fatal_kind_and_keeps_old_rows(
-    pg_test, exc_factory, expected_kind
-):
-    _seed_daily(pg_test, _mixed_daily_rows("301116"))
-    _seed_weekly(pg_test, "301116", [
-        {"date": "20240105", "close": 4.25, "value_origin": "upstream_weekly",
-         "source": "baostock"},
-    ])
-    adapter = RecordingWeeklyAdapter({"301116": exc_factory()})
-
-    out = run_weekly_refresh(
-        code="301116", start=START, end="20240112", adapters=[adapter], now=NOW,
-    )
-
-    assert out["status"] == "error"
-    assert out["error_kind"] == expected_kind
-    assert out["rows_written"] == 0
-    rows = _weekly_rows(pg_test, "301116")
-    assert [r["trade_date"] for r in rows] == ["20240105"]
-    assert float(rows[0]["close"]) == pytest.approx(4.25)
-    assert out["fatal"] is True
+    adapter = RecordingWeeklyAdapter(fail_on_call=True)
+    out = build_weekly_local_only(start=START, end="20240112", now=NOW)
+    assert out["status"] == "ok", out
+    assert out["requests"] == 0 and out["rows_written"] == 0
+    assert adapter.calls == []
+    assert len(out["mixed_codes"]) == 3
 
 
 # ---------------------------------------- B：--max-runtime-seconds 周线强制执行
@@ -627,12 +400,12 @@ def test_weekly_batch_max_runtime_stops_between_stocks_and_reports_reason(
         _seed_daily(pg_test, _clean_2024_rows(code))
     monkeypatch.setattr(
         "qstock_cli.weekly_qfq._monotonic",
-        FakeClock([0.0, 0.0, 0.0, 100.0, 100.0]),
+        FakeClock([0.0, 0.0, 100.0]),
     )
     adapter = RecordingWeeklyAdapter(fail_on_call=True)
 
-    out = build_weekly_dual_source(
-        start="20240101", end="20240112", now=NOW, adapters=[adapter],
+    out = build_weekly_local_only(
+        start="20240101", end="20240112", now=NOW,
         max_runtime_seconds=50,
     )
 
@@ -673,25 +446,7 @@ def test_weekly_catchup_enforces_max_runtime_and_reports_limited(pg_test, tmp_pa
     assert _weekly_rows(pg_test, "600519")
     assert _weekly_rows(pg_test, "600999") == []
 
-def test_weekly_batch_upstream_loop_respects_max_runtime(pg_test, monkeypatch):
-    for code in ("301101", "301102"):
-        _seed_daily(pg_test, _mixed_daily_rows(code))
-    monkeypatch.setattr(
-        "qstock_cli.weekly_qfq._monotonic", lambda: 0.0
-    )
-    adapter = RecordingWeeklyAdapter()
 
-    out = build_weekly_dual_source(
-        start="20240101", end="20240112", include_upstream=True,
-        adapters=[adapter], now=NOW, max_runtime_seconds=0,
-    )
-
-    assert out["stopped"] == "runtime", out
-    assert out["stop_reason"] == "max_runtime_seconds"
-    assert out["requests"] == 0
-    assert adapter.calls == []
-    assert out["remaining_codes"] == ["301101", "301102"]
-    assert out["status"] == "partial"
 
 
 def test_single_weekly_refresh_max_runtime_zero_does_not_fetch(pg_test, monkeypatch):

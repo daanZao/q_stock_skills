@@ -89,16 +89,15 @@ PG_DSN=postgresql://localhost/qstock_prod \
   --code 600519 --reason "日线重锚后重算周线" --end 20261221 \
   --report-dir files/qfq-weekly-600519 [--backup-dir files/backup]
 
-# 混合隔离票 → 来源 B（上游 frequency=w adjustflag=2，固定 20120101→end 全窗整票替换）
+# 混合隔离票（示例）→ 本地拦截 blocked（不发上游、不写入；旧行不动）
 .venv/bin/qstock-scheduler qfq-refresh --frequency w \
-  --code 301116 --reason "混合隔离票上游周线" --end 20261221 \
-  --report-dir files/qfq-weekly-301116 [--backup-dir files/backup] \
-  [--max-runtime-seconds 900]
+  --code 301116 --reason "尝试刷新混合隔离票周线" --end 20261221 \
+  --report-dir files/qfq-weekly-301116
 ```
 
-- 新建必须 `--code` 与 `--reason`；`--start` 缺省 `20120101`（分类窗口固定取完整日线窗口 `20120101` 起，不用窄窗切片）。`--frequency w` 单票路径由 `run_weekly_refresh` 按日线状态自动分流，不允许人工选来源：
-  - 干净票（无 `adjustflag=3`、无 pending）→ 来源 A：`derive_weekly_for_stock` 在单事务内替换 `trade_date ∈ [start, end]` 的 `local_derived` 周线行（跨 `start` 的边界周自动从该周周一读取日线完整聚合，不写半周行），0 上游请求；
-  - 混合隔离票（窗口含 `adjustflag=3`）→ 来源 B：`refresh_weekly_from_upstream` 固定从 `min(请求 start, 20120101)` 到 `end` 取全窗响应，整票删除+写入并全量回读校验（`source` 记适配器名，当前 `baostock`）；窄 `start` 只作为披露字段 `start`/`effective_start`；
+- 新建必须 `--code` 与 `--reason`；`--start` 缺省 `20120101`（分类窗口固定取完整日线窗口 `20120101` 起，不用窄窗切片）。`--frequency w` 单票路径由 `run_weekly_refresh` 执行**全本地自算**，所有分支 0 上游请求：
+  - 干净票（无 `adjustflag=3`、无 pending）→ `local_derived`：`derive_weekly_for_stock` 在单事务内替换 `trade_date ∈ [start, end]` 且已收完自然周的周线行（跨 `start` 边界周从该周周一读全量日线聚合；若 `end` 所在自然周仍有后续交易日则不写未收完本周），0 上游请求；
+  - 混合隔离票（窗口含 `adjustflag=3`）→ `status="blocked"`、`error_kind="mixed_isolated_no_weekly"`（不派生、不删除/覆盖旧行、绝不请求上游周线，披露原因；退出码 1），日线洗纯后再本地重算；
   - 日线 pending 票 → `status=blocked`、`error_kind=pending_blocked`（不派生、不新增行，仅把既有 `local_derived` 周线行同步标 pending），退出码 1；窗口内无日线行 → `no_daily_rows`。
 - `--backup-dir`（可选）：写库前以 schema 2 备份该票 `stock_weekly_qfq` 全部旧行到 `qfq_backup_w_<code>_<UTC时间戳>.json.gz` + `backup.json`（`frequency=w`）；备份失败零写入退出。
 - `--resume`：单票刷新无分段续抓断点。CLI 只允许 `qfq-refresh --frequency w --resume --report-dir D`（显式 `--frequency w` 必带，否则走日线 resume；`--code`/`--end`/非默认 `--start` 与 `--resume` 同传在 CLI 入口即报参数错误、退出码 2），此时由 `D` 指定运行目录，读取 `D/summary.json` 核验 `frequency=w`、票号非空且与内部 `params.code` 一致后 0 请求返回原 summary；若 `summary.json` 非周线频率则返回 `error_kind=resume_conflict`（0 请求、零写入），`status!=ok` 返回错误提示「前次周线刷新未成功；单票刷新幂等无断点，请新建运行」。直接调 Python API `run_weekly_refresh` 时若额外传入 `code`/`start`（含 `'20120101'`）/`end`，同样须与 summary 对应字段一致，否则返回 `resume_conflict`。
@@ -106,24 +105,20 @@ PG_DSN=postgresql://localhost/qstock_prod \
 ### 2.5 周线：全市场批量构建（`qfq-refresh --frequency w --all-market`）
 
 ```bash
-# 干净票本地聚合（0 上游请求、0 baostock 租约；未含混合票来源 B）
+# 全市场纯本地自算（0 上游请求、0 baostock 租约；混合/pending 跳过并披露）
 .venv/bin/qstock-scheduler qfq-refresh --frequency w --all-market \
   --reason "周线全市场重建" --start 20120101 --end 20261221 \
   --report-dir files/qfq-weekly-all [--throttle 0.5] [--max-runtime-seconds 7200]
 
-# 加 --include-upstream-weekly 才对混合隔离票逐票上游整票替换
-.venv/bin/qstock-scheduler qfq-refresh --frequency w --all-market \
-  --include-upstream-weekly --reason "周线全市场重建+混合票上游" \
-  --start 20120101 --end 20261221 --report-dir files/qfq-weekly-all \
-  --max-runtime-seconds 7200
-```
+# 反例：--include-upstream-weekly 已废弃 → 退出码 2、error_kind=upstream_weekly_disabled
+# qstock-scheduler qfq-refresh --frequency w --all-market --include-upstream-weekly ...
 
-- 固定约束：`--all-market` **仅支持 `--frequency w`**，与 `--code` 互斥；`--include-upstream-weekly` 只能与 `--frequency w --all-market` 一起用（默认关闭，不静默发上游请求）；新建必须 `--reason`（写 summary 审计）。
+- 固定约束：`--all-market` **仅支持 `--frequency w`**，与 `--code` 互斥；新建必须 `--reason`；`--include-upstream-weekly` 参数保留仅为兼容旧脚本拼参，**任何场景显式传入都在 CLI 入口直接拒绝**（`error_kind="upstream_weekly_disabled"`、退出码 2，0 上游、0 租约、零写入，不静默忽略）。
 - **不支持 `--resume`**（周线批量幂等重算，重跑即新建运行，返回 `invalid_args`）。
 - **拒绝 `--backup-dir`**：返回 `error_kind="backup_unsupported"`（避免物化约 260 万行 JSON 快照）；写前全库备份请用 `restore-backup`（`pg_dump` 全库，覆盖 35 张现役表含 `stock_weekly_qfq`），见 [恢复验收手册](restore-acceptance-cli.md)。
-- 流程：干净票 `recompute_weekly_from_daily`（纯 SQL、0 上游）；混合隔离票仅 `--include-upstream-weekly` 时逐票上游 `frequency=w adjustflag=2` 整票替换；pending 票不写只同步既有本地派生行状态；窗口内无日线行不写；无自愈/不重抓失败票（失败入 `failures`）。
-- `--max-runtime-seconds` 强制在**每票之间**检查（本地派生阶段与上游阶段均检查），到期完成当前票后停止，并披露 `stopped`/`stop_reason`/`stopped_at`/`remaining_codes`（本地阶段 `status="partial"`、上游阶段按是否已有成功写入记 `partial_error`/`error`）。
-- 状态：含混合票但未加 `--include-upstream-weekly` → `status="partial"`（退出码 0，披露「混合票未写」）；有失败且已有成功写入 → `partial_error`；无成功且有失败/致命/熔断 → `error`；全部通过 → `ok`。进度回调仅 Python 入口支持（CLI 未接进度输出）；`--report-dir` 写 `weekly-batch-summary.json`（含 `local`/`upstream`/`classified`/`value_origins`/`disclosure` 等）。
+- 流程：`recompute_weekly_from_daily` 纯 SQL 本地重算（0 上游）；干净票写 `local_derived`，混合隔离票跳过并记入 `mixed_codes`（全本地自算不走上游），pending 票不写新行只同步既有行状态，窗口内无日线行记入 `no_daily_codes`；截止日所在自然周若未收完不写本周；无自愈/不发上游重抓（失败入 `failures`）。
+- `--max-runtime-seconds` 强制在**每票之间**检查，到期完成当前票后停止并披露 `stopped`/`stop_reason`/`stopped_at`/`remaining_codes`（到期记 `partial`/`partial_error`）。
+- 状态：纯本地重算全部通过（即使含混合/pending 按设计跳过并有披露）→ `ok`；本地派生有失败 → `partial`/`partial_error`（视是否有写入）；`include_upstream=True`（仅 Python API）或 CLI `--include-upstream-weekly` → `error`/`upstream_weekly_disabled`（CLI 退出码 2）。`--report-dir` 写 `weekly-batch-summary.json`（含 `local`、`mixed_codes`、`value_origins={"local_derived": n}`、`disclosure` 等，不再有上游结果子表）。
 - 退出码：`ok`/`partial` 为 0；`invalid_args` 为 2；其余 1。
 
 ### 2.6 周线：有界本地追赶（`qfq-catchup --frequency w`）
@@ -136,9 +131,19 @@ PG_DSN=postgresql://localhost/qstock_prod \
   [--max-runtime-seconds 7200]
 ```
 
-- 边界：只做**本地重算**（`run_weekly_catchup` → `recompute_weekly_from_daily`），**不发任何上游请求**、不处理混合票来源 B；起点取基线 `baseline_date` 次日（周线跨起点自然周按整周从头一重算，避免半周聚合），终点 `--end`。CLI 仍要求 `--restore-baseline`（共享门禁），周线只取 `baseline_date` 作起点，不证明/不校验 `stock_weekly_qfq` 覆盖。
+- 边界：只做**本地重算**（`run_weekly_catchup` → `recompute_weekly_from_daily`），**不发任何上游请求**、混合隔离票不派生（不走上游）；起点取基线 `baseline_date` 次日（周线跨起点自然周按整周从头一重算，避免半周聚合），终点 `--end`。CLI 仍要求 `--restore-baseline`（共享门禁），周线只取 `baseline_date` 作起点，不证明/不校验 `stock_weekly_qfq` 覆盖。
 - `--backup` 为命令族 parser 必填；周线本地重算**只记录路径，不读取/校验恢复备份内容**（写前备份由操作者按 §9 与 `restore-backup` 准备）。`--max-runtime-seconds` 缺省 7200，在每票之间检查，到期停止并披露 `remaining_codes`。
 - `--resume`：同报告目录 `summary.json` 存在且 `status=ok`、`frequency=w`，且 `end`、`start`、`baseline_date`、`codes`（请求 codes 归一排序后与 summary 记录一致）全部相同时直接返回原 summary（0 请求）；任一不一致则按本次新参数重新本地重算（幂等）。若窗口为空/反向 → `invalid_window`。不写 `qfq_backfill_commit`（无断点台账）。
+
+### 2.6b 日线增量后的周线本地同步（非核心段，#380）
+
+- **公开函数**：`weekly_qfq.sync_weekly_after_daily_increment(conn, target_trade_date, *, history_changed_codes=None)`，纯本地 SQL、0 上游、0 租约。必须在**日线 qfq 追加与前向事件重锚完成之后**调用，以批次目标交易日（非运行当天）为 `target_trade_date`。
+- **当前挂载点**：#356（`close` 整合 `stock_daily`）尚未实施，现役日线 qfq 增量与事件重锚在 `morning` 链路执行，故接在 `tools_morning._stock_qfq_parts` 内，结果写在 `morning` 输出 `parts.stock_daily_qfq.weekly_local_derived`。它是**非核心子段**：异常时 `conn.rollback()` 后只把该子键记为 `status="error"`（`error_kind="weekly_local_sync_failed"`），不改 `parts` 四段、`stock_daily_qfq.status` 或 morning 退出码，也不影响后续指数/估值 part。未来 #356 落地时直接复用同一公开函数挂到 close 的日线 qfq 完成点。
+- **规则**：
+  - 本轮 `run_daily_qfq_increment` 在 summary 新增 `history_changed_stock_codes`（日线历史重锚 `reanchored_rows>0`、候选恢复触发全窗刷新或新初始化的票）；对这部分票用当前 `stock_daily_qfq` 重算 `< 本周周一` 的全部已完成历史周线（混合/pending 按门禁跳过或同步 pending 状态），实现除权后历史周线同步。
+  - 本周周线：仅当 `target_trade_date` 是其自然周最后一个交易日（之后到本周日无交易日：库内 `index_daily` 已知区间按真实交易日判，超出指数最大日期的前瞻日按公告休市表 `dates.is_trading_day` 判；兼容周一开/周二休/周三–周五开的周一不落、周五落，或周四最后交易日周四落）时，对当周有日线且 `max(trade_date)=target` 的干净票聚合本周；截至目标日有日线历史但未达目标日的票（含本周 0 行者）全部列入 `skipped_missing_target_day` 不写并披露。非本周末交易日返回 `current_week.status="skipped"`、`reason="week_in_progress"`，并**删除当前自然周残留的旧 `local_derived` 行**（`deleted_stale_rows` 计数，防旧尺度/提前落库半周残留）；交易日判定为 `index_daily` ∪ `stock_daily_qfq` ∪ `stock_daily_raw` 实际观测并优先判周末恒休（防止指数单独断档误判休市或周末误报未覆盖）。每次同步汇总写一条 `collection_log`（`detail` 前缀 `weekly_local_increment`，`status` 为 `ok`/`error`）；逐票写失败汇总为顶层 `partial_error` 并附 `failures`，morning 侧同步段发生异常回滚后也写一条 `status=error`、`error_kind=weekly_local_sync_failed` 台账。
+  - 休市表边界：`dates._MARKET_CLOSURES` 覆盖 2023–2026（2027 起须按公告补齐）；前瞻日超出该覆盖年份且超出库内指数已知日期时返回 `reason="holiday_calendar_uncovered"` 跳过本周写入，绝不盲写。
+  - 前置条件：目标库需已建 `stock_weekly_qfq` 表（schema 由 CLI `init`/`ensure_schema` 负责）；未建表时该非核心子段记 `error` 披露，不影响日线/morning。
 
 ### 2.7 覆盖核验可选子段
 
@@ -149,7 +154,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 
 - 默认七段（`COVERAGE_SECTIONS = stock_daily,index_daily,market_boards,lhb,zt_pool,strong_stocks,sw_board_valuation`）**不变**；`stock_minute60` / `stock_weekly` 为可选子段，必须显式 `--sections`（或 Python `verify_history_coverage(..., sections=[...])`）。
 - 60 分钟判据：核验 `stock_minute60_qfq`，**有 bar 交易日** 4 根且 bar 时刻为 4 个标准收盘后缀（`10:30/11:30/14:00/15:00`）；停牌日经 `stock_daily_qfq.tradestatus=0` 确认时允许 0 行、不计 `missing_days` 并单列 `suspended_no_row_days`（停牌日有 bar 仍照常校验，部分/错误 bar 不豁免；#372 停牌双形态实测）；存在 `adjustment_status` pending 不判 complete；`note` 披露依赖日线 qfq 缺失被分钟派生门禁跳过的日期不在本表、无独立覆盖证明；窗口早于 `20260101` 返回 `applicable=false`（`status=ok`，不计 gap）。
-- 周线判据：核验 `stock_weekly_qfq`，每自然周 1 行（ISO 周；只要求最后交易日落在窗口内的整周有 1 行）；周线行或底层 `stock_daily_qfq` 存在 pending 不判 complete；混合隔离票披露 `mixed_isolated`/`mixed_trade_date`；窗口早于 `20120101` 返回 `applicable=false`。
+- 周线判据：核验 `stock_weekly_qfq`，每自然周 1 行（ISO 周；只要求最后交易日落在窗口内的整周有 1 行）；周线行或底层 `stock_daily_qfq` 存在 pending 不判 complete；**混合隔离票因全本地自算不派生**，标记 `mixed_isolated=true`、`mixed_trade_date`、`applicable=false`、`coverage=not_applicable`、`missing_weeks=[]` 且 `status=ok`（不计入 `gaps`）；窗口早于 `20120101` 返回 `applicable=false`。
 - 纯读、不触发抓取；无 MCP 工具、外部契约快照不收录该参数。
 
 ## 3. 参数与窗口约定（速查）
@@ -160,7 +165,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 | `qfq-refresh --frequency 60` | `--code`、`--reason`、`--start`、`--end`、`--report-dir`、`--backup-dir`、`--max-runtime-seconds`、`--resume` | 新建必须 `--code`+`--reason`；`--start` 缺省归一为 `20260101`；生产要求同回填 |
 | `qfq-catchup --frequency 60` | `--end`、`--report-dir`、`--backup`、`--restore-baseline`、`--max-runtime-seconds`、`--resume` | `--max-runtime-seconds` 缺省 7200；起点=基线日次日；生产需生产开关 |
 | `qfq-refresh --frequency w --code` | `--code`、`--reason`、`--start`、`--end`、`--report-dir`、`--backup-dir`、`--max-runtime-seconds`、`--resume` | 新建必须 `--code`+`--reason`；`--start` 缺省 `20120101`；`--resume` 须显式 `--frequency w` 且只配 `--report-dir`，只读周线 summary（非周线 `resume_conflict`） |
-| `qfq-refresh --frequency w --all-market` | `--reason`、`--start`、`--end`、`--report-dir`、`--throttle`、`--max-runtime-seconds`、`--include-upstream-weekly` | `--reason` 必填；`--start` 缺省 `20120101`；**不支持 `--resume`**；`--backup-dir` → `backup_unsupported` |
+| `qfq-refresh --frequency w --all-market` | `--reason`、`--start`、`--end`、`--report-dir`、`--max-runtime-seconds`（`--include-upstream-weekly` 已废弃，传则退出码 2） | `--reason` 必填；`--start` 缺省 `20120101`；**不支持 `--resume`**；`--backup-dir` → `backup_unsupported` |
 | `qfq-catchup --frequency w` | 同 60 追赶 + `--restore-baseline` | 仅本地重算、零上游；`--backup` 记录不校验；`--restore-baseline` CLI 必填 |
 | `coverage --sections` | `stock_minute60`、`stock_weekly`（可选） | 缺省七段不变；纯读 |
 
@@ -205,11 +210,11 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 
 ### 5.2 周线（`stock_weekly_qfq`，不建 raw 表）
 
-- 双来源由日线状态自动分流（不由人工选），`value_origin` 必须逐行区分：
-  - **来源 A（默认）`local_derived`**：干净票（分类窗口完整 `20120101` 起无 `adjustflag=3`、无 pending）由 `stock_daily_qfq` 本地 SQL 聚合（ISO 自然周，周一起）：`trade_date` = 该周最后一个有日线行的交易日；`open`=首日 open、`high`=max、`low`=min、`close`=末日 close；`volume/amount` 求和；`turnover_rate`：整周 `sum(volume)=0`（整周停牌）记 0，否则 `sum(turnover_rate)`（`sum` 跳过 NULL：部分停牌日 `turn=NULL` 不阻断其余交易日求和，整周换手率全 NULL 时结果自然为 NULL）；`change_percent=(末日 close − 首日 preclose)/首日 preclose × 100`（首日 preclose 空/0 → NULL）；`source='local_derived'`、`qfq_anchor_date=max(日线 qfq_anchor_date)`、`adjustment_status` 新派生 NULL、`preclose/tradestatus/is_st` 恒 NULL。**本地计算口径**（换手率求和与区间涨跌幅）不声称与上游周线恒等：#372 125 个随机周（5 票 ×25）在容差内一致（0 越界单元、125 个 `trade_date` 精确一致），但上游自身实测存在跨年假期周缺行与 OHLC/量区间不一致异常（`000686` 缺 `20141229` 周、`20150109` 行混合跨 8 日 OHLC 与 5 日量/换手；每票本地 764 周 vs 上游 763 周）→ 本地聚合保持日线自洽口径、不追改上游异常，个别上游异常周差异如实披露（`research/2026-12-22-baostock-minute-weekly-verify-354.md`）。
-  - **来源 B `upstream_weekly`**：混合隔离票（窗口含 `adjustflag=3`）不派生；逐票请求 `frequency="w"`、`adjustflag="2"`，**固定从 `20120101` 到 `end` 全窗**（窄 `start` 只披露为 `start`/`effective_start`），校验（纯 `2`、无混合、完整性、重复）通过后单事务**整票删除+写入**并按全量周线窗口回读哈希与行数，失败/含 `adjustflag=3`/不完整 → 整票拒绝、旧行保留、不部分放行；`source` 记承载适配器名（当前 `baostock`）、`qfq_anchor_date=NULL`、`adjustment_status=NULL`、`adjustflag=2`、`preclose/tradestatus/is_st` 恒 NULL。`trade_date` 取上游返回的周 `date`。
+- 全本地自算单一来源（#380），新写行 `value_origin` 恒 `local_derived`（DDL CHECK 保留 `upstream_weekly` 仅为 schema/锚点兼容）：
+  - **本地聚合 `local_derived`**：干净票（分类窗口完整 `20120101` 起无 `adjustflag=3`、无 pending）由 `stock_daily_qfq` 本地 SQL 聚合（ISO 自然周，周一起）：`trade_date` = 该周最后一个有日线行的交易日；`open`=首日 open、`high`=max、`low`=min、`close`=末日 close；`volume/amount` 求和；`turnover_rate`：整周 `sum(volume)=0`（整周停牌）记 0，否则 `sum(turnover_rate)`（`sum` 跳过 NULL：部分停牌日 `turn=NULL` 不阻断其余交易日求和，整周换手率全 NULL 时结果自然为 NULL）；`change_percent=(末日 close − 首日 preclose)/首日 preclose × 100`（首日 preclose 空/0 → NULL）；`source='local_derived'`、`qfq_anchor_date=max(日线 qfq_anchor_date)`、`adjustment_status` 新派生 NULL、`preclose/tradestatus/is_st` 恒 NULL。**本地计算口径**（换手率求和与区间涨跌幅）不声称与上游周线恒等：#372 125 个随机周（5 票 ×25）在容差内一致（0 越界单元、125 个 `trade_date` 精确一致），但上游自身实测存在跨年假期周缺行与 OHLC/量区间不一致异常（`000686` 缺 `20141229` 周、`20150109` 行混合跨 8 日 OHLC 与 5 日量/换手；每票本地 764 周 vs 上游 763 周）→ 本地聚合保持日线自洽口径、不追改上游异常，个别上游异常周差异如实披露（`research/2026-12-22-baostock-minute-weekly-verify-354.md`）。
+  - **混合隔离票**：本地日线含 `adjustflag=3` 不派生、绝不走上游，覆盖核验标 `not_applicable`（#380）；原上游来源 B 写链已取消。
 - pending 传播：日线 `adjustment_status` 非空（pending）的票不派生、不新增行，只把既有 `local_derived` 周线行同步标 pending（代表状态 `reanchor_pending` 优先于 `factor_unverified`）；混合隔离不属于 pending，不自动补偿。
-- **待验证（不得写成已验证结论）**：半周/假期周的周线 `trade_date` 规则（#346 非假期周样本为周五=最后交易日；#372 只确认上游在跨年假期周可缺行，一般规则未定）；周五 20:00 前取当周周线是否被拒（未盘前取证）；停牌日上游 0 行 / 返回 bar 双形态的触发条件与分布比例、10:30 分钟 `open` 偶发 0.01–0.02 元差原因（#372 报告）；上游长期可用性与限流表现、全市场性能（单轮样本不外推）。周线停牌「有行且 turn=0」来自官方文档、未实测，本表不补造。
+- **上游周线研究性对拍待验证（不用于产品写链；产品本地 `trade_date` 恒为周内最后有日线行交易日）**：上游半周/假期周的周线 `date` 规则（#346 非假期周样本为周五=最后交易日；#372 只确认上游在跨年假期周可缺行，一般规则未定）；周五 20:00 前取当周周线是否被拒（未盘前取证）；停牌日上游 0 行 / 返回 bar 双形态的触发条件与分布比例、10:30 分钟 `open` 偶发 0.01–0.02 元差原因（#372 报告）；上游长期可用性与限流表现、全市场性能（单轮样本不外推）。周线停牌「有行且 turn=0」来自官方文档、未实测，本表不补造。
 - 诚实边界：周线事件抽样对账返回 `not_applicable`；本地派生与上游口径差异逐条披露。
 
 ### 5.3 2026-12-22 真实抽样验证摘要
@@ -224,12 +229,12 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 
 ## 6. 租约、额度与排期纪律（ADR 0019）
 
-- **租约**：CLI 数据命令首次实际进入 baostock 时自动 acquire 实例租约并整个命令复用、finally release（`qfq-backfill/qfq-refresh --frequency 60|w`、`qfq-catchup --frequency 60`；**周线干净票本地 SQL 与 `--all-market` 默认不发上游 → 0 租约 0 上游**；`--all-market --include-upstream-weekly` 只在首次真实抓取时自动 acquire）。不加手工三段式锁、不并发会话。MCP 侧仍必须显式 acquire/release，本频率无 MCP 工具（见 [baostock 租约](baostock-lease.md)）。
+- **租约**：CLI 数据命令首次实际进入 baostock 时自动 acquire 实例租约并整个命令复用、finally release（`qfq-backfill --frequency 60`、`qfq-refresh --frequency 60`、`qfq-catchup --frequency 60`；**周线全部入口均全本地 SQL，0 租约、0 上游请求**，日线增量后的周线同步亦纯本地不抢租约）。不加手工三段式锁、不并发会话。MCP 侧仍必须显式 acquire/release，本频率无 MCP 工具（见 [baostock 租约](baostock-lease.md)）。
 - **串行与节流**：逐票串行；正常 login/query/page/logout 统一随机 50–888ms（`--throttle` 显式固定间隔）；异常重试独立固定 1.5 秒；无并发上限参数可调（保持串行）。
 - **致命错误停轮**：`BaostockLocked`/`BaostockBlacklisted`/`BaostockLoginLimit` 立即致命停轮；`BaostockBudgetExhausted`（45k 警告/50k 停止）停轮；其余 `BaostockError`/`FetchError` 单票失败隔离。
 - **连续连接失败熔断**：连续 3 个逻辑查询以连接类错误失败即停止本轮（`upstream_unreachable`）；收到上游响应重置计数，业务校验失败不计；人工 resume 后重新计数，不自动后台重试。
 - **日预算**：本地自然日 45,000 警告 / 50,000 停止（login/logout/query/page 计数）；大回填不得与 `morning`/`close`/`daily`/因子批并发。
-- **排期两个独立执行项**：周线先（分钟级；干净票 0 上游，仅约 58 只混合隔离票约 58 个 query 动作），60 分钟线后（约 5,228 个动作、单票 1 页 ≈ 10.5% 日额度，外推 ~9h，仅预检估算，不代表全市场 TPS/工期已有验证）。**同一日可安排但不得重叠执行**（单租约互斥）；`morning`/`close` 照常运行不因 60 分钟回填停批（60 分钟与日线、周线互不依赖，也不被 close/morning 消费）。本期不接 `morning`/`close` 自动批。
+- **排期两个独立执行项**：周线全市场首次构建先（分钟级、**0 上游动作 0 租约**，需先备好日线 qfq 与 `stock_weekly_qfq` 建表），60 分钟线后（约 5,228 个动作、单票 1 页 ≈ 10.5% 日额度，外推 ~9h，仅预检估算，不代表全市场 TPS/工期已有验证）。60 分钟大回填不得与 `morning`/`close`/`daily`/因子批并发；60 分钟本身不接 morning/close 自动批；周线非核心本地同步挂在日线 qfq 增量之后，纯 SQL 不占租约。
 
 ## 7. 备份、恢复与生产重置
 
@@ -245,7 +250,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 | 工件 | 60 分钟线 | 周线 | 要点 |
 | --- | --- | --- | --- |
 | 覆盖核验 `tools_coverage.py` | 扩（可选子段 `stock_minute60`） | 扩（可选子段 `stock_weekly`） | 默认七段不变；显式 `coverage --sections`；判据分别=有 bar 交易日 4 根标准收盘时刻（确认停牌日 0 行不计缺口、单列 `suspended_no_row_days`，有 bar 仍校验）/每自然周 1 行；窗口早于下界 `applicable=false`；pending/混合披露 |
-| 事件抽样对账 `qfq_reconcile.py` | `not_applicable` | `not_applicable` | `frequency="d"` 默认不变；60/w 零 DB 零上游，写 `status="not_applicable"` 同形工件 `qfq-reconcile_<event_date>/<code>.f60.json` / `.fw.json`（含 `reason`）；理由=60 固定抽样日 `20150105` 不在窗口且本地自算无第二来源，周线本地派生/来源 B 上游直取无对照基准；非法 frequency → `invalid_args` |
+| 事件抽样对账 `qfq_reconcile.py` | `not_applicable` | `not_applicable` | `frequency="d"` 默认不变；60/w 零 DB 零上游，写 `status="not_applicable"` 同形工件 `qfq-reconcile_<event_date>/<code>.f60.json` / `.fw.json`（含 `reason`）；理由=60 固定抽样日 `20150105` 不在窗口且本地自算无第二来源，周线全本地自算由日线聚合派生、无独立第二来源；非法 frequency → `invalid_args` |
 | 恢复基线 / 备份 / 重置 | 部分扩 + `not_supported` | 部分扩 + `not_supported` | 基线只覆盖日线（`frequency_scope="d"`、`frequency_not_supported`）；`RESTORE_TABLE_KEYS` 35 表含三新表随 `restore-backup` 全库往返；逻辑备份 schema 2（见 §7）；重置 SQL 见 §7 |
 | 冻结直接交付 `direct_delivery.py` | `not_included` | `not_included` | 冻结族仍 `{qfq, sw, zt_pool, reference}`，不为新频率扩 `direct-export`/`direct-restore`；`NOT_INCLUDED_FREQUENCIES` 与 `frequency_delivery_scope()` 披露理由；本期交付形态 = 固定 CLI + 全库 `restore-backup` |
 | 生产周线批量入口 | 复用 `qfq-backfill --frequency 60` | `qfq-refresh --frequency w --all-market` | 见 §2.5；`--max-runtime-seconds` 强制；不新增顶层子命令 |
@@ -261,7 +266,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 | 目标库 | `current_database()`、`db_identity`；确认是 `qstock_prod` 且已停写所有并发写入方（`morning`/`close`/`daily`/`qfq-catchup`/其他回填因子批）；确认无其他 qfq 运行（全局锁） |
 | 生产开关 | 显式 `QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true`（未设 → `production_disabled` 零写入退出） |
 | 当前水位与行数 | 60 分钟：`SELECT count(*), min(trade_date), max(trade_date) FROM stock_minute60_raw`（及 `stock_minute60_qfq`）；周线：`stock_weekly_qfq` 与 `stock_daily_qfq` 当前最大日期/行数、混合隔离票数、pending 票数；日线当前最大日期须覆盖 60 分钟目标日（分钟 qfq 依赖日线比值） |
-| 预计断点命中与上游请求数 | 用 `--report-dir` 的 `preflight.json`（`qfq_max_date`、`checkpoints`、`request_estimate.logical_queries`/`pages_estimate`）或新建运行的 resume 矩阵估算；60 分钟全市场约 5,228 逻辑查询（单票 1 页，外推仅估算，不外推 TPS）；周线干净票 0 上游、混合票约 58 请求 |
+| 预计断点命中与上游请求数 | 用 `--report-dir` 的 `preflight.json`（`qfq_max_date`、`checkpoints`、`request_estimate.logical_queries`/`pages_estimate`）或新建运行的 resume 矩阵估算；60 分钟全市场约 5,228 逻辑查询（单票 1 页，外推仅估算，不外推 TPS）；周线全部本地自算 0 上游（混合隔离票不请求上游） |
 | 写入表 | 60 分钟：`stock_minute60_raw`、`stock_minute60_qfq`、`qfq_backfill_commit`、`collection_log`（与 `preflight.json` 的 `write_tables` 四表清单一致；预检 `qfq_max_date` 读 `stock_minute60_raw` 最大日期作为回填水位）；周线批量：`stock_weekly_qfq`、`collection_log`（不写提交台账） |
 | 耗时上限 | 生产必填 `--max-runtime-seconds`（60 回填/刷新强制；catchup 缺省 7200；周线批量虽无缺省但执行应显式给上限），并记录到期点与 `--resume` 计划 |
 | 备份与恢复验证 | 写前用 `restore-backup --report-dir <dir>` 做全库 `pg_dump` 快照（覆盖 35 表含三新表），并在空隔离库 `restore-verify` 通过（三级检查 `status=ok`）——不得以「命令退出 0」代替恢复保真；60 回填/刷新另按 `--backup-dir` 生成 schema 2 逻辑备份（raw+qfq），并可用 `qfq-restore --dry-run` 校验；周线单票 `--backup-dir` 生成单票 schema 2 备份 |
@@ -272,7 +277,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 1. **周线先行（分钟级）**：
    - 先全库备份 + 空库恢复验证（`restore-backup` / `restore-verify`）。
    - `qfq-refresh --frequency w --all-market --reason "..." --start 20120101 --end <D> --report-dir <dir>`（干净票本地，0 上游 0 租约）；检查 `weekly-batch-summary.json` 的 `classified`/`mixed_codes`/`pending_codes`/`failures`。
-   - 如需混合票来源 B：加 `--include-upstream-weekly` 重跑同命令（幂等本地重算 + 约 58 只上游整票替换；自动 acquire/release 租约；`--max-runtime-seconds` 到期后可幂等重跑，剩余票披露在 `remaining_codes`；注意混合票重跑会再次逐票上游整票替换，无断点跳过）。也可先逐票 `qfq-refresh --frequency w --code <C> --reason ... --backup-dir ...` 验证。
+   - 混合隔离票不生成周线（不执行 `--include-upstream-weekly`，该开关会报 `upstream_weekly_disabled` 退出码 2）；如需覆盖须先按 ADR 0021 在日线侧洗纯混合行，再重跑本周线本地命令。日常运行 `morning`（及 #356 落地后的 `close`）在日线 qfq 增量与事件重锚后自动做本地周线增量同步。
    - 覆盖核验：`coverage --sections stock_weekly --start 20120101 --end <D>`。
 2. **60 分钟线（后做，最大头）**：
    - 对应窗口 `--end` 须在收盘后（15:00 后）且日线 qfq/raw 已就绪；生产 `--start 20260101`（唯一白名单）。
@@ -286,7 +291,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 ```bash
 .venv/bin/pytest -q tests/infra
 .venv/bin/pytest -q tests/cli/test_qfq_frequency_backfill.py tests/cli/test_minute60_qfq.py \
-  tests/cli/test_weekly_qfq_dual_source.py tests/cli/test_frequency_ownership_367.py \
+  tests/cli/test_weekly_local_derive.py tests/cli/test_frequency_ownership_367.py \
   tests/cli/test_minute_weekly_ddl.py tests/cli/test_qfq_backup.py
 .venv/bin/pytest -q tests/adapters/test_baostock_adapter.py
 .venv/bin/pytest -q tests/integration/test_external_contract.py
@@ -295,4 +300,4 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 - 决策：[ADR 0030 多频率 K 线的前复权口径分治](adr/0030-minute-weekly-frequency-adjustment-split.md)
 - 表语义与字段口径：[数据库字典](database-dictionary.md) §4.1（三张新表）与 §3.3（多频率工件归属矩阵）
 - 通用 qfq CLI：[qfq 初始化、续跑与人工刷新](qfq-cli-design.md)、[恢复基线后的有界追赶](qfq-catchup-cli.md)、[恢复验收手册](restore-acceptance-cli.md)、[人工生产重置](qfq-production-reset.md)、[baostock 租约](baostock-lease.md)
-- 术语：[CONTEXT.md](../CONTEXT.md)（`bar_time`、`每交易日 4 根`、`60 分钟停牌双形态`、`local_derived`/`upstream_weekly`、`提交台账`）
+- 术语：[CONTEXT.md](../CONTEXT.md)（`bar_time`、`每交易日 4 根`、`60 分钟停牌双形态`、`local_derived`、`提交台账`）

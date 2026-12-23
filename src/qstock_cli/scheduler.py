@@ -558,11 +558,18 @@ def cmd_qfq_refresh(
 ) -> int:
     """人工单票 qfq 恢复（issue #214，ADR 0021）；#367 增周线全市场批量入口。
 
-    `--frequency w --all-market` 走 `weekly_qfq.run_weekly_batch`（干净票本地
-    SQL、混合票仅 `--include-upstream-weekly` 上游直取；`--code` 互斥）。
+    `--frequency w --all-market` 走 `weekly_qfq.run_weekly_batch`（纯本地 SQL，
+    混合/pending 跳过并披露，`--code` 互斥；`--include-upstream-weekly` 显式拒绝）。
     日线单票路径与参数校验保持不变。
     """
     tool = "qfq-refresh"
+    if include_upstream_weekly:
+        _emit({
+            "status": "error", "job": tool,
+            "error_kind": "upstream_weekly_disabled",
+            "error": "上游周线来源 B 已取消（#380），周线仅本地自算，--include-upstream-weekly 不再支持",
+        })
+        return 2
     if all_market:
         if frequency != "w":
             _emit({"status": "error", "job": tool, "error_kind": "invalid_args",
@@ -595,11 +602,6 @@ def cmd_qfq_refresh(
         if result.get("error_kind") == "invalid_args":
             return 2
         return 1
-    if include_upstream_weekly:
-        _emit({"status": "error", "job": tool, "error_kind": "invalid_args",
-               "error": "--include-upstream-weekly 只能与 --frequency w "
-                        "--all-market 一起使用"})
-        return 2
     if resume:
         if (
             code or reason or end is not None or start != "20120101"
@@ -1684,14 +1686,13 @@ def _main(argv: list[str] | None = None,
     )
     p_qfq_refresh.add_argument(
         "--all-market", action="store_true", dest="all_market",
-        help="周线全市场批量构建（仅 --frequency w；与 --code 互斥；"
-             "默认干净票本地 SQL 0 上游，混合票仅加 --include-upstream-weekly 才发请求）",
+        help="周线全市场本地批量构建（仅 --frequency w；与 --code 互斥；"
+             "干净票本地 SQL 0 上游，混合/pending 跳过并披露）",
     )
     p_qfq_refresh.add_argument(
         "--include-upstream-weekly", action="store_true",
         dest="include_upstream_weekly",
-        help="周线 --all-market 时对混合隔离票逐票上游 frequency=w 整票替换"
-             "（默认关闭；触发 baostock 租约/节流）",
+        help="已废弃（#380 来源 B 取消）：显式传入返回 upstream_weekly_disabled、退出码 2",
     )
     p_qfq_restore = sub.add_parser(
         "qfq-restore", help="从 qfq-backfill 逻辑备份恢复 stock_daily_qfq（issue #211）")

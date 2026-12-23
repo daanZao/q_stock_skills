@@ -17,6 +17,10 @@ _DAYS_BUFFER = 10
 # A 股休市日（周末恒休市，不列入；只列落在工作日的节假日休市）。
 # 2023–2025 按各年交易所公告；2026 年取自上证公告〔2025〕45 号。
 # 表外日期按周末规则近似：2027 起须按公告补齐，否则休市日会被当作交易日。
+MARKET_CLOSURE_MIN_YEAR = 2023
+MARKET_CLOSURE_MAX_YEAR = 2026
+
+
 _MARKET_CLOSURES = frozenset(
     {
         # 2023（复权回填窗口起点 2023-01-01 起需要完整日历）
@@ -73,6 +77,11 @@ def dash_date(yyyymmdd: str) -> str:
 def add_days(yyyymmdd: str, n: int) -> str:
     d = datetime.strptime(yyyymmdd, "%Y%m%d").date() + timedelta(days=n)
     return d.strftime("%Y%m%d")
+
+
+def holiday_calendar_covers(yyyymmdd: str) -> bool:
+    """该日期所在年份是否在有公告依据的节假日休市表覆盖范围内。"""
+    return MARKET_CLOSURE_MIN_YEAR <= int(yyyymmdd[:4]) <= MARKET_CLOSURE_MAX_YEAR
 
 
 def is_trading_day(yyyymmdd: str) -> bool:

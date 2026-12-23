@@ -71,8 +71,7 @@ def _week_monday(yyyymmdd: str) -> str:
 def expected_weekly_weeks(start_d: str, end_d: str) -> list[str]:
     """窗口内应存在的周线 ISO 周（周一日期）。
 
-    周线行 `trade_date` = 该周最后一个交易日（来源 A）或上游周 `date`
-    （来源 B，样本周与最后交易日相同）→ 只要求「周最后一个交易日落在窗口内」
+    周线行 `trade_date` = 该周最后一个交易日（本地自算来源）→ 只要求「周最后一个交易日落在窗口内」
     的整周有 1 行，避免半月边界周被误判缺口（ADR 0030 §3）。
     """
     if end_d < WEEKLY_WINDOW_START:
@@ -356,7 +355,7 @@ def _weekly_section(conn, stock_codes: Sequence[str], start_d: str, end_d: str) 
             "window": {"start": effective_start, "end": end_d},
             "note": (
                 "完整性判据=每自然周 1 行（ISO 周，按 trade_date 所在周归类；"
-                "来源 A trade_date=周内最后交易日、来源 B=上游周 date，ADR 0030 §2.4）"
+                "trade_date=周内最后有日线行交易日，ADR 0030 §3）"
             ),
         }
         if pending_reasons:
@@ -370,7 +369,13 @@ def _weekly_section(conn, stock_codes: Sequence[str], start_d: str, end_d: str) 
         if mixed_trade_date is not None:
             entry["mixed_isolated"] = True
             entry["mixed_trade_date"] = mixed_trade_date
-            entry["note"] += "；底层日线窗口含 adjustflag=3 混合隔离行（来源 B）"
+            entry["status"] = "ok"
+            entry["coverage"] = "not_applicable"
+            entry["applicable"] = False
+            entry["missing_weeks"] = []
+            entry["note"] += (
+                "；底层日线窗口含 adjustflag=3 混合隔离行，全本地自算不派生周线（不适用，#380）"
+            )
         entries.append(entry)
     return entries
 

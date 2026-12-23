@@ -182,7 +182,7 @@ _FREQUENCY_CONFIGS: dict[str, FrequencyConfig] = {
         production_starts=PRODUCTION_STARTS,
         default_start=DEFAULT_START,
         pages_per_code=1.0,
-        pages_note="周线单票至多 1 页（≤778 周）；干净票本地派生零请求",
+        pages_note="周线 payload 校验仅供研究对拍（产品写链已取消来源 B，#380）；本地自算零上游",
         write_tables=(
             "stock_weekly_qfq", "qfq_backfill_commit", "collection_log",
         ),
