@@ -302,14 +302,16 @@ def cmd_close(date_arg: str | None,
               fallback: str | None = None) -> int:
     """收盘后批：七 section 盘面快照（含 auction_snapshot / auction_opportunity 竞价段）。任一 section 失败 exit 1。
 
-    `--sections` 只抓指定段（缺省 CLOSE_SECTIONS 全部，行为不变）；
-    `--fallback fuyao`＝显式灾备开关（ADR 0026 §5，默认关闭）：只对 indices
-    段生效（`market_indices`），紧急用法 `close --sections indices --fallback fuyao`。
+    `--sections` 只抓指定段（缺省 CLOSE_SECTIONS 全部）；开启 ADR 0031
+    统一收盘门禁与已收盘历史单日 boards/indices 补采（`close_eod=True`）。
+    `--fallback fuyao`＝显式灾备开关（ADR 0026 §5，默认关闭）：只对当日 indices
+    段生效（`market_indices`），显式历史目标不降级。
     """
     result = fetch_board_snapshot(
         trade_date=date_arg,
         sections=sections_arg if sections_arg else list(CLOSE_SECTIONS),
-        adapters=adapters, lhb_adapters=lhb_adapters, fallback=fallback)
+        adapters=adapters, lhb_adapters=lhb_adapters, fallback=fallback,
+        close_eod=True)
     failed = result.get("failed_sections")
     if failed is None:
         # 参数解析等前置失败（fetch_board_snapshot 的 error 契约，无 sections）
@@ -350,6 +352,8 @@ def cmd_close(date_arg: str | None,
         out["error"] = result["error"]
         if result.get("error_kind"):
             out["error_kind"] = result["error_kind"]
+    if result.get("detail"):
+        out["detail"] = result["detail"]
     _emit(out)
     return 0 if not failed else 1
 

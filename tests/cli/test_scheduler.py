@@ -14,7 +14,7 @@ import pytest
 from qstock_cli import scheduler, tools_auction, tools_daily
 from qstock_cli.ddl import ensure_schema
 from tests.support.fakes import (
-    FakeAdapter, FakeBoardAdapter, FakeSnapshotAdapter, SNAPSHOT_ROWS,
+    FakeAdapter, FakeBoardAdapter, FakeSnapshotAdapter, INDEX_ROWS, SNAPSHOT_ROWS,
 )
 
 TODAY = date.today().strftime("%Y%m%d")
@@ -51,6 +51,21 @@ def _run(capsys, argv, adapters=None):
     out = json.loads(capsys.readouterr().out)
     return rc, out
 
+@pytest.fixture
+def close_after_hours(monkeypatch):
+    """固定 close 当日时钟为已收盘（避免测试在盘中墙钟运行触发 ADR 0031 门禁）。"""
+    from qstock_cli import tools_board
+    from tests.support import fakes as fakes_mod
+    monkeypatch.setattr(
+        tools_board, "last_closed_trading_day", lambda: tools_board.today_str()
+    )
+    monkeypatch.setattr(tools_board, "is_trading_day", lambda _d: True)
+    # ADR 0031 close indices（含当日）逐源验证行级 trade_date == effective
+    monkeypatch.setitem(
+        fakes_mod._BOARD_DEFAULTS,
+        "indices",
+        [{**r, "trade_date": tools_board.today_str()} for r in INDEX_ROWS],
+    )
 
 def test_live_sample_command_is_retired(capsys):
     with pytest.raises(SystemExit) as exc:
@@ -85,6 +100,7 @@ def _ledger_rows(dsn, section=None):
         conn.close()
 
 
+@pytest.mark.usefixtures("close_after_hours")
 class TestCloseHappyPath:
     def test_all_sections_ok_exit_0(self, pg_ready, capsys):
         rc, out = _run(capsys, ["close"], adapters=[FakeBoardAdapter("fake")])
@@ -196,6 +212,7 @@ class TestCloseHappyPath:
             conn.close()
 
 
+@pytest.mark.usefixtures("close_after_hours")
 class TestClosePartialFailure:
     def test_lhb_detail_missing_is_visible_without_failing_close(self, pg_ready, capsys):
         lhb = {
@@ -254,24 +271,63 @@ class TestClosePartialFailure:
         assert rows[0][2] == "error"
         assert rows[0][5] is not None  # error_kind
 
-    def test_historical_date_realtime_sections_rejected(self, pg_ready, capsys):
-        """历史日期：实时语义 section（indices/boards/auction_snapshot/auction_opportunity）
-        被防线拒收，其余正常。"""
-        rc, out = _run(capsys, ["close", "--date", "20260105"],
+    def test_historical_non_trading_day_close_rejected(self, pg_ready, capsys, monkeypatch):
+        """ADR 0031：close 非交易日目标统一收盘门禁拒收（零上游、零业务写、落审计台账）。"""
+        from qstock_cli import tools_board
+        from qstock_core.utils.dates import is_trading_day as real_is_trading_day
+        monkeypatch.setattr(tools_board, "is_trading_day", real_is_trading_day)
+        # 2026-01-03 为周六（非交易日）
+        rc, out = _run(capsys, ["close", "--date", "20260103", "--sections", "indices,boards"],
                        adapters=[FakeBoardAdapter("fake")])
         assert rc == 1
-        assert out["trade_date"] == "20260105"
-        assert set(out["failed_sections"]) == {
-            "indices", "boards", "auction_snapshot", "auction_opportunity"}
-        assert out["sections"]["indices"]["error_kind"] == "unsupported"
-        assert out["sections"]["auction_snapshot"]["error_kind"] == "unsupported"
+        assert out["trade_date"] == "20260103"
+        assert set(out["failed_sections"]) == {"indices", "boards"}
+        for name in ("indices", "boards"):
+            assert out["sections"][name]["detail"] == "close_target_not_closed"
+            rows = _ledger_rows(pg_ready, section=name)
+            assert len(rows) == 1 and rows[0][2] == "error" and rows[0][5] == "unsupported"
+        assert len(_ledger_rows(pg_ready, section="zt_pool")) == 0
+
+    def test_historical_closed_trading_day_indices_allowed(self, pg_ready, capsys):
+        """ADR 0031：close 已收盘历史交易日 indices 走逐源日期验证放行（不再一刀切拒）。"""
+        rows = [{**r, "trade_date": "20260105"} for r in INDEX_ROWS]
+        rc, out = _run(capsys, ["close", "--date", "20260105", "--sections", "indices"],
+                       adapters=[FakeBoardAdapter("fake", rows={"indices": rows})])
+        assert rc == 0
+        assert out["failed_sections"] == []
+        assert out["sections"]["indices"]["status"] == "ok"
+
+    def test_historical_close_keeps_auction_realtime_guard(self, pg_ready, capsys, monkeypatch):
+        """合并语义（ADR 0031 + #358/#360）：close 历史放行只豁免 indices/boards，
+        auction_snapshot/auction_opportunity 仍按实时段拒收、零上游请求零业务行。"""
+        from qstock_cli import tools_auction, tools_opportunity
+        from tests.support.fakes import INDEX_ROWS
+
+        def boom(*_a, **_kw):
+            raise AssertionError("历史 close 不得调用竞价段上游抓取")
+
+        monkeypatch.setattr(tools_auction, "fetch_auction_snapshot", boom)
+        monkeypatch.setattr(tools_opportunity, "fetch_auction_opportunity", boom)
+
+        rows = [{**r, "trade_date": "20260105"} for r in INDEX_ROWS]
+        rc, out = _run(
+            capsys,
+            ["close", "--date", "20260105",
+             "--sections", "indices,auction_snapshot,auction_opportunity,zt_pool"],
+            adapters=[FakeBoardAdapter("fake", rows={"indices": rows})],
+        )
+        assert rc == 1
+        assert set(out["failed_sections"]) == {"auction_snapshot", "auction_opportunity"}
+        for name in ("auction_snapshot", "auction_opportunity"):
+            sec = out["sections"][name]
+            assert sec["status"] == "error"
+            assert sec["error_kind"] == "unsupported"
+            assert sec["detail"] == "realtime_section_no_backfill"
+            assert sec["rows"] == 0
+            ledger = _ledger_rows(pg_ready, section=name)
+            assert len(ledger) == 1 and ledger[0][2] == "error" and ledger[0][5] == "unsupported"
+        assert out["sections"]["indices"]["status"] == "ok"
         assert out["sections"]["zt_pool"]["status"] == "ok"
-        # 拒收也落账（issue #77）：guard_reject 行留审计痕迹，业务零落库
-        rows = _ledger_rows(pg_ready, section="indices")
-        assert len(rows) == 1
-        assert rows[0][2] == "error"
-        assert rows[0][5] == "unsupported"
-        assert len(_ledger_rows(pg_ready, section="zt_pool")) == 1
 
 
 class TestCloseContract:

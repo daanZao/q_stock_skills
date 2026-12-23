@@ -181,6 +181,21 @@ class SwSResearchAdapter:
             rows += map_sw_current_rows(records, level)
         return rows
 
+    def fetch_sw_board_trend_rows(self, board: dict) -> list[dict]:
+        """trend 未按日期过滤的全历史映射行（保留 bargaindate 无法解析为 trade_date=None 的行）。
+
+        供 close 历史 boards 先对完整 trend 序列做 bargaindate 映射完整性证明，
+        再筛取目标日行，避免客户端预过滤吞掉缺失日期行。节流/HTTP/信封校验复用 `_get_json`。
+        """
+        records = self._get_json(
+            TREND_URL,
+            {"swindexcode": board["board_code"], "period": "DAY"},
+            f"trend({board['board_code']})",
+        )["data"]
+        return map_sw_trend_rows(
+            records, board["level"], board["board_code"], board["board_name"]
+        )
+
     def fetch_sw_board_history(
         self, board: dict, start: str, end: str
     ) -> list[dict]:
@@ -188,14 +203,7 @@ class SwSResearchAdapter:
 
         board: {"board_code", "board_name", "level"}。空区间返回 []（非错误）。
         """
-        records = self._get_json(
-            TREND_URL,
-            {"swindexcode": board["board_code"], "period": "DAY"},
-            f"trend({board['board_code']})",
-        )["data"]
-        rows = map_sw_trend_rows(
-            records, board["level"], board["board_code"], board["board_name"]
-        )
+        rows = self.fetch_sw_board_trend_rows(board)
         return [r for r in rows if r["trade_date"] and start <= r["trade_date"] <= end]
 
     def fetch_sw_board_analysis(self, start: str, end: str) -> list[dict]:
