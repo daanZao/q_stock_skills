@@ -3,7 +3,7 @@
 `qstock-scheduler auction-opportunity` 是 `auction_opportunity`（**集合竞价个股机会**）
 的固定采集入口；`close` 每日批的 `auction_opportunity` 段走同一核心
 （`tools_opportunity.fetch_auction_opportunity`）。规格来源：Spec #309 簇 B 续；拍板
-2026-12-21 grilling；改判记录见 [ADR 0030](adr/0030-auction-opportunity-o3-verbatim.md)。
+2026-12-21 grilling；改判记录见 [ADR 0032](adr/0032-auction-opportunity-o3-verbatim.md)。
 
 > 术语：**集合竞价个股机会**（上游叙述）。不得叫「竞价机会」「异动股」「异动列表」；
 > 与 `abnormal_monitor`（**严重异动 / 重点监控**）是两回事，**禁止互称**。

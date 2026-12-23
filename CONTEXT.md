@@ -133,6 +133,18 @@ _Avoid_: 跳过 section、禁用 section
 `query_daily_qfq` 对停牌交易日输出的占位行：`tradestatus=0` 为权威标注（其余源为 null），无标注时启发式兜底（OHLC 全等且 volume/change_percent 为 null），行带 `suspended`/`suspended_basis` 字段。消费方（indicator-tools 等）按"无该交易日数据"剔除，不填充不伪造，剔除明细记 `excluded_suspended`（决策见 `docs/adr/0009`）。
 _Avoid_: 停牌零值行
 
+**60 分钟停牌双形态**:
+60 分钟线停牌日上游的真实返回存在**两种形态**：#346 P8 观测到返回 4 根全 0 bar（OHLC=0、`volume=0`、`amount=0`），#372 抽样观测到 **0 行**（`300245` `20260428`、`600187` `20260430`，日线 `tradestatus=0`，上游 60 分钟无行）；官方文档的「分钟线停牌无数据」只对应后一种形态，不能普遍化。返回的 bar 属原始事实，**逐根原样落库、不过滤、不臆造**；0 行则无行、不补造。它与「停牌占位行」是两回事——后者是 `query_daily_qfq` 对停牌交易日输出的查询层占位行（消费方剔除），本条说的是上游原始返回有无行。覆盖/回填完备性：有 bar 交易日仍须 4 个标准收盘时刻，经日线 `tradestatus=0` 确认的 0 行停牌日不计交易日缺口并单列披露（见「每交易日 4 根」）。
+_Avoid_: 停牌零值行（指代 60 分钟原始事实）、把停牌日恒当 4 根全 0、把停牌日 0 行当缺口、把停牌占位行套到 60 分钟线
+
+**bar_time**:
+60 分钟线业务键的第三列，保存上游 `time` 原串（17 位 `YYYYMMDDHHMMSSsss`，经 #346 证实为 **bar 收盘时刻** `10:30/11:30/14:00/15:00`）；`trade_date` 由 `bar_time` 前 8 位派生并落列，使重锚边界与日线同形（决策 #348，ADR 0030 §1）。
+_Avoid_: 把 bar_time 截断或改写成 HH:MM、用 bar 开始时刻、把 trade_date 取上游 date 列
+
+**每交易日 4 根**:
+60 分钟线原始响应的完整性判据（ADR 0030 §2.4，2026-12-22 #372 抽样纠偏）：**有 bar 的交易日**恰有 4 根标准收盘时刻 bar（`10:30/11:30/14:00/15:00`，1,168 个抽样有 bar 交易日全部 4 后缀），不看价格/成交量；停牌日上游存在 0 行或返回 bar 双形态（见「60 分钟停牌双形态」），经日线 `tradestatus=0` 确认的 0 行停牌日允许无行、不计缺口并单列 `suspended_no_row_days`，停牌日有 bar 时照常校验（部分/错误 bar 不豁免）。仍以上游完整响应、分页完整性与逐票提交台账哈希为主证据。覆盖核验对 `stock_minute60_qfq` 使用同一判据（含 bar 时刻后缀检查），并披露依赖日线 qfq 缺失被分钟派生门禁跳过的日期不在本表、无独立覆盖证明。
+_Avoid_: 把停牌日恒当 4 根全 0、把确认停牌 0 行当缺口、把停牌日部分 bar 用停牌豁免、每交易日 1 根、以价格非零判存在
+
 ### 数据表语义
 
 **原始事实**:
@@ -154,6 +166,10 @@ _Avoid_: 业务事实
 **字段来源**:
 数据字段的来源标记：U=上游原值、UD=上游发布口径、L=本地计算、M=本地元数据；用于表达混合表，不替代表级分类。
 _Avoid_: 整表一刀切
+
+**收盘截面**:
+交易日收盘时形成的跨证券、指数或板块静态事实，业务归属由可核验行情交易日确定，与采集时刻和 current/trend 等获取方式无关。盘中当前报价不是收盘截面；日期缺失或不匹配时，不得凭执行日或本地日历猜成目标日事实（ADR 0031）。
+_Avoid_: 实时数据（不加限定时）、采集日即交易日、当前接口即盘中数据、执行日决定 trade_date
 
 **获取方式**:
 数据本身的取得边界：按业务日期重取、仅取当前、从本地事实重算，或只能依靠本地备份恢复；验证状态单独记录，不改变数据性质。
@@ -226,7 +242,7 @@ baostock `foreAdjustFactor` 的分段前复权乘数；直接价格为 `qfq=raw�
 _Avoid_: 用 back 或 adjustFactor 代替 fore、永久缓存随新事件重锚的 fore 绝对值
 
 **前复权读模型**:
-以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。
+以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。ADR 0030 另在 PostgreSQL 内新增 60 分钟线（`stock_minute60_qfq`，本地自算）与周线（`stock_weekly_qfq`，全本地自算）两张 qfq 读表，但 MCP 公共读面本期仍只开放日线 `query_daily_qfq`（#352 决定，新频率无 MCP 查询工具）。
 _Avoid_: point-in-time qfq、固定历史前复权价、归档响应即 qfq 可用、对外 raw 日线
 
 **涨停池价格口径（未复权原值）**:
@@ -259,7 +275,7 @@ _Avoid_: 把 `snap_date` 当交易日、把当前榜当 history 当日日榜、�
 同花顺官方 fuyao 的利润表／资产负债表／现金流量表分别落 `income_statement`／`balance_sheet`／`cash_flow_statement` 三张自有事实表（Spec #309 D8，issue #331，CLI `financials-store`）：业务键 `(thscode, report_period, report_type)`，科目名逐字照上游落列、金额原币元 ÷10000 落万元（ADR 0006，`basic_eps` 元/股不套万元），换算只在适配器映射层；`report_period` 由 `period_end_ms` 按 Asia/Shanghai 折算，上游 `null` 保持 NULL 不补零。**`financials/indicators` 不落库**（加权/扣非/同比基期公式未给，继续只走透传）。
 
 **集合竞价个股机会（`auction_opportunity`）**:
-同花顺官方 fuyao `special-data/auction-stock-opportunities` 的逐字落库表（Spec #309 簇 B 续，issue #341，CLI `auction-opportunity` + `close` 的 `auction_opportunity` 段）：业务键 `(trade_date, thscode, warn_type, warn_timestamp)`；上游归类 **O3**（`warn_type` 枚举码 + `warn_name` 中文 + 客观数值支撑）→ **逐字落库、不二次分类、不翻译标签**（ADR 0030，改判 ADR 0028 决策 1 的 O4 举例）。术语按上游叙述「集合竞价个股机会」；_Avoid_：竞价机会 / 异动股 / 异动列表；与 `abnormal_monitor`（严重异动 / 重点监控）**禁止互称**。单位：额万元、量股、`bid_change_ratio` 比率原值。约 42 请求/轮（用户 2026-12-21 决策接受、**不是已验证结论**）；不做历史回补。
+同花顺官方 fuyao `special-data/auction-stock-opportunities` 的逐字落库表（Spec #309 簇 B 续，issue #341，CLI `auction-opportunity` + `close` 的 `auction_opportunity` 段）：业务键 `(trade_date, thscode, warn_type, warn_timestamp)`；上游归类 **O3**（`warn_type` 枚举码 + `warn_name` 中文 + 客观数值支撑）→ **逐字落库、不二次分类、不翻译标签**（ADR 0032，改判 ADR 0028 决策 1 的 O4 举例）。术语按上游叙述「集合竞价个股机会」；_Avoid_：竞价机会 / 异动股 / 异动列表；与 `abnormal_monitor`（严重异动 / 重点监控）**禁止互称**。单位：额万元、量股、`bid_change_ratio` 比率原值。约 42 请求/轮（用户 2026-12-21 决策接受、**不是已验证结论**）；不做历史回补。
 
 **集合竞价快照（`auction_snapshot`）**:
 同花顺官方 fuyao `a-share/auction/snapshot` 的集合竞价快照事实表（Spec #309 §5.2，issue #328，CLI `auction-snapshot`）：业务键 `(trade_date, thscode)`，**只落 `stage=final`**（`live` 不请求也不落库）。响应无日期字段、`data.timestamp` 是响应组装时刻 → `trade_date` 取本地交易日历判定且门设在发请求之前；非交易日或交易日 09:25 前只落 `planned_absent` 占位台账（零请求、零业务行、不算失败）。`auction_volume` 上游是手且可带小数 → ×100 落股；`auction_amount`/`float_market_cap` 元 → 万元；按 `(trade_date, thscode)` upsert 覆盖同码行、绝不删行；**错过竞价时点不可回补**，不做历史回填。
@@ -308,7 +324,7 @@ _Avoid_: 正常缺席、停牌证明、退市证明、全市场完整、刷新�
 _Avoid_: 任意起始日回填、恢复后重新全量抓取、以新窗口静默续跑
 
 **提交台账（qfq_backfill_commit）**:
-`qfq-backfill` 按 `(run_id, stock_code)` 记录的提交判据（target/pre 哈希、行数、首末日期、锚日期），与 `stock_daily_qfq` 窗口替换同事务写入；`collection_log` 只是 append-only 审计，不是断点判据。人工生产重置导出并清空活台账后，旧运行不得续跑。
+`qfq-backfill` 按 `(run_id, stock_code, frequency)`（`frequency` ∈ `d`/`w`/`60`，默认 `d`）记录的提交判据（target/pre 哈希、行数、首末日期、锚日期；`window_start/window_end` 为 text 窗口，分钟频率可为 bar 粒度时刻），与对应频率读表窗口替换同事务写入（`d` 写日线 qfq 替换、`60` 写分钟 raw 窗口替换并同事务派生分钟 qfq）；周线本地自算不经该台账、无分段续抓断点（单票 `--resume` 仅复用同身份已完成 summary）。`collection_log` 只是 append-only 审计，不是断点判据。人工生产重置导出并清空活台账后，旧运行不得续跑。
 _Avoid_: 用 collection_log 代替断点台账、只凭行内容判断已提交、重复写台账伪造第二次提交
 
 **前复权重锚**:
@@ -324,8 +340,12 @@ _Avoid_: 重复除权、把已含事件的基线再乘一次
 _Avoid_: 实际除权日、point-in-time 版本、逐行各自推断事件版本、最新 raw 日期与 F_latest 的组合、混合响应借 raw 行日期设锚
 
 **价格来源（value_origin）**:
-qfq 价格字段的来源分类：初始化响应行的 `upstream_qfq` 只表示来自 qfq 初始化请求，不证明单行实际为 qfq，单行口径以 `adjustflag` 为准；`raw_identity` 为最新 raw 恒等写入，`local_reanchor` 为本地事件乘算。不据此推断成交量、成交额等非价格字段也被本地计算。
+qfq 价格字段的来源分类：初始化响应行的 `upstream_qfq` 只表示来自 qfq 初始化请求，不证明单行实际为 qfq，单行口径以 `adjustflag` 为准；`raw_identity` 为最新 raw 恒等写入（60 分钟线中表示按已锚定日线水平求比初始化，不是上游分钟 qfq），`local_reanchor` 为本地事件乘算。不据此推断成交量、成交额等非价格字段也被本地计算。
 _Avoid_: upstream_qfq 即每行都是 qfq、整行本地计算、raw 恒等行即上游 qfq
+
+**周线本地自算（`local_derived`）**:
+`stock_weekly_qfq` 的新写行 `value_origin` 恒为 `local_derived`（ADR 0030 §3，#380 用户拍板）：所有票只从本地 `stock_daily_qfq` 按自然周（周一起）聚合，0 上游请求。干净票（分类窗口 `20120101` 起无 `adjustflag=3`、无 pending）派生，`trade_date` = 该周最后一个有日线行的交易日；日线发生事件重锚后用已重锚日线重新聚合历史已完成周线（不对周线整根乘因子），本周周线只在批次目标日为本周最后交易日且日线已到目标日时落库。混合隔离票与 pending 票不派生并披露（混合隔离票绝不回退去拉上游周线）。`upstream_weekly` 仅为 DDL CHECK 与旧行兼容保留的枚举值，不是现役写链来源。
+_Avoid_: 把 local_derived 当与上游周线逐字段恒等、upstream_weekly 写库来源、双来源分流、对历史周线整根乘除权因子、未收周落本周正式周线、给混合隔离票自动拉上游周线
 
 **混合响应隔离（mixed_adjustflag）**:
 qfq 初始化窗口内出现任一 `adjustflag=3` 时，整窗响应原样归档但不可作为 qfq 使用，也不得参与事件重锚；全 `3` 同样隔离。混合窗口各行 `qfq_anchor_date=NULL`、`adjustment_status=NULL`，解除只能依靠可信纯 `2` 数据的整窗替换，不属于可自动补偿的 pending。

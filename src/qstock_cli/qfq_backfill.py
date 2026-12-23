@@ -50,7 +50,12 @@ from qstock_core.utils.dates import is_trading_day, normalize_date, today_str
 from .ledger import record_collection
 from qstock_core.domain.output import aggregate_batch_status
 from qstock_core.runtime.runtime_policy import PRODUCTION_ENV, is_production_enabled
-from qstock_cli.repository import clear_qfq_pending, insert_qfq_commit, replace_daily_qfq_rows
+from qstock_cli.repository import (
+    clear_qfq_pending,
+    insert_qfq_commit,
+    replace_daily_qfq_rows,
+    replace_minute60_raw_rows,
+)
 from qstock_core.read_model.repository import select_qfq_business_rows, select_qfq_commit, select_stock_codes
 
 log = logging.getLogger(__name__)
@@ -77,6 +82,129 @@ HASH_FIELDS = (
 )
 PRICE_FIELDS = ("open", "high", "low", "close", "preclose")
 PRICE_QUANTUM = Decimal("0.0000000001")
+
+DEFAULT_FREQUENCY = "d"
+FREQUENCIES = ("d", "w", "60")
+# 60 分钟线字段串（#363 适配层 _MINUTE60_FIELDS 同构；频率配置在 #364 集中）。
+MINUTE60_FIELDS = (
+    "date", "time", "code", "open", "high", "low", "close", "volume",
+    "amount", "adjustflag",
+)
+# 周线字段串（#363 适配层 _WEEKLY_FIELDS 同构）。
+WEEKLY_FIELDS = (
+    "date", "code", "open", "high", "low", "close", "volume", "amount",
+    "adjustflag", "turn", "pctChg",
+)
+# 60 分钟线业务哈希字段：与 `stock_minute60_raw` 列集同构（无 adjustflag/
+# value_origin/qfq_anchor_date/adjustment_status 列），并把 bar_time 并入哈希与
+# 排序键，否则同日 4 根 bar 顺序不定、提交回读必挂（spec #354 §3）。
+MINUTE60_HASH_FIELDS = (
+    "trade_date", "bar_time", "open", "high", "low", "close", "preclose",
+    "volume", "amount", "turnover_rate", "change_percent", "tradestatus",
+    "is_st", "source",
+)
+# 60 分钟线窗口固定 20260101 起（ADR 0030 §1；生产起点白名单仅此一项）。
+MINUTE60_DEFAULT_START = "20260101"
+PRODUCTION_STARTS_60 = (MINUTE60_DEFAULT_START,)
+
+
+@dataclass(frozen=True)
+class FrequencyConfig:
+    """单频率回填配置（spec #354 / ADR 0030）：字段集、业务键、哈希与落库面。
+
+    `business_key`/`hash_fields` 决定暂存-提交-读回共用的规范哈希；日线
+    （默认 `d`）字段集与哈希字段保持 #211 口径不变，60 分钟线把 `bar_time`
+    并入业务键与哈希（同日 4 根 bar 排序确定）。
+    """
+
+    frequency: str
+    fields: tuple[str, ...]
+    business_key: tuple[str, ...]
+    hash_fields: tuple[str, ...]
+    adjustflag: int
+    business_table: str
+    log_section: str
+    production_starts: tuple[str, ...]
+    default_start: str
+    pages_per_code: float
+    pages_note: str
+    write_tables: tuple[str, ...]
+    value_origin: str | None
+    supports_backfill: bool = True
+
+
+_FREQUENCY_CONFIGS: dict[str, FrequencyConfig] = {
+    "d": FrequencyConfig(
+        frequency="d",
+        fields=FIELDS,
+        business_key=("trade_date",),
+        hash_fields=HASH_FIELDS,
+        adjustflag=2,
+        business_table="stock_daily_qfq",
+        log_section="stock_daily_qfq",
+        production_starts=PRODUCTION_STARTS,
+        default_start=DEFAULT_START,
+        pages_per_code=2.2,
+        pages_note="按 #208 的 20 只样本线性估算，不代表全市场工期或 TPS",
+        write_tables=(
+            "stock_daily_qfq", "qfq_backfill_commit", "collection_log",
+        ),
+        value_origin="upstream_qfq",
+    ),
+    "60": FrequencyConfig(
+        frequency="60",
+        fields=MINUTE60_FIELDS,
+        business_key=("trade_date", "bar_time"),
+        hash_fields=MINUTE60_HASH_FIELDS,
+        adjustflag=3,
+        business_table="stock_minute60_raw",
+        log_section="stock_minute60_raw",
+        production_starts=PRODUCTION_STARTS_60,
+        default_start=MINUTE60_DEFAULT_START,
+        pages_per_code=1.0,
+        pages_note=(
+            "60 分钟线单票单页（#346 2026-12-22 单样本 936 行/1 页），"
+            "仅作预检估算"
+        ),
+        write_tables=(
+            "stock_minute60_raw", "stock_minute60_qfq", "qfq_backfill_commit", "collection_log",
+        ),
+        value_origin=None,
+    ),
+    "w": FrequencyConfig(
+        frequency="w",
+        fields=WEEKLY_FIELDS,
+        business_key=("trade_date",),
+        hash_fields=HASH_FIELDS,
+        adjustflag=2,
+        business_table="stock_weekly_qfq",
+        log_section="stock_weekly_qfq",
+        production_starts=PRODUCTION_STARTS,
+        default_start=DEFAULT_START,
+        pages_per_code=1.0,
+        pages_note="周线 payload 校验仅供研究对拍（产品写链已取消来源 B，#380）；本地自算零上游",
+        write_tables=(
+            "stock_weekly_qfq", "qfq_backfill_commit", "collection_log",
+        ),
+        value_origin="upstream_weekly",
+        supports_backfill=False,
+    ),
+}
+
+
+def frequency_config(frequency: str) -> FrequencyConfig:
+    """取频率配置；未知频率抛 ValueError（不静默回落 d）。"""
+    try:
+        return _FREQUENCY_CONFIGS[frequency]
+    except KeyError:
+        raise ValueError(
+            f"不支持的 frequency: {frequency!r}（允许 {', '.join(FREQUENCIES)}）"
+        ) from None
+
+
+def _manifest_config(manifest: dict) -> FrequencyConfig:
+    """manifest → 频率配置；旧 manifest 缺 frequency 字段按日线 `d` 兼容。"""
+    return frequency_config(str(manifest.get("frequency") or DEFAULT_FREQUENCY))
 
 _TZ8 = timezone(timedelta(hours=8))
 _CLOSE = dt_time(15, 0)
@@ -183,6 +311,9 @@ def _canon_row(row: dict) -> dict:
     is_st = row.get("is_st", row.get("isST"))
     return {
         "trade_date": str(row["trade_date"]),
+        "bar_time": (
+            None if row.get("bar_time") is None else str(row.get("bar_time"))
+        ),
         "open": _canon_decimal(row.get("open")),
         "high": _canon_decimal(row.get("high")),
         "low": _canon_decimal(row.get("low")),
@@ -202,11 +333,23 @@ def _canon_row(row: dict) -> dict:
     }
 
 
-def business_hash(rows: Sequence[dict]) -> str:
-    """窗口内业务行的规范哈希；staged 与数据库读回使用同一规范。"""
+def business_hash(
+    rows: Sequence[dict], frequency: str = DEFAULT_FREQUENCY
+) -> str:
+    """窗口内业务行的规范哈希；staged 与数据库读回使用同一规范。
+
+    `frequency` 决定排序键与哈希字段集：60 分钟线按 (trade_date, bar_time)
+    排序并把 bar_time 计入哈希（同日 4 根 bar 归一）；日线（默认）与周线
+    保持 `HASH_FIELDS` 与 trade_date 排序，日线哈希输出不变。
+    """
+    config = frequency_config(frequency)
+
+    def sort_key(row: dict) -> tuple[str, ...]:
+        return tuple(str(row[field]) for field in config.business_key)
+
     payload = [
-        [_canon_row(row)[field] for field in HASH_FIELDS]
-        for row in sorted(rows, key=lambda row: str(row["trade_date"]))
+        [_canon_row(row)[field] for field in config.hash_fields]
+        for row in sorted(rows, key=sort_key)
     ]
     return _sha256_text(
         json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -245,10 +388,23 @@ def validate_qfq_payload(
     raw_rows: Sequence[Sequence[str]],
     mapped_rows: Sequence[dict],
     pages: int,
+    frequency: str = DEFAULT_FREQUENCY,
 ) -> dict:
-    """校验单票完整响应，返回规范化行、哈希与完整性结论。"""
+    """校验单票完整响应，返回规范化行、哈希与完整性结论。
+
+    `frequency` 决定字段集、adjustflag、重复判据与完整性判据（#364，spec #354
+    §2.4/§3）：
+    - d：既有日线口径一字不变（fields=14 列、adjustflag=2、按 date 去重）；
+    - 60：fields=分钟 10 列、adjustflag=3、按 `(trade_date, bar_time)` 去重，
+      完整性 = 分页证明 + `minute60_completeness`（有 bar 交易日 4 根标准收盘时刻；
+      停牌日上游双形态 0 行或返回 bar——0 行由日线 tradestatus=0 确认并披露，
+      不按停牌日无行判缺口；不套用日线 tradestatus 过滤、不臆造窗口外交易日）；
+    - w：周线字段集、adjustflag=2、按周 `date` 去重（T5 复用）。
+    """
+    config = frequency_config(frequency)
+    minute60 = config.frequency == "60"
     errors: list[str] = []
-    expected_fields = list(FIELDS)
+    expected_fields = list(config.fields)
     if list(fields) != expected_fields:
         errors.append(f"fields 不一致: {list(fields)!r}")
     if len(mapped_rows) != len(raw_rows):
@@ -256,7 +412,7 @@ def validate_qfq_payload(
             f"映射行数({len(mapped_rows)})与原始行数({len(raw_rows)})不一致"
         )
     parsed: list[dict] = []
-    seen: set[str] = set()
+    seen: set[Any] = set()
     for index, raw in enumerate(raw_rows):
         if len(raw) != len(fields):
             errors.append(f"第 {index} 行列数 {len(raw)} != fields {len(fields)}")
@@ -265,14 +421,28 @@ def validate_qfq_payload(
         raw_code = str(item.get("code") or "")
         if raw_code.split(".", 1)[-1] != stock_code:
             errors.append(f"第 {index} 行 code={raw_code!r} 与请求 {stock_code} 不一致")
-        if str(item.get("adjustflag") or "") != "2":
-            errors.append(f"第 {index} 行 adjustflag={item.get('adjustflag')!r} != 2")
-        day = str(item.get("date") or "").replace("-", "")
+        if str(item.get("adjustflag") or "") != str(config.adjustflag):
+            errors.append(
+                f"第 {index} 行 adjustflag={item.get('adjustflag')!r}"
+                f" != {config.adjustflag}"
+            )
+        if minute60:
+            bar_time = str(item.get("time") or "")
+            day = bar_time[:8]
+            key: Any = (day, bar_time)
+        else:
+            day = str(item.get("date") or "").replace("-", "")
+            key = day
         if not (start <= day <= end):
             errors.append(f"第 {index} 行日期 {day!r} 不在窗口 {start}~{end}")
-        if day in seen:
-            errors.append(f"第 {index} 行日期 {day!r} 重复")
-        seen.add(day)
+        if key in seen:
+            if minute60:
+                errors.append(
+                    f"第 {index} 行 (trade_date, bar_time)={key!r} 重复"
+                )
+            else:
+                errors.append(f"第 {index} 行日期 {day!r} 重复")
+        seen.add(key)
         parsed.append(item)
 
     mapped: list[dict] = []
@@ -283,10 +453,34 @@ def validate_qfq_payload(
             errors.append(f"映射第 {index} 行 code={code!r} 与请求 {stock_code} 不一致")
         if not (start <= day <= end):
             errors.append(f"映射第 {index} 行日期 {day!r} 不在窗口 {start}~{end}")
+        if minute60 and str(row.get("bar_time") or "")[:8] != day:
+            errors.append(
+                f"映射第 {index} 行 bar_time={row.get('bar_time')!r}"
+                f" 与 trade_date={day!r} 不一致"
+            )
         mapped.append(dict(row))
 
-    mapped.sort(key=lambda row: str(row["trade_date"]))
-    completeness = _completeness(len(mapped), pages)
+    bar_check: dict | None = None
+    if minute60:
+        from .adapters.baostock_adapter import minute60_completeness
+
+        mapped.sort(
+            key=lambda row: (
+                str(row["trade_date"]), str(row.get("bar_time") or "")
+            )
+        )
+        bar_check = minute60_completeness(mapped)
+        page_completeness = _completeness(len(mapped), pages)
+        if not mapped:
+            completeness = "empty"
+        elif page_completeness != "complete" or not bar_check["complete"]:
+            completeness = "unverified"
+        else:
+            completeness = "complete"
+    else:
+        mapped.sort(key=lambda row: str(row["trade_date"]))
+        completeness = _completeness(len(mapped), pages)
+
     if not mapped:
         error_kind = "no_data_for_date"
     elif completeness != "complete":
@@ -297,17 +491,25 @@ def validate_qfq_payload(
         error_kind = None
 
     anchor = str(mapped[-1]["trade_date"]) if mapped else None
-    target_rows = [
-        {
-            **row,
-            "source": source,
-            "value_origin": "upstream_qfq",
-            "qfq_anchor_date": anchor,
-            "adjustment_status": None,
-        }
-        for row in mapped
-    ]
-    target_hash = business_hash(target_rows) if target_rows else business_hash([])
+    if config.frequency == "60":
+        # 60 分钟 raw 事实表无 value_origin/qfq_anchor_date/adjustment_status 列
+        target_rows = [{**row, "source": source} for row in mapped]
+    else:
+        value_origin = config.value_origin or "upstream_qfq"
+        target_rows = [
+            {
+                **row,
+                "source": source,
+                "value_origin": value_origin,
+                "qfq_anchor_date": anchor,
+                "adjustment_status": None,
+            }
+            for row in mapped
+        ]
+    target_hash = (
+        business_hash(target_rows, config.frequency)
+        if target_rows else business_hash([], config.frequency)
+    )
     null_sources = {
         "volume": "volume",
         "amount": "amount",
@@ -320,12 +522,13 @@ def validate_qfq_payload(
         name: sum(1 for row in mapped if row.get(source) in (None, ""))
         for name, source in null_sources.items()
     }
-    return {
+    result = {
         "ok": error_kind is None,
         "error_kind": error_kind,
         "errors": errors,
         "rows": target_rows,
         "count": len(mapped),
+        "frequency": config.frequency,
         "first_date": str(mapped[0]["trade_date"]) if mapped else None,
         "last_date": anchor,
         "anchor": anchor,
@@ -336,10 +539,25 @@ def validate_qfq_payload(
         "null_counts": null_counts,
         "parsed_rows": parsed,
     }
+    if bar_check is not None:
+        result["bar_completeness"] = bar_check
+    return result
 
 
-def _adapter_result(adapter, stock_code: str, start: str, end: str) -> dict:
-    result = adapter.fetch_qfq_daily_result(stock_code, start, end)
+def _adapter_result(
+    adapter,
+    stock_code: str,
+    start: str,
+    end: str,
+    frequency: str = DEFAULT_FREQUENCY,
+) -> dict:
+    """按频率调用适配器逐票完整响应（#364；默认日线保持既有入口）。"""
+    if frequency == "60":
+        result = adapter.fetch_qfq_minute60_result(stock_code, start, end)
+    elif frequency == "w":
+        result = adapter.fetch_weekly_result(stock_code, start, end)
+    else:
+        result = adapter.fetch_qfq_daily_result(stock_code, start, end)
     return {
         "fields": list(result.get("fields") or []),
         "raw_rows": list(result.get("raw_rows") or []),
@@ -370,7 +588,9 @@ def build_manifest(
     backup_dir: str | None = None,
     command: str = TOOL,
     reason: str | None = None,
+    frequency: str = DEFAULT_FREQUENCY,
 ) -> dict:
+    config = frequency_config(frequency)
     codes = list(universe.codes)
     policy = (
         None if throttle == 0
@@ -385,6 +605,7 @@ def build_manifest(
         "command": command,
         "run_id": run_id,
         "created_at": created_at.isoformat(timespec="seconds"),
+        "frequency": config.frequency,
         "db_identity": db_id,
         "start": start,
         "end": end,
@@ -395,9 +616,10 @@ def build_manifest(
         "selected_count": len(codes),
         "limited": limit is not None,
         "limit": limit,
-        "fields": list(FIELDS),
-        "fields_text": FIELDS_TEXT,
-        "adjustflag": 2,
+        "fields": list(config.fields),
+        "fields_text": ",".join(config.fields),
+        "business_key": list(config.business_key),
+        "adjustflag": config.adjustflag,
         "throttle": throttle,
         "throttle_policy": policy_payload,
         "throttle_history": [{
@@ -417,17 +639,29 @@ def build_manifest(
 
 
 def validate_manifest_for_resume(
-    manifest: dict, *, db_id: str, command: str = TOOL
+    manifest: dict, *, db_id: str, command: str = TOOL,
+    frequency: str | None = None,
 ) -> None:
+    """resume 前校验 manifest 身份（含 frequency 与按频率的 fields 字段集）。
+
+    旧 manifest 缺 `frequency` 字段时按 `d` 兼容（仅当日线字段集匹配时通过）；
+    `frequency` 显式给出时须与 manifest 精确一致，不匹配直接 ValueError。
+    """
     if manifest.get("schema_version") not in (1, 2):
         raise ValueError("manifest schema_version 不兼容")
+    manifest_frequency = manifest.get("frequency", DEFAULT_FREQUENCY)
+    config = frequency_config(str(manifest_frequency))
+    if frequency is not None and frequency != config.frequency:
+        raise ValueError(
+            f"manifest frequency={config.frequency!r} 与请求 {frequency!r} 不一致"
+        )
     if manifest.get("throttle_policy") is not None:
         ThrottlePolicy.from_dict(manifest["throttle_policy"])
     if manifest.get("command") != command:
         raise ValueError(f"manifest command={manifest.get('command')!r} 不是 {command}")
     if manifest.get("db_identity") != db_id:
         raise ValueError("目标数据库 db_identity 与 manifest 不一致")
-    if manifest.get("fields") != list(FIELDS):
+    if manifest.get("fields") != list(config.fields):
         raise ValueError("manifest fields 与当前实现不一致")
     if manifest.get("hash_algorithm") != "sha256-canonical-v1":
         raise ValueError("manifest hash_algorithm 不兼容")
@@ -522,10 +756,16 @@ def _append_jsonl(path: Path, payload: dict) -> None:
 
 
 def _report_dir(
-    report_dir: str | None, start: str, end: str, command: str = TOOL
+    report_dir: str | None,
+    start: str,
+    end: str,
+    command: str = TOOL,
+    frequency: str = DEFAULT_FREQUENCY,
 ) -> Path:
     if report_dir:
         return Path(report_dir)
+    if frequency != DEFAULT_FREQUENCY:
+        return Path("files") / f"{command}_{frequency}_{start}_{end}"
     return Path("files") / f"{command}_{start}_{end}"
 
 
@@ -559,12 +799,19 @@ def _write_state(report: Path, stock_code: str, **payload) -> dict:
     return state
 
 
-def _load_staged(report: Path, stock_code: str) -> dict:
+def _load_staged(
+    report: Path, stock_code: str, *, frequency: str = DEFAULT_FREQUENCY
+) -> dict:
     directory = _stock_dir(report, stock_code)
     response = _read_json_gz(directory / "response.json.gz")
     validation = _read_json(directory / "validation.json")
     if response.get("stock_code") != stock_code:
         raise ValueError("暂存股票代码不一致")
+    validation_frequency = validation.get("frequency", DEFAULT_FREQUENCY)
+    if validation_frequency != frequency:
+        raise ValueError(
+            f"暂存频率 {validation_frequency!r} 与当前运行 {frequency!r} 不一致"
+        )
     if response.get("response_sha256") != validation.get("response_sha256"):
         raise ValueError("暂存响应哈希不一致")
     computed = response_sha256(
@@ -582,6 +829,7 @@ def _load_staged(report: Path, stock_code: str) -> dict:
         raw_rows=response.get("raw_rows") or [],
         mapped_rows=response.get("mapped_rows") or [],
         pages=int(response.get("pages") or 0),
+        frequency=frequency,
     )
     if not result["ok"]:
         raise ValueError(f"暂存响应复验失败: {result['error_kind']}")
@@ -603,6 +851,7 @@ def _preflight(
     db = database_name(conn)
     test_db = _is_test_database(db)
     refresh = manifest.get("command") == REFRESH_TOOL
+    config = _manifest_config(manifest)
     checks: list[dict] = []
 
     def check(name: str, ok: bool, detail: Any = None) -> None:
@@ -633,18 +882,19 @@ def _preflight(
         )
         check(
             "production_start",
-            manifest.get("start") in PRODUCTION_STARTS,
+            manifest.get("start") in config.production_starts,
             manifest.get("start"),
         )
 
     with conn.cursor() as cur:
         if refresh:
             cur.execute(
-                "SELECT max(trade_date) FROM stock_daily_qfq WHERE stock_code=%s",
+                f"SELECT max(trade_date) FROM {config.business_table}"
+                " WHERE stock_code=%s",
                 (manifest["codes"][0],),
             )
         else:
-            cur.execute("SELECT max(trade_date) FROM stock_daily_qfq")
+            cur.execute(f"SELECT max(trade_date) FROM {config.business_table}")
         qfq_max = cur.fetchone()[0]
     conn.commit()
     check("qfq_max_date", qfq_max is None or qfq_max <= manifest["end"], qfq_max)
@@ -662,6 +912,7 @@ def _preflight(
     payload = {
         "run_id": manifest["run_id"],
         "run_mode": run_mode,
+        "frequency": config.frequency,
         "checkpoints": state_counts,
         "target_db": db,
         "test_db": test_db,
@@ -674,10 +925,12 @@ def _preflight(
         "qfq_max_date": qfq_max,
         "request_estimate": {
             "logical_queries": manifest["selected_count"],
-            "pages_estimate": round(manifest["selected_count"] * 2.2, 1),
-            "note": "按 #208 的 20 只样本线性估算，不代表全市场工期或 TPS",
+            "pages_estimate": round(
+                manifest["selected_count"] * config.pages_per_code, 1
+            ),
+            "note": config.pages_note,
         },
-        "write_tables": ["stock_daily_qfq", "qfq_backfill_commit", "collection_log"],
+        "write_tables": list(config.write_tables),
         "max_runtime_seconds": manifest.get("max_runtime_seconds"),
         "backup_dir": backup_dir,
         "throttle_policy": (
@@ -748,13 +1001,19 @@ def _commit_stock(
     staged: dict,
     source: str,
 ) -> dict:
+    config = _manifest_config(manifest)
+    frequency = config.frequency
     target_rows = staged["rows"]
     target_hash = staged["target_hash"]
     anchor = staged["anchor"]
     directory = _stock_dir(report, stock_code)
-    pre_rows = select_qfq_business_rows(conn, stock_code, start, end)
-    pre_hash = business_hash(pre_rows)
+    pre_rows = select_qfq_business_rows(
+        conn, stock_code, start, end, frequency=frequency
+    )
+    pre_hash = business_hash(pre_rows, frequency)
     refresh = manifest.get("command") == REFRESH_TOOL
+    refresh_daily = refresh and frequency == "d"
+    minute60_derivation: dict[str, Any] | None = None
     pending_cleared = 0
     state = _write_state(
         report, stock_code, state="committing", run_id=manifest["run_id"],
@@ -767,7 +1026,7 @@ def _commit_stock(
             with conn.cursor() as cur:
                 lock_qfq_stock(cur, stock_code)
                 cur.execute(
-                    "SELECT max(trade_date) FROM stock_daily_qfq"
+                    f"SELECT max(trade_date) FROM {config.business_table}"
                     " WHERE stock_code=%s",
                     (stock_code,),
                 )
@@ -777,10 +1036,12 @@ def _commit_stock(
                         f"库内 {stock_code} 最新日期 {latest} 晚于 end={end}；"
                         "禁止用旧窗口覆盖较新事实"
                     )
-            pre_rows = select_qfq_business_rows(conn, stock_code, start, end)
-            pre_hash = business_hash(pre_rows)
+            pre_rows = select_qfq_business_rows(
+                conn, stock_code, start, end, frequency=frequency
+            )
+            pre_hash = business_hash(pre_rows, frequency)
             with conn.cursor() as cur:
-                if refresh:
+                if refresh_daily:
                     cur.execute(
                         "SELECT count(*) FROM stock_daily_qfq"
                         " WHERE stock_code=%s AND adjustment_status IS NOT NULL",
@@ -790,10 +1051,10 @@ def _commit_stock(
                 cur.execute(
                     "SELECT target_hash, window_start, window_end"
                     " FROM qfq_backfill_commit"
-                    " WHERE stock_code=%s AND run_id<>%s"
+                    " WHERE stock_code=%s AND run_id<>%s AND frequency=%s"
                     " AND window_start=%s AND window_end=%s"
                     " ORDER BY committed_at DESC LIMIT 1",
-                    (stock_code, manifest["run_id"], start, end),
+                    (stock_code, manifest["run_id"], frequency, start, end),
                 )
                 other = cur.fetchone()
             if (
@@ -811,19 +1072,30 @@ def _commit_stock(
             state["pending_cleared"] = pending_cleared
             _write_json(directory / "state.json", state)
             with conn.cursor() as cur:
-                if refresh:
+                if refresh_daily:
                     cleared = clear_qfq_pending(cur, stock_code)
                     if cleared != pending_cleared:
                         raise ValueError(
                             f"pending 清除数不一致: {cleared} != {pending_cleared}"
                         )
-                replace_daily_qfq_rows(
-                    cur, stock_code, start, end, target_rows, source, anchor=anchor
-                )
+                if frequency == "d":
+                    replace_daily_qfq_rows(
+                        cur, stock_code, start, end, target_rows, source,
+                        anchor=anchor,
+                    )
+                elif frequency == "60":
+                    replace_minute60_raw_rows(
+                        cur, stock_code, start, end, target_rows, source
+                    )
+                else:
+                    raise ValueError(
+                        f"qfq 提交不支持 frequency={frequency!r}"
+                    )
                 insert_qfq_commit(
                     cur,
                     run_id=manifest["run_id"],
                     stock_code=stock_code,
+                    frequency=frequency,
                     target_hash=target_hash,
                     pre_hash=pre_hash,
                     rows=len(target_rows),
@@ -833,8 +1105,15 @@ def _commit_stock(
                     window_start=start,
                     window_end=end,
                 )
-            post_rows = select_qfq_business_rows(conn, stock_code, start, end)
-            post_hash = business_hash(post_rows)
+                if frequency == "60":
+                    from .minute60_qfq import derive_minute60_qfq_rows
+                    minute60_derivation = derive_minute60_qfq_rows(
+                        cur, stock_code, start, end, replace_window=refresh
+                    )
+            post_rows = select_qfq_business_rows(
+                conn, stock_code, start, end, frequency=frequency
+            )
+            post_hash = business_hash(post_rows, frequency)
             if post_hash != target_hash:
                 raise ValueError(
                     f"提交后业务哈希不一致: {post_hash} != {target_hash}"
@@ -849,7 +1128,7 @@ def _commit_stock(
             ):
                 raise ValueError("提交后首末日期不一致")
             ledger = select_qfq_commit(
-                conn, manifest["run_id"], stock_code
+                conn, manifest["run_id"], stock_code, frequency=frequency
             )
             if ledger is None:
                 raise ValueError("提交台账缺失")
@@ -876,6 +1155,8 @@ def _commit_stock(
         "anchor_date": anchor,
         "pending_cleared": pending_cleared,
         "committed_at": datetime.now(_UTC).isoformat(timespec="seconds"),
+        **({"minute60_qfq": minute60_derivation}
+           if minute60_derivation is not None else {}),
     })
     _write_state(
         report, stock_code, state="committed", run_id=manifest["run_id"],
@@ -886,7 +1167,7 @@ def _commit_stock(
     record_collection(
         conn,
         trade_date=end,
-        section="stock_daily_qfq",
+        section=config.log_section,
         status="ok",
         source=source,
         rows=len(target_rows),
@@ -905,6 +1186,7 @@ def _commit_stock(
         "target_hash": target_hash,
         "anchor": anchor,
         "pending_cleared": pending_cleared,
+        "minute60_qfq": minute60_derivation,
     }
 
 
@@ -919,9 +1201,14 @@ def _recover_committing(
     state: dict,
     source: str,
 ) -> dict:
-    post_rows = select_qfq_business_rows(conn, stock_code, start, end)
-    post_hash = business_hash(post_rows)
-    ledger = select_qfq_commit(conn, manifest["run_id"], stock_code)
+    frequency = _manifest_config(manifest).frequency
+    post_rows = select_qfq_business_rows(
+        conn, stock_code, start, end, frequency=frequency
+    )
+    post_hash = business_hash(post_rows, frequency)
+    ledger = select_qfq_commit(
+        conn, manifest["run_id"], stock_code, frequency=frequency
+    )
     target_hash = state.get("target_hash")
     if ledger is not None and ledger["target_hash"] == target_hash == post_hash:
         _write_json(_stock_dir(report, stock_code) / "commit.json", {
@@ -956,7 +1243,7 @@ def _recover_committing(
             "pending_cleared": state.get("pending_cleared"),
         }
     if ledger is None and post_hash == state.get("pre_hash"):
-        staged = _load_staged(report, stock_code)
+        staged = _load_staged(report, stock_code, frequency=frequency)
         if staged["target_hash"] != target_hash:
             raise ValueError("暂存目标哈希与 committing 状态不一致")
         return _commit_stock(
@@ -1083,13 +1370,16 @@ def _error(msg: str, *, kind: str | None = None, **extra) -> dict:
 
 
 def _load_resume_plan(
-    report: Path, *, db_id: str, command: str = TOOL
+    report: Path, *, db_id: str, command: str = TOOL,
+    frequency: str | None = None,
 ) -> dict:
     manifest_path = report / "manifest.json"
     if not manifest_path.exists():
         raise ValueError(f"resume 缺少 manifest: {manifest_path}")
     manifest = _read_json(manifest_path)
-    validate_manifest_for_resume(manifest, db_id=db_id, command=command)
+    validate_manifest_for_resume(
+        manifest, db_id=db_id, command=command, frequency=frequency
+    )
     return manifest
 
 
@@ -1110,7 +1400,7 @@ def _run_qfq_operation(
     *,
     all_market: bool = False,
     codes: str | Sequence[str] | None = None,
-    start: str = DEFAULT_START,
+    start: str | None = None,
     end: str | None = None,
     report_dir: str | None = None,
     throttle: float | None = None,
@@ -1126,15 +1416,36 @@ def _run_qfq_operation(
     reason: str | None = None,
     migrate_throttle: bool = False,
     allow_full_history_test: bool = False,
+    frequency: str | None = None,
 ) -> dict:
     """执行 qfq 初始化或单票恢复；返回结构化结果，不抛业务异常。"""
     refresh = operation == REFRESH_TOOL
+    if frequency is not None and frequency not in FREQUENCIES:
+        return _error(
+            f"不支持的 frequency: {frequency!r}（允许 {', '.join(FREQUENCIES)}）",
+            kind="invalid_args",
+        )
+    if frequency is not None:
+        config = frequency_config(frequency)
+        if not refresh and not config.supports_backfill:
+            return _error(
+                f"qfq-backfill 不支持 --frequency {frequency}：周线不建 raw 事实表、"
+                "不做历史回填（ADR 0030 §1）；混合隔离票刷新请用 "
+                "qfq-refresh --frequency w",
+                kind="unsupported",
+            )
+    if refresh and frequency not in (None, "d", "60"):
+        return _error(
+            f"qfq-refresh --frequency {frequency} 由 run_frequency_refresh 分派承接"
+            "（周线走 run_weekly_refresh），不进入本日线回填操作",
+            kind="unsupported",
+        )
     params = {
         "all": all_market, "codes": codes if isinstance(codes, str) else None,
         "start": start, "end": end, "report_dir": report_dir,
         "throttle": throttle, "max_runtime_seconds": max_runtime_seconds,
         "limit": limit, "resume": resume, "reason": reason,
-        "migrate_throttle": migrate_throttle,
+        "migrate_throttle": migrate_throttle, "frequency": frequency,
     }
     code_list = _normalize_codes(codes)
     if migrate_throttle and not resume:
@@ -1144,7 +1455,9 @@ def _run_qfq_operation(
     if resume:
         if (
             all_market or code_list is not None or limit is not None
-            or end is not None or start != DEFAULT_START or throttle is not None
+            or end is not None
+            or (start is not None and start != DEFAULT_START)
+            or throttle is not None
             or backup_dir is not None
         ):
             return _error(
@@ -1201,13 +1514,29 @@ def _run_qfq_operation(
             assert report_dir is not None
             report = Path(report_dir)
             try:
-                manifest = _load_resume_plan(report, db_id=db_id, command=operation)
+                manifest = _load_resume_plan(
+                    report, db_id=db_id, command=operation, frequency=frequency
+                )
             except (OSError, ValueError) as exc:
                 return _error(str(exc), kind="manifest_mismatch")
+            config = _manifest_config(manifest)
+            if refresh and config.frequency not in ("d", "60"):
+                return _error(
+                    f"qfq-refresh --frequency {config.frequency} 由 "
+                    "run_frequency_refresh 分派承接（周线走 run_weekly_refresh），"
+                    "不进入本 qfq 回填操作",
+                    kind="unsupported",
+                )
+            if not refresh and not config.supports_backfill:
+                return _error(
+                    "qfq-backfill 不支持 --frequency w：周线不建 raw 事实表、"
+                    "不做历史回填（ADR 0030 §1）",
+                    kind="unsupported",
+                )
             start_d = manifest["start"]
             end_d = manifest["end"]
             if (
-                refresh and test_db and adapters is None
+                refresh and config.frequency == "d" and test_db and adapters is None
                 and _refresh_window_over_limit(start_d, end_d)
             ):
                 needs_fetch = any(
@@ -1231,12 +1560,18 @@ def _run_qfq_operation(
                 )
             if not test_db and refresh and not manifest.get("reason"):
                 return _error("生产 refresh 缺少 reason", kind="invalid_args")
-            if not test_db and start_d not in PRODUCTION_STARTS:
-                return _error(
-                    f"生产初始化 --start 只允许 {DEFAULT_START}（默认）"
-                    f" 或 {FULL_HISTORY_START}（全历史扩展）",
-                    kind="invalid_args",
-                )
+            if not test_db and start_d not in config.production_starts:
+                if config.frequency == "d":
+                    message = (
+                        f"生产初始化 --start 只允许 {DEFAULT_START}（默认）"
+                        f" 或 {FULL_HISTORY_START}（全历史扩展）"
+                    )
+                else:
+                    message = (
+                        f"生产初始化 --frequency {config.frequency} --start 只允许 "
+                        + " / ".join(config.production_starts)
+                    )
+                return _error(message, kind="invalid_args")
             if not test_db and not manifest.get("backup_dir"):
                 return _error("生产 resume 缺少备份位置", kind="backup_required")
             if not test_db and manifest.get("max_runtime_seconds") is None:
@@ -1254,14 +1589,19 @@ def _run_qfq_operation(
                     return _error(str(exc), kind="manifest_mismatch")
                 _write_json(report / "manifest.json", manifest)
         else:
+            config = frequency_config(frequency or DEFAULT_FREQUENCY)
+            requested_start = (
+                start if start is not None else config.default_start
+            )
             try:
                 end_d = resolve_end(end, now=now)
-                start_d = normalize_date(start)
+                start_d = normalize_date(requested_start)
             except ValueError as exc:
                 return _error(str(exc), kind="invalid_args")
             if start_d > end_d:
                 return _error(f"start({start_d}) 晚于 end({end_d})", kind="invalid_args")
-            if refresh and test_db and adapters is None and not allow_full_history_test:
+            if (refresh and test_db and adapters is None and not allow_full_history_test
+                    and config.frequency == "d"):
                 if _refresh_window_over_limit(start_d, end_d):
                     return _error(
                         "真实上游 refresh 测试窗口不得超过 183 个自然日；"
@@ -1272,12 +1612,18 @@ def _run_qfq_operation(
                 return _error("--codes 只允许 qstock_test*", kind="test_db_required")
             if not test_db and limit is not None:
                 return _error("--limit 只允许 qstock_test*", kind="test_db_required")
-            if not test_db and start_d not in PRODUCTION_STARTS:
-                return _error(
-                    f"生产初始化 --start 只允许 {DEFAULT_START}（默认）"
-                    f" 或 {FULL_HISTORY_START}（全历史扩展）",
-                    kind="invalid_args",
-                )
+            if not test_db and start_d not in config.production_starts:
+                if config.frequency == "d":
+                    message = (
+                        f"生产初始化 --start 只允许 {DEFAULT_START}（默认）"
+                        f" 或 {FULL_HISTORY_START}（全历史扩展）"
+                    )
+                else:
+                    message = (
+                        f"生产初始化 --frequency {config.frequency} --start 只允许 "
+                        + " / ".join(config.production_starts)
+                    )
+                return _error(message, kind="invalid_args")
             if not test_db and not backup_dir:
                 return _error("生产初始化必须提供 --backup-dir", kind="backup_required")
             if all_market:
@@ -1318,8 +1664,12 @@ def _run_qfq_operation(
                 backup_dir=backup_dir,
                 command=operation,
                 reason=reason.strip() if reason else None,
+                frequency=config.frequency,
             )
-            report = _report_dir(report_dir, start_d, end_d, command=operation)
+            report = _report_dir(
+                report_dir, start_d, end_d, command=operation,
+                frequency=config.frequency,
+            )
             try:
                 _prepare_new_report_dir(report)
             except (OSError, ValueError) as exc:
@@ -1347,15 +1697,21 @@ def _run_qfq_operation(
         codes_all = list(manifest["codes"])
         if backup_dir and not resume:
             try:
-                from .qfq_backup import backup_qfq
+                # #367：按频率备份（d=既有日线 schema 1；60=raw+qfq schema 2），
+                # 不再让 60 分钟运行用日线-only 备份冒充 minute60 已备份。
+                from .qfq_backup import backup_frequency
 
-                backup_path = Path(backup_dir) / f"qfq_backup_{manifest['run_id']}.json.gz"
-                backup = backup_qfq(
-                    conn, backup_path, stock_codes=codes_all,
-                    run_id=manifest["run_id"],
+                suffix = "" if config.frequency == "d" else f"__{config.frequency}"
+                backup_path = Path(backup_dir) / (
+                    f"qfq_backup_{manifest['run_id']}{suffix}.json.gz"
+                )
+                backup = backup_frequency(
+                    conn, backup_path, frequency=config.frequency,
+                    stock_codes=codes_all, run_id=manifest["run_id"],
                 )
                 _write_json(Path(backup_dir) / "backup.json", {
                     **backup, "run_id": manifest["run_id"],
+                    "frequency": config.frequency,
                 })
             except Exception as exc:  # noqa: BLE001 - 备份失败必须先于第一次写入停止
                 return _error(
@@ -1371,6 +1727,7 @@ def _run_qfq_operation(
 
         adapter = adapters[0] if adapters else _default_adapter()
         source = getattr(adapter, "name", "baostock")
+        frequency = config.frequency
         started = time.monotonic()
         total = len(codes_all)
         previous_summary: dict = {}
@@ -1384,6 +1741,7 @@ def _run_qfq_operation(
         failed_rows: list[dict] = []
         failures: dict[str, dict] = {}
         committed_hashes: list[dict] = []
+        minute60_derivations: list[dict] = []
         requests = int(previous_summary.get("requests") or 0)
         pages_total = int(previous_summary.get("pages") or 0)
         actions_total = int(previous_summary.get("protocol_actions") or 0)
@@ -1410,8 +1768,10 @@ def _run_qfq_operation(
             try:
                 if state_name == "committed":
                     stage = "committed"
-                    post_rows = select_qfq_business_rows(conn, stock_code, start_d, end_d)
-                    if business_hash(post_rows) != state.get("target_hash"):
+                    post_rows = select_qfq_business_rows(
+                        conn, stock_code, start_d, end_d, frequency=frequency
+                    )
+                    if business_hash(post_rows, frequency) != state.get("target_hash"):
                         raise ValueError("committed 状态与库内业务哈希不一致")
                     conn.commit()
                     skipped += 1
@@ -1450,13 +1810,20 @@ def _run_qfq_operation(
                     continue
                 if state_name == "fetched_valid":
                     stage = "committing"
-                    staged = _load_staged(report, stock_code)
+                    staged = _load_staged(
+                        report, stock_code, frequency=frequency
+                    )
                     result = _commit_stock(
                         conn, report=report, manifest=manifest,
                         stock_code=stock_code, start=start_d, end=end_d,
                         staged=staged, source=source,
                     )
                     committed += 1
+                    if result.get("minute60_qfq") is not None:
+                        minute60_derivations.append({
+                            "stock_code": stock_code,
+                            "result": result["minute60_qfq"],
+                        })
                     committed_hashes.append({
                         "stock_code": stock_code,
                         "rows": result["rows"],
@@ -1474,7 +1841,9 @@ def _run_qfq_operation(
                 before = _budget_total(budget_provider)
                 fetch_started = time.monotonic()
                 try:
-                    payload = _adapter_result(adapter, stock_code, start_d, end_d)
+                    payload = _adapter_result(
+                        adapter, stock_code, start_d, end_d, frequency=frequency
+                    )
                 except BaostockBudgetExhausted as exc:
                     stopped = "budget"
                     failures[stock_code] = _failure(
@@ -1567,7 +1936,7 @@ def _run_qfq_operation(
                     stock_code=stock_code, start=start_d, end=end_d,
                     source=source, fields=payload["fields"],
                     raw_rows=payload["raw_rows"], mapped_rows=payload["rows"],
-                    pages=payload["pages"],
+                    pages=payload["pages"], frequency=frequency,
                 )
                 _write_json_gz(_stock_dir(report, stock_code) / "response.json.gz", {
                     "stock_code": stock_code,
@@ -1582,6 +1951,7 @@ def _run_qfq_operation(
                 })
                 _write_json(_stock_dir(report, stock_code) / "validation.json", {
                     "stock_code": stock_code, "start": start_d, "end": end_d,
+                    "frequency": frequency,
                     "source": source, "ok": validation["ok"],
                     "error_kind": validation["error_kind"],
                     "errors": validation["errors"],
@@ -1594,6 +1964,10 @@ def _run_qfq_operation(
                     "response_sha256": validation["response_sha256"],
                     "target_hash": validation["target_hash"],
                     "null_counts": validation["null_counts"],
+                    **(
+                        {"bar_completeness": validation["bar_completeness"]}
+                        if "bar_completeness" in validation else {}
+                    ),
                 })
                 _log_request(
                     report, stock_code=stock_code, start=start_d, end=end_d,
@@ -1630,6 +2004,11 @@ def _run_qfq_operation(
                     staged=validation, source=source,
                 )
                 committed += 1
+                if result.get("minute60_qfq") is not None:
+                    minute60_derivations.append({
+                        "stock_code": stock_code,
+                        "result": result["minute60_qfq"],
+                    })
                 committed_hashes.append({
                     "stock_code": stock_code,
                     "rows": result["rows"],
@@ -1725,6 +2104,11 @@ def _run_qfq_operation(
         else:
             status = "partial_error"
             stage = "limited" if manifest.get("limited") else "partial"
+        minute60_summary = None
+        if frequency == "60":
+            from .minute60_qfq import _aggregate_derivation
+
+            minute60_summary = _aggregate_derivation(minute60_derivations)
         summary = {
             "status": status,
             "stage": stage,
@@ -1766,6 +2150,8 @@ def _run_qfq_operation(
             ),
             "throttle_history": manifest.get("throttle_history") or [],
             **({"reason": manifest.get("reason")} if refresh else {}),
+            **({"minute60_qfq": minute60_summary}
+               if minute60_summary is not None else {}),
             "excluded": list(manifest.get("excluded") or []),
         }
         _write_json(report / "summary.json", summary)
@@ -1796,7 +2182,7 @@ def run_qfq_backfill(
     *,
     all_market: bool = False,
     codes: str | Sequence[str] | None = None,
-    start: str = DEFAULT_START,
+    start: str | None = None,
     end: str | None = None,
     report_dir: str | None = None,
     throttle: float | None = None,
@@ -1809,6 +2195,7 @@ def run_qfq_backfill(
     budget_provider: Callable[[], dict | None] | None = None,
     progress: Callable[[dict], None] | None = None,
     migrate_throttle: bool = False,
+    frequency: str | None = None,
 ) -> dict:
     return _run_qfq_operation(
         all_market=all_market, codes=codes, start=start, end=end,
@@ -1816,7 +2203,7 @@ def run_qfq_backfill(
         max_runtime_seconds=max_runtime_seconds, limit=limit, resume=resume,
         backup_dir=backup_dir, adapters=adapters, now=now,
         budget_provider=budget_provider, progress=progress,
-        migrate_throttle=migrate_throttle,
+        migrate_throttle=migrate_throttle, frequency=frequency,
     )
 
 

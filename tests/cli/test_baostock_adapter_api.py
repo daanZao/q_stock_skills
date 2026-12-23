@@ -273,3 +273,159 @@ def test_proxy_failure_is_not_retried_again_by_fallback(monkeypatch, tmp_path):
     assert api.calls == 1
     assert exc.value.attempted[0]["attempts"] == 1
     assert exc.value.attempted[0]["failure_kind"] == "connection"
+
+
+def test_minute60_and_weekly_result_shape_matches_qfq_daily_result(
+    monkeypatch, tmp_path
+):
+    class ShapeApi(FakeApi):
+        def fetch_daily(self, code, start, end, *, fields, adjustflag):
+            return QueryResult(
+                fields=["date", "code"],
+                rows=[["2026-01-05", "sh.600519"]],
+                pages=1,
+            )
+
+        def fetch_history(
+            self, code, start, end, *, fields, frequency, adjustflag
+        ):
+            return QueryResult(
+                fields=["time"], rows=[["20260105103000000"]], pages=1
+            )
+
+    _install_api(monkeypatch, tmp_path, ShapeApi())
+    adapter = module.BaostockAdapter()
+
+    daily = adapter.fetch_qfq_daily_result("600519", "20260105", "20260105")
+    minute = adapter.fetch_qfq_minute60_result(
+        "600519", "20260105", "20260105"
+    )
+    weekly = adapter.fetch_weekly_result("600519", "20260105", "20260109")
+
+    keys = {"fields", "raw_rows", "rows", "pages"}
+    assert set(daily) == keys
+    assert set(minute) == keys
+    assert set(weekly) == keys
+    for result in (minute, weekly):
+        assert isinstance(result["fields"], list)
+        assert isinstance(result["raw_rows"], list)
+        assert isinstance(result["rows"], list)
+        assert isinstance(result["pages"], int)
+
+
+def test_fetch_qfq_minute60_result_requests_frequency60_adjustflag3(
+    monkeypatch, tmp_path
+):
+    class MinuteApi(FakeApi):
+        def fetch_history(
+            self, code, start, end, *, fields, frequency, adjustflag
+        ):
+            self.history_call = (code, start, end, fields, frequency, adjustflag)
+            return QueryResult(
+                fields=module._MINUTE60_FIELDS.split(","),
+                rows=[
+                    [
+                        "2026-01-05", "20260105103000000", "sh.600519",
+                        "10.0", "10.2", "9.9", "10.1", "3000", "30500", "3",
+                    ],
+                    [
+                        "2026-01-05", "20260105113000000", "sh.600519",
+                        "10.1", "10.3", "10.0", "10.2", "3200", "32640", "3",
+                    ],
+                ],
+                pages=1,
+            )
+
+    api = MinuteApi()
+    _install_api(monkeypatch, tmp_path, api)
+
+    result = module.BaostockAdapter().fetch_qfq_minute60_result(
+        "600519", "20260105", "20260105"
+    )
+
+    assert api.history_call == (
+        "sh.600519",
+        "20260105",
+        "20260105",
+        "date,time,code,open,high,low,close,volume,amount,adjustflag",
+        "60",
+        "3",
+    )
+    assert result["fields"] == module._MINUTE60_FIELDS.split(",")
+    assert len(result["raw_rows"]) == 2
+    assert result["pages"] == 1
+    first = result["rows"][0]
+    assert first["stock_code"] == "600519"
+    assert first["trade_date"] == "20260105"
+    assert first["bar_time"] == "20260105103000000"
+    assert first["close"] == 10.1
+    assert first["amount"] == 3.05
+    assert first["volume"] == 3000
+    assert first["preclose"] is None
+    assert first["turnover_rate"] is None
+    assert first["change_percent"] is None
+    assert first["tradestatus"] is None
+    assert first["isST"] is None
+
+
+def test_fetch_weekly_result_requests_frequency_w_adjustflag2(monkeypatch, tmp_path):
+    class WeeklyApi(FakeApi):
+        def fetch_history(
+            self, code, start, end, *, fields, frequency, adjustflag
+        ):
+            self.history_call = (code, start, end, fields, frequency, adjustflag)
+            return QueryResult(
+                fields=module._WEEKLY_FIELDS.split(","),
+                rows=[[
+                    "2026-01-09", "sh.600519",
+                    "1500.0", "1520.0", "1480.0", "1510.5",
+                    "45000", "68000000", "2", "1.25", "3.75",
+                ]],
+                pages=1,
+            )
+
+    api = WeeklyApi()
+    _install_api(monkeypatch, tmp_path, api)
+
+    result = module.BaostockAdapter().fetch_weekly_result(
+        "600519", "20260101", "20260109"
+    )
+
+    assert api.history_call == (
+        "sh.600519",
+        "20260101",
+        "20260109",
+        module._WEEKLY_FIELDS,
+        "w",
+        "2",
+    )
+    assert result["fields"] == module._WEEKLY_FIELDS.split(",")
+    assert len(result["raw_rows"]) == 1
+    assert result["pages"] == 1
+    (row,) = result["rows"]
+    assert row["stock_code"] == "600519"
+    assert row["trade_date"] == "20260109"
+    assert row["close"] == 1510.5
+    assert row["volume"] == 45000
+    assert row["amount"] == 6800.0
+    assert row["turnover_rate"] == 1.25
+    assert row["change_percent"] == 3.75
+    assert row["preclose"] is None
+    assert row["tradestatus"] is None
+    assert row["isST"] is None
+
+
+def test_minute60_and_weekly_results_reject_bse_before_api(monkeypatch, tmp_path):
+    class NoCallApi(FakeApi):
+        def fetch_history(self, *args, **kwargs):
+            raise AssertionError("北交所应在触达上游前拒绝")
+
+    _install_api(monkeypatch, tmp_path, NoCallApi())
+    adapter = module.BaostockAdapter()
+
+    for call in (
+        lambda: adapter.fetch_qfq_minute60_result("920001", "20260105", "20260109"),
+        lambda: adapter.fetch_weekly_result("920001", "20260105", "20260109"),
+    ):
+        with pytest.raises(module.FetchError, match="北交所"):
+            call()

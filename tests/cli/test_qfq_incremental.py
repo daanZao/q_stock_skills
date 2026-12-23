@@ -79,6 +79,7 @@ def test_daily_increment_appends_existing_and_initializes_new_listing(pg_test):
     assert result["status"] == "ok", result
     assert result["appended"] == 1
     assert result["new_initialized"] == 1
+    assert result["history_changed_stock_codes"] == ["000603"]
     existing = query_daily_qfq("600519", start="20240101", end="20240104")
     assert existing["count"] == 2
     assert [row["value_origin"] for row in existing["rows"]] == [

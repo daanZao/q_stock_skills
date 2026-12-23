@@ -214,7 +214,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
   ```
 
 - **结果判断**：核对 manifest、响应/业务哈希、`qfq_backfill_commit`、实际锚日期与 pending；归档完成不等于可用 qfq 覆盖完整。
-- **详细手册**：[qfq 初始化、续跑与人工刷新](qfq-cli-design.md)。
+- **详细手册**：[qfq 初始化、续跑与人工刷新](qfq-cli-design.md)、[多频率 K 线 CLI 手册（60 分钟线 / 周线，ADR 0030）](minute-weekly-qfq-cli.md)。
 
 #### `restore-backup` / `restore-verify`：数据库备份恢复与保真验收
 
@@ -228,7 +228,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
     .venv/bin/qstock-scheduler restore-verify --report-dir files/restore-acceptance --mcp-server .venv/bin/qstock-mcp
   ```
 
-- **结果判断**：核对 32 张现役表定义、固定种子抽样键与整行哈希、8 个保留数据库查询接口的真实 stdio MCP 响应；只有 `restore-report.json` 为 `status="ok"` 才可生成 #250 恢复基线。全程上游请求数为 0。`restore-verify` 不自动派生 DSN，操作者须分别显式提供 `PG_DSN` 给 CLI 与 `MCP_PG_DSN` 给其子 stdio MCP（子进程继承环境）；恢复保真验收不执行生产角色授权。
+- **结果判断**：核对 36 张现役表定义、固定种子抽样键与整行哈希、8 个保留数据库查询接口的真实 stdio MCP 响应；只有 `restore-report.json` 为 `status="ok"` 才可生成 #250 恢复基线。全程上游请求数为 0。`restore-verify` 不自动派生 DSN，操作者须分别显式提供 `PG_DSN` 给 CLI 与 `MCP_PG_DSN` 给其子 stdio MCP（子进程继承环境）；恢复保真验收不执行生产角色授权。多频率 K 线三表随全库备份/恢复与抽样校验（写前全库备份亦用于周线全市场批量，见 [多频率 K 线 CLI 手册](minute-weekly-qfq-cli.md)）。
 - **详细手册**：[数据库备份恢复与恢复保真检查](restore-acceptance-cli.md)。
 
 #### `daily`：个股 raw 单日三源对拍

@@ -21,7 +21,10 @@ from qstock_cli.adapters.baostock_adapter import (
     BaostockAdapter,
     map_astock_daily_rows,
     map_baostock_rows,
+    map_minute60_rows,
     map_stock_basic_rows,
+    map_weekly_rows,
+    minute60_completeness,
 )
 from qstock_core.domain.codes import is_bse_code, to_baostock_code
 from qstock_core.domain.errors import FetchError
@@ -250,3 +253,291 @@ def test_baostock_raw_mapping_preserves_preclose_and_wan_amount():
     assert bar["preclose"] == 104.62
     assert raw["amount"] == 1027.0
     assert bar["amount"] == 1027.0
+
+# --- 60 分钟 / 周线字段串与映射（issue #363，spec #354，ADR 0030） ---
+
+
+def test_minute60_and_weekly_field_strings_match_official_sets():
+    from qstock_cli.adapters.baostock_adapter import (
+        _MINUTE60_FIELDS,
+        _WEEKLY_FIELDS,
+    )
+
+    assert _MINUTE60_FIELDS == (
+        "date,time,code,open,high,low,close,volume,amount,adjustflag"
+    )
+    assert _WEEKLY_FIELDS == (
+        "date,code,open,high,low,close,volume,amount,adjustflag,turn,pctChg"
+    )
+
+
+MINUTE60_FIELDS = (
+    "date,time,code,open,high,low,close,volume,amount,adjustflag".split(",")
+)
+WEEKLY_FIELDS = (
+    "date,code,open,high,low,close,volume,amount,adjustflag,turn,pctChg".split(",")
+)
+
+
+def test_minute60_mapping_field_by_field_with_null_degraded_columns():
+    rows = [[
+        "2026-01-05",
+        "20260105103000000",
+        "sh.600519",
+        "10.1234567891",
+        "10.2",
+        "10.1",
+        "10.15",
+        "3000",
+        "30500",
+        "3",
+    ]]
+    (bar,) = map_minute60_rows(MINUTE60_FIELDS, rows)
+    assert bar == {
+        "stock_code": "600519",
+        "trade_date": "20260105",
+        "bar_time": "20260105103000000",
+        "open": 10.1234567891,
+        "high": 10.2,
+        "low": 10.1,
+        "close": 10.15,
+        "preclose": None,
+        "volume": 3000,  # 上游已是股，不换算（ADR 0008）
+        "amount": 3.05,  # 元 → 万元 ÷10000（ADR 0006）
+        "adjustflag": 3,
+        "turnover_rate": None,
+        "change_percent": None,
+        "tradestatus": None,
+        "isST": None,
+    }
+
+
+def test_minute60_mapping_derives_trade_date_from_time_prefix():
+    """trade_date 取上游 17 位 time 前 8 位，不取 date 列（ADR 0030）。"""
+    rows = [[
+        "2026-01-05",
+        "20260106103000000",
+        "sh.600519",
+        "1", "1", "1", "1", "1", "1", "3",
+    ]]
+    (bar,) = map_minute60_rows(MINUTE60_FIELDS, rows)
+    assert bar["trade_date"] == "20260106"
+    assert bar["bar_time"] == "20260106103000000"
+
+
+def test_minute60_mapping_preserves_all_zero_suspension_bars():
+    """停牌日 4 根全 0 行原样保留（#346 P8 实测），不过滤不臆造。"""
+    rows = [
+        ["2026-01-06", "20260106103000000", "sh.603359",
+         "0", "0", "0", "0", "0", "0", "3"],
+        ["2026-01-06", "20260106113000000", "sh.603359",
+         "0", "0", "0", "0", "0", "0", "3"],
+    ]
+    bars = map_minute60_rows(MINUTE60_FIELDS, rows)
+    assert len(bars) == 2
+    assert [bar["bar_time"] for bar in bars] == [
+        "20260106103000000",
+        "20260106113000000",
+    ]
+    assert all(bar["trade_date"] == "20260106" for bar in bars)
+    assert all(bar["close"] == 0.0 for bar in bars)
+    assert all(bar["volume"] == 0 for bar in bars)
+    assert all(bar["amount"] == 0.0 for bar in bars)
+
+
+def test_minute60_mapping_empty_numeric_cells_are_none():
+    rows = [[
+        "2026-01-07", "20260107103000000", "sh.600519",
+        "10", "10", "10", "10", "", "", "3",
+    ]]
+    (bar,) = map_minute60_rows(MINUTE60_FIELDS, rows)
+    assert bar["volume"] is None
+    assert bar["amount"] is None
+    assert bar["open"] == 10.0
+
+
+def test_weekly_mapping_field_by_field_with_null_degraded_columns():
+    rows = [[
+        "2026-01-09",
+        "sh.600519",
+        "1500.0",
+        "1520.0",
+        "1480.0",
+        "1510.5",
+        "45000",
+        "68000000",
+        "2",
+        "1.25",
+        "3.75",
+    ]]
+    (bar,) = map_weekly_rows(WEEKLY_FIELDS, rows)
+    assert bar == {
+        "stock_code": "600519",
+        "trade_date": "20260109",
+        "open": 1500.0,
+        "high": 1520.0,
+        "low": 1480.0,
+        "close": 1510.5,
+        "preclose": None,
+        "volume": 45000,  # 上游已是股，不换算（ADR 0008）
+        "amount": 6800.0,  # 元 → 万元 ÷10000（ADR 0006）
+        "adjustflag": 2,
+        "turnover_rate": 1.25,  # turn → turnover_rate
+        "change_percent": 3.75,  # pctChg → change_percent
+        "tradestatus": None,
+        "isST": None,
+    }
+
+
+def test_weekly_mapping_preserves_suspended_week_turn_zero():
+    """停牌周上游仍有行且 turn=0（官方文档口径），原样保留不丢弃。"""
+    rows = [[
+        "2025-12-26", "sh.603359",
+        "0", "0", "0", "0", "0", "0", "2", "0", "0",
+    ]]
+    (bar,) = map_weekly_rows(WEEKLY_FIELDS, rows)
+    assert bar["trade_date"] == "20251226"
+    assert bar["turnover_rate"] == 0.0
+    assert bar["change_percent"] == 0.0
+    assert bar["volume"] == 0
+    assert bar["amount"] == 0.0
+    assert bar["preclose"] is None
+    assert bar["tradestatus"] is None
+    assert bar["isST"] is None
+
+
+def test_weekly_mapping_empty_columns_are_none():
+    rows = [[
+        "2026-01-09", "sh.600519",
+        "", "", "", "", "", "", "2", "", "",
+    ]]
+    (bar,) = map_weekly_rows(WEEKLY_FIELDS, rows)
+    assert bar["open"] is None
+    assert bar["high"] is None
+    assert bar["low"] is None
+    assert bar["close"] is None
+    assert bar["volume"] is None
+    assert bar["amount"] is None
+    assert bar["turnover_rate"] is None
+    assert bar["change_percent"] is None
+    assert bar["adjustflag"] == 2
+
+# --- 60 分钟完整性判据：每交易日 4 根（issue #363，spec #354 §2.4 / #346 P8） ---
+
+# 独立于实现的字面量：bar 收盘时刻 10:30 / 11:30 / 14:00 / 15:00
+_BAR_SUFFIXES = ("103000000", "113000000", "140000000", "150000000")
+
+
+def _day_bars(day: str) -> list[dict]:
+    return [
+        {"trade_date": day, "bar_time": f"{day}{suffix}"}
+        for suffix in _BAR_SUFFIXES
+    ]
+
+
+def test_minute60_completeness_accepts_four_bars_per_trading_day():
+    rows = _day_bars("20260105") + _day_bars("20260106")
+
+    result = minute60_completeness(rows)
+
+    assert result["complete"] is True
+    assert result["row_count"] == 8
+    assert result["days"] == {"20260105": 4, "20260106": 4}
+    assert result["missing_bars"] == {}
+    assert result["missing_days"] == []
+    assert result["unexpected_bars"] == []
+    assert result["duplicate_bars"] == []
+    assert result["invalid_bar_times"] == []
+
+
+def test_minute60_completeness_counts_all_zero_suspension_day_complete():
+    """停牌日 4 根全 0 行（#346 P8 实测）照常计为完整，不被过滤或当作缺失。"""
+    raw = [
+        ["2026-01-05", f"20260105{suffix}", "sh.600519",
+         "10", "10", "10", "10", "100", "1000", "3"]
+        for suffix in _BAR_SUFFIXES
+    ] + [
+        ["2026-01-06", f"20260106{suffix}", "sh.600519",
+         "0", "0", "0", "0", "0", "0", "3"]
+        for suffix in _BAR_SUFFIXES
+    ]
+    rows = map_minute60_rows(MINUTE60_FIELDS, raw)
+
+    result = minute60_completeness(rows, expected_days=["20260105", "20260106"])
+
+    assert result["complete"] is True
+    assert result["days"] == {"20260105": 4, "20260106": 4}
+    assert result["missing_bars"] == {}
+    assert result["missing_days"] == []
+
+
+def test_minute60_completeness_reports_missing_bar_in_day():
+    rows = [
+        row for row in _day_bars("20260105")
+        if row["bar_time"] != "20260105140000000"
+    ]
+
+    result = minute60_completeness(rows, expected_days=["20260105"])
+
+    assert result["complete"] is False
+    assert result["days"] == {"20260105": 3}
+    assert result["missing_bars"] == {"20260105": ["140000000"]}
+    assert result["missing_days"] == []
+
+
+def test_minute60_completeness_reports_missing_expected_day():
+    rows = _day_bars("20260105")
+
+    result = minute60_completeness(rows, expected_days=["20260105", "20260106"])
+
+    assert result["complete"] is False
+    assert result["missing_days"] == ["20260106"]
+    assert result["missing_bars"] == {}
+    assert result["days"] == {"20260105": 4}
+
+
+def test_minute60_completeness_reports_duplicate_unexpected_and_invalid():
+    rows = _day_bars("20260105")
+    rows.append({"trade_date": "20260105", "bar_time": "20260105103000000"})
+    rows.append({"trade_date": "20260105", "bar_time": "20260105100000000"})
+    rows.append({"trade_date": "20260106", "bar_time": "2026010610300000"})
+
+    result = minute60_completeness(rows)
+
+    assert result["complete"] is False
+    assert result["duplicate_bars"] == [["20260105", "20260105103000000"]]
+    assert result["unexpected_bars"] == [["20260105", "20260105100000000"]]
+    assert result["invalid_bar_times"] == [["20260106", "2026010610300000"]]
+    assert result["missing_bars"] == {"20260106": list(_BAR_SUFFIXES)}
+
+
+def test_minute60_completeness_requires_bar_time_prefix_match_trade_date():
+    rows = [{"trade_date": "20260105", "bar_time": "20260106103000000"}]
+
+    result = minute60_completeness(rows)
+
+    assert result["complete"] is False
+    assert result["invalid_bar_times"] == [["20260105", "20260106103000000"]]
+    assert result["missing_bars"] == {"20260105": list(_BAR_SUFFIXES)}
+
+
+def test_minute60_completeness_rejects_empty_rows():
+    result = minute60_completeness([])
+
+    assert result["complete"] is False
+    assert result["row_count"] == 0
+    assert result["days"] == {}
+
+
+def test_minute_weekly_protocol_exposed_and_implemented_by_baostock():
+    from qstock_cli import adapters
+    from qstock_cli.adapters import base
+
+    assert "MinuteWeeklyAdapter" in adapters.__all__
+    assert adapters.MinuteWeeklyAdapter is base.MinuteWeeklyAdapter
+    for method in ("fetch_qfq_minute60_result", "fetch_weekly_result"):
+        assert callable(getattr(base.MinuteWeeklyAdapter, method))
+        assert callable(getattr(BaostockAdapter, method))
+    # 新能力走独立窄协议，不扩既有 QfqDailyAdapter（既有 fake 无需改动）
+    assert not hasattr(base.QfqDailyAdapter, "fetch_qfq_minute60_result")
+    assert not hasattr(base.QfqDailyAdapter, "fetch_weekly_result")

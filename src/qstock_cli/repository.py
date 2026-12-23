@@ -107,6 +107,56 @@ def replace_daily_qfq_rows(
     )
     return len(values)
 
+def replace_minute60_raw_rows(
+    cur,
+    stock_code: str,
+    start: str,
+    end: str,
+    rows: list[dict],
+    source: str,
+) -> int:
+    """在调用方事务内替换单票 [start,end] 60 分钟 raw 事实行；不提交。
+
+    落 `stock_minute60_raw`（业务键 stock_code/trade_date/bar_time，spec #354
+    ADR 0030）：无 adjustflag/value_origin/qfq_anchor_date/adjustment_status
+    列；停牌日上游存在 0 行或返回 bar（如 4 根全 0 行）双形态（#346 P8、#372 实测）：
+    返回的 bar 原样落库、0 行无行，均不过滤；无来源列写 NULL（能力降级）。
+    """
+    values = [
+        [
+            stock_code,
+            row["trade_date"],
+            str(row["bar_time"]),
+            row.get("open"),
+            row.get("high"),
+            row.get("low"),
+            row.get("close"),
+            row.get("preclose"),
+            row.get("volume"),
+            row.get("amount"),
+            row.get("turnover_rate"),
+            row.get("change_percent"),
+            row.get("tradestatus"),
+            row.get("is_st", row.get("isST")),
+            source,
+        ]
+        for row in rows
+    ]
+    cur.execute(
+        "DELETE FROM stock_minute60_raw"
+        " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s",
+        (stock_code, start, end),
+    )
+    execute_values(
+        cur,
+        "INSERT INTO stock_minute60_raw ("
+        "stock_code, trade_date, bar_time, open, high, low, close, preclose,"
+        " volume, amount, turnover_rate, change_percent, tradestatus, is_st,"
+        " source) VALUES %s",
+        values,
+    )
+    return len(values)
+
 
 class QfqBackfillAfterProcessedEvent(ValueError):
     pass
@@ -252,6 +302,7 @@ def insert_qfq_commit(
     *,
     run_id: str,
     stock_code: str,
+    frequency: str = "d",
     target_hash: str,
     pre_hash: str | None,
     rows: int,
@@ -261,15 +312,15 @@ def insert_qfq_commit(
     window_start: str,
     window_end: str,
 ) -> int:
-    """同事务写 committing 台账；同 run/code 重复时保留首行。"""
+    """同事务写 committing 台账；同 run/code/frequency 重复时保留首行。"""
     cur.execute(
         "INSERT INTO qfq_backfill_commit"
-        " (run_id, stock_code, target_hash, pre_hash, rows, first_date,"
-        "  last_date, anchor_date, window_start, window_end)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-        " ON CONFLICT (run_id, stock_code) DO NOTHING",
+        " (run_id, stock_code, frequency, target_hash, pre_hash, rows,"
+        "  first_date, last_date, anchor_date, window_start, window_end)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (run_id, stock_code, frequency) DO NOTHING",
         (
-            run_id, stock_code, target_hash, pre_hash, rows,
+            run_id, stock_code, frequency, target_hash, pre_hash, rows,
             first_date, last_date, anchor_date, window_start, window_end,
         ),
     )

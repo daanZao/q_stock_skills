@@ -647,7 +647,7 @@ def _auction_opportunity_section(
     2026-12-21 决策接受，不做截断、**不是已验证结论**）。术语按上游叙述「集合竞价
     个股机会」，与 `abnormal_monitor`（严重异动/重点监控）是两回事、禁止互称。
     - **口径**：上游归类 = O3（`warn_type`/`warn_name`/`grade`/`explain`/
-      `related_block` 逐字落库、不二次分类、不翻译标签；ADR 0030）。
+      `related_block` 逐字落库、不二次分类、不翻译标签；ADR 0032）。
     - **台账**：段名与 `collection_log.section` 同为 `auction_opportunity`，行由
       `fetch_auction_opportunity` 自己落（`ok`/`empty`/`error`/`planned_absent`），
       本段不重复记账；`detail` 披露 `mode`/`requests=N`/`rows_fetched`/`written`/

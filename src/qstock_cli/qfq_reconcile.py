@@ -1,4 +1,16 @@
-"""事件后的只读 qfq 抽样对账（issue #214，ADR 0021）。"""
+"""事件后的只读 qfq 抽样对账（issue #214，ADR 0021）。
+
+频率范围（#367，spec #354）：本入口只服务**日线**（`frequency="d"`，默认；
+固定抽样日 `20150105` 与静态容差口径一字不变）。`frequency="60"` 与
+`frequency="w"` 显式返回结构化 `status="not_applicable"`（零上游请求、零写库）
+并给出理由：
+
+- `60`：固定抽样日 `20150105` 不在 60 分钟线窗口（`20260101` 起）；分钟 qfq
+  为本地自算、不消费上游分钟 `adjustflag=2`（ADR 0030 §2 未证明
+  「分钟 qfq ≡ 不复权 × fore」），不存在可信的第二来源基准。
+- `w`：周线全本地自算由日线聚合派生、无独立第二来源（混合隔离票不派生）；
+  即上游整票直取，无对照基准。
+"""
 
 from __future__ import annotations
 
@@ -19,6 +31,24 @@ RELATIVE_TOLERANCE = Decimal("1E-9")
 PRICE_FIELDS = ("open", "high", "low", "close", "preclose")
 SAMPLE_REPORT = "docs/research/2026-11-20-qfq-event-reanchor-sample-208.md"
 TOLERANCE_VERSION = "208-static-20-approved-2026-11-28"
+FREQUENCY_NOT_APPLICABLE: dict[str, str] = {
+    "60": (
+        "60 分钟线不支持事件抽样对账：固定抽样日 20150105 不在 60 分钟线窗口"
+        "（20260101 起）；分钟 qfq 为本地自算且不消费上游分钟 adjustflag=2"
+        "（ADR 0030 §2 未证明与「不复权 × fore」等价），无独立第二来源基准"
+    ),
+    "w": (
+        "周线不支持事件抽样对账：周线全本地自算由日线聚合派生、无独立第二来源（#380）"
+    ),
+}
+
+
+def reconcile_frequency_scope() -> dict:
+    """频率对账归属声明（供文档/tests 查询）：d 支持；60/w 显式 not_applicable。"""
+    return {
+        "supported": ["d"],
+        "not_applicable": dict(FREQUENCY_NOT_APPLICABLE),
+    }
 
 
 def _price_json(row: dict | None) -> dict | None:
@@ -117,15 +147,56 @@ def reconcile_qfq_event(
     report_root: str | None = None,
     factor_history: Sequence[dict] | None = None,
     required_sample_dates: Sequence[str] = (),
+    frequency: str = "d",
 ) -> dict:
-    """只读比较本地与上游样本；任何失败都形成 unverified 工件。"""
+    """只读比较本地与上游样本；任何失败都形成 unverified 工件。
+
+    `frequency="d"`（默认）保持 #214 既有日线口径；`60`/`w` 返回结构化
+    `status="not_applicable"`（零上游、零写库）并写同形审计工件；其他值返回
+    结构化 `error`（`error_kind="invalid_args"`）。
+    """
     root = Path(
         report_root or os.environ.get("QSTOCK_QFQ_RECONCILE_ROOT", "files")
     )
+    if frequency not in ("d", *FREQUENCY_NOT_APPLICABLE):
+        return {
+            "stock_code": stock_code,
+            "event_date": event_date,
+            "frequency": frequency,
+            "status": "error",
+            "error_kind": "invalid_args",
+            "error": (
+                f"不支持的对账 frequency: {frequency!r}（允许 d/w/60；"
+                "w/60 返回 not_applicable）"
+            ),
+            "samples": [],
+            "artifact": None,
+        }
+    if frequency != "d":
+        artifact = (
+            root / f"qfq-reconcile_{event_date}"
+            / f"{stock_code}.f{frequency}.json"
+        )
+        na_report: dict = {
+            "stock_code": stock_code,
+            "event_date": event_date,
+            "frequency": frequency,
+            "status": "not_applicable",
+            "reason": FREQUENCY_NOT_APPLICABLE[frequency],
+            "error": None,
+            "samples": [],
+            "requests": 0,
+            "tolerance": {"absolute": "1E-9", "relative": "1E-9"},
+            "tolerance_version": TOLERANCE_VERSION,
+            "sample_report": SAMPLE_REPORT,
+        }
+        _write_json(artifact, na_report)
+        return {**na_report, "artifact": str(artifact)}
     artifact = root / f"qfq-reconcile_{event_date}" / f"{stock_code}.json"
     report: dict = {
         "stock_code": stock_code,
         "event_date": event_date,
+        "frequency": "d",
         "status": "unverified",
         "samples": [],
         "error": None,

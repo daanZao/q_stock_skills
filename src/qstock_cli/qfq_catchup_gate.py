@@ -246,3 +246,51 @@ def run_incremental_acceptance(
         return {"status": "error", "stage": "incremental", "error": str(exc), "requests": summary["requests"]}
     finally:
         conn.close()
+
+
+def run_frequency_catchup(
+    *,
+    frequency: str,
+    end: str,
+    report_dir: str,
+    backup_path: str,
+    restore_baseline: str | None,
+    max_runtime_seconds: int | None,
+    resume: bool = False,
+    codes: Sequence[str] | None = None,
+) -> dict:
+    """非日线频率的追赶分派 seam（#364 接线；T4/T5 已填实各自 hook）。
+
+    日线 `d` 继续由 scheduler 直接调用 `run_incremental_acceptance`；本入口
+    承接 `60`（60 分钟 raw 追赶 + 本地 qfq 派生）与 `w`（周线有界本地重算），
+    不触碰日线 raw/qfq 表。
+    """
+    if frequency == "60":
+        return run_minute60_catchup(
+            end=end, report_dir=report_dir, backup_path=backup_path,
+            restore_baseline=restore_baseline,
+            max_runtime_seconds=max_runtime_seconds, resume=resume,
+            codes=codes,
+        )
+    if frequency == "w":
+        return run_weekly_catchup(
+            end=end, report_dir=report_dir, backup_path=backup_path,
+            restore_baseline=restore_baseline,
+            max_runtime_seconds=max_runtime_seconds, resume=resume,
+            codes=codes,
+        )
+    raise ValueError(f"不支持的 frequency: {frequency!r}")
+
+
+def run_minute60_catchup(**_kwargs: Any) -> dict:
+    """T4：60 分钟线有界追赶（#365，spec #354 §2.3，ADR 0030 §2）。"""
+    from .minute60_qfq import run_minute60_catchup as _run
+
+    return _run(**_kwargs)
+
+
+def run_weekly_catchup(**kwargs: Any) -> dict:
+    """T5 周线有界追赶（#366）：干净票本地重算，实现见 weekly_qfq。"""
+    from .weekly_qfq import run_weekly_catchup as _run_weekly_catchup
+
+    return _run_weekly_catchup(**kwargs)

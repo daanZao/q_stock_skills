@@ -53,6 +53,28 @@ class QfqEventAdapter(Protocol):
     ) -> list[dict]: ...
 
 
+class MinuteWeeklyAdapter(Protocol):
+    """60 分钟/周线逐票完整响应协议（#363，spec #354，ADR 0030）。
+
+    两个方法都返回与 `QfqDailyAdapter.fetch_qfq_daily_result` 同形的
+    `{fields, raw_rows, rows, pages}`：`rows` 为映射行（60 分钟为不复权 raw
+    事实，`adjustflag=3`；周线为混合隔离票上游直取，`adjustflag=2`），
+    `raw_rows` 保真供暂存、响应哈希与完整性证明使用。
+
+    独立窄协议：不扩既有 `QfqDailyAdapter`，既有 fake 适配器无需实现新方法。
+    """
+
+    name: str
+
+    def fetch_qfq_minute60_result(
+        self, stock_code: str, start: str, end: str
+    ) -> dict: ...
+
+    def fetch_weekly_result(
+        self, stock_code: str, start: str, end: str
+    ) -> dict: ...
+
+
 class SnapshotAdapter(Protocol):
     name: str
 
