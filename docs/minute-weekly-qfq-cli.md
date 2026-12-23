@@ -97,11 +97,11 @@ PG_DSN=postgresql://localhost/qstock_prod \
 ```
 
 - 新建必须 `--code` 与 `--reason`；`--start` 缺省 `20120101`（分类窗口固定取完整日线窗口 `20120101` 起，不用窄窗切片）。`--frequency w` 单票路径由 `run_weekly_refresh` 按日线状态自动分流，不允许人工选来源：
-  - 干净票（无 `adjustflag=3`、无 pending）→ 来源 A：`derive_weekly_for_stock` 在单事务内替换 `[start, end]` 的 `local_derived` 周线行，0 上游请求；
+  - 干净票（无 `adjustflag=3`、无 pending）→ 来源 A：`derive_weekly_for_stock` 在单事务内替换 `trade_date ∈ [start, end]` 的 `local_derived` 周线行（跨 `start` 的边界周自动从该周周一读取日线完整聚合，不写半周行），0 上游请求；
   - 混合隔离票（窗口含 `adjustflag=3`）→ 来源 B：`refresh_weekly_from_upstream` 固定从 `min(请求 start, 20120101)` 到 `end` 取全窗响应，整票删除+写入并全量回读校验（`source` 记适配器名，当前 `baostock`）；窄 `start` 只作为披露字段 `start`/`effective_start`；
   - 日线 pending 票 → `status=blocked`、`error_kind=pending_blocked`（不派生、不新增行，仅把既有 `local_derived` 周线行同步标 pending），退出码 1；窗口内无日线行 → `no_daily_rows`。
 - `--backup-dir`（可选）：写库前以 schema 2 备份该票 `stock_weekly_qfq` 全部旧行到 `qfq_backup_w_<code>_<UTC时间戳>.json.gz` + `backup.json`（`frequency=w`）；备份失败零写入退出。
-- `--resume`：单票刷新无断点语义；`--resume --report-dir D` 仅读取 `D/summary.json`——上游成功则 0 请求返回原 summary，否则返回错误提示「前次周线刷新未成功；单票刷新幂等无断点，请新建运行」。
+- `--resume`：单票刷新无分段续抓断点。CLI 只允许 `qfq-refresh --frequency w --resume --report-dir D`（显式 `--frequency w` 必带，否则走日线 resume；`--code`/`--end`/非默认 `--start` 与 `--resume` 同传在 CLI 入口即报参数错误、退出码 2），此时由 `D` 指定运行目录，读取 `D/summary.json` 核验 `frequency=w`、票号非空且与内部 `params.code` 一致后 0 请求返回原 summary；若 `summary.json` 非周线频率则返回 `error_kind=resume_conflict`（0 请求、零写入），`status!=ok` 返回错误提示「前次周线刷新未成功；单票刷新幂等无断点，请新建运行」。直接调 Python API `run_weekly_refresh` 时若额外传入 `code`/`start`（含 `'20120101'`）/`end`，同样须与 summary 对应字段一致，否则返回 `resume_conflict`。
 
 ### 2.5 周线：全市场批量构建（`qfq-refresh --frequency w --all-market`）
 
@@ -138,7 +138,7 @@ PG_DSN=postgresql://localhost/qstock_prod \
 
 - 边界：只做**本地重算**（`run_weekly_catchup` → `recompute_weekly_from_daily`），**不发任何上游请求**、不处理混合票来源 B；起点取基线 `baseline_date` 次日（周线跨起点自然周按整周从头一重算，避免半周聚合），终点 `--end`。CLI 仍要求 `--restore-baseline`（共享门禁），周线只取 `baseline_date` 作起点，不证明/不校验 `stock_weekly_qfq` 覆盖。
 - `--backup` 为命令族 parser 必填；周线本地重算**只记录路径，不读取/校验恢复备份内容**（写前备份由操作者按 §9 与 `restore-backup` 准备）。`--max-runtime-seconds` 缺省 7200，在每票之间检查，到期停止并披露 `remaining_codes`。
-- `--resume`：同报告目录 `summary.json` 存在且 `status=ok`、`frequency=w`、`end` 相同时直接返回原 summary（0 请求）；否则重新本地重算（幂等）。若窗口为空/反向 → `invalid_window`。不写 `qfq_backfill_commit`（无断点台账）。
+- `--resume`：同报告目录 `summary.json` 存在且 `status=ok`、`frequency=w`，且 `end`、`start`、`baseline_date`、`codes`（请求 codes 归一排序后与 summary 记录一致）全部相同时直接返回原 summary（0 请求）；任一不一致则按本次新参数重新本地重算（幂等）。若窗口为空/反向 → `invalid_window`。不写 `qfq_backfill_commit`（无断点台账）。
 
 ### 2.7 覆盖核验可选子段
 
@@ -159,7 +159,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 | `qfq-backfill --frequency 60` | `--all` \| `--codes`、`--start`、`--end`、`--report-dir`、`--throttle`、`--max-runtime-seconds`、`--limit`、`--resume`、`--backup-dir`、`--migrate-throttle` | 新运行 `start` 缺省 `20260101`；生产白名单仅 `20260101`；`--codes`/`--limit` 仅 `qstock_test*`；`--end` 必填且当日须过 15:00；生产必填 `--backup-dir` 与 `--max-runtime-seconds`；`--resume` 只能配 `--report-dir` 且不得带运行参数 |
 | `qfq-refresh --frequency 60` | `--code`、`--reason`、`--start`、`--end`、`--report-dir`、`--backup-dir`、`--max-runtime-seconds`、`--resume` | 新建必须 `--code`+`--reason`；`--start` 缺省归一为 `20260101`；生产要求同回填 |
 | `qfq-catchup --frequency 60` | `--end`、`--report-dir`、`--backup`、`--restore-baseline`、`--max-runtime-seconds`、`--resume` | `--max-runtime-seconds` 缺省 7200；起点=基线日次日；生产需生产开关 |
-| `qfq-refresh --frequency w --code` | `--code`、`--reason`、`--start`、`--end`、`--report-dir`、`--backup-dir`、`--max-runtime-seconds`、`--resume` | 新建必须 `--code`+`--reason`；`--start` 缺省 `20120101`；`--resume` 只读 summary |
+| `qfq-refresh --frequency w --code` | `--code`、`--reason`、`--start`、`--end`、`--report-dir`、`--backup-dir`、`--max-runtime-seconds`、`--resume` | 新建必须 `--code`+`--reason`；`--start` 缺省 `20120101`；`--resume` 须显式 `--frequency w` 且只配 `--report-dir`，只读周线 summary（非周线 `resume_conflict`） |
 | `qfq-refresh --frequency w --all-market` | `--reason`、`--start`、`--end`、`--report-dir`、`--throttle`、`--max-runtime-seconds`、`--include-upstream-weekly` | `--reason` 必填；`--start` 缺省 `20120101`；**不支持 `--resume`**；`--backup-dir` → `backup_unsupported` |
 | `qfq-catchup --frequency w` | 同 60 追赶 + `--restore-baseline` | 仅本地重算、零上游；`--backup` 记录不校验；`--restore-baseline` CLI 必填 |
 | `coverage --sections` | `stock_minute60`、`stock_weekly`（可选） | 缺省七段不变；纯读 |
@@ -206,7 +206,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 ### 5.2 周线（`stock_weekly_qfq`，不建 raw 表）
 
 - 双来源由日线状态自动分流（不由人工选），`value_origin` 必须逐行区分：
-  - **来源 A（默认）`local_derived`**：干净票（分类窗口完整 `20120101` 起无 `adjustflag=3`、无 pending）由 `stock_daily_qfq` 本地 SQL 聚合（ISO 自然周，周一起）：`trade_date` = 该周最后一个有日线行的交易日；`open`=首日 open、`high`=max、`low`=min、`close`=末日 close；`volume/amount` 求和；`turnover_rate`：整周 `sum(volume)=0`（整周停牌）记 0，否则 `sum(turnover_rate)`（日换手率含 NULL 时求和为 NULL 保持 NULL，不补零）；`change_percent=(末日 close − 首日 preclose)/首日 preclose × 100`（首日 preclose 空/0 → NULL）；`source='local_derived'`、`qfq_anchor_date=max(日线 qfq_anchor_date)`、`adjustment_status` 新派生 NULL、`preclose/tradestatus/is_st` 恒 NULL。**本地计算口径**（换手率求和与区间涨跌幅）不声称与上游周线恒等：#372 125 个随机周（5 票 ×25）在容差内一致（0 越界单元、125 个 `trade_date` 精确一致），但上游自身实测存在跨年假期周缺行与 OHLC/量区间不一致异常（`000686` 缺 `20141229` 周、`20150109` 行混合跨 8 日 OHLC 与 5 日量/换手；每票本地 764 周 vs 上游 763 周）→ 本地聚合保持日线自洽口径、不追改上游异常，个别上游异常周差异如实披露（`research/2026-12-22-baostock-minute-weekly-verify-354.md`）。
+  - **来源 A（默认）`local_derived`**：干净票（分类窗口完整 `20120101` 起无 `adjustflag=3`、无 pending）由 `stock_daily_qfq` 本地 SQL 聚合（ISO 自然周，周一起）：`trade_date` = 该周最后一个有日线行的交易日；`open`=首日 open、`high`=max、`low`=min、`close`=末日 close；`volume/amount` 求和；`turnover_rate`：整周 `sum(volume)=0`（整周停牌）记 0，否则 `sum(turnover_rate)`（`sum` 跳过 NULL：部分停牌日 `turn=NULL` 不阻断其余交易日求和，整周换手率全 NULL 时结果自然为 NULL）；`change_percent=(末日 close − 首日 preclose)/首日 preclose × 100`（首日 preclose 空/0 → NULL）；`source='local_derived'`、`qfq_anchor_date=max(日线 qfq_anchor_date)`、`adjustment_status` 新派生 NULL、`preclose/tradestatus/is_st` 恒 NULL。**本地计算口径**（换手率求和与区间涨跌幅）不声称与上游周线恒等：#372 125 个随机周（5 票 ×25）在容差内一致（0 越界单元、125 个 `trade_date` 精确一致），但上游自身实测存在跨年假期周缺行与 OHLC/量区间不一致异常（`000686` 缺 `20141229` 周、`20150109` 行混合跨 8 日 OHLC 与 5 日量/换手；每票本地 764 周 vs 上游 763 周）→ 本地聚合保持日线自洽口径、不追改上游异常，个别上游异常周差异如实披露（`research/2026-12-22-baostock-minute-weekly-verify-354.md`）。
   - **来源 B `upstream_weekly`**：混合隔离票（窗口含 `adjustflag=3`）不派生；逐票请求 `frequency="w"`、`adjustflag="2"`，**固定从 `20120101` 到 `end` 全窗**（窄 `start` 只披露为 `start`/`effective_start`），校验（纯 `2`、无混合、完整性、重复）通过后单事务**整票删除+写入**并按全量周线窗口回读哈希与行数，失败/含 `adjustflag=3`/不完整 → 整票拒绝、旧行保留、不部分放行；`source` 记承载适配器名（当前 `baostock`）、`qfq_anchor_date=NULL`、`adjustment_status=NULL`、`adjustflag=2`、`preclose/tradestatus/is_st` 恒 NULL。`trade_date` 取上游返回的周 `date`。
 - pending 传播：日线 `adjustment_status` 非空（pending）的票不派生、不新增行，只把既有 `local_derived` 周线行同步标 pending（代表状态 `reanchor_pending` 优先于 `factor_unverified`）；混合隔离不属于 pending，不自动补偿。
 - **待验证（不得写成已验证结论）**：半周/假期周的周线 `trade_date` 规则（#346 非假期周样本为周五=最后交易日；#372 只确认上游在跨年假期周可缺行，一般规则未定）；周五 20:00 前取当周周线是否被拒（未盘前取证）；停牌日上游 0 行 / 返回 bar 双形态的触发条件与分布比例、10:30 分钟 `open` 偶发 0.01–0.02 元差原因（#372 报告）；上游长期可用性与限流表现、全市场性能（单轮样本不外推）。周线停牌「有行且 turn=0」来自官方文档、未实测，本表不补造。
