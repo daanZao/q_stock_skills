@@ -183,6 +183,29 @@ AUCTION_SNAPSHOT_FIELDS = (
     "float_market_cap",
 )
 
+# 集合竞价个股机会（issue #341，Spec #309 簇 B 续）：`auction_opportunity` 行 dict 键集
+# （业务键 `trade_date` 除外，由 repository.upsert_auction_opportunity_rows 传入）。
+# 15 列逐字取官方 fuyao `special-data/auction-stock-opportunities` 的 `item[]` 字段名
+# （2026-12-21 探针）：`warn_type`/`warn_name`/`grade`/`explain`/`related_block` 一律
+# **逐字落库、不二次分类、不翻译**（上游归类 O3）——单位换算只在适配器映射层。
+AUCTION_OPPORTUNITY_FIELDS = (
+    "thscode",
+    "ticker",
+    "name",
+    "warn_type",
+    "warn_name",
+    "warn_timestamp",
+    "bid_price",
+    "bid_change_ratio",
+    "bid_amount",
+    "previous_amount",
+    "bid_volume",
+    "previous_volume",
+    "explain",
+    "grade",
+    "related_block",
+)
+
 STRONG_FIELDS = (
     "stock_code",
     "stock_name",

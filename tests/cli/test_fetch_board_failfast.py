@@ -159,7 +159,7 @@ def test_empty_core_section_is_no_data_not_failfast(pg_test):
     """核心 section 上游正常响应空结果 → no_data_for_date（status ok），不触发整体 error。"""
     _init(pg_test)
     ak = FakeBoardAdapter("akshare", rows={"zt_pool": []})
-    result = fetch_board_snapshot(trade_date=TODAY, adapters=[ak])
+    result = fetch_board_snapshot(trade_date=TODAY, sections="indices,boards,zt_pool,strong_stocks,lhb", adapters=[ak])
     assert result["status"] == "ok"
     zt = result["sections"]["zt_pool"]
     assert zt["rows"] == 0
@@ -201,7 +201,7 @@ def test_all_sections_unreachable_reports_error_kind(pg_test):
     """全 section 连接级失败：整体 error + error_kind + 逐 section 明细。"""
     _init(pg_test)
     ak = FakeBoardAdapter("akshare", fail_times=99, exc=_conn_exc("akshare"))
-    result = fetch_board_snapshot(trade_date=TODAY, adapters=[ak])
+    result = fetch_board_snapshot(trade_date=TODAY, sections="indices,boards,zt_pool,strong_stocks,lhb", adapters=[ak])
     assert result["status"] == "error"
     assert result["error_kind"] == "upstream_unreachable"
     assert result["retry_advice"]

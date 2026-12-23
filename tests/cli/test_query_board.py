@@ -228,3 +228,44 @@ def test_sw_class_truncates_over_result_budget(pg_test):
     # 截断从 stock_code 序末尾开始，保留的是最小的一段
     assert result["rows"][0]["stock_code"] == "600000"
     assert result["rows"][-1]["stock_code"] < "600599"
+
+
+def test_query_auction_snapshot_readonly_whitelisted(pg_test):
+    """auction_snapshot 进 query_board_data 白名单（issue #340）：只读、代码列 thscode。"""
+    from qstock_cli.repository import upsert_auction_snapshot
+
+    _init(pg_test)
+    conn = psycopg2.connect(pg_test)
+    written = upsert_auction_snapshot(
+        conn,
+        TODAY,
+        [
+            {
+                "thscode": "600519.SH",
+                "ticker": "600519",
+                "name": "贵州茅台",
+                "auction_price": 1490.0,
+                "auction_pct": 0.24,
+            }
+        ],
+        "fuyao",
+    )
+    conn.close()
+    assert written == 1
+    result = query_board_data(
+        table="auction_snapshot", trade_date=TODAY, code="600519.SH"
+    )
+    assert result["status"] == "ok"
+    assert result["table"] == "auction_snapshot"
+    assert result["count"] == 1
+    row = result["rows"][0]
+    assert row["thscode"] == "600519.SH"
+    assert row["trade_date"] == TODAY
+    assert row["auction_price"] == 1490.0
+    assert row["source"] == "fuyao"
+    assert "id" not in row and "created_at" not in row  # 内部列不外泄
+    miss = query_board_data(
+        table="auction_snapshot", trade_date=TODAY, code="000001.SZ"
+    )
+    assert miss["status"] == "ok"
+    assert miss["count"] == 0

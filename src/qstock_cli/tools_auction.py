@@ -28,8 +28,17 @@
 - `final` 实际可读时点（09:25 还是更晚）**待验证**；09:25 取交易所开盘集合竞价定盘时点。
   保守起见建议调度在 09:26–09:30 之间执行。
 
-**范围二选一（显式，不设缺省）**：`codes`（显式代码列表，小范围采集/冒烟）或
-`all_market=True`（读库内 `stock_list` 全量代码 → 按 `thscodes ≤100` 分批）。
+**范围三选一（显式，不设缺省）**：`codes`（显式代码列表，小范围采集/冒烟）、
+`all_market=True`（读库内 `stock_list` 全量代码 → 按 `thscodes ≤100` 分批）或
+`pool=True`（当日采集池，定义见 `auction_pool.compute_auction_pool`）。
+
+**采集池（issue #340，Spec #309 簇 B 行 B1 续）**：池 = 当日 `zt_pool` 三池 ∪
+当日成交额前 75（`stock_daily_qfq`，**不含指数**——2026-12-21 探针实测
+`auction/snapshot` 对指数代码返回 `3001 Target not found`）。池定义只写一份
+（`auction_pool.compute_auction_pool`），`close` 的 `auction_snapshot` 段（每日批）
+与本命令 `--pool` 共用；`--codes` / `--all-market` 既有语义不变。**缺源策略**：
+按已有源建池照落，漏了哪些源进 `pool.missing_sources` 与台账 `detail` 披露；
+**只有全源无池**才落 error（竞价快照不可回补，能落一点是一点，零请求零落行）。
 
 **请求数上界与限速纪律**：官方 `thscodes` ≤100 个 token（**去重前校验**），
 `AUCTION_BATCH_MAX = 100`；全市场 5,500+ 代码 → **≥55 请求/轮**（5,500/100 = 55，
@@ -39,7 +48,9 @@
 **仍待验证**（官方只写机制、一个数值都不公布）；`daily_limited`/`2003`/`1xxx`/`2xxx`
 立即致命不重试，**任何批次失败即停整轮**（不再发后续请求）。
 
-**历史回填不在本函数内**：上游只按当时取，没有历史端点，`--date` 之类改期参数不接。
+**历史回填不在本函数内**：上游只按当时取，没有历史端点，`--date` 之类改期参数不接；
+`trade_date` 入参只把日期轴显式钉死（`close` 段传请求日；缺省取本地交易日历
+判定值），不改变「不可回补」语义。
 """
 
 import logging
@@ -50,7 +61,7 @@ from qstock_core.domain.errors import fetch_failure_kind
 from qstock_core.domain.output import error as _error
 from qstock_core.runtime.db import connect
 from qstock_core.runtime.fallback import aggregate_error_kind
-from qstock_core.utils.dates import is_trading_day, today_str
+from qstock_core.utils.dates import is_trading_day, normalize_date, today_str
 from .ledger import record_collection, summarize_attempted
 from .repository import upsert_auction_snapshot
 
@@ -79,22 +90,28 @@ def _local_now() -> datetime:
     return datetime.now(_TZ8)
 
 
-def _auction_gate(now: datetime | None = None) -> tuple[str, str | None]:
-    """时点门：→ `(今日 yyyymmdd, 计划缺席原因或 None)`。
+def _auction_gate(
+    now: datetime | None = None, trade_date: str | None = None
+) -> tuple[str, str | None]:
+    """时点门：→ `(trade_date yyyymmdd, 计划缺席原因或 None)`。
 
     原因非 None 表示本轮按 `planned_absent` 处理（不发任何上游请求）。判据见模块头注。
+    `trade_date` 给定时以它为日期轴（`close` 段传请求日）；缺省取本地交易日历判定的
+    当日。日期轴为「当日」时叠加 09:25 定盘点门；其它日期只判交易日历（历史日期的
+    防线在 `tools_board.REALTIME_SECTIONS`，这里不重复）。
     """
     current = (now if now is not None else _local_now()).astimezone(_TZ8)
     today = today_str(current)
-    if not is_trading_day(today):
-        return today, f"非交易日（{today}）无开盘集合竞价，本轮不采集、不发请求"
+    effective = trade_date or today
+    if not is_trading_day(effective):
+        return effective, f"非交易日（{effective}）无开盘集合竞价，本轮不采集、不发请求"
     hour, minute = AUCTION_FINAL_READY
-    if (current.hour, current.minute) < (hour, minute):
-        return today, (
-            f"交易日 {today} 尚未定盘（{hour:02d}:{minute:02d} 前，开盘集合竞价未撮合），"
+    if effective == today and (current.hour, current.minute) < (hour, minute):
+        return effective, (
+            f"交易日 {effective} 尚未定盘（{hour:02d}:{minute:02d} 前，开盘集合竞价未撮合），"
             "stage=final 不可读，本轮不采集、不发请求"
         )
-    return today, None
+    return effective, None
 
 
 def _parse_codes(codes: Sequence[str]) -> list[str]:
@@ -190,29 +207,41 @@ def fetch_auction_snapshot(
     *,
     codes: Sequence[str] | None = None,
     all_market: bool = False,
+    pool: bool = False,
     adapter: Any = None,
     now: datetime | None = None,
+    trade_date: str | None = None,
 ) -> dict:
     """采集集合竞价 `stage=final` 快照并落 `auction_snapshot`（语义见模块头注）。
 
-    范围必须且只能给一种：`codes`（显式代码列表）或 `all_market=True`（读库内
-    `stock_list` 全市场 → 按 100 token 分批）。`adapter` 是测试接缝（缺省
-    `FuyaoAdapter()`）；`now` 是时点门接缝（缺省本地此刻）。返回结构化 dict，
-    不向调用方抛异常。
+    范围必须且只能给一种：`codes`（显式代码列表）、`all_market=True`（读库内
+    `stock_list` 全市场 → 按 100 token 分批）或 `pool=True`（当日采集池，
+    `auction_pool.compute_auction_pool`）。`adapter` 是测试接缝（缺省
+    `FuyaoAdapter()`）；`now` 是时点门接缝（缺省本地此刻）；`trade_date` 给定时
+    钉死日期轴（`close` 段的 `auction_snapshot` 段传请求日），缺省取本地交易日历
+    判定值。返回结构化 dict，不向调用方抛异常。
     """
     from .adapters.fuyao_adapter import AUCTION_BATCH_MAX, FuyaoAdapter
+    from .auction_pool import AUCTION_POOL_SOURCES, compute_auction_pool
 
     tool = "fetch_auction_snapshot"
     params = {
         "codes": list(codes) if codes is not None else None,
         "all_market": bool(all_market),
+        "pool": bool(pool),
         "stage": STAGE_FINAL,
     }
-    if (codes is None) == (not all_market):
+    if sum((codes is not None, bool(all_market), bool(pool))) != 1:
         return _error(
             tool, params,
-            "范围必须且只能给一种：显式代码列表（--codes）或全市场（--all-market）",
+            "范围必须且只能给一种：显式代码列表（--codes）、全市场（--all-market）"
+            "或采集池（--pool）",
         )
+    if trade_date is not None:
+        try:
+            trade_date = normalize_date(trade_date)
+        except ValueError as exc:
+            return _error(tool, params, str(exc))
     thscodes: list[str] = []
     if codes is not None:
         try:
@@ -227,7 +256,7 @@ def fetch_auction_snapshot(
     source = getattr(adapter, "name", "fuyao")
     try:
         started = datetime.now(timezone.utc)
-        trade_date, absent_reason = _auction_gate(now)
+        trade_date, absent_reason = _auction_gate(now, trade_date)
         if absent_reason is not None:
             record_collection(
                 conn,
@@ -251,6 +280,56 @@ def fetch_auction_snapshot(
                 "note": "计划缺席（无竞价时点）：不发请求、不落行，仅落占位台账",
             }
         skipped_invalid = 0
+        pool_block: dict | None = None
+        pool_missing: dict[str, str] = {}
+        composition_text = ""
+        if pool:
+            pool_info = compute_auction_pool(conn, trade_date)
+            thscodes = [item["thscode"] for item in pool_info["codes"]]
+            pool_missing = dict(pool_info["missing_sources"])
+            composition_text = ",".join(
+                f"{label}={pool_info['composition'][label]}"
+                for label in AUCTION_POOL_SOURCES
+            )
+            pool_block = {
+                "size": pool_info["union_size"],
+                "composition": pool_info["composition"],
+                "missing_sources": pool_missing,
+                "unmapped": pool_info["unmapped"],
+                "disclosure": pool_info["disclosure"],
+            }
+            if not thscodes:
+                # 全源无池才落 error（缺源按已有源建池照落）：零请求、零业务行
+                detail = (
+                    f"pool=0({composition_text}); missing_sources="
+                    f"{','.join(pool_missing) or '-'}; 全源无池 → 零请求零写行"
+                )
+                record_collection(
+                    conn,
+                    trade_date=trade_date,
+                    section=SECTION,
+                    status="error",
+                    source=source,
+                    rows=0,
+                    error_kind="fetch_failed",
+                    detail=detail,
+                    started_at=started,
+                )
+                return {
+                    "status": "error",
+                    "tool": tool,
+                    "params": params,
+                    "trade_date": trade_date,
+                    "source": source,
+                    "stage": STAGE_FINAL,
+                    "rows": 0,
+                    "error": (
+                        "竞价采集池全源为空（zt_pool 三池与成交额前 75 当日均无行）："
+                        "先跑 close 的 zt_pool 段 / morning 的 stock_daily_qfq，或改用 --codes"
+                    ),
+                    "error_kind": "fetch_failed",
+                    "pool": pool_block,
+                }
         if all_market:
             thscodes, skipped_invalid = _stock_list_thscodes(conn)
             if not thscodes:
@@ -310,6 +389,10 @@ def fetch_auction_snapshot(
             detail = f"{detail} skipped_invalid={skipped_invalid}"
         if anomalies:
             detail = f"{detail} volume_unit_anomalies={anomalies}"
+        if pool_block is not None:
+            detail = f"{detail} pool={pool_block['size']}({composition_text})"
+            if pool_missing:
+                detail = f"{detail} missing_sources={','.join(pool_missing)}"
         base = {
             "tool": tool,
             "params": params,
@@ -329,6 +412,8 @@ def fetch_auction_snapshot(
             },
             "response": response,
         }
+        if pool_block is not None:
+            base["pool"] = pool_block
         if not succeeded:
             kind = aggregate_error_kind(attempted)
             entry: dict[str, Any] = {

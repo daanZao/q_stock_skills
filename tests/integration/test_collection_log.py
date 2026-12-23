@@ -90,7 +90,7 @@ def test_fetch_board_snapshot_ledgers_three_states(pg_test):
     """
     _init(pg_test)
     ak = FakeBoardAdapter("akshare", fail_sections=("zt_pool",), rows={"boards": []})
-    result = fetch_board_snapshot(trade_date=TODAY, adapters=[ak])
+    result = fetch_board_snapshot(trade_date=TODAY, sections="indices,boards,zt_pool,strong_stocks,lhb", adapters=[ak])
     assert result["status"] == "ok"
 
     rows = {r["section"]: r for r in _ledger_rows(pg_test, "WHERE trade_date = %s", (TODAY,))}
@@ -145,7 +145,7 @@ def test_query_collection_log_filters(pg_test):
     """统一查询面：按日期/section/状态过滤；空结果 count:0 非错误。"""
     _init(pg_test)
     ak = FakeBoardAdapter("akshare", fail_sections=("zt_pool",), rows={"boards": []})
-    fetch_board_snapshot(trade_date=TODAY, adapters=[ak])
+    fetch_board_snapshot(trade_date=TODAY, sections="indices,boards,zt_pool,strong_stocks,lhb", adapters=[ak])
     conn = psycopg2.connect(pg_test)
     record_collection(
         conn, trade_date="20261014", section="stock_daily_raw", status="ok",

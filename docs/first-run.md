@@ -51,7 +51,7 @@ export PG_DSN='postgresql://user:pass@host:5432/qstock'
 .venv/bin/qstock-scheduler init
 ```
 
-该命令完成建表和轻量初始化，不采集或写入个股 raw/qfq。MCP 不提供 `init_database`，也不执行 DDL；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。当前 MCP 固定 14 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI；#294 票 A 新增 `query_amount_rank`）。CLI 当前共 34 个子命令，外部契约快照见 `docs/contracts/qstock-external-contract.json`。全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
+该命令完成建表和轻量初始化，不采集或写入个股 raw/qfq。MCP 不提供 `init_database`，也不执行 DDL；轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。当前 MCP 固定 14 工具（#238 起 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个写工具已退出，写操作归 CLI；#294 票 A 新增 `query_amount_rank`）。CLI 当前共 35 个子命令，外部契约快照见 `docs/contracts/qstock-external-contract.json`。全市场 qfq 历史初始化使用独立的 `qstock-scheduler qfq-backfill` 入口。
 
 独立空库也可以使用纯 SQL bootstrap，再执行 `qstock-scheduler init` 初始化数据：
 
@@ -228,7 +228,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
     .venv/bin/qstock-scheduler restore-verify --report-dir files/restore-acceptance --mcp-server .venv/bin/qstock-mcp
   ```
 
-- **结果判断**：核对 35 张现役表定义、固定种子抽样键与整行哈希、8 个保留数据库查询接口的真实 stdio MCP 响应；只有 `restore-report.json` 为 `status="ok"` 才可生成 #250 恢复基线。全程上游请求数为 0。`restore-verify` 不自动派生 DSN，操作者须分别显式提供 `PG_DSN` 给 CLI 与 `MCP_PG_DSN` 给其子 stdio MCP（子进程继承环境）；恢复保真验收不执行生产角色授权。多频率 K 线三表随全库备份/恢复与抽样校验（写前全库备份亦用于周线全市场批量，见 [多频率 K 线 CLI 手册](minute-weekly-qfq-cli.md)）。
+- **结果判断**：核对 36 张现役表定义、固定种子抽样键与整行哈希、8 个保留数据库查询接口的真实 stdio MCP 响应；只有 `restore-report.json` 为 `status="ok"` 才可生成 #250 恢复基线。全程上游请求数为 0。`restore-verify` 不自动派生 DSN，操作者须分别显式提供 `PG_DSN` 给 CLI 与 `MCP_PG_DSN` 给其子 stdio MCP（子进程继承环境）；恢复保真验收不执行生产角色授权。多频率 K 线三表随全库备份/恢复与抽样校验（写前全库备份亦用于周线全市场批量，见 [多频率 K 线 CLI 手册](minute-weekly-qfq-cli.md)）。
 - **详细手册**：[数据库备份恢复与恢复保真检查](restore-acceptance-cli.md)。
 
 #### `daily`：个股 raw 单日三源对拍
@@ -318,7 +318,7 @@ QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true \
 - **结果判断**：检查 `status` 和 `failed_parts`；任一部分失败时按输出定位后重跑。
 - **详细手册**：[调度配置说明](scheduler-launchd.md)。
 
-#### `close`：收盘后盘面五 section 采集
+#### `close`：收盘后盘面七 section 采集
 
 - **写库**：是，采集指数、板块、涨停池、强势股和龙虎榜盘面数据并落台账。
 - **常用命令**：

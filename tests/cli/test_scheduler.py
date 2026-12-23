@@ -1,23 +1,37 @@
 """qstock-scheduler 收盘后批测试（issue #82，spec #71/W5）。
 
-CLI 直调 tools_* 核心层（不经 MCP 协议层）：一次执行完成收盘后批五 section
-（boards/zt_pool/strong_stocks/lhb/indices），各 section 独立成败报告并落
+CLI 直调 tools_* 核心层（不经 MCP 协议层）：一次执行完成收盘后批六 section
+（boards/zt_pool/auction_snapshot/strong_stocks/lhb/indices），各 section 独立成败报告并落
 采集台账；任一 section 失败 exit 1（失败明细在 stdout JSON），参数错误 exit 2。
 """
 
 import json
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import psycopg2
 import pytest
 
-from qstock_cli import scheduler, tools_daily
+from qstock_cli import scheduler, tools_auction, tools_daily
 from qstock_cli.ddl import ensure_schema
 from tests.support.fakes import (
     FakeAdapter, FakeBoardAdapter, FakeSnapshotAdapter, INDEX_ROWS, SNAPSHOT_ROWS,
 )
 
 TODAY = date.today().strftime("%Y%m%d")
+_TZ8 = timezone(timedelta(hours=8))
+
+
+@pytest.fixture(autouse=True)
+def _auction_gate_open(monkeypatch):
+    """`close` 的 `auction_snapshot` 段时点门固定为「今日 09:40 交易日」。
+
+    消除墙钟依赖：否则 close 段在非交易日 / 09:25 前会走 `planned_absent`，
+    这些用例的 sections 断言会随执行时刻漂移。时点门自身语义另测
+    （tests/cli/test_auction_snapshot_cli.py、tests/cli/test_auction_snapshot_close.py）。
+    """
+    now = datetime.now(_TZ8).replace(hour=9, minute=40, second=0, microsecond=0)
+    monkeypatch.setattr(tools_auction, "_local_now", lambda: now)
+    monkeypatch.setattr(tools_auction, "is_trading_day", lambda day: True)
 
 
 def _init(pg_test):
@@ -95,7 +109,8 @@ class TestCloseHappyPath:
         assert out["job"] == "close"
         assert out["trade_date"] == TODAY
         assert set(out["sections"]) == {
-            "indices", "boards", "zt_pool", "strong_stocks", "lhb"}
+            "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
+            "strong_stocks", "lhb"}
         assert out["failed_sections"] == []
         assert all(s["status"] == "ok" for s in out["sections"].values())
         assert out["adjustment_pending"] == {"count": 0, "items": []}
@@ -170,9 +185,11 @@ class TestCloseHappyPath:
     def test_ledger_records_all_sections(self, pg_ready, capsys):
         _run(capsys, ["close"], adapters=[FakeBoardAdapter("fake")])
         rows = [r for r in _ledger_rows(pg_ready)
-                if r[1] in ("indices", "boards", "zt_pool", "strong_stocks", "lhb")]
+                if r[1] in ("indices", "boards", "zt_pool", "auction_snapshot",
+                            "auction_opportunity", "strong_stocks", "lhb")]
         sections = {r[1] for r in rows}
-        assert sections == {"indices", "boards", "zt_pool", "strong_stocks", "lhb"}
+        assert sections == {"indices", "boards", "zt_pool", "auction_snapshot",
+                            "auction_opportunity", "strong_stocks", "lhb"}
         assert all(r[0] == TODAY for r in rows)
         assert all(r[2] == "ok" for r in rows)
         assert all(r[3] == "fake" for r in rows)
@@ -183,8 +200,9 @@ class TestCloseHappyPath:
         _run(capsys, ["close"], adapters=[FakeBoardAdapter("fake")])
         _run(capsys, ["close"], adapters=[FakeBoardAdapter("fake")])
         rows = [r for r in _ledger_rows(pg_ready)
-                if r[1] in ("indices", "boards", "zt_pool", "strong_stocks", "lhb")]
-        assert len(rows) == 10  # 两轮各 5 行台账
+                if r[1] in ("indices", "boards", "zt_pool", "auction_snapshot",
+                            "auction_opportunity", "strong_stocks", "lhb")]
+        assert len(rows) == 14  # 两轮各 7 行台账
         conn = psycopg2.connect(pg_ready)
         try:
             with conn.cursor() as cur:
@@ -278,6 +296,38 @@ class TestClosePartialFailure:
         assert rc == 0
         assert out["failed_sections"] == []
         assert out["sections"]["indices"]["status"] == "ok"
+
+    def test_historical_close_keeps_auction_realtime_guard(self, pg_ready, capsys, monkeypatch):
+        """合并语义（ADR 0031 + #358/#360）：close 历史放行只豁免 indices/boards，
+        auction_snapshot/auction_opportunity 仍按实时段拒收、零上游请求零业务行。"""
+        from qstock_cli import tools_auction, tools_opportunity
+        from tests.support.fakes import INDEX_ROWS
+
+        def boom(*_a, **_kw):
+            raise AssertionError("历史 close 不得调用竞价段上游抓取")
+
+        monkeypatch.setattr(tools_auction, "fetch_auction_snapshot", boom)
+        monkeypatch.setattr(tools_opportunity, "fetch_auction_opportunity", boom)
+
+        rows = [{**r, "trade_date": "20260105"} for r in INDEX_ROWS]
+        rc, out = _run(
+            capsys,
+            ["close", "--date", "20260105",
+             "--sections", "indices,auction_snapshot,auction_opportunity,zt_pool"],
+            adapters=[FakeBoardAdapter("fake", rows={"indices": rows})],
+        )
+        assert rc == 1
+        assert set(out["failed_sections"]) == {"auction_snapshot", "auction_opportunity"}
+        for name in ("auction_snapshot", "auction_opportunity"):
+            sec = out["sections"][name]
+            assert sec["status"] == "error"
+            assert sec["error_kind"] == "unsupported"
+            assert sec["detail"] == "realtime_section_no_backfill"
+            assert sec["rows"] == 0
+            ledger = _ledger_rows(pg_ready, section=name)
+            assert len(ledger) == 1 and ledger[0][2] == "error" and ledger[0][5] == "unsupported"
+        assert out["sections"]["indices"]["status"] == "ok"
+        assert out["sections"]["zt_pool"]["status"] == "ok"
 
 
 class TestCloseContract:

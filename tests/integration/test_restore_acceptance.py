@@ -67,7 +67,7 @@ def _seed_qfq(conn, code="600519", day="20240103"):
 
 
 def _seed_frequency_tables(conn, code="600519"):
-    """#367：三张多频率表各 1 行，纳入 35 表备份/恢复保真往返验证。"""
+    """#367：三张多频率表各 1 行，纳入 36 表备份/恢复保真往返验证。"""
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO stock_minute60_raw (stock_code, trade_date, bar_time,"
@@ -106,7 +106,7 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
         "job": "restore-backup",
         "report_dir": str(report_dir),
         "source_database": TEST_DB,
-        "tables": 35,
+        "tables": 36,
         "upstream_requests": 0,
     }
     dump = report_dir / "backup.dump"
@@ -121,7 +121,7 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
     assert manifest["sample_size"] == 20
     assert manifest["upstream_requests"] == 0
     assert manifest["backup"]["sha256"] == hashlib.sha256(dump.read_bytes()).hexdigest()
-    assert len(manifest["tables"]) == 35
+    assert len(manifest["tables"]) == 36
     conn = psycopg2.connect(pg_test)
     assert set(manifest["tables"]) == set(list_tables(conn))
     conn.close()
@@ -242,10 +242,10 @@ def test_restore_verify_restores_schema_and_sample_hashes(
         (report_dir / "backup-manifest.json").read_bytes()
     ).hexdigest()
     assert report["schema_check"]["status"] == "ok"
-    assert report["schema_check"]["tables"] == 35
+    assert report["schema_check"]["tables"] == 36
     assert report["schema_check"]["mismatches"] == []
     assert report["sample_check"]["status"] == "ok"
-    assert report["sample_check"]["tables"] == 35
+    assert report["sample_check"]["tables"] == 36
     assert report["sample_check"]["sampled_rows"] == 4
     assert report["sample_check"]["mismatches"] == []
     for table in ("stock_minute60_raw", "stock_minute60_qfq", "stock_weekly_qfq"):

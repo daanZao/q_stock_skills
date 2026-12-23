@@ -115,7 +115,7 @@ PG_DSN=postgresql://localhost/qstock_prod \
 
 - 固定约束：`--all-market` **仅支持 `--frequency w`**，与 `--code` 互斥；新建必须 `--reason`；`--include-upstream-weekly` 参数保留仅为兼容旧脚本拼参，**任何场景显式传入都在 CLI 入口直接拒绝**（`error_kind="upstream_weekly_disabled"`、退出码 2，0 上游、0 租约、零写入，不静默忽略）。
 - **不支持 `--resume`**（周线批量幂等重算，重跑即新建运行，返回 `invalid_args`）。
-- **拒绝 `--backup-dir`**：返回 `error_kind="backup_unsupported"`（避免物化约 260 万行 JSON 快照）；写前全库备份请用 `restore-backup`（`pg_dump` 全库，覆盖 35 张现役表含 `stock_weekly_qfq`），见 [恢复验收手册](restore-acceptance-cli.md)。
+- **拒绝 `--backup-dir`**：返回 `error_kind="backup_unsupported"`（避免物化约 260 万行 JSON 快照）；写前全库备份请用 `restore-backup`（`pg_dump` 全库，覆盖 36 张现役表含 `stock_weekly_qfq`），见 [恢复验收手册](restore-acceptance-cli.md)。
 - 流程：`recompute_weekly_from_daily` 纯 SQL 本地重算（0 上游）；干净票写 `local_derived`，混合隔离票跳过并记入 `mixed_codes`（全本地自算不走上游），pending 票不写新行只同步既有行状态，窗口内无日线行记入 `no_daily_codes`；截止日所在自然周若未收完不写本周；无自愈/不发上游重抓（失败入 `failures`）。
 - `--max-runtime-seconds` 强制在**每票之间**检查，到期完成当前票后停止并披露 `stopped`/`stop_reason`/`stopped_at`/`remaining_codes`（到期记 `partial`/`partial_error`）。
 - 状态：纯本地重算全部通过（即使含混合/pending 按设计跳过并有披露）→ `ok`；本地派生有失败 → `partial`/`partial_error`（视是否有写入）；`include_upstream=True`（仅 Python API）或 CLI `--include-upstream-weekly` → `error`/`upstream_weekly_disabled`（CLI 退出码 2）。`--report-dir` 写 `weekly-batch-summary.json`（含 `local`、`mixed_codes`、`value_origins={"local_derived": n}`、`disclosure` 等，不再有上游结果子表）。
@@ -241,7 +241,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 - **逻辑备份（schema 2）**：
   - `qfq-backfill --frequency 60 --backup-dir D` → `D/qfq_backup_<run_id>__60.json.gz` + `D/backup.json`（`frequency=60`），覆盖 `stock_minute60_raw` 与 `stock_minute60_qfq` 两表按票整体行；恢复用 `qstock-scheduler qfq-restore --backup PATH [--dry-run]`，`restore_qfq` 按 `schema_version` 自动分派（schema 1 = 既有日线口径不变；schema 2 按 `frequency` 恢复，失败整体回滚、核验行数与逐票哈希）。
   - `qfq-refresh --frequency w --code --backup-dir D` → `D/qfq_backup_w_<code>_<UTC时间戳>.json.gz` + `backup.json`（只含该票 `stock_weekly_qfq` 行）。
-  - 全市场周线批量 `--all-market` **拒绝 `--backup-dir`（`backup_unsupported`）**；写前备份用 `restore-backup`（`pg_dump` 全库，覆盖 35 张现役表含 `stock_weekly_qfq`）+ `restore-verify` 隔离恢复保真检查（见 [恢复验收手册](restore-acceptance-cli.md)）。
+  - 全市场周线批量 `--all-market` **拒绝 `--backup-dir`（`backup_unsupported`）**；写前备份用 `restore-backup`（`pg_dump` 全库，覆盖 36 张现役表含 `stock_weekly_qfq`）+ `restore-verify` 隔离恢复保真检查（见 [恢复验收手册](restore-acceptance-cli.md)）。
 - **人工生产重置 SQL（`scripts/qfq_production_reset.sql`）**：需停服、确认令牌与 `qstock.expected_database`；`TRUNCATE stock_daily_raw, stock_daily_qfq, stock_minute60_qfq, stock_weekly_qfq, qfq_backfill_commit` 并零行核验；**保留 `stock_minute60_raw`**（不复权上游原始事实、不依赖日线 qfq/锚，避免 5,228 个动作重抓）；保留 `stock_qfq_event`/`collection_log` 审计。**旧 manifest/resume 一律禁止**：台账已清空，保留的 `stock_minute60_raw` 可能让旧 60 运行按 hash 跳过而不重建被清空的 `stock_minute60_qfq`；分钟 qfq 须另行显式重建（如 `qfq-refresh --frequency 60` 新建运行），周线重建走 `qfq-refresh --frequency w --all-market`。详见 [人工生产重置手册](qfq-production-reset.md)（多频率表归属说明以本手册与数据库字典 §3.3 为准）。
 - **恢复后追赶**：`qfq-restore-baseline` 仍只覆盖日线三表（schema 2 不变），CLI 输出增 `frequency_scope="d"` 与 `frequency_not_supported`（60/w 理由）；`qfq-catchup --frequency 60|w` 可用同一基线，但基线对齐**不证明**分钟/周线覆盖。
 
@@ -269,7 +269,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 | 预计断点命中与上游请求数 | 用 `--report-dir` 的 `preflight.json`（`qfq_max_date`、`checkpoints`、`request_estimate.logical_queries`/`pages_estimate`）或新建运行的 resume 矩阵估算；60 分钟全市场约 5,228 逻辑查询（单票 1 页，外推仅估算，不外推 TPS）；周线全部本地自算 0 上游（混合隔离票不请求上游） |
 | 写入表 | 60 分钟：`stock_minute60_raw`、`stock_minute60_qfq`、`qfq_backfill_commit`、`collection_log`（与 `preflight.json` 的 `write_tables` 四表清单一致；预检 `qfq_max_date` 读 `stock_minute60_raw` 最大日期作为回填水位）；周线批量：`stock_weekly_qfq`、`collection_log`（不写提交台账） |
 | 耗时上限 | 生产必填 `--max-runtime-seconds`（60 回填/刷新强制；catchup 缺省 7200；周线批量虽无缺省但执行应显式给上限），并记录到期点与 `--resume` 计划 |
-| 备份与恢复验证 | 写前用 `restore-backup --report-dir <dir>` 做全库 `pg_dump` 快照（覆盖 35 表含三新表），并在空隔离库 `restore-verify` 通过（三级检查 `status=ok`）——不得以「命令退出 0」代替恢复保真；60 回填/刷新另按 `--backup-dir` 生成 schema 2 逻辑备份（raw+qfq），并可用 `qfq-restore --dry-run` 校验；周线单票 `--backup-dir` 生成单票 schema 2 备份 |
+| 备份与恢复验证 | 写前用 `restore-backup --report-dir <dir>` 做全库 `pg_dump` 快照（覆盖 36 表含三新表），并在空隔离库 `restore-verify` 通过（三级检查 `status=ok`）——不得以「命令退出 0」代替恢复保真；60 回填/刷新另按 `--backup-dir` 生成 schema 2 逻辑备份（raw+qfq），并可用 `qfq-restore --dry-run` 校验；周线单票 `--backup-dir` 生成单票 schema 2 备份 |
 | 回滚方式 | 全库备份 + `pg_restore`/`restore-verify` 方案；单票/单频率逻辑备份用 `qstock-scheduler qfq-restore --backup <file>`；人工生产重置仅在停服、备份与确认后由操作者执行 `scripts/qfq_production_reset.sql`（清 5 表、保留 `stock_minute60_raw`、禁止旧 resume） |
 
 ### 9.2 分批与可中断步骤（建议顺序）

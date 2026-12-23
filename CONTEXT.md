@@ -64,6 +64,10 @@ _Avoid_: 抓取失败（不加限定时）
 核心函数 `tools_board.fetch_board_snapshot`（由 CLI `close`/`limitpool`/`sw-boards` 调用）盘面 section 中必须可用的显式子集（indices/boards/zt_pool/strong_stocks；lhb 及未来新增 section 默认非核心，入核心集是被记录的决策）。任一核心 section 因 `upstream_unreachable` 失败 → 该次采集整体 error 并携带 per-section 明细；中途失败不回滚，可用 `sections` 参数分段幂等重试（CLI 对应分段命令）。
 _Avoid_: 必需 section、关键 section
 
+**收盘复盘核心输入**:
+`daily-review` 收盘复盘（`mode=close`）判定复盘当日是否具备出报基础的核心事实槽位（ADR 0034）：现阶段为市场快照（阶段性保留，待全市场个股日线在收盘后复盘窗口稳定入库后另立决策评估切出）、板块行情、涨停池与指数日线 4 类；市场指数截面快照（仅作量比可选来源）与自算强势股（本地派生参考项）为非核心输入。它不等于 CLI 采集的「核心 section」，历史模式「≥2 项永久缺失」判定只针对本集合中按未采集/采集失败归因的项计数。`midday` 午市复盘不适用本核心集。
+_Avoid_: 复盘核心 section、每日复盘核心 section
+
 **规格化落库（ingest）**:
 对基础证券数据做清洗/规格化，写入本地数据库。
 
@@ -105,6 +109,10 @@ _Avoid_: 元（库内金额口径）
 **成交量单位（股）**:
 库内所有 volume 列统一以股存储，换算收敛在适配器映射层（东财系手 ×100，baostock 原生为股透传；决策见 `docs/adr/0008`）；存量迁移为一次性运维动作（机检互证后分批执行）。
 _Avoid_: 手（库内成交量口径）
+
+**量比**:
+截面时点的相对量能指标：当日累计成交量相对于过去 5 个交易日同时段平均成交量水平的倍数；收盘后全天交易完成时，日频口径等于当日成交量除以前 5 个交易日平均日成交量（保留两位小数）。上游报价快照直接提供的量比原值与本地按日线派生的量比是不同口径来源，引用时须区分；换手率与「5 日均额 ÷ 20 日均额」的均额比都不是量比。指数历史日 K 序列本身不含上游量比字段，实时报价块里的量比只属于请求时点截面（ADR 0034）。
+_Avoid_: 把换手率或均额比称为量比
 
 **成分字典**:
 板块成分归属的库内真源表（stock × 板块 × 生效日期）。现内容为申万行业分类变更史（`qstock-scheduler sw-dict` 在线刷新，issue #118：申万官网分类 xls 直链下载、以文件为准清空重载 'sw' 体系，含北交所归属；本地文件导入为 `qstock-scheduler sw-dict --file PATH`，与 `--url` 互斥且固定 'sw'，复用核心函数 `import_board_classification` 事务语义，不再作为 MCP 工具）；source_system 体系列（'sw'/'em' 等）中 'em' 为东财概念成分预留，其写路径已随概念维度退役摘除（issue #119），存量行保留只读。point-in-time 归属 = 生效日期 ≤ 当日的最新行。
@@ -273,6 +281,9 @@ _Avoid_: 把 `snap_date` 当交易日、把当前榜当 history 当日日榜、�
 
 **三大报表落库（三张财务事实表）**:
 同花顺官方 fuyao 的利润表／资产负债表／现金流量表分别落 `income_statement`／`balance_sheet`／`cash_flow_statement` 三张自有事实表（Spec #309 D8，issue #331，CLI `financials-store`）：业务键 `(thscode, report_period, report_type)`，科目名逐字照上游落列、金额原币元 ÷10000 落万元（ADR 0006，`basic_eps` 元/股不套万元），换算只在适配器映射层；`report_period` 由 `period_end_ms` 按 Asia/Shanghai 折算，上游 `null` 保持 NULL 不补零。**`financials/indicators` 不落库**（加权/扣非/同比基期公式未给，继续只走透传）。
+
+**集合竞价个股机会（`auction_opportunity`）**:
+同花顺官方 fuyao `special-data/auction-stock-opportunities` 的逐字落库表（Spec #309 簇 B 续，issue #341，CLI `auction-opportunity` + `close` 的 `auction_opportunity` 段）：业务键 `(trade_date, thscode, warn_type, warn_timestamp)`；上游归类 **O3**（`warn_type` 枚举码 + `warn_name` 中文 + 客观数值支撑）→ **逐字落库、不二次分类、不翻译标签**（ADR 0032，改判 ADR 0028 决策 1 的 O4 举例）。术语按上游叙述「集合竞价个股机会」；_Avoid_：竞价机会 / 异动股 / 异动列表；与 `abnormal_monitor`（严重异动 / 重点监控）**禁止互称**。单位：额万元、量股、`bid_change_ratio` 比率原值。约 42 请求/轮（用户 2026-12-21 决策接受、**不是已验证结论**）；**2026-12-22 用户决策（#360）**新增 `--date` / `--start --end` 历史回补（本地交易日历、历史日 ≈48–57 页/日、已成功日跳过、致命错误/连续 3 日失败熔断）；`thscode` 缺失时由 `ticker` 按 `market_of` 推导交易所后缀落库并披露 `derived_thscode`（#374 用户决策 B）。
 
 **集合竞价快照（`auction_snapshot`）**:
 同花顺官方 fuyao `a-share/auction/snapshot` 的集合竞价快照事实表（Spec #309 §5.2，issue #328，CLI `auction-snapshot`）：业务键 `(trade_date, thscode)`，**只落 `stage=final`**（`live` 不请求也不落库）。响应无日期字段、`data.timestamp` 是响应组装时刻 → `trade_date` 取本地交易日历判定且门设在发请求之前；非交易日或交易日 09:25 前只落 `planned_absent` 占位台账（零请求、零业务行、不算失败）。`auction_volume` 上游是手且可带小数 → ×100 落股；`auction_amount`/`float_market_cap` 元 → 万元；按 `(trade_date, thscode)` upsert 覆盖同码行、绝不删行；**错过竞价时点不可回补**，不做历史回填。

@@ -3,7 +3,7 @@
 
 工具函数层（server.py）只做薄包装；本层是测试接缝：注入 fake 适配器 +
 真实 PG 测试库（见 tests/）。盘面快照契约（issue #5）：按 section
-（indices/boards/zt_pool/strong_stocks/lhb）独立 fallback 重试、独立成败报告，
+盘面快照契约（issue #5）：按 section（indices/boards/zt_pool/auction_snapshot/auction_opportunity/strong_stocks/lhb）
 各表按业务键 upsert，重复执行幂等。核心 section fail-fast（issue #47，
 ADR 0007）：CORE_SECTIONS 显式声明核心 section 集，任一核心 section 因
 upstream_unreachable（连接级故障）失败 → 工具整体 error，响应携带
@@ -42,14 +42,17 @@ indices section 在**主源链（腾讯 → 新浪）全败之后**才按显式�
 行为与现役完全一致，fuyao 不进任何 `default_*` 自动链；非 close 实时 section 的
 历史日期防线不解除（ADR 0007 §3）。
 
-服务端防线（issue #78，ADR 0007）：boards/indices 为实时语义 section
-（REALTIME_SECTIONS），非 close 入口对历史日期调用返回 section 级 unsupported
-（detail=realtime_section_no_backfill）零落库；非 close 当日 indices 段落库前校验
-非空行级日期==请求日期（不符 detail=date_mismatch 零落库，但容忍 trade_date=None）。
-CLI `close` 经显式 `close_eod=True` 走 ADR 0031 收盘门禁：indices（当日及已收盘
-历史）统一逐源验证主源与源内补漏行 `trade_date == effective`，主源不符换源、全源
-不符零写 `date_mismatch`（正常空 `[]` 按 `no_data_for_date`），fuyao 仅当日主源链
-全败可降级、显式历史禁用；显式历史 boards 走申万 trend 验证（见 fetch_board_snapshot）。
+服务端防线（issue #78，ADR 0007 §3 与 ADR 0031）：boards/indices/
+auction_snapshot/auction_opportunity 为实时语义 section（REALTIME_SECTIONS）。
+非 close 入口对历史日期一律返回 unsupported（detail=realtime_section_no_backfill）
+零落库；非 close 当日 indices 落库前校验非空行级日期==请求日期（不符
+date_mismatch 零落库，原契约容忍 trade_date=None）。CLI `close`（`close_eod=True`）
+走 ADR 0031 收盘门禁：仅 `indices`/`boards` 豁免历史拒收——indices（当日及
+已收盘历史）逐源验证主源与源内补漏行 `trade_date == effective`，主源不符换源、
+全源不符零写 `date_mismatch`（正常空 `[]` 按 `no_data_for_date`），fuyao 仅当日
+主源链全败可降级、显式历史禁用；显式历史 boards 走申万 trend 验证。竞价两段
+（`auction_snapshot`/`auction_opportunity`）不在 ADR 0031 豁免内，在 close 显式
+历史目标仍按 `realtime_section_no_backfill` 拒收。防线拒收落采集台账（issue #77）。
 
 boards 行业段申万承接（issue #118，spec #111）：boards section 的 fallback
 链独立解析为申万官网单源（default_boards_adapters，一级 31 + 二级 124 双级
@@ -148,7 +151,7 @@ from .tools_backfill import CIRCUIT_BREAKER_CONSECUTIVE_FAILURES, SW_BACKFILL_SO
 
 log = logging.getLogger(__name__)
 
-ALL_SECTIONS = ("indices", "boards", "zt_pool", "strong_stocks", "lhb")
+ALL_SECTIONS = ("indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity", "strong_stocks", "lhb")
 
 # 核心 section 集（issue #47）：任一核心 section 因 upstream_unreachable 失败
 # 即整体 error。lhb 永不进核心集（盘中"未发布"是常态）；新增 section 默认非核心，
@@ -157,7 +160,9 @@ CORE_SECTIONS = ("indices", "boards", "zt_pool", "strong_stocks")
 
 # 实时语义 section（issue #78，ADR 0007 补记）：上游接口只有当日实时口径，
 # 历史日期回补不支持——对历史日期调用返回 unsupported + detail，零落库。
-REALTIME_SECTIONS = ("indices", "boards")
+REALTIME_SECTIONS = ("indices", "boards", "auction_snapshot", "auction_opportunity")
+# ADR 0031 仅豁免 close 的 boards/indices 历史补采；竞价等其余实时段仍拒历史
+CLOSE_EOD_HISTORY_SECTIONS = ("indices", "boards")
 REALTIME_NO_BACKFILL = "realtime_section_no_backfill"
 
 # 第四态登记处（issue #113，spec #111/#102）：已定方向待接线的
@@ -556,6 +561,179 @@ def _strong_stocks_section(conn, trade_date: str, started) -> dict:
     }
     if not rows:
         res["empty_kind"] = "no_data_for_date"
+    return res
+
+
+def _auction_snapshot_section(
+    conn, trade_date: str, started, adapter: Any = None
+) -> dict:
+    """auction_snapshot 段（issue #340，Spec #309 簇 B 行 B1 续）：集合竞价快照按
+    「当日采集池」落库。
+
+    生产路径走 `tools_auction.fetch_auction_snapshot(pool=True, trade_date=...)`
+    ——池 = 当日 `zt_pool` 三池 ∪ 当日成交额前 75（`stock_daily_qfq`，**不含指数**；
+    2026-12-21 探针实测 `auction/snapshot` 对指数代码返回 `3001 Target not found`），
+    定义只写一份（`auction_pool.compute_auction_pool`），与
+    `qstock-scheduler auction-snapshot --pool` 共用；`--codes` / `--all-market`
+    语义不变。
+
+    - **台账**：段名与 `collection_log.section` 同为 `auction_snapshot`，行由
+      `fetch_auction_snapshot` 自己落（`ok`/`empty`/`error`/`planned_absent`），
+      本段不重复记账。
+    - **实时防线**：本段在 `REALTIME_SECTIONS` 内，历史日期在进入本函数前即被
+      拒收（`unsupported` + `realtime_section_no_backfill`，零请求零落库）；
+      未来日期同样拒收（同一 detail），不把今天的竞价盖到未来日期上。
+    - **缺源策略**（2026-12-21 grilling 拍板）：按已有源建池照落，漏了哪些源
+      进 `pool.missing_sources` 与台账 `detail` 披露；**只有全源无池**才按
+      `error` 上报（`error_kind=fetch_failed`，零请求零落行，不改口径）。
+    - **不进 `CORE_SECTIONS`**：与 lhb 同族可选段（缺失不触发核心中止线）。
+    - `adapter` 是测试注入接缝（显式传 adapters 时用注入的第一个，缺省
+      `FuyaoAdapter()`）。
+    """
+    from .tools_auction import fetch_auction_snapshot
+
+    if trade_date > today_str():
+        record_collection(
+            conn,
+            trade_date=trade_date,
+            section="auction_snapshot",
+            status="error",
+            error_kind="unsupported",
+            detail=(
+                f"guard_reject: auction_snapshot 为实时语义 section，"
+                f"拒绝未来日期采集（{trade_date}）"
+            ),
+            started_at=started,
+        )
+        return {
+            "rows": 0,
+            "status": "error",
+            "error": f"auction_snapshot 为实时语义 section，不支持未来日期（{trade_date}）",
+            "error_kind": "unsupported",
+            "detail": REALTIME_NO_BACKFILL,
+        }
+    result = fetch_auction_snapshot(
+        pool=True, trade_date=trade_date, adapter=adapter
+    )
+    status = result.get("status")
+    pool_block = result.get("pool")
+    if status == "planned_absent":
+        return {
+            "rows": 0,
+            "status": "planned_absent",
+            "planned_absent_reason": result.get("planned_absent_reason"),
+            "note": result.get("note"),
+        }
+    if status != "ok":
+        entry: dict = {
+            "rows": 0,
+            "status": "error",
+            "error": result.get("error"),
+            "error_kind": result.get("error_kind"),
+        }
+        if result.get("attempted_sources"):
+            entry["attempted_sources"] = result["attempted_sources"]
+        if result.get("retry_advice"):
+            entry["retry_advice"] = result["retry_advice"]
+        if pool_block is not None:
+            entry["pool"] = pool_block
+        return entry
+    res: dict = {
+        "rows": result.get("rows", 0),
+        "source": result.get("source"),
+        "status": "ok",
+        "batches": result.get("batches"),
+        "response": result.get("response"),
+    }
+    if pool_block is not None:
+        res["pool"] = pool_block
+    if result.get("partial_error"):
+        res["partial_error"] = result["partial_error"]
+    if result.get("empty_kind"):
+        res["empty_kind"] = result["empty_kind"]
+        res["note"] = result.get("note")
+    return res
+
+def _auction_opportunity_section(
+    conn, trade_date: str, started, adapter: Any = None
+) -> dict:
+    """auction_opportunity 段（issue #341）：当日**集合竞价个股机会**落库。
+
+    生产路径走 `tools_opportunity.fetch_auction_opportunity(adapter=...)`
+    （fuyao `special-data/auction-stock-opportunities`，串行翻页到
+    `pagination.has_next=false`；单日 840 条 ÷ size 上限 20 → **约 42 请求/轮**，用户
+    2026-12-21 决策接受，不做截断、**不是已验证结论**）。术语按上游叙述「集合竞价
+    个股机会」，与 `abnormal_monitor`（严重异动/重点监控）是两回事、禁止互称。
+    - **口径**：上游归类 = O3（`warn_type`/`warn_name`/`grade`/`explain`/
+      `related_block` 逐字落库、不二次分类、不翻译标签；ADR 0032）。
+    - **台账**：段名与 `collection_log.section` 同为 `auction_opportunity`，行由
+      `fetch_auction_opportunity` 自己落（`ok`/`empty`/`error`/`planned_absent`），
+      本段不重复记账；`detail` 披露 `mode`/`requests=N`/`rows_fetched`/`written`/
+      `upstream_total`/`duplicates`。
+    - **实时防线**：本段在 `REALTIME_SECTIONS` 内，历史日期在进入本函数前即被拒收
+      （`unsupported` + `realtime_section_no_backfill`，零请求零落库）；未来日期同样
+      拒收（同一 detail）。
+    - **时点门**：非交易日 / 交易日 09:25 前 → `planned_absent`（零请求、占位台账，
+      段 status=planned_absent，不计失败）。
+    - **不进 `CORE_SECTIONS`**：与 lhb / auction_snapshot 同族可选段。
+    - `adapter` 是测试注入接缝（显式传 adapters 时用注入的第一个，缺省
+      `FuyaoOpportunityAdapter()`）。
+    """
+    from .tools_opportunity import fetch_auction_opportunity
+
+    if trade_date > today_str():
+        record_collection(
+            conn,
+            trade_date=trade_date,
+            section="auction_opportunity",
+            status="error",
+            error_kind="unsupported",
+            detail=(
+                f"guard_reject: auction_opportunity 为实时语义 section，"
+                f"拒绝未来日期采集（{trade_date}）"
+            ),
+            started_at=started,
+        )
+        return {
+            "rows": 0,
+            "status": "error",
+            "error": f"auction_opportunity 为实时语义 section，不支持未来日期（{trade_date}）",
+            "error_kind": "unsupported",
+            "detail": REALTIME_NO_BACKFILL,
+        }
+    result = fetch_auction_opportunity(adapter=adapter)
+    status = result.get("status")
+    if status == "planned_absent":
+        return {
+            "rows": 0,
+            "status": "planned_absent",
+            "planned_absent_reason": result.get("planned_absent_reason"),
+            "note": result.get("note"),
+        }
+    if status != "ok":
+        entry: dict = {
+            "rows": 0,
+            "status": "error",
+            "error": result.get("error"),
+            "error_kind": result.get("error_kind"),
+        }
+        if result.get("attempted_sources"):
+            entry["attempted_sources"] = result["attempted_sources"]
+        if result.get("retry_advice"):
+            entry["retry_advice"] = result["retry_advice"]
+        return entry
+    res: dict = {
+        "rows": result.get("rows", 0),
+        "source": result.get("source"),
+        "status": "ok",
+        "mode": result.get("mode"),
+        "requests": result.get("requests"),
+        "duplicates": result.get("duplicates"),
+        "upstream_total": result.get("upstream_total"),
+        "disclosure": result.get("disclosure"),
+    }
+    if result.get("empty_kind"):
+        res["empty_kind"] = result["empty_kind"]
     return res
 
 
@@ -1505,8 +1683,13 @@ def fetch_board_snapshot(
                     "note": f"计划缺席（已定方向待接线）：{reason}",
                 }
                 continue
-            if effective < today and name in REALTIME_SECTIONS and not close_eod:
-                # 服务端防线（issue #78）：实时语义 section 不可回补历史日期，零落库
+            if (
+                effective < today
+                and name in REALTIME_SECTIONS
+                and not (close_eod and name in CLOSE_EOD_HISTORY_SECTIONS)
+            ):
+                # 服务端防线（issue #78）：实时语义 section 不可回补历史日期，零落库；
+                # close_eod 仅豁免 ADR 0031 的 indices/boards，竞价实时段不豁免
                 # 拒收也落账（issue #77）：被拒绝的历史回补尝试最值得审计
                 record_collection(
                     conn,
@@ -1541,6 +1724,26 @@ def fetch_board_snapshot(
             if close_eod and effective < today and name == "boards":
                 results[name] = _close_hist_boards_section(
                     conn, adapters, effective, started
+                )
+                continue
+            if name == "auction_snapshot":
+                # 集合竞价快照按当日采集池落库（issue #340）：池=zt_pool 三池 ∪
+                # 成交额前 75；注入适配器（测试）时用注入的第一个当上游接缝
+                results[name] = _auction_snapshot_section(
+                    conn,
+                    effective,
+                    started,
+                    adapter=adapters[0] if injected and adapters else None,
+                )
+                continue
+            if name == "auction_opportunity":
+                # 集合竞价个股机会（issue #341）：同日实时口径，进 REALTIME_SECTIONS；
+                # 注入适配器（测试）时用注入的第一个当上游接缝
+                results[name] = _auction_opportunity_section(
+                    conn,
+                    effective,
+                    started,
+                    adapter=adapters[0] if injected and adapters else None,
                 )
                 continue
             chain: Sequence[Any]
