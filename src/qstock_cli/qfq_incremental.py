@@ -230,7 +230,9 @@ def run_daily_qfq_increment(
         "days": [],
         "failures": [],
         "new_stock_codes": [],
+        "history_changed_stock_codes": [],
     }
+    history_changed: set[str] = set()
     completed_days = successful_days or {}
     with conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM stock_qfq_event")
@@ -362,6 +364,12 @@ def run_daily_qfq_increment(
                 adapters=[_PreloadedEventAdapter(events, adapter, event_error, day)],
                 allow_backfill=allow_backfill,
             )
+            if (
+                result.get("reanchored_rows", 0) > 0
+                or result.get("recovery", {}).get("status") == "refreshed"
+                or result.get("error_kind") == "reanchor_pending"
+            ):
+                history_changed.add(code)
             appended = int(result.get("rows_upserted", 0) > 0)
             day_result["appended"] += appended
             summary["appended"] += appended
@@ -416,6 +424,7 @@ def run_daily_qfq_increment(
             ):
                 day_result["new_initialized"] += 1
                 summary["new_initialized"] += 1
+                history_changed.add(code)
             else:
                 failure = {"stock_code": code, "trade_date": day, "result": result}
                 day_result["failures"].append(failure)
@@ -430,6 +439,7 @@ def run_daily_qfq_increment(
         event_rows = cur.fetchone()[0]
     summary["applied_events"] = event_rows - events_before
     summary["current_day_events"] = current_day_events
+    summary["history_changed_stock_codes"] = sorted(history_changed)
     if breaker.tripped:
         summary["stopped"] = "upstream_unreachable"
     if summary["failures"] or summary.get("stopped"):

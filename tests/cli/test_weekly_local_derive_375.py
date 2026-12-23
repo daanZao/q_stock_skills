@@ -208,7 +208,7 @@ def test_narrow_start_classification_uses_full_window(pg_test):
             conn, mixed, start="20240110", end="20240110"
         )
         assert mixed_out["ok"] is False, mixed_out
-        assert mixed_out["error_kind"] == "mixed_isolated_source_b_required"
+        assert mixed_out["error_kind"] == "mixed_isolated_no_weekly"
 
         pending_out = derive_weekly_for_stock(
             conn, pending, start="20240110", end="20240110"
@@ -346,7 +346,7 @@ def test_non_monotonic_anchor_summary_matches_rows(pg_test):
     conn = psycopg2.connect(pg_test)
     try:
         out = derive_weekly_for_stock(
-            conn, "600519", start="20240110", end="20240110"
+            conn, "600519", start="20240110", end="20240112"
         )
     finally:
         conn.close()

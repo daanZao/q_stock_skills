@@ -34,9 +34,6 @@ from qstock_cli.tools_coverage import (
 )
 from qstock_cli.weekly_qfq import run_weekly_refresh
 from tests.cli.qfq_workbench import (
-    END,
-    MINUTE60_START,
-    NOW,
     FakeQfqAdapter,
     minute60_payload,
     run_backfill,
@@ -731,15 +728,13 @@ def test_cli_weekly_all_market_clean_only_zero_upstream_zero_lease(
         qfq_adapters=[adapter],
     )
     assert rc == 0, payload
-    assert payload["status"] == "partial"
+    assert payload["status"] == "ok"
     assert payload["job"] == "qfq-refresh"
     assert payload["frequency"] == "w"
     assert payload["all_market"] is True
     assert payload["include_upstream_weekly"] is False
     assert payload["requests"] == 0
-    assert payload["value_origins"] == {
-        "local_derived": 1, "upstream_weekly": 0,
-    }
+    assert payload["value_origins"] == {"local_derived": 1}
     assert adapter.calls == []
     assert not (lock_dir / "baostock.lock").exists()
     assert [row[0] for row in _fetch(
@@ -757,49 +752,30 @@ def test_cli_weekly_all_market_clean_only_zero_upstream_zero_lease(
     assert [item["stock_code"] for item in payload["pending_codes"]] == [
         "000001",
     ]
-    assert any("include_upstream" in item for item in payload["disclosure"])
+    assert any("混合隔离票未派生" in item for item in payload["disclosure"])
     assert (report_dir / "weekly-batch-summary.json").exists()
 
 
-def test_cli_weekly_all_market_include_upstream_weekly_source_b_and_lease(
+def test_cli_weekly_all_market_include_upstream_weekly_rejected_no_lease(
     pg_test, tmp_path, monkeypatch, capsys
 ):
     _seed_three_state_stocks(pg_test)
     lock_dir = tmp_path / "lock"
     monkeypatch.setenv("QSTOCK_BAOSTOCK_LOCK_DIR", str(lock_dir))
-    adapter = _RecordingWeeklyAdapter(
-        {"301116": _weekly_payload("301116", ["2024-01-05", "2024-01-12"])},
-        lease_required=True,
-    )
+    adapter = _RecordingWeeklyAdapter({}, lease_required=True)
     rc, payload = _run_cli(
         capsys,
         [
             "qfq-refresh", "--frequency", "w", "--all-market",
-            "--include-upstream-weekly",
-            "--start", "20240101", "--end", "20240202",
-            "--reason", "周线全市场构建(含混合票上游)",
+            "--include-upstream-weekly", "--reason", "上游已废弃",
         ],
         qfq_adapters=[adapter],
     )
-    assert rc == 0, payload
-    assert payload["status"] == "ok"
-    assert payload["include_upstream_weekly"] is True
-    assert payload["requests"] == 1
-    assert adapter.calls == [("301116", "20120101", "20240202")]
-    # 上游路径必须持有实例租约；命令结束后 finally 释放
-    assert adapter.lease_state is not None
-    assert adapter.lease_state["leased"] is True
+    assert rc == 2, payload
+    assert payload["error_kind"] == "upstream_weekly_disabled"
+    assert adapter.calls == []
     assert not (lock_dir / "baostock.lock").exists()
-    origins = dict(_fetch(
-        pg_test,
-        "SELECT value_origin, count(*) FROM stock_weekly_qfq"
-        " GROUP BY value_origin",
-    ))
-    assert origins == {"local_derived": 2, "upstream_weekly": 2}
-    assert _fetch(
-        pg_test,
-        "SELECT count(*) FROM stock_weekly_qfq WHERE stock_code='000001'",
-    ) == [(0,)]
+    assert _fetch(pg_test, "SELECT count(*) FROM stock_weekly_qfq") == [(0,)]
 
 
 def test_cli_weekly_all_market_validation_and_backup_dir_explicit_reject(
@@ -822,7 +798,7 @@ def test_cli_weekly_all_market_validation_and_backup_dir_explicit_reject(
         "qfq-refresh", "--frequency", "w", "--code", "600519",
         "--include-upstream-weekly", "--reason", "x", "--end", "20240202",
     ])
-    assert rc == 2 and payload["error_kind"] == "invalid_args"
+    assert rc == 2 and payload["error_kind"] == "upstream_weekly_disabled"
 
     rc, payload = _run_cli(capsys, [
         "qfq-refresh", "--frequency", "w", "--all-market",

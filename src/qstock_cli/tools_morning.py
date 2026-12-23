@@ -83,6 +83,28 @@ def _stock_qfq_parts(conn, adapter, target: str) -> tuple[dict, dict]:
             "error_kind": failures[0].get("error_kind", "fetch_failed"),
             "failures": failures,
         })
+    try:
+        from .weekly_qfq import sync_weekly_after_daily_increment
+
+        qfq_part["weekly_local_derived"] = sync_weekly_after_daily_increment(
+            conn, target,
+            history_changed_codes=summary.get("history_changed_stock_codes", []),
+        )
+    except Exception as exc:  # noqa: BLE001 - 非核心周线段独立成败，回滚不影响后续 part
+        conn.rollback()
+        try:
+            record_collection(
+                conn, trade_date=target, section="stock_weekly_qfq",
+                status="error", source=None, rows=0,
+                error_kind="weekly_local_sync_failed",
+                detail=f"weekly_local_increment exception: {exc}",
+            )
+        except Exception:  # noqa: BLE001 - 台账写失败不影响 morning
+            conn.rollback()
+        qfq_part["weekly_local_derived"] = {
+            "status": "error", "requests": 0, "rows_written": 0,
+            "error_kind": "weekly_local_sync_failed", "error": str(exc),
+        }
     return stock_part, qfq_part
 
 

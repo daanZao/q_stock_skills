@@ -242,7 +242,7 @@ baostock `foreAdjustFactor` 的分段前复权乘数；直接价格为 `qfq=raw�
 _Avoid_: 用 back 或 adjustFactor 代替 fore、永久缓存随新事件重锚的 fore 绝对值
 
 **前复权读模型**:
-以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。ADR 0030 另在 PostgreSQL 内新增 60 分钟线（`stock_minute60_qfq`，本地自算）与周线（`stock_weekly_qfq`，双来源）两张 qfq 读表，但 MCP 公共读面本期仍只开放日线 `query_daily_qfq`（#352 决定，新频率无 MCP 查询工具）。
+以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。ADR 0030 另在 PostgreSQL 内新增 60 分钟线（`stock_minute60_qfq`，本地自算）与周线（`stock_weekly_qfq`，全本地自算）两张 qfq 读表，但 MCP 公共读面本期仍只开放日线 `query_daily_qfq`（#352 决定，新频率无 MCP 查询工具）。
 _Avoid_: point-in-time qfq、固定历史前复权价、归档响应即 qfq 可用、对外 raw 日线
 
 **涨停池价格口径（未复权原值）**:
@@ -321,7 +321,7 @@ _Avoid_: 正常缺席、停牌证明、退市证明、全市场完整、刷新�
 _Avoid_: 任意起始日回填、恢复后重新全量抓取、以新窗口静默续跑
 
 **提交台账（qfq_backfill_commit）**:
-`qfq-backfill` 按 `(run_id, stock_code, frequency)`（`frequency` ∈ `d`/`w`/`60`，默认 `d`）记录的提交判据（target/pre 哈希、行数、首末日期、锚日期；`window_start/window_end` 为 text 窗口，分钟频率可为 bar 粒度时刻），与对应频率读表窗口替换同事务写入（`d` 写日线 qfq 替换、`60` 写分钟 raw 窗口替换并同事务派生分钟 qfq）；周线本地重算与上游整票替换不经该台账、不提供 resume 断点。`collection_log` 只是 append-only 审计，不是断点判据。人工生产重置导出并清空活台账后，旧运行不得续跑。
+`qfq-backfill` 按 `(run_id, stock_code, frequency)`（`frequency` ∈ `d`/`w`/`60`，默认 `d`）记录的提交判据（target/pre 哈希、行数、首末日期、锚日期；`window_start/window_end` 为 text 窗口，分钟频率可为 bar 粒度时刻），与对应频率读表窗口替换同事务写入（`d` 写日线 qfq 替换、`60` 写分钟 raw 窗口替换并同事务派生分钟 qfq）；周线本地自算不经该台账、无分段续抓断点（单票 `--resume` 仅复用同身份已完成 summary）。`collection_log` 只是 append-only 审计，不是断点判据。人工生产重置导出并清空活台账后，旧运行不得续跑。
 _Avoid_: 用 collection_log 代替断点台账、只凭行内容判断已提交、重复写台账伪造第二次提交
 
 **前复权重锚**:
@@ -340,9 +340,9 @@ _Avoid_: 实际除权日、point-in-time 版本、逐行各自推断事件版本
 qfq 价格字段的来源分类：初始化响应行的 `upstream_qfq` 只表示来自 qfq 初始化请求，不证明单行实际为 qfq，单行口径以 `adjustflag` 为准；`raw_identity` 为最新 raw 恒等写入（60 分钟线中表示按已锚定日线水平求比初始化，不是上游分钟 qfq），`local_reanchor` 为本地事件乘算。不据此推断成交量、成交额等非价格字段也被本地计算。
 _Avoid_: upstream_qfq 即每行都是 qfq、整行本地计算、raw 恒等行即上游 qfq
 
-**周线双来源（local_derived / upstream_weekly）**:
-`stock_weekly_qfq` 的 `value_origin` 取值，由同票日线状态自动分流、不由人工选（ADR 0030 §3）：窗口内无 `adjustflag=3` 且 `adjustment_status` 为空（干净票）→ `local_derived`（由 `stock_daily_qfq` 本地 SQL 聚合派生，零上游请求）；窗口内存在 `adjustflag=3`（混合隔离票）→ `upstream_weekly`（逐票上游 `frequency="w"`、`adjustflag=2` 完整响应整票替换）。`value_origin` 是行来源标记，不是价格质量等级；两条来源的 `trade_date` 口径（A=周内最后一个有日线行的交易日，B=上游周 `date`）与本地计算口径（换手率求和、区间涨跌幅）差异须在消费时披露，不得声称 `local_derived` 与上游逐字段恒等。周线不建 raw 表。
-_Avoid_: 把 local_derived 当与上游逐字段恒等、把 upstream_weekly 套日线锚或 pending、用一个来源覆盖另一个、人工选来源
+**周线本地自算（`local_derived`）**:
+`stock_weekly_qfq` 的新写行 `value_origin` 恒为 `local_derived`（ADR 0030 §3，#380 用户拍板）：所有票只从本地 `stock_daily_qfq` 按自然周（周一起）聚合，0 上游请求。干净票（分类窗口 `20120101` 起无 `adjustflag=3`、无 pending）派生，`trade_date` = 该周最后一个有日线行的交易日；日线发生事件重锚后用已重锚日线重新聚合历史已完成周线（不对周线整根乘因子），本周周线只在批次目标日为本周最后交易日且日线已到目标日时落库。混合隔离票与 pending 票不派生并披露（混合隔离票绝不回退去拉上游周线）。`upstream_weekly` 仅为 DDL CHECK 与旧行兼容保留的枚举值，不是现役写链来源。
+_Avoid_: 把 local_derived 当与上游周线逐字段恒等、upstream_weekly 写库来源、双来源分流、对历史周线整根乘除权因子、未收周落本周正式周线、给混合隔离票自动拉上游周线
 
 **混合响应隔离（mixed_adjustflag）**:
 qfq 初始化窗口内出现任一 `adjustflag=3` 时，整窗响应原样归档但不可作为 qfq 使用，也不得参与事件重锚；全 `3` 同样隔离。混合窗口各行 `qfq_anchor_date=NULL`、`adjustment_status=NULL`，解除只能依靠可信纯 `2` 数据的整窗替换，不属于可自动补偿的 pending。
