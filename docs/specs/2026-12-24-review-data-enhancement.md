@@ -3,7 +3,7 @@
 Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状态：待评审（`needs-triage`）
 来源：wayfinder 地图 [#418](https://github.com/daanZao/q_stock_skills/issues/418)。
 前置一手证据：研究 [#419](https://github.com/daanZao/q_stock_skills/issues/419)、[#420](https://github.com/daanZao/q_stock_skills/issues/420)；决策 [#421](https://github.com/daanZao/q_stock_skills/issues/421)、[#422](https://github.com/daanZao/q_stock_skills/issues/422)、[#423](https://github.com/daanZao/q_stock_skills/issues/423)、[#425](https://github.com/daanZao/q_stock_skills/issues/425)。已移出本轮范围的事项见地图 #418 的 Out of scope（不属本 Spec）。
-配套 ADR：ADR 0035（已合入 `main`）、ADR 0036（PR [#430](https://github.com/daanZao/q_stock_skills/pull/430)，尚未合入 `main`）、本 spec 分支的 ADR 0037 / ADR 0038 草案与 ADR 0005 边界补充。
+配套 ADR：ADR 0035（已合入 `main`）、ADR 0036（PR [#430](https://github.com/daanZao/q_stock_skills/pull/430)，尚未合入 `main`）、本 spec 分支的 ADR 0037 / ADR 0038 草案与 ADR 0005 边界补充（ADR 0037/0038 按仓库 ADR 基线格式写 `Status: Accepted` 随分支呈交，随本 Spec 评审定稿）。
 外部依赖（开放票，不属于本 Spec 的实现任务）：[#390 生产执行：baostock 60 分钟线全市场回填](https://github.com/daanZao/q_stock_skills/issues/390)。
 
 本 Spec 只做规划与契约定稿，不执行生产采集、不回填业务库、不修改业务代码。
@@ -44,12 +44,12 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 - `consensus_forecast.as_of_date`：上游日度 `headName` 中 `≤ 采集日（Asia/Shanghai 自然日）` 的最大日期 `yyyymmdd`；日度序列中的未来日前向填充点必须过滤。`target_fiscal_year` 按「`as_of_date` 所在自然年 = FY1、FY2=+1、FY3=+2」的滚动规则落列（由 yoy 恒等式推断，**待官方确认**）。
 - `stock_fund_flow.trade_date`：A 股交易日 `yyyymmdd`，必须等于采集日；`as_of_ts`：上游实时块分钟戳按 Asia/Shanghai 解析为 `timestamptz`，作为时间归属证据。
 - `index_minute60.bar_time`：上游 `time` 17 位原串（`YYYYMMDDHHMMSSsss`，bar 收盘时刻），`trade_date` 由前 8 位派生落列；标准时刻 `10:30 / 11:30 / 14:00 / 15:00`。
-- 单位：A 股库内金额统一**万元**（ADR 0006）、成交量统一**股**（ADR 0008）；`overseas_daily` 保留上游原币/点位（股票与 ETF 价格及 `amount` 为美元原值，指数价格为点位），不换算人民币、不套「万元」人民币口径（ADR 0038 记录该显式例外，字典和 DDL 注释必须写明）；`consensus_forecast.net_profit_forecast_wan`、`stock_fund_flow.*_wan` 为元 ÷10000 → 万元；`yoy_pct` 为百分数值（不除以 100）；`index_minute60.volume` 股 / `amount` 万元（与 `index_daily` 同口径，换算只在适配器映射层，待探针核对）。
+- 单位：A 股库内金额统一**万元**（ADR 0006）、成交量统一**股**（ADR 0008）；`overseas_daily` 保留上游原币价格（股票与 ETF 为美元原价、指数为点位），不换算人民币；`amount` 为上游美元成交额 ÷10000 → **万美元**（遵循 ADR 0006 的万元单位，币种仍为 USD、不换算人民币；指数行为 NULL），字典和 DDL 注释必须写明该原币与单位；`consensus_forecast.net_profit_forecast_wan`、`stock_fund_flow.*_wan` 为元 ÷10000 → 万元；`yoy_pct` 为百分数值（不除以 100）；`index_minute60.volume` 股 / `amount` 万元（与 `index_daily` 同口径，换算只在适配器映射层，待探针核对）。
 
 ### 2.3 完整性条件（可证明边界）
 
 - **海外收盘**：写前用新浪日 K 最新行日期 `d` 与报价 `f25` 解析出的美东交易日对拍；两者一致且对应美股交易日已收盘才允许落库；不一致拒写（`date_mismatch` 语义）。盘中出现日 K 含当日动态 bar 而 `f25` 仍为上一收盘日时拒写。历史回补走日 K；日 K 无时刻列亦无官方昨收/涨跌幅字段，故回补行 `pre_close` / `change_percent` / `quote_time` 存 NULL，禁止用相邻收盘硬算。`fetch_method='quote'` 可补齐同日 `daily_k` 行的精度与官方字段；反向不允许降级覆盖。各标的历史深度以上游实际返回为准，不宣称自上市首日起全量。
-- **一致预期**：每批严格 5 只（实测单问句实体上限 5，`tableTruncated=False` 不可信）；串行、批间静默 ≥8 秒；固定版本问句模板；落库前硬校验 **显式命中 FY1**、`FY2 / (1 + yoyFY2) ≈ FY1`（容差 0.5%）、`headName ≤ as_of`（过滤未来日前向填充）；任一不过整批拒收（零业务行、台账 `error`）。数值只读 `rawTable`（水平表元 ÷10000 → 万元；`table` 展示串不采用）。历史 as-of 序列**不当 PIT、不回填**，PIT 只从上线之日起自造。
+- **一致预期**：每批严格 5 只（实测单问句实体上限 5，`tableTruncated=False` 不可信）；串行、批间静默 ≥8 秒；固定版本问句模板；落库前硬校验 **显式命中 FY1**、`FY2 / (1 + yoyFY2/100) ≈ FY1`（`yoyFY2` 为百分数值，容差 0.5%）、`headName ≤ as_of`（过滤未来日前向填充）；任一不过整批拒收（零业务行、台账 `error`）。数值只读 `rawTable`（水平表元 ÷10000 → 万元；`table` 展示串不采用）。历史 as-of 序列**不当 PIT、不回填**，PIT 只从上线之日起自造。
 - **个股主力资金流**：只落当日截面；实时块分钟戳 ≥ 当日 15:00:00、`field.startDate` == 当日、`trade_date` == 采集日，三项任一不符整批拒收；只保留请求批内 `.SH/.SZ`，`.HK`/`.US` 等全部剔入 `unexpected_entities`；金额读 `rawTable` 元 ÷10000 → 万元；`p4` 历史区间回读首版不开放。
 - **60 分钟指标数层**：`index_minute60` 每交易日恒 4 根标准收盘时刻（指数无停牌豁免），窗口 `20260101` 起；个股层沿用 ADR 0030/0036：有 bar 交易日恰 4 根标准收盘时刻，经 `stock_daily_qfq.tradestatus=0` 确认的停牌日上游可 0 行（单列 `suspended_no_row_days` 不计缺口），pending/混合隔离不判就绪。量一致性 `Σ4 bar.volume`（指数对 `index_daily.volume`）与 `Σ4 bar.amount`（对 `index_daily.amount`）容差 **相对 0.1% + 绝对 1 手**（工程阈值、待验证）；超差该标的不进 60m 聚合、逐条记缺口，不阻断整节、不拒收 raw。
 - **周线规范周末日**：按 ISO 周分组，仅取当周行数 ≥ 1000 的最后一个交易日；行数不足的停牌占位伪周与未收全当周不参与任何周线标签，缺失不插值。
@@ -70,7 +70,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 | `pre_close` | `numeric(18,6)` | 仅 `fetch_method='quote'` 时由官方 `f26` 填入；`daily_k` 行必须 NULL，禁止相邻收盘推算 |
 | `change_percent` | `numeric(12,4)` | 仅 `fetch_method='quote'` 时由官方 `f2` 填入（百分点）；`daily_k` 行必须 NULL |
 | `volume` | `bigint` | 股；ETF/个股为上游原值（0/缺失→NULL）；指数行恒 NULL（上游 0/与快照不一致，不落 0 冒充成交） |
-| `amount` | `numeric(24,4)` | 原币美元原值（不套人民币万元；指数行恒 NULL；0/缺失→NULL；字典注明 USD） |
+| `amount` | `numeric(24,4)` | 万美元（上游美元成交额 ÷10000；遵循 ADR 0006 万元单位、不换算人民币；指数行恒 NULL；0/缺失→NULL；字典注明 USD÷10000） |
 | `quote_time` | `timestamptz` | 报价行上游实际收盘时间（按 `America/New_York` 解析后 UTC）；`daily_k` 行 NULL |
 | `source` | `text NOT NULL DEFAULT 'sina'` | 唯一新浪源；腾讯只作人工/显式对拍，妙想不进自动链 |
 | `fetch_method` | `text NOT NULL` CHECK `quote`/`daily_k` | 获取方式；upsert 允许 `daily_k → quote` 升级，禁止降级 |
@@ -174,7 +174,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 | `index_minute60` 每日 | +9 个 baostock 逻辑查询/日（20:30 批内，复用租约） | **未实测**（#344/#346 样本全为个股） | 待探针 |
 | 妙想日额度 | `mx-data` 500 次/接口/日（用户 2026-12-24 确认官方额度；本地账本缺省 500） | #416/#417 已改缺省；#419/#420 单轮 ≤15 次 | 记账并发原子性另立 fix |
 
-所有「待验证」不得写成已验证结论；新请求节奏默认串行、低频；需长期放量前另做限定样本验证。
+所有「待验证」不得写成已验证结论；新请求节奏默认串行、低频；需长期放量前另做限定样本验证。**连续失败熔断（AGENTS.md 数据源纪律，保守缺省、待验证）**：`global-close`、`mx-consensus`、`mx-flow` 等新源均设连续 3 个连接级失败即停止本轮（保留已成功行/已落业务行，未完成部分记 error/`partial_error`）；`daily_limited`/配额触顶/配置错误立即停轮零重试；节流/熔断参数实现处必须旁注验证日期、条件与「待验证」。
 
 ## 5. MCP 只读读面与外部契约
 
@@ -236,7 +236,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
   - `index_minute60`：9 指数白名单、4 根标准时刻（无停牌豁免）、20:00 后数据、量/额换算与对拍容差；探针未通过前不得启用生产写入。
   - 既有 `query_*` 的 pending/混合隔离/Universe 披露口径不得被新消费绕过。
 - 不静默换源：海外只新浪；`mx` 只 `mx-data` 指定流程（不自动 fallback）；60m 只库内；不充分披露不写库。
-- 探针与验收证据：`docs/research` 已有 #419/#420 报告与样本 JSON（引用链接见 §13）；待验证项不得变成已声称验证。
+- 探针与验收证据：研究 #419/#420 的交付报告与样本 JSON（位于 `research/overseas-close-source` / `research/mx-auction-slots` 分支，见 §13；已合入 `main` 的只有本案 docs 分支）；待验证项不得变成已声称验证。
 
 ## 8. 未验证 / 待实施项（全部不得写成已验证）
 
@@ -267,7 +267,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 | T11 | `index_minute60` DDL + 指数 60m 适配器/映射 + `index --frequency 60`（按 T10P 结论）+ `close` 非核心 section `index_minute60` + `coverage` 可选段 + schema/锚点/恢复键/字典/手册 | 不建 raw/qfq 双表；不加顶层命令；不进 `close` 核心/中止线；不写生产数据 | T10P | 探针通过；DDL/适配器/CLI 测试（fake+隔离 PG）；close section 与 `coverage` 测试；手册 |
 | T12 | MCP `query_index_minute60` + `query_minute60_qfq`（行模式 + `aggregate="market"` + 就绪/覆盖元数据）+ 契约/角色白名单（加 `index_minute60`、`stock_minute60_qfq`）+ 测试 | 不做盘中读取；不代拉外部接口；不加写工具 | T11 | 两工具测试（空/缺口/覆盖元数据/聚合）；契约/角色测试；不拉全市场原始行测试 |
 | T13 | runner 60m 三层消费（独立就绪/降级）、四标签 `data_gaps`、`summary.json.minute60`、SKILL 红线/复盘窗口 | 不把单根/尾盘 60m 当预测；不把 20:30 前缺口当故障；不把个股增量纳入本 Spec | T12；全市场 ready 路径数据依赖 #390（非实现阻断，降级路径可测试） | runner/SKILL diff；四标签/阈值/独立层测试；与 #390 的依赖在验收报告披露 |
-| T14 | 跨文档/契约/工件总校：40 表现役表、MCP 21 工具、CLI 39 命令、角色白名单 39、`scripts/qstock_schema.sql`/锚点/恢复键/字典/知识图谱/CONTEXT/手册与 ADR 0037/0038 一致性 | 不新增功能；不跑生产 | T1–T13、T7P、T10P | 契约 `verify`、anchors/restore/init/schema 测试、文档 diff 清单齐全 |
+| T14 | 跨文档/契约/工件总校：40 表现役表、MCP 21 工具、CLI 39 命令、MCP 只读白名单 34（`required_tables` 预检 39）、`scripts/qstock_schema.sql`/锚点/恢复键/字典/知识图谱/CONTEXT/手册与 ADR 0037/0038 一致性 | 不新增功能；不跑生产 | T1–T13、T7P、T10P | 契约 `verify`、anchors/restore/init/schema 测试、文档 diff 清单齐全 |
 
 外部依赖与生产执行另票：`index_minute60` 的 `20260101` 至今生产补全与核对（生产写入前预检/备份恢复/回滚）另立生产执行票；#390 仍负责个股 60m 全市场回填；#430 若先合并，spec 分支需把 ADR 0036 合并状态对齐（本分支引用其路径，不复制内容）。
 
@@ -281,12 +281,13 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 - `docs/contracts/qstock-external-contract.json`：`scripts/qstock_external_contract.py capture` 重捕获并 `verify`（CLI 35→39、MCP 14→21、全部 inputSchema）；同步 `scripts/qstock_external_contract.py` 帮助/说明文案中的工具数。
 - `docs/contracts/qstock-rc1-database-anchor.json` 与 `tests/infra/test_rc1_anchors.py`：新增 4 表（0 行 0 抽样；总抽样仍 360、表数 36→40；`EXPECTED_KEYS` 加 4 键）；如实现改变表键必须同步。
 - `src/qstock_cli/restore_acceptance.py` `RESTORE_TABLE_KEYS` 36→40 与 `tests/integration/test_restore_acceptance.py`；备份/恢复表键与 `docs/restore-acceptance-cli.md`。
-- `scripts/mcp_pg_role.sql`、`docs/mcp-pg-role.md` 与权限测试：只读白名单 33→39（加入 `stock_weekly_qfq`、`stock_minute60_qfq`、`overseas_daily`、`consensus_forecast`、`stock_fund_flow`、`index_minute60`；现有 33 表见脚本）；`scripts/mcp_pg_role_rollback.sql` 无需新表删除。新增表须测试受限角色可读、写拒绝。
+- `scripts/mcp_pg_role.sql`、`docs/mcp-pg-role.md` 与权限测试：`GRANT SELECT` 只读白名单 **28→34**（加入 `stock_weekly_qfq`、`stock_minute60_qfq`、`overseas_daily`、`consensus_forecast`、`stock_fund_flow`、`index_minute60`；现有 28 表见脚本/文档）；同脚本 `required_tables` schema 预检数组 33→39、脚本头注释「28 张只读表」与 `docs/mcp-pg-role.md` 的「28 张只读表」同步为 34；`scripts/mcp_pg_role_rollback.sql` 无需新表删除。新增表须测试受限角色可读、写拒绝。
 - `scripts/qfq_production_reset.sql`：保持不含 `index_minute60`/海外/妙想表；仅在涉及表清单文档说明。
 - `docs/scheduler-launchd.md`：追加 08:20 `global-close` 安装样例（不新增 launchd 给 mx/index60m）。
 - 手册（新增/更新）：`docs/global-close-cli.md`（新）、`docs/mx-forecast-flow-cli.md`（新，可用同族命名）、`docs/index-source-cli.md`（`--frequency 60`）、`docs/minute-weekly-qfq-cli.md`（60m 读面/消费边界）、`docs/database-dictionary.md`、`docs/restore-acceptance-cli.md`。
+- 限流/间隔参数旁注释（实施时）：所有新源（新浪海外、妙想窄池）的节流/重试/熔断常量旁按 AGENTS.md 记录验证日期、接口、样本范围、请求条件与成败（未验证项标「待验证」）；
 - 代码/测试同步（实施时）：`src/qstock_cli/repository.py`、`src/qstock_core/domain/fields.py`（新表/帧字段）、`src/qstock_core/read_model/*`（新查询）、`src/qstock_cli/tools_*`/adapters/`scheduler.py`、`skills/daily-review/scripts/review_runner.py` 与 `skills/daily-review/SKILL.md`、`tests/cli/test_init_database.py`（现役表集合）、`tests/cli/test_schema_script.py`、`tests/integration/test_external_contract.py`、`tests/integration/test_mcp_pg_role.py`、`tests/integration/test_restore_acceptance.py`、`tests/infra/test_rc1_anchors.py`、`tests/mcp/test_mcp_schema_boundary.py`、`tests/infra/test_adr_baseline.py`（新增 ADR 不得引入新违规）。
-- 目标计数（实施后核对唯一权威）：表 40、MCP 工具 21、CLI 顶层命令 39、`RESTORE_TABLE_KEYS` 40、MCP 受限只读表白名单 39、外部契约快照 `cli.command_count=39` / `mcp.tool_count=21`。
+- 目标计数（实施后核对唯一权威）：表 40、MCP 工具 21、CLI 顶层命令 39、`RESTORE_TABLE_KEYS` 40、MCP `GRANT SELECT` 只读白名单 34（`required_tables` schema 预检 39）、外部契约快照 `cli.command_count=39` / `mcp.tool_count=21`。
 
 ## 11. 操作手册与生产首次执行预检模板
 
@@ -295,9 +296,9 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 ### 11.1 通用预检字段
 
 - 执行人/时间（UTC+8）/分支与提交哈希；目标数据库（必须写明，业务生产=`qstock_prod`；`qstock_test*` 不冒充生产验收）；操作目标与是否首次。
-- 目标窗口/日期、当前表最大日期与行数、预计断点命中数（新表首次为 0 或存量边界）、写入表清单、预估上游请求数与串行节奏、租约/配额与已用余额、并发限制。
+- 目标窗口/日期、当前表最大日期与行数、预计断点命中数（新表首次为 0 或存量边界）、写入表清单、预估上游请求数与串行节奏、**耗时上限**（预计耗时与硬超时阈值，超时即停并记录）、租约/配额与已用余额、并发限制。
 - 备份/恢复：写前全库备份/`restore-backup`（记录路径、字节数、时间）；在空隔离库 `restore-verify` 通过（表定义+抽样哈希）或说明首次前置备份验收；恢复演练证据。
-- 回滚：本次新增行的回滚方式（先备份/逻辑导出；按业务键删除本次写入或恢复快照）、DDL 回滚 SQL（若首建表）、停跑条件（错误率/断点/配额/数据异常）。
+- 回滚：本次新增行的回滚方式（先备份/逻辑导出；按业务键删除本次写入或恢复快照）、DDL 回滚 SQL（若首建表）、停跑条件（错误率/断点/配额/超时/数据异常）。
 - 验收查询与判据（行数/业务键/日期/单位/关键字段）、采集台账 `collection_log` section/status 检查、失败/降级披露；执行后记录结果并归档。
 
 ### 11.2 海外收盘 `global-close` 首次生产预检
@@ -309,6 +310,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 | 上游请求预估 | 当日：1 次新浪批量报价 + 23 次日 K 交叉核对（串行 ≥1s，约 1–2 分钟）；区间：23 次日 K/标的一次全历史（仅按批准窗口过滤）。记录实际请求数；无密钥；不占 baostock 租约/妙想配额 |
 | 网络/节流 | 串行，相邻请求 ≥1s；记录是否直连/代理（系统代理可能拖慢）；失败不自动换源；单轮样本不得写成长期 TPS |
 | 备份/恢复 | 写前 `restore-backup` 全库快照（40 表现役 schema）+ 空隔离库 `restore-verify` 通过；记录路径/大小；若只新增表空行也照做 |
+| 耗时上限 | 单轮预估 1–2 分钟；填写硬超时阈值（覆盖 24 请求串行 + 重试并留余量；建议 ≤5 分钟），超时停止本轮并记录 |
 | 回滚 | 本次写入行按 `(instrument_code, trade_date)` 备份并删除；或从快照恢复；DDL 回滚 SQL 已审阅（新表 DROP 仅在全表备份后） |
 | 验收 | 23/23 有效行或明确缺失披露；`trade_date` 为美股交易日；4 个正文锚点值来自新浪报价与日 K 对拍；报价行 `pre_close/change_percent/quote_time` 已填，日 K 行对应列 NULL；`collection_log` section `overseas_daily`（或 `global-close`）`status=ok`、rows=23、无 `date_mismatch`；MCP `query_overseas_daily` 只读取回一致 |
 
@@ -321,16 +323,18 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 | 现状与预计量 | `consensus_forecast` 当前 `max(as_of_date)`/行数、TTL 过期待刷新数、`deferred_codes`；首次冷启动最多 25 只（5 批 ×5，串行 ≥8s，约 ≥40s+耗时）；`stock_fund_flow` 当前 `max(trade_date)`/行数；资金流预计 2–4 批（按触发子集，不截断）；记录预计上游请求数=批数 |
 | 配额/租约 | 调用前查 `MxQuota`（`mx-data` 技能，`~/.qstock-mcp/quota.json`）已用/上限；预留重试与并发查询余量；不占 baostock 租约；若账本并发原子性修复票未落地，先确保无并发 MX 写入（MCP 查询与 CLI 错峰） |
 | 备份/恢复 | 同 11.1；写前全库备份 + `restore-verify`；记录新增表空/存量行与回滚点 |
+| 耗时上限 | 填写硬超时阈值（5 批×5 只、串行批间 ≥8s 加响应耗时，建议 ≥5 分钟并留余量）；超时停跑并按已落行/台账记录 |
 | 回滚 | 按 `(as_of_date, fetched_at)`/`(trade_date, fetched_at)` 备份并删除本次行；或快照恢复；不改其他表；禁止手工改 `collection_log` |
 | 验收 | `collection_log` 对 `consensus_forecast`/`stock_fund_flow` 对应 section 的 `ok/error/empty` 与 detail（`missing_codes`/`unexpected_entities`/`deferred_codes`）；行数与采集请求对上；`query_consensus_forecast`/`query_stock_fund_flow` 只读回读一致；所有缺失/多塞/顺延在响应与报告小节披露；无 PIT 历史回填声明 |
 
 ## 12. 验收证据（Spec 级）
 
 1. 本 Spec 与地图 #418 全部已关闭子票 resolution 逐条映射（§13），无「不采」遗漏、无已移出范围事项的残留或悬空引用；所有 blocking 实施边反映真实信息可得性（T10P→T11、T7P→T8 等）。
-2. 各实施票按 §9 交付单元/集成测试（fake 适配器 + 隔离测试库）与手册/契约同步；`scripts/qstock_external_contract.py verify` 通过，`tests/infra/test_rc1_anchors.py`、`test_schema_script.py`、`test_restore_acceptance.py`、`test_mcp_pg_role.py`、`test_adr_baseline.py` 对新增/改动 ADR 用例通过（基线中与本 Spec 无关的既有失败另行处理，不混入本 Spec 结论）。
-3. 生产前预检模板（§11）逐项填写并归档；未执行生产采集/回填/历史结论重写/自动历史报告。
-4. 「待验证」项在 Spec/ADR/字典/手册保持「待验证」措辞；用户决策阈值注明用户决策；单轮探针不外推长期性能。
-5. 交付分支仅含文档/ADR/Spec 工件并 push；不开回 `main` 的实现 PR（按地图收口约定，Spec 评审后建实施票）。
+2. 实施票测试库按 AGENTS.md 两级隔离：每票用 `qstock_test_431_<taskId>` + `qstock_maint_431_<taskId>`（`QSTOCK_TEST_PG_DSN` / `QSTOCK_TEST_MAINT_DSN`），Spec 全部实施票合并后最终集成在 `qstock_test_431` 上跑并保留作验收证据，通过后删除全部 task 级库与维护库（判据：`SELECT datname FROM pg_database WHERE datname LIKE 'qstock%_431_%'` 返回空）。
+3. 各实施票按 §9 交付单元/集成测试（fake 适配器 + 隔离测试库）与手册/契约同步；`scripts/qstock_external_contract.py verify` 通过，`tests/infra/test_rc1_anchors.py`、`test_schema_script.py`、`test_restore_acceptance.py`、`test_mcp_pg_role.py`、`test_adr_baseline.py` 对新增 ADR 0037/0038 用例通过；`docs/adr/0005` 仅追加合规边界段，其既有 `## 补记（2026-12-24）` 标题及 0024/0030/0034 的同类门禁失败是 `main`（#429 已合入）遗留问题，另行修复/披露、不混入本 Spec 结论。
+4. 生产前预检模板（§11）逐项填写并归档；未执行生产采集/回填/历史结论重写/自动历史报告。
+5. 「待验证」项在 Spec/ADR/字典/手册保持「待验证」措辞；用户决策阈值注明用户决策；单轮探针不外推长期性能。
+6. 交付分支仅含文档/ADR/Spec 工件并 push；不开回 `main` 的实现 PR（按地图收口约定，Spec 评审后建实施票）。
 
 ## 13. 子票决议 → 本 Spec 映射（核对清单）
 

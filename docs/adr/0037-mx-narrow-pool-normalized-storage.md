@@ -23,15 +23,15 @@ ADR 0005 与 2026-12-24 补记规定：`mx-data` 以 MCP `mx_query` proxy 透传
 
 ### 2. 共用窄池
 
-- 窄池 = 当日 `stock_daily_qfq` 按 `amount` 降序前 **75**（复用 `select_amount_rank`，与竞价池/每日复盘技术分析关注池同口径）；**不二次过滤**（ST、北交所、科创板照旧入池）；池可复算，不存快照表。
+- 窄池 = 当日 `stock_daily_qfq` 按 `amount` 降序前 **75**（复用 `select_amount_rank`，与每日复盘技术分析关注池同口径）；**不二次过滤**（ST、北交所、科创板照旧入池）；池可复算，不存快照表。
 - 一致预期若当日 qfq 行不可得（独立补采早于 close），回退到最近一个有 qfq 行的交易日并在响应/台账披露 `pool_date`；若全无可用的 qfq 历史，则零请求、`error`（`pool_unavailable`），不冒充。
 
 ### 3. `consensus_forecast`（机构一致预期）
 
 - 表：`consensus_forecast`，业务键 `(stock_code, as_of_date, target_fiscal_year)`；列含 `net_profit_forecast_wan`（万元）、`yoy_pct`（百分数值）、`fetched_at`、`query_version`。同一 `as_of_date` 重采 upsert 覆盖并刷新 `fetched_at`；不同 `as_of_date` 只从上线后逐日向前积累。
 - TTL = 14 自然日，续期只认成功落库行的 `fetched_at`（失败不续期）；无记录视为最久未取。刷新顺序 = 最久未取优先（NULL 最先），并列 `stock_code` 升序。
-- 每日预算上限 25 只（5 批 × 5 只）；超出部分顺延次日并披露 `deferred_codes`。批大小严格 5 只、串行、批间静默 ≥8 秒（保守缺省，长期可用性待验证）。
-- 问句模板在代码内版控（`query_version` 逐行记录），必须：显式命中 `FY1`；落库前硬校验 **`FY2 / (1 + yoyFY2) ≈ FY1`**（容差 0.5%）、`headName` 只取 `≤ as_of`（过滤未来日前向填充）；任一不过整批拒收（零业务行、台账 `error`）。上线前用 ≤8 次只读探针验证模板能命中 FY1。
+- 每日预算上限 25 只（5 批 × 5 只）；超出部分顺延次日并披露 `deferred_codes`。批大小严格 5 只、串行、批间静默 ≥8 秒（保守缺省，长期可用性待验证）；连续 3 个连接级失败熔断停止本轮（保留已成功批/行，未完成记 `partial_error`/error），配额触顶或配置错误立即停轮零重试；节流/熔断参数实现处旁注验证日期与条件。
+- 问句模板在代码内版控（`query_version` 逐行记录），必须：显式命中 `FY1`；落库前硬校验 **`FY2 / (1 + yoyFY2/100) ≈ FY1`**（`yoyFY2` 为百分数值，容差 0.5%）、`headName` 只取 `≤ as_of`（过滤未来日前向填充）；任一不过整批拒收（零业务行、台账 `error`）。上线前用 ≤8 次只读探针验证模板能命中 FY1；探针消耗走临时 `MX_QUOTA_FILE`，不污染共享账本。
 - `as_of_date` = 上游日度序列中 `≤ 采集日` 的最大 `headName`（`yyyymmdd`）；`target_fiscal_year` 按「`as_of` 所在自然年 = FY1、FY2=+1、FY3=+2」落列（由 yoy 恒等式与本地年报量级互校推断，**待官方确认**）。
 - 数值只读 `rawTable`：水平表单位元 ÷10000 → **万元**（ADR 0006）；同比表为百分数值原值；`table` 展示串（2/3/4 位小数、亿/万后缀自动切换）不作数值来源。
 - 历史 as-of 序列（月度/日度）**不当 PIT、不回填**：上游无重述标记且 FY 跨年滚动混年；PIT 只从上线之日起自造。
