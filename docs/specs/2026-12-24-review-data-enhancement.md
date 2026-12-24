@@ -161,7 +161,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 
 ### 4.4 旧源 `zt_pool` 修复 CLI（#421 §6）
 
-固定 CLI `qstock-scheduler zt-pool-repair --start --end --backup-dir [--dry-run]`：先用 fuyao 官方重取（显式 repair 入口绕开「每日一次」守卫，逐日事务内整日整池原子替换，顺带补齐 `is_st`/`continue_day_text`）；实施首步花 1 次上游请求探 20261218 的 002045 官方连板值确认（若与预期不符停止修复并回 Spec）；重取后仍与日线事实不符的行**不自算改写**，只列出披露。写前逐日逻辑备份、可还原、干跑报受影响日/行数、台账 section `zt_pool` detail 标 `repair`、可断点续跑、不碰其他列不改业务键、不重写已落库历史 `conclusions`。
+固定 CLI `qstock-scheduler zt-pool-repair --start --end --backup-dir [--dry-run]`：修复范围为 `zt_pool` 全表中台账显示非 fuyao/混源日期（现有 245 个交易日 20251219–20261223 全在 fuyao 一年滚动窗口内）；先用 fuyao 官方重取（显式 repair 入口绕开「每日一次」守卫，逐日事务内整日整池原子替换，顺带补齐 `is_st`/`continue_day_text`）；实施首步花 1 次上游请求探 20261218 的 002045 官方连板值确认（若与预期不符停止修复并回 Spec）；重取后仍与日线事实不符的行**不自算改写**，只列出披露。写前逐日逻辑备份、可还原、干跑报受影响日/行数、台账 section `zt_pool` detail 标 `repair`、可断点续跑、不碰其他列不改业务键、不重写已落库历史 `conclusions`。
 
 ### 4.5 请求预算与验证快照
 
@@ -199,7 +199,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 
 ### 6.1 本地消费（#421 / ADR 0035）
 
-- 收盘复盘核心输入由 4 槽改为 **3 槽**：`market_boards`、`zt_pool`、`index_daily`；`market_snapshot` 移出核心（缺失只记 `data_gaps`，不触发补采或中止）。`midday` 现有行为不变。
+- 收盘复盘核心输入由 4 槽改为 **3 槽**：`market_boards`、`zt_pool`、`index_daily`；`market_snapshot` 移出核心（缺失只记 `data_gaps`，不触发补采或中止）。`midday` 现有行为不变；`market_snapshot` 表、写链与其他现有读方保持不变。
 - 3 槽就绪判据：各槽事实齐全 + `query_collection_log(section='stock_daily')` 为 `ok` 且 `query_amount_rank(trade_date, limit=75)` 当日回满 75 行；覆盖不足按既有归因（无台账=未采集、`error`=采集失败）计入核心缺失分子；台账 ok 但名单为空/骤降记异常缺口披露、不冒充就绪。
 - 广度/量能主口径：`stock_daily_qfq` 当日全市场（排除北交所）聚合上涨/下跌/平盘家数、等权收益、成交额合计；`market_snapshot` 存在时只作交叉披露（两口径家数差不混算、并列披露，差异归因写入实施票）。前 75 由 `query_amount_rank` 提供。断档指标：① 上证连续下跌天数 = `index_daily` 上证收盘连跌交易日数；② 两日累计跌幅 = 指数 `index_daily` 上证 `close/close_{T-2}−1`，广度 = 日线聚合等权收益两日累计（分列不混）；③ 成交额相对常态 = 当日全市场（剔北交所）`amount` 合计 ÷ 前 5 个交易日（不含当日）均额 − 1，附前 5 日中位数对照；缺任一交易日该项 `null` 记缺口。
 - CLV = `(close − low)/(high − low)`；`high == low` 输出 `null` 标「一字」，不以 0/1 代替。个股用 `stock_daily_qfq`，板块/指数用 `market_boards`/`index_daily` 的 high/low/latest_price(close)；current 与 trend 行同公式同口径。披露于指数段、大跌行业行、前 75/龙头行；只作承接证伪，`CLV ≤ 0.1` 不作买点、不进排序。
@@ -267,7 +267,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 | T11 | `index_minute60` DDL + 指数 60m 适配器/映射 + `index --frequency 60`（按 T10P 结论）+ `close` 非核心 section `index_minute60` + `coverage` 可选段 + schema/锚点/恢复键/字典/手册 | 不建 raw/qfq 双表；不加顶层命令；不进 `close` 核心/中止线；不写生产数据 | T10P | 探针通过；DDL/适配器/CLI 测试（fake+隔离 PG）；close section 与 `coverage` 测试；手册 |
 | T12 | MCP `query_index_minute60` + `query_minute60_qfq`（行模式 + `aggregate="market"` + 就绪/覆盖元数据）+ 契约/角色白名单（加 `index_minute60`、`stock_minute60_qfq`）+ 测试 | 不做盘中读取；不代拉外部接口；不加写工具 | T11 | 两工具测试（空/缺口/覆盖元数据/聚合）；契约/角色测试；不拉全市场原始行测试 |
 | T13 | runner 60m 三层消费（独立就绪/降级）、四标签 `data_gaps`、`summary.json.minute60`、SKILL 红线/复盘窗口 | 不把单根/尾盘 60m 当预测；不把 20:30 前缺口当故障；不把个股增量纳入本 Spec | T12；全市场 ready 路径数据依赖 #390（非实现阻断，降级路径可测试） | runner/SKILL diff；四标签/阈值/独立层测试；与 #390 的依赖在验收报告披露 |
-| T14 | 跨文档/契约/工件总校：40 表现役表、MCP 21 工具、CLI 39 命令、角色白名单 39、`scripts/qstock_schema.sql`/锚点/恢复键/字典/知识图谱/CONTEXT/手册与 ADR 0037/0038 一致性 | 不新增功能；不跑生产 | T1–T13 | 契约 `verify`、anchors/restore/init/schema 测试、文档 diff 清单齐全 |
+| T14 | 跨文档/契约/工件总校：40 表现役表、MCP 21 工具、CLI 39 命令、角色白名单 39、`scripts/qstock_schema.sql`/锚点/恢复键/字典/知识图谱/CONTEXT/手册与 ADR 0037/0038 一致性 | 不新增功能；不跑生产 | T1–T13、T7P、T10P | 契约 `verify`、anchors/restore/init/schema 测试、文档 diff 清单齐全 |
 
 外部依赖与生产执行另票：`index_minute60` 的 `20260101` 至今生产补全与核对（生产写入前预检/备份恢复/回滚）另立生产执行票；#390 仍负责个股 60m 全市场回填；#430 若先合并，spec 分支需把 ADR 0036 合并状态对齐（本分支引用其路径，不复制内容）。
 
@@ -327,7 +327,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 ## 12. 验收证据（Spec 级）
 
 1. 本 Spec 与地图 #418 全部已关闭子票 resolution 逐条映射（§13），无「不采」遗漏、无已移出范围事项的残留或悬空引用；所有 blocking 实施边反映真实信息可得性（T10P→T11、T7P→T8 等）。
-2. 各实施票按 §9 交付单元/集成测试（fake 适配器 + 隔离测试库）与手册/契约同步；`scripts/qstock_external_contract.py verify` 通过，`tests/infra/test_rc1_anchors.py`、`test_schema_script.py`、`test_restore_acceptance.py`、`test_mcp_pg_role.py`、`test_adr_baseline.py`（新增 ADR 不引入新违规）通过。
+2. 各实施票按 §9 交付单元/集成测试（fake 适配器 + 隔离测试库）与手册/契约同步；`scripts/qstock_external_contract.py verify` 通过，`tests/infra/test_rc1_anchors.py`、`test_schema_script.py`、`test_restore_acceptance.py`、`test_mcp_pg_role.py`、`test_adr_baseline.py` 对新增/改动 ADR 用例通过（基线中与本 Spec 无关的既有失败另行处理，不混入本 Spec 结论）。
 3. 生产前预检模板（§11）逐项填写并归档；未执行生产采集/回填/历史结论重写/自动历史报告。
 4. 「待验证」项在 Spec/ADR/字典/手册保持「待验证」措辞；用户决策阈值注明用户决策；单轮探针不外推长期性能。
 5. 交付分支仅含文档/ADR/Spec 工件并 push；不开回 `main` 的实现 PR（按地图收口约定，Spec 评审后建实施票）。
