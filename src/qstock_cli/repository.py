@@ -512,7 +512,8 @@ def upsert_board_rows(
 
 
 def replace_zt_pool_day(
-    conn, trade_date: str, pool_type: str, rows: list[dict] | None
+    conn, trade_date: str, pool_type: str, rows: list[dict] | None,
+    *, commit: bool = True,
 ) -> int:
     """zt_pool 按 `(trade_date, pool_type)` 整日整池原子替换（ADR 0024 §3，issue #269）。
 
@@ -561,9 +562,11 @@ def replace_zt_pool_day(
                     template="(" + ", ".join(["%s"] * len(cols)) + ")",
                 )
                 written = len(deduped)
-        conn.commit()
+        if commit:
+            conn.commit()
     except Exception:
-        conn.rollback()
+        if commit:
+            conn.rollback()
         raise
     return written
 

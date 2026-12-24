@@ -1,6 +1,6 @@
 {
   "cli": {
-    "command_count": 35,
+    "command_count": 36,
     "commands": [
       "abnormal-monitor",
       "auction-opportunity",
@@ -36,7 +36,8 @@
       "stock-notice",
       "sw-boards",
       "sw-dict",
-      "sw-meta"
+      "sw-meta",
+      "zt-pool-repair"
     ]
   },
   "excluded_tools": [

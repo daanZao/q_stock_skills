@@ -1516,6 +1516,53 @@ def cmd_auction_opportunity(
     return 0 if result.get("status") in ("ok", "planned_absent") else 1
 
 
+def cmd_zt_pool_repair(
+    start_arg: str,
+    end_arg: str,
+    backup_dir: str,
+    *,
+    dry_run: bool = False,
+    restore: bool = False,
+) -> int:
+    """旧源 zt_pool 修复固定入口（issue #435，ADR 0035 §6）。
+
+    修复范围为台账显示非 fuyao / 混源的日期（限定 `--start ~ --end`）；显式
+    repair 入口绕开「每日一次」守卫，逐交易日串行以 fuyao 官方重取三池并
+    逐日事务内整日整池原子替换（补齐 `is_st`/`continue_day_text`），写前逐日
+    逻辑备份（可还原），台账 section `zt_pool` detail 标 `repair`；`--dry-run`
+    只读报受影响日/行数（零请求零写库）；`--restore` 从备份目录还原区间内
+    已备份日期（零上游请求）。重取后仍与日线事实不符的行只披露不改写；
+    不重写历史 `conclusions`。手册见 `docs/zt-pool-repair-cli.md`。
+    """
+    tool = "zt-pool-repair"
+    if not dry_run:
+        if not _ensure_schema_for_write(tool):
+            return 1
+    from qstock_core.runtime.db import connect
+
+    from .tools_ztpool_repair import repair_zt_pool, restore_zt_pool_range
+
+    conn, err = connect()
+    if err:
+        _emit({"status": "error", "job": tool, "error": err})
+        return 1
+    try:
+        if restore:
+            result = restore_zt_pool_range(
+                conn, start_arg, end_arg, backup_dir, dry_run=dry_run
+            )
+            mode = "restore"
+        else:
+            result = repair_zt_pool(
+                conn, start_arg, end_arg, backup_dir, dry_run=dry_run
+            )
+            mode = result.get("mode", "repair")
+    finally:
+        conn.close()
+    _emit({"job": tool, "mode": mode, **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
 def cmd_parity(
     date_arg: str | None = None,
     faces_arg: str | None = None,
@@ -2032,6 +2079,23 @@ def _main(argv: list[str] | None = None,
     p_fin.add_argument(
         "--statements", default=None,
         help="只取指定报表（逗号分隔）：income,balance,cash_flow；缺省三张都取")
+    p_repair = sub.add_parser(
+        "zt-pool-repair",
+        help="旧源 zt_pool 修复：fuyao 官方重取逐日整日整池原子替换，"
+             "写前逐日逻辑备份、可还原（ADR 0035 §6）",
+    )
+    p_repair.add_argument("--start", required=True,
+                          help="修复区间起点 yyyymmdd（闭区间）")
+    p_repair.add_argument("--end", required=True,
+                          help="修复区间终点 yyyymmdd（闭区间）")
+    p_repair.add_argument("--backup-dir", required=True,
+                          help="逐日逻辑备份目录（写前备份；还原也从这里读取）")
+    p_repair.add_argument("--dry-run", action="store_true",
+                          help="只读干跑：逐日报受影响日/行数与范围原因，"
+                               "不发上游请求、不备份、不写库")
+    p_repair.add_argument("--restore", action="store_true",
+                          help="从 --backup-dir 中区间内的逐日备份还原 zt_pool"
+                               "（零上游请求；与 --dry-run 合用只校验不写）")
     p_notice = sub.add_parser(
         "stock-notice",
         help="个股公告列表：当日重点池逐票增量落 stock_notice（只存元数据 + 原文链接）")
@@ -2317,6 +2381,11 @@ def _main(argv: list[str] | None = None,
             )
         if args.command == "stock-notice":
             return cmd_stock_notice(args.date, args.limit)
+        if args.command == "zt-pool-repair":
+            return cmd_zt_pool_repair(
+                args.start, args.end, args.backup_dir,
+                dry_run=args.dry_run, restore=args.restore,
+            )
         if args.command == "parity":
             return cmd_parity(
                 date_arg=args.date,
