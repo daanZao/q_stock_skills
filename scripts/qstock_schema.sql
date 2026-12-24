@@ -479,6 +479,26 @@ CREATE SEQUENCE public.news_items_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.news_items_id_seq OWNED BY public.news_items.id;
+CREATE TABLE public.overseas_daily (
+    instrument_code text NOT NULL,
+    asset_type text NOT NULL,
+    trade_date text NOT NULL,
+    open numeric(18,6),
+    high numeric(18,6),
+    low numeric(18,6),
+    close numeric(18,6),
+    pre_close numeric(18,6),
+    change_percent numeric(12,4),
+    volume bigint,
+    amount numeric(24,4),
+    quote_time timestamp with time zone,
+    source text DEFAULT 'sina'::text NOT NULL,
+    fetch_method text NOT NULL,
+    fetched_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT overseas_daily_asset_type CHECK ((asset_type = ANY (ARRAY['index'::text, 'etf'::text, 'stock'::text]))),
+    CONSTRAINT overseas_daily_daily_k_null CHECK (((fetch_method = 'quote'::text) OR ((pre_close IS NULL) AND (change_percent IS NULL) AND (quote_time IS NULL)))),
+    CONSTRAINT overseas_daily_fetch_method CHECK ((fetch_method = ANY (ARRAY['quote'::text, 'daily_k'::text])))
+);
 CREATE TABLE public.qfq_backfill_commit (
     run_id text NOT NULL,
     stock_code text NOT NULL,
@@ -849,6 +869,8 @@ ALTER TABLE ONLY public.news_items
     ADD CONSTRAINT news_items_business_key UNIQUE (news_code, subject_type, subject_code);
 ALTER TABLE ONLY public.news_items
     ADD CONSTRAINT news_items_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.overseas_daily
+    ADD CONSTRAINT overseas_daily_pkey PRIMARY KEY (instrument_code, trade_date);
 ALTER TABLE ONLY public.qfq_backfill_commit
     ADD CONSTRAINT qfq_backfill_commit_pkey PRIMARY KEY (run_id, stock_code, frequency);
 ALTER TABLE ONLY public.stock_daily_qfq
@@ -939,6 +961,7 @@ CREATE INDEX idx_market_snapshot_code ON public.market_snapshot USING btree (sto
 CREATE INDEX idx_market_snapshot_date ON public.market_snapshot USING btree (trade_date);
 CREATE INDEX idx_news_items_publish_time ON public.news_items USING btree (publish_time);
 CREATE INDEX idx_news_items_subject ON public.news_items USING btree (subject_type, subject_code);
+CREATE INDEX idx_overseas_daily_trade_date ON public.overseas_daily USING btree (trade_date);
 CREATE INDEX idx_qfq_backfill_commit_stock ON public.qfq_backfill_commit USING btree (stock_code);
 CREATE INDEX idx_stock_daily_qfq_date ON public.stock_daily_qfq USING btree (trade_date);
 CREATE INDEX idx_stock_daily_raw_date ON public.stock_daily_raw USING btree (trade_date);

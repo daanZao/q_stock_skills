@@ -44,6 +44,7 @@ RESTORE_TABLE_KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "market_indices": (("trade_date", "index_code"), "business_key"),
     "market_snapshot": (("trade_date", "stock_code"), "business_key"),
     "news_items": (("news_code", "subject_type", "subject_code"), "business_key"),
+    "overseas_daily": (("instrument_code", "trade_date"), "business_key"),
     "qfq_backfill_commit": (("run_id", "stock_code", "frequency"), "business_key"),
     "stock_daily_qfq": (("stock_code", "trade_date"), "business_key"),
     "stock_daily_raw": (("stock_code", "trade_date"), "business_key"),
