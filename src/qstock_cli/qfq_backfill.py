@@ -589,6 +589,7 @@ def build_manifest(
     command: str = TOOL,
     reason: str | None = None,
     frequency: str = DEFAULT_FREQUENCY,
+    production_authorization: str | None = None,
 ) -> dict:
     config = frequency_config(frequency)
     codes = list(universe.codes)
@@ -599,7 +600,7 @@ def build_manifest(
         else ThrottlePolicy.default(seed=_policy_seed(run_id))
     )
     policy_payload = policy.to_dict() if policy is not None else None
-    return {
+    manifest = {
         "schema_version": 2,
         "issue": "214" if command == REFRESH_TOOL else "211",
         "command": command,
@@ -636,6 +637,10 @@ def build_manifest(
         "hash_algorithm": "sha256-canonical-v1",
         "codes_sha256": codes_sha256(codes),
     }
+    if production_authorization:
+        # #432：无外部生产开关时由调用方显式授权的单票 refresh 自愈路径（审计字段）。
+        manifest["production_authorization"] = production_authorization
+    return manifest
 
 
 def validate_manifest_for_resume(
@@ -847,6 +852,7 @@ def _preflight(
     report: Path,
     production_enabled: bool,
     run_mode: str,
+    production_authorization: str | None = None,
 ) -> dict:
     db = database_name(conn)
     test_db = _is_test_database(db)
@@ -858,12 +864,19 @@ def _preflight(
         checks.append({"check": name, "ok": bool(ok), "detail": detail})
 
     check("target_db", True, db)
-    check("database_authorized", test_db or production_enabled, db)
+    check(
+        "database_authorized",
+        test_db or production_enabled or bool(production_authorization),
+        db,
+    )
     if not test_db:
         check(
             "production_write_enabled",
-            production_enabled,
-            f"{PRODUCTION_ENV}=true" if production_enabled else "未启用生产写",
+            production_enabled or bool(production_authorization),
+            f"{PRODUCTION_ENV}=true" if production_enabled else (
+                f"production_authorization={production_authorization}"
+                if production_authorization else "未启用生产写"
+            ),
         )
         check(
             "production_universe",
@@ -1417,9 +1430,16 @@ def _run_qfq_operation(
     migrate_throttle: bool = False,
     allow_full_history_test: bool = False,
     frequency: str | None = None,
+    production_authorization: str | None = None,
 ) -> dict:
     """执行 qfq 初始化或单票恢复；返回结构化结果，不抛业务异常。"""
     refresh = operation == REFRESH_TOOL
+    authorization = (production_authorization or "").strip() or None
+    if authorization is not None and not refresh:
+        return _error(
+            "production_authorization 只允许单票 qfq-refresh 路径使用",
+            kind="invalid_args",
+        )
     if frequency is not None and frequency not in FREQUENCIES:
         return _error(
             f"不支持的 frequency: {frequency!r}（允许 {', '.join(FREQUENCIES)}）",
@@ -1486,11 +1506,13 @@ def _run_qfq_operation(
         return _error(err, kind="db_unavailable")
     try:
         # 先判定目标库与生产开关，再执行任何 DDL；未授权时严格零写入退出。
+        # #432：日常增量自愈传入的 production_authorization 只对单票 qfq-refresh
+        # 放开此门（须已有 report/backup 目录与 max_runtime_seconds），批量入口不变。
         db_id = db_identity(conn)
         production_enabled = is_production_enabled()
         db = database_name(conn)
         test_db = _is_test_database(db)
-        if not test_db and not production_enabled:
+        if not test_db and not production_enabled and authorization is None:
             return _error(
                 f"目标库 {db} 不是 qstock_test*，且未设置 {PRODUCTION_ENV}=true；"
                 "零上游、零写入退出",
@@ -1665,6 +1687,7 @@ def _run_qfq_operation(
                 command=operation,
                 reason=reason.strip() if reason else None,
                 frequency=config.frequency,
+                production_authorization=authorization,
             )
             report = _report_dir(
                 report_dir, start_d, end_d, command=operation,
@@ -1682,6 +1705,7 @@ def _run_qfq_operation(
             report=report,
             production_enabled=production_enabled,
             run_mode="resume" if resume else "new",
+            production_authorization=authorization,
         )
         if not preflight["ok"]:
             failed = [c for c in preflight["checks"] if not c["ok"]]
@@ -2153,6 +2177,10 @@ def _run_qfq_operation(
             **({"minute60_qfq": minute60_summary}
                if minute60_summary is not None else {}),
             "excluded": list(manifest.get("excluded") or []),
+            **(
+                {"production_authorization": authorization}
+                if authorization is not None else {}
+            ),
         }
         _write_json(report / "summary.json", summary)
         result = {
@@ -2163,6 +2191,10 @@ def _run_qfq_operation(
             "report_dir": str(report),
             "summary": summary,
             "params": params,
+            **(
+                {"production_authorization": authorization}
+                if authorization is not None else {}
+            ),
         }
         if status != "ok":
             result["error"] = (

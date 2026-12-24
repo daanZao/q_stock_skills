@@ -75,6 +75,7 @@ Baseline: 0.1.0rc1
 - 人工恢复固定使用 `qfq-refresh --code ... --reason ...`，默认覆盖 2012 年至最新交易日；只有完整纯 `2` 响应可以提交。
 - refresh 成功统一锚并清除该股票 pending，失败保留旧版本和隔离状态。混合响应不能通过 refresh 部分放行。
 - 测试窗口、完整历史演练和生产 refresh 分别遵守独立授权、备份和串行门禁。
+- 每日追加在候选事件双日核验不符时自动发起的单票 refresh 属日常增量自愈（#432）：不要求外部 `QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION`，由调用方显式传 `production_authorization=daily_increment_recovery`；仍要求单票、reason、report/backup 目录与 `max_runtime_seconds`，并在 manifest 与 preflight 记录该授权。批量与整窗入口（`qfq-backfill`、`qfq-catchup`、`derived-replay`、`direct-restore`、`restore-verify`、`qfq-restore`）继续要求生产写开关。
 
 ### 7. 公共查询与消费
 
