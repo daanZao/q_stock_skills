@@ -1,0 +1,1327 @@
+{
+  "ticket": "#438 T10P readonly baostock index 60m probe",
+  "started_at": "2026-12-25T06:44:14+08:00",
+  "target_date": "20261224",
+  "target_date_reason": "2026-12-24 is Thursday and a trading day per local trading calendar; last closed A-share trading day at probe time 2026-12-25 morning Asia/Shanghai",
+  "policy": {
+    "interface": "baostock query_history_k_data_plus",
+    "frequency": "60",
+    "adjustflag": "3",
+    "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag",
+    "throttle": {
+      "algorithm": "uniform_v1",
+      "min_ms": 50,
+      "max_ms": 888,
+      "seed": 0
+    },
+    "timeout_s": 60.0,
+    "max_queries": 9
+  },
+  "code_paths": {
+    "qstock_core": "src/qstock_core/__init__.py",
+    "qstock_cli": "src/qstock_cli/__init__.py"
+  },
+  "sample_indices": [
+    {
+      "index_code": "000001",
+      "index_name": "上证指数",
+      "baostock_code": "sh.000001"
+    },
+    {
+      "index_code": "399001",
+      "index_name": "深证成指",
+      "baostock_code": "sz.399001"
+    },
+    {
+      "index_code": "399006",
+      "index_name": "创业板指",
+      "baostock_code": "sz.399006"
+    },
+    {
+      "index_code": "000300",
+      "index_name": "沪深300",
+      "baostock_code": "sh.000300"
+    },
+    {
+      "index_code": "000016",
+      "index_name": "上证50",
+      "baostock_code": "sh.000016"
+    },
+    {
+      "index_code": "000905",
+      "index_name": "中证500",
+      "baostock_code": "sh.000905"
+    },
+    {
+      "index_code": "000688",
+      "index_name": "科创50",
+      "baostock_code": "sh.000688"
+    },
+    {
+      "index_code": "000852",
+      "index_name": "中证1000",
+      "baostock_code": "sh.000852"
+    },
+    {
+      "index_code": "000680",
+      "index_name": "科创综指",
+      "baostock_code": "sh.000680"
+    }
+  ],
+  "lease_before": {
+    "leased": false,
+    "lock_present": false,
+    "token_present": false,
+    "token_valid": false,
+    "lock": null,
+    "lock_error": null,
+    "generation": null,
+    "budget": {
+      "date": "2026-12-25",
+      "login": 1,
+      "logout": 2,
+      "query": 26,
+      "page": 11,
+      "total": 40,
+      "warn_at": 45000,
+      "stop_at": 50000,
+      "warning": false,
+      "exhausted": false
+    },
+    "note": "无 baostock 租约"
+  },
+  "budget_before": {
+    "date": "2026-12-25",
+    "login": 1,
+    "logout": 2,
+    "query": 26,
+    "page": 11,
+    "total": 40,
+    "warn_at": 45000,
+    "stop_at": 50000,
+    "warning": false,
+    "exhausted": false
+  },
+  "lease_acquire": {
+    "leased": true,
+    "lock_present": true,
+    "token_present": true,
+    "token_valid": true,
+    "lock": {
+      "owner": "noasasme",
+      "entry": "cli",
+      "pid": 149501,
+      "instance_id": "bf1270a5d6309c713bc1e48e70349b07",
+      "token_hash": "<redacted>",
+      "command": "probe-438-index-minute60 (readonly, <=1 login + <=9 query + <=1 logout)",
+      "reason": "#438 T10P readonly baostock index 60m probe; user authorized '授权执行只读探针'",
+      "acquired_at": "2026-12-25T06:44:14+08:00",
+      "age_seconds": 0
+    },
+    "lock_error": null,
+    "generation": "647aa3b7b2f6d02b9ed46d9d4f689645742df19c21ce7090b3dea1a587bbe6c6",
+    "budget": {
+      "date": "2026-12-25",
+      "login": 1,
+      "logout": 2,
+      "query": 26,
+      "page": 11,
+      "total": 40,
+      "warn_at": 45000,
+      "stop_at": 50000,
+      "warning": false,
+      "exhausted": false
+    },
+    "note": null,
+    "acquired": true
+  },
+  "lease_after_acquire_status": {
+    "leased": true,
+    "lock_present": true,
+    "token_present": true,
+    "token_valid": true,
+    "lock": {
+      "owner": "noasasme",
+      "entry": "cli",
+      "pid": 149501,
+      "instance_id": "bf1270a5d6309c713bc1e48e70349b07",
+      "token_hash": "<redacted>",
+      "command": "probe-438-index-minute60 (readonly, <=1 login + <=9 query + <=1 logout)",
+      "reason": "#438 T10P readonly baostock index 60m probe; user authorized '授权执行只读探针'",
+      "acquired_at": "2026-12-25T06:44:14+08:00",
+      "age_seconds": 0
+    },
+    "lock_error": null,
+    "generation": "647aa3b7b2f6d02b9ed46d9d4f689645742df19c21ce7090b3dea1a587bbe6c6",
+    "budget": {
+      "date": "2026-12-25",
+      "login": 1,
+      "logout": 2,
+      "query": 26,
+      "page": 11,
+      "total": 40,
+      "warn_at": 45000,
+      "stop_at": 50000,
+      "warning": false,
+      "exhausted": false
+    },
+    "note": null
+  },
+  "api_throttle_policy": {
+    "algorithm": "uniform_v1",
+    "min_ms": 50,
+    "max_ms": 888,
+    "seed": 0
+  },
+  "api_budget_path": "~/.qstock-mcp/baostock-budget.json",
+  "queries_sent_logical": 9,
+  "query_results": [
+    {
+      "index_code": "000001",
+      "index_name": "上证指数",
+      "baostock_code": "sh.000001",
+      "params": {
+        "code": "sh.000001",
+        "start": "20261224",
+        "end": "20261224",
+        "frequency": "60",
+        "adjustflag": "3",
+        "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag"
+      },
+      "status": "ok",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "pages": 1,
+      "raw_row_count": 0,
+      "raw_rows": [],
+      "mapped_bars": [],
+      "bar_classification": {
+        "days": {},
+        "missing_bars": {},
+        "unexpected_bars": [],
+        "duplicate_bars": [],
+        "invalid_bar_times": []
+      },
+      "observed_adjustflag_values": [],
+      "raw_adjustflag_column_present": true,
+      "field_nonempty_counts": {
+        "date": 0,
+        "time": 0,
+        "code": 0,
+        "open": 0,
+        "high": 0,
+        "low": 0,
+        "close": 0,
+        "volume": 0,
+        "amount": 0,
+        "adjustflag": 0
+      },
+      "bar_dates": [],
+      "elapsed_s": 1.3733
+    },
+    {
+      "index_code": "399001",
+      "index_name": "深证成指",
+      "baostock_code": "sz.399001",
+      "params": {
+        "code": "sz.399001",
+        "start": "20261224",
+        "end": "20261224",
+        "frequency": "60",
+        "adjustflag": "3",
+        "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag"
+      },
+      "status": "ok",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "pages": 1,
+      "raw_row_count": 0,
+      "raw_rows": [],
+      "mapped_bars": [],
+      "bar_classification": {
+        "days": {},
+        "missing_bars": {},
+        "unexpected_bars": [],
+        "duplicate_bars": [],
+        "invalid_bar_times": []
+      },
+      "observed_adjustflag_values": [],
+      "raw_adjustflag_column_present": true,
+      "field_nonempty_counts": {
+        "date": 0,
+        "time": 0,
+        "code": 0,
+        "open": 0,
+        "high": 0,
+        "low": 0,
+        "close": 0,
+        "volume": 0,
+        "amount": 0,
+        "adjustflag": 0
+      },
+      "bar_dates": [],
+      "elapsed_s": 0.6174
+    },
+    {
+      "index_code": "399006",
+      "index_name": "创业板指",
+      "baostock_code": "sz.399006",
+      "params": {
+        "code": "sz.399006",
+        "start": "20261224",
+        "end": "20261224",
+        "frequency": "60",
+        "adjustflag": "3",
+        "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag"
+      },
+      "status": "ok",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "pages": 1,
+      "raw_row_count": 0,
+      "raw_rows": [],
+      "mapped_bars": [],
+      "bar_classification": {
+        "days": {},
+        "missing_bars": {},
+        "unexpected_bars": [],
+        "duplicate_bars": [],
+        "invalid_bar_times": []
+      },
+      "observed_adjustflag_values": [],
+      "raw_adjustflag_column_present": true,
+      "field_nonempty_counts": {
+        "date": 0,
+        "time": 0,
+        "code": 0,
+        "open": 0,
+        "high": 0,
+        "low": 0,
+        "close": 0,
+        "volume": 0,
+        "amount": 0,
+        "adjustflag": 0
+      },
+      "bar_dates": [],
+      "elapsed_s": 0.2175
+    },
+    {
+      "index_code": "000300",
+      "index_name": "沪深300",
+      "baostock_code": "sh.000300",
+      "params": {
+        "code": "sh.000300",
+        "start": "20261224",
+        "end": "20261224",
+        "frequency": "60",
+        "adjustflag": "3",
+        "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag"
+      },
+      "status": "ok",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "pages": 1,
+      "raw_row_count": 0,
+      "raw_rows": [],
+      "mapped_bars": [],
+      "bar_classification": {
+        "days": {},
+        "missing_bars": {},
+        "unexpected_bars": [],
+        "duplicate_bars": [],
+        "invalid_bar_times": []
+      },
+      "observed_adjustflag_values": [],
+      "raw_adjustflag_column_present": true,
+      "field_nonempty_counts": {
+        "date": 0,
+        "time": 0,
+        "code": 0,
+        "open": 0,
+        "high": 0,
+        "low": 0,
+        "close": 0,
+        "volume": 0,
+        "amount": 0,
+        "adjustflag": 0
+      },
+      "bar_dates": [],
+      "elapsed_s": 0.9758
+    },
+    {
+      "index_code": "000016",
+      "index_name": "上证50",
+      "baostock_code": "sh.000016",
+      "params": {
+        "code": "sh.000016",
+        "start": "20261224",
+        "end": "20261224",
+        "frequency": "60",
+        "adjustflag": "3",
+        "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag"
+      },
+      "status": "ok",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "pages": 1,
+      "raw_row_count": 0,
+      "raw_rows": [],
+      "mapped_bars": [],
+      "bar_classification": {
+        "days": {},
+        "missing_bars": {},
+        "unexpected_bars": [],
+        "duplicate_bars": [],
+        "invalid_bar_times": []
+      },
+      "observed_adjustflag_values": [],
+      "raw_adjustflag_column_present": true,
+      "field_nonempty_counts": {
+        "date": 0,
+        "time": 0,
+        "code": 0,
+        "open": 0,
+        "high": 0,
+        "low": 0,
+        "close": 0,
+        "volume": 0,
+        "amount": 0,
+        "adjustflag": 0
+      },
+      "bar_dates": [],
+      "elapsed_s": 0.4126
+    },
+    {
+      "index_code": "000905",
+      "index_name": "中证500",
+      "baostock_code": "sh.000905",
+      "params": {
+        "code": "sh.000905",
+        "start": "20261224",
+        "end": "20261224",
+        "frequency": "60",
+        "adjustflag": "3",
+        "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag"
+      },
+      "status": "ok",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "pages": 1,
+      "raw_row_count": 0,
+      "raw_rows": [],
+      "mapped_bars": [],
+      "bar_classification": {
+        "days": {},
+        "missing_bars": {},
+        "unexpected_bars": [],
+        "duplicate_bars": [],
+        "invalid_bar_times": []
+      },
+      "observed_adjustflag_values": [],
+      "raw_adjustflag_column_present": true,
+      "field_nonempty_counts": {
+        "date": 0,
+        "time": 0,
+        "code": 0,
+        "open": 0,
+        "high": 0,
+        "low": 0,
+        "close": 0,
+        "volume": 0,
+        "amount": 0,
+        "adjustflag": 0
+      },
+      "bar_dates": [],
+      "elapsed_s": 0.5934
+    },
+    {
+      "index_code": "000688",
+      "index_name": "科创50",
+      "baostock_code": "sh.000688",
+      "params": {
+        "code": "sh.000688",
+        "start": "20261224",
+        "end": "20261224",
+        "frequency": "60",
+        "adjustflag": "3",
+        "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag"
+      },
+      "status": "ok",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "pages": 1,
+      "raw_row_count": 0,
+      "raw_rows": [],
+      "mapped_bars": [],
+      "bar_classification": {
+        "days": {},
+        "missing_bars": {},
+        "unexpected_bars": [],
+        "duplicate_bars": [],
+        "invalid_bar_times": []
+      },
+      "observed_adjustflag_values": [],
+      "raw_adjustflag_column_present": true,
+      "field_nonempty_counts": {
+        "date": 0,
+        "time": 0,
+        "code": 0,
+        "open": 0,
+        "high": 0,
+        "low": 0,
+        "close": 0,
+        "volume": 0,
+        "amount": 0,
+        "adjustflag": 0
+      },
+      "bar_dates": [],
+      "elapsed_s": 0.307
+    },
+    {
+      "index_code": "000852",
+      "index_name": "中证1000",
+      "baostock_code": "sh.000852",
+      "params": {
+        "code": "sh.000852",
+        "start": "20261224",
+        "end": "20261224",
+        "frequency": "60",
+        "adjustflag": "3",
+        "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag"
+      },
+      "status": "ok",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "pages": 1,
+      "raw_row_count": 0,
+      "raw_rows": [],
+      "mapped_bars": [],
+      "bar_classification": {
+        "days": {},
+        "missing_bars": {},
+        "unexpected_bars": [],
+        "duplicate_bars": [],
+        "invalid_bar_times": []
+      },
+      "observed_adjustflag_values": [],
+      "raw_adjustflag_column_present": true,
+      "field_nonempty_counts": {
+        "date": 0,
+        "time": 0,
+        "code": 0,
+        "open": 0,
+        "high": 0,
+        "low": 0,
+        "close": 0,
+        "volume": 0,
+        "amount": 0,
+        "adjustflag": 0
+      },
+      "bar_dates": [],
+      "elapsed_s": 0.4096
+    },
+    {
+      "index_code": "000680",
+      "index_name": "科创综指",
+      "baostock_code": "sh.000680",
+      "params": {
+        "code": "sh.000680",
+        "start": "20261224",
+        "end": "20261224",
+        "frequency": "60",
+        "adjustflag": "3",
+        "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag"
+      },
+      "status": "ok",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "pages": 1,
+      "raw_row_count": 0,
+      "raw_rows": [],
+      "mapped_bars": [],
+      "bar_classification": {
+        "days": {},
+        "missing_bars": {},
+        "unexpected_bars": [],
+        "duplicate_bars": [],
+        "invalid_bar_times": []
+      },
+      "observed_adjustflag_values": [],
+      "raw_adjustflag_column_present": true,
+      "field_nonempty_counts": {
+        "date": 0,
+        "time": 0,
+        "code": 0,
+        "open": 0,
+        "high": 0,
+        "low": 0,
+        "close": 0,
+        "volume": 0,
+        "amount": 0,
+        "adjustflag": 0
+      },
+      "bar_dates": [],
+      "elapsed_s": 1.1265
+    }
+  ],
+  "lease_release": {
+    "released": true,
+    "forced": false,
+    "token_removed": true,
+    "lock": {
+      "owner": "noasasme",
+      "entry": "cli",
+      "pid": 149501,
+      "instance_id": "bf1270a5d6309c713bc1e48e70349b07",
+      "token_hash": "<redacted>",
+      "command": "probe-438-index-minute60 (readonly, <=1 login + <=9 query + <=1 logout)",
+      "reason": "#438 T10P readonly baostock index 60m probe; user authorized '授权执行只读探针'",
+      "acquired_at": "2026-12-25T06:44:14+08:00",
+      "age_seconds": 6
+    },
+    "budget": {
+      "date": "2026-12-25",
+      "login": 2,
+      "logout": 3,
+      "query": 35,
+      "page": 11,
+      "total": 51,
+      "warn_at": 45000,
+      "stop_at": 50000,
+      "warning": false,
+      "exhausted": false
+    },
+    "note": "当前实例的 baostock 租约已释放"
+  },
+  "cleanup_error": null,
+  "release_error": null,
+  "lease_after": {
+    "leased": false,
+    "lock_present": false,
+    "token_present": false,
+    "token_valid": false,
+    "lock": null,
+    "lock_error": null,
+    "generation": null,
+    "budget": {
+      "date": "2026-12-25",
+      "login": 2,
+      "logout": 3,
+      "query": 35,
+      "page": 11,
+      "total": 51,
+      "warn_at": 45000,
+      "stop_at": 50000,
+      "warning": false,
+      "exhausted": false
+    },
+    "note": "无 baostock 租约"
+  },
+  "budget_after": {
+    "date": "2026-12-25",
+    "login": 2,
+    "logout": 3,
+    "query": 35,
+    "page": 11,
+    "total": 51,
+    "warn_at": 45000,
+    "stop_at": 50000,
+    "warning": false,
+    "exhausted": false
+  },
+  "actions_observed": [
+    {
+      "action": "login",
+      "wait_s": 0.0,
+      "at_since_start_s": 0.4234,
+      "at": "2026-12-25T06:44:14+08:00"
+    },
+    {
+      "action": "query",
+      "wait_s": 0.283,
+      "at_since_start_s": 1.1086,
+      "at": "2026-12-25T06:44:15+08:00"
+    },
+    {
+      "action": "query",
+      "wait_s": 0.1227,
+      "at_since_start_s": 1.5111,
+      "at": "2026-12-25T06:44:15+08:00"
+    },
+    {
+      "action": "query",
+      "wait_s": 0.0,
+      "at_since_start_s": 2.0058,
+      "at": "2026-12-25T06:44:16+08:00"
+    },
+    {
+      "action": "query",
+      "wait_s": 0.2609,
+      "at_since_start_s": 2.4843,
+      "at": "2026-12-25T06:44:16+08:00"
+    },
+    {
+      "action": "query",
+      "wait_s": 0.0,
+      "at_since_start_s": 3.1993,
+      "at": "2026-12-25T06:44:17+08:00"
+    },
+    {
+      "action": "query",
+      "wait_s": 0.2944,
+      "at_since_start_s": 3.9062,
+      "at": "2026-12-25T06:44:17+08:00"
+    },
+    {
+      "action": "query",
+      "wait_s": 0.0052,
+      "at_since_start_s": 4.2105,
+      "at": "2026-12-25T06:44:18+08:00"
+    },
+    {
+      "action": "query",
+      "wait_s": 0.1477,
+      "at_since_start_s": 4.6601,
+      "at": "2026-12-25T06:44:18+08:00"
+    },
+    {
+      "action": "query",
+      "wait_s": 0.277,
+      "at_since_start_s": 5.199,
+      "at": "2026-12-25T06:44:19+08:00"
+    },
+    {
+      "action": "logout",
+      "wait_s": 0.0,
+      "at_since_start_s": 6.0481,
+      "at": "2026-12-25T06:44:20+08:00"
+    }
+  ],
+  "action_counts_observed": {
+    "login": 1,
+    "query": 9,
+    "logout": 1
+  },
+  "budget_delta": {
+    "login": 1,
+    "logout": 1,
+    "query": 9,
+    "page": 0,
+    "total": 11
+  },
+  "daily_source": {
+    "attempted": true,
+    "database": "qstock_prod",
+    "host": "127.0.0.1",
+    "port": 5433,
+    "transaction_read_only": "on",
+    "index_daily_max_date_and_count": [
+      "20261224",
+      46531
+    ],
+    "rows_on_target_date_by_index": {
+      "000001": 1,
+      "000016": 1,
+      "000300": 1,
+      "000680": 1,
+      "000688": 1,
+      "000852": 1,
+      "000905": 1,
+      "399001": 1,
+      "399006": 1
+    },
+    "query": "SELECT-only; transaction_read_only=on; no writes"
+  },
+  "comparisons": [
+    {
+      "bar_count": 0,
+      "bar_times": [],
+      "bar_suffixes": [],
+      "expected_suffixes": [
+        "103000000",
+        "113000000",
+        "140000000",
+        "150000000"
+      ],
+      "exactly_4_standard_bars": false,
+      "daily_row": {
+        "open": 3578.35,
+        "high": 3586.27,
+        "low": 3568.09,
+        "close": 3583.72,
+        "volume": 38076557500,
+        "amount": 54036917.88,
+        "source": "tencent"
+      },
+      "index_code": "000001",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "raw_row_count": 0
+    },
+    {
+      "bar_count": 0,
+      "bar_times": [],
+      "bar_suffixes": [],
+      "expected_suffixes": [
+        "103000000",
+        "113000000",
+        "140000000",
+        "150000000"
+      ],
+      "exactly_4_standard_bars": false,
+      "daily_row": {
+        "open": 10480.32,
+        "high": 10556.88,
+        "low": 10439.16,
+        "close": 10478.06,
+        "volume": 47544457300,
+        "amount": 65790113.49,
+        "source": "tencent"
+      },
+      "index_code": "399001",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "raw_row_count": 0
+    },
+    {
+      "bar_count": 0,
+      "bar_times": [],
+      "bar_suffixes": [],
+      "expected_suffixes": [
+        "103000000",
+        "113000000",
+        "140000000",
+        "150000000"
+      ],
+      "exactly_4_standard_bars": false,
+      "daily_row": {
+        "open": 2238.53,
+        "high": 2259.64,
+        "low": 2224.06,
+        "close": 2238.04,
+        "volume": 13376537300,
+        "amount": 29755662.61,
+        "source": "tencent"
+      },
+      "index_code": "399006",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "raw_row_count": 0
+    },
+    {
+      "bar_count": 0,
+      "bar_times": [],
+      "bar_suffixes": [],
+      "expected_suffixes": [
+        "103000000",
+        "113000000",
+        "140000000",
+        "150000000"
+      ],
+      "exactly_4_standard_bars": false,
+      "daily_row": {
+        "open": 3933.5,
+        "high": 3936.96,
+        "low": 3915.14,
+        "close": 3929.5,
+        "volume": 12737079700,
+        "amount": 31102587.94,
+        "source": "tencent"
+      },
+      "index_code": "000300",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "raw_row_count": 0
+    },
+    {
+      "bar_count": 0,
+      "bar_times": [],
+      "bar_suffixes": [],
+      "expected_suffixes": [
+        "103000000",
+        "113000000",
+        "140000000",
+        "150000000"
+      ],
+      "exactly_4_standard_bars": false,
+      "daily_row": {
+        "open": 2762.13,
+        "high": 2765.29,
+        "low": 2745.39,
+        "close": 2759.22,
+        "volume": 2876622900,
+        "amount": 8723062.8,
+        "source": "tencent"
+      },
+      "index_code": "000016",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "raw_row_count": 0
+    },
+    {
+      "bar_count": 0,
+      "bar_times": [],
+      "bar_suffixes": [],
+      "expected_suffixes": [
+        "103000000",
+        "113000000",
+        "140000000",
+        "150000000"
+      ],
+      "exactly_4_standard_bars": false,
+      "daily_row": {
+        "open": 6396.54,
+        "high": 6453.49,
+        "low": 6374.5,
+        "close": 6411.65,
+        "volume": 12249133900,
+        "amount": 19593879.73,
+        "source": "tencent"
+      },
+      "index_code": "000905",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "raw_row_count": 0
+    },
+    {
+      "bar_count": 0,
+      "bar_times": [],
+      "bar_suffixes": [],
+      "expected_suffixes": [
+        "103000000",
+        "113000000",
+        "140000000",
+        "150000000"
+      ],
+      "exactly_4_standard_bars": false,
+      "daily_row": {
+        "open": 1249.4,
+        "high": 1266.48,
+        "low": 1233.85,
+        "close": 1263.06,
+        "volume": 929919200,
+        "amount": 7307025.91,
+        "source": "tencent"
+      },
+      "index_code": "000688",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "raw_row_count": 0
+    },
+    {
+      "bar_count": 0,
+      "bar_times": [],
+      "bar_suffixes": [],
+      "expected_suffixes": [
+        "103000000",
+        "113000000",
+        "140000000",
+        "150000000"
+      ],
+      "exactly_4_standard_bars": false,
+      "daily_row": {
+        "open": 6016.34,
+        "high": 6100.74,
+        "low": 5998.51,
+        "close": 6064.37,
+        "volume": 16963568300,
+        "amount": 25097985.26,
+        "source": "tencent"
+      },
+      "index_code": "000852",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "raw_row_count": 0
+    },
+    {
+      "bar_count": 0,
+      "bar_times": [],
+      "bar_suffixes": [],
+      "expected_suffixes": [
+        "103000000",
+        "113000000",
+        "140000000",
+        "150000000"
+      ],
+      "exactly_4_standard_bars": false,
+      "daily_row": {
+        "open": 1441.57,
+        "high": 1470.45,
+        "low": 1432.96,
+        "close": 1459.62,
+        "volume": 3586782700,
+        "amount": 18434986.51,
+        "source": "tencent"
+      },
+      "index_code": "000680",
+      "fields": [
+        "date",
+        "time",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount",
+        "adjustflag"
+      ],
+      "raw_row_count": 0
+    }
+  ],
+  "daily_compare_executed": false,
+  "finished_at": "2026-12-25T06:44:20+08:00",
+  "verdict": {
+    "probe_outcome": "failed_availability_zero_rows",
+    "all_9_queries_success_with_zero_rows": true,
+    "availability_all_9_ok": false,
+    "fields_volume_amount_present_row_level": false,
+    "core_shape_4_standard_bars_all_ok": false,
+    "daily_baseline_read_succeeded": true,
+    "bar_vs_daily_value_compare": "not_executable_zero_bars",
+    "daily_compare_all_within_target": null,
+    "blocks_T11": true,
+    "requires_spec_correction": true
+  },
+  "branch": "feat/438-index-minute60-probe",
+  "base_commit": "f1d2808",
+  "user_authorization": "当被询问「T10P（#438）baostock 指数 60 分钟线最小只读探针需按 ADR 0019 持有实例租约：≤1 login + ≤9 query + ≤1 logout，只读不写库，结束 release。是否授权现在 acquire 并执行？」用户回答：「授权执行只读探针」",
+  "preflight_local_fake": {
+    "note": "fake / local read-only preflight before any real upstream request; temp QSTOCK_BAOSTOCK_LOCK_DIR, no network, no real budget touched",
+    "assertions_passed": true,
+    "request": {
+      "code": "sh.000001",
+      "fields": "date,time,code,open,high,low,close,volume,amount,adjustflag",
+      "start_date": "2026-12-24",
+      "end_date": "2026-12-24",
+      "frequency": "60",
+      "adjustflag": "3"
+    },
+    "response_fields": [
+      "date",
+      "time",
+      "code",
+      "open",
+      "high",
+      "low",
+      "close",
+      "volume",
+      "amount",
+      "adjustflag"
+    ],
+    "response_row_count": 4,
+    "pages": 1,
+    "login_calls": 1,
+    "logout_calls": 1,
+    "bar_times": [
+      "20261224103000000",
+      "20261224113000000",
+      "20261224140000000",
+      "20261224150000000"
+    ],
+    "sentinel_lengths": [
+      17,
+      17,
+      17,
+      17
+    ],
+    "classification": {
+      "days": {
+        "20261224": 4
+      },
+      "missing_bars": {},
+      "unexpected_bars": [],
+      "duplicate_bars": [],
+      "invalid_bar_times": []
+    },
+    "index_code_mapping": [
+      {
+        "index_code": "000001",
+        "name": "上证指数",
+        "baostock_code": "sh.000001"
+      },
+      {
+        "index_code": "399001",
+        "name": "深证成指",
+        "baostock_code": "sz.399001"
+      },
+      {
+        "index_code": "399006",
+        "name": "创业板指",
+        "baostock_code": "sz.399006"
+      },
+      {
+        "index_code": "000300",
+        "name": "沪深300",
+        "baostock_code": "sh.000300"
+      },
+      {
+        "index_code": "000016",
+        "name": "上证50",
+        "baostock_code": "sh.000016"
+      },
+      {
+        "index_code": "000905",
+        "name": "中证500",
+        "baostock_code": "sh.000905"
+      },
+      {
+        "index_code": "000688",
+        "name": "科创50",
+        "baostock_code": "sh.000688"
+      },
+      {
+        "index_code": "000852",
+        "name": "中证1000",
+        "baostock_code": "sh.000852"
+      },
+      {
+        "index_code": "000680",
+        "name": "科创综指",
+        "baostock_code": "sh.000680"
+      }
+    ],
+    "mapped_first": {
+      "stock_code": "000001",
+      "trade_date": "20261224",
+      "bar_time": "20261224103000000",
+      "open": 3578.35,
+      "high": 3586.27,
+      "low": 3568.09,
+      "close": 3583.72,
+      "preclose": null,
+      "volume": 12000000000,
+      "amount": 15000000.0,
+      "adjustflag": 3,
+      "turnover_rate": null,
+      "change_percent": null,
+      "tradestatus": null,
+      "isST": null
+    },
+    "mapped_last": {
+      "stock_code": "000001",
+      "trade_date": "20261224",
+      "bar_time": "20261224150000000",
+      "open": 3578.35,
+      "high": 3586.27,
+      "low": 3568.09,
+      "close": 3583.72,
+      "preclose": null,
+      "volume": 12000000000,
+      "amount": 15000000.0,
+      "adjustflag": 3,
+      "turnover_rate": null,
+      "change_percent": null,
+      "tradestatus": null,
+      "isST": null
+    },
+    "expected_standard_suffixes": [
+      "103000000",
+      "113000000",
+      "140000000",
+      "150000000"
+    ]
+  },
+  "raw_script_verdict_before_assessment": {
+    "availability_all_9_ok": true,
+    "fields_volume_amount_present": true,
+    "core_shape_4_standard_bars_all_ok": false,
+    "daily_compare_executed": true,
+    "daily_compare_all_within_target": false
+  },
+  "assessment": {
+    "probe_outcome": "failed_availability_zero_rows",
+    "summary": "9/9 MAJOR_INDICES 的 20261224 frequency=60 查询均成功返回字段回显但 raw_row_count=0；无法验证 bar 字段值/4 根时刻/单位，也无法与 index_daily 做数值对拍。",
+    "observed_facts_this_round": [
+      "1 login + 9 queries + 1 logout + 0 page protocol actions; single session reused serially, default ThrottlePolicy 50-888ms, no retries triggered",
+      "9/9 queries returned success (fields echoed, pages=1) with 0 rows for target date 20261224",
+      "qstock_prod.index_daily (127.0.0.1:5433, read-only) has 1 row per each of 9 indices on 20261224 (max trade_date=20261224, source=tencent), confirming baseline trading day/daily row exists locally",
+      "local dates.is_trading_day(\"20261224\") is True; probe executed 2026-12-25 06:44 Asia/Shanghai (after 20261224 20:00 per existing upstream-availability assumption)",
+      "no writes to any business table; qstock_prod queried with transaction_read_only=on SELECT only; no DDL; no product code change",
+      "lease acquired and normally released; post-release status leased=false lock_present=false; budget delta login+1/logout+1/query+9/page+0/total+11 (40->51)"
+    ],
+    "not_verified_or_blocked": [
+      "actual row-level columns/values for index 60m (fields list is only response metadata echoed by upstream with 0 rows)",
+      "volume/amount presence per row and units (shares vs hands; yuan vs wan yuan)",
+      "4 standard bar close times (10:30/11:30/14:00/15:00), 17-digit time string, bar count per trading day, adjustflag row values",
+      "bar-vs-index_daily value comparison (first open/last close/Σvolume/Σamount): not executable because 0 bars",
+      "whether 0 rows is due to baostock not providing index 60m, 20261224-specific absence, or request-shape limitation; distinguishing requires a new user-authorized probe (e.g. earlier known trading day / reduced fields / single-index diagnostic)"
+    ],
+    "index_daily_baseline_read": true,
+    "bar_vs_daily_value_compare": "not_executable_zero_bars",
+    "blocks_T11": true,
+    "requires_spec_correction": true,
+    "spec_correction_reason": "T10P acceptance requires index 60m availability/fields/4-bar times/units and index_daily comparison; this round produced 0 rows on all 9 indices, so availability is not established and T11 must not start on the assumption that baostock index 60m is available."
+  },
+  "daily_baseline_read": true
+}
