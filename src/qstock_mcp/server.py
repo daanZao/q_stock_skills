@@ -135,8 +135,11 @@ def query_amount_rank(trade_date: str, limit: int = 75) -> dict:
     截面的 amount 降序前 limit 行（limit 缺省 75、上限 500）；amount 为 NULL 的
     停牌/缺额行整行剔除，同额按 stock_code 升序决胜，使同日重排结果确定。
     每行返回 rank（1 起连续名次）/ stock_code / amount（万元，ADR 0006），
-    响应回显 amount_unit、trade_date 与 count。并列名次不展开：第 limit 名并列时
-    按 limit 截断（需要展开并列由调用方放大 limit 完成）。空结果 count:0 非错误。
+    响应回显 amount_unit、trade_date 与 count；#433 起另带 `details`（与 rows 同序的
+    名称/收盘/涨跌幅/极值）与 `market_summary`（当日 stock_daily_qfq 全市场排除北交所的
+    涨跌平/无涨跌幅家数、等权收益、成交额合计聚合，附 pending/混合隔离披露，供复盘
+    广度/量能主口径）。并列名次不展开：第 limit 名并列时按 limit 截断（需要展开并列由
+    调用方放大 limit 完成）。空结果 count:0 非错误。
     """
     return _run_db_tool(
         "query_amount_rank",

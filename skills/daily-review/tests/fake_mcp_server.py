@@ -214,6 +214,25 @@ def _board_rows(trade_date: str) -> list[dict]:
                 "source": "swsresearch",
             }
         )
+    target = next(
+        (row for row in rows
+         if row["board_type"] == "industry_l2" and row["board_code"] == "480100"),
+        None,
+    )
+    if target is not None:
+        if trade_date == os.environ.get("FAKE_MCP_BOARD_CRASH_DAY"):
+            # 放量贴地暴跌探针样本：跌 -6%、成交额 2,000,000（前 10 日均额约 502,000×10
+            # 各日同额）、CLV=(1002.5-1000)/(1050-1000)=0.05 ≤ 0.1
+            target.update(
+                change_percent=-6.0, latest_price=1002.5, high=1050.0,
+                low=1000.0, amount=2000000.0,
+            )
+        if trade_date == os.environ.get("FAKE_MCP_BOARD_ONE_WORD_DAY"):
+            # high==low 一字：不触发、仅旁注
+            target.update(
+                change_percent=-6.0, latest_price=1000.0, high=1000.0,
+                low=1000.0, amount=2000000.0,
+            )
     return rows
 
 
@@ -234,12 +253,59 @@ def _top_rows(limit: int) -> list[dict]:
     return rows
 
 
-def _amount_rank_rows(trade_date: str, limit: int) -> list[dict]:
-    """全市场按日成交额排行（#294 票 A 的工具 `query_amount_rank`，fake 版）。
+def _market_summary(trade_date: str) -> dict:
+    """当日 stock_daily_qfq 全市场（排除北交所）聚合（#433 fake）。"""
+    try:
+        ordinal = date(
+            int(trade_date[0:4]), int(trade_date[4:6]), int(trade_date[6:8])
+        ).toordinal()
+    except (ValueError, TypeError):
+        ordinal = 0
+    up = 18 + ordinal % 3
+    down = 12 + ordinal % 2
+    flat = 2
+    no_change = 1
+    equal_weight_return_pct = round(-0.5 + (ordinal % 7) * 0.15, 4)
+    amount_total = round(850000.0 + (ordinal % 5) * 1000.0, 2)
+    if os.environ.get("FAKE_MCP_MARKET_SUMMARY_EMPTY"):
+        return {
+            "trade_date": trade_date,
+            "basis": "stock_daily_qfq 当日全市场（排除北交所）change_percent/amount 聚合",
+            "excludes_bse": True,
+            "total_rows": 0,
+            "up": 0, "down": 0, "flat": 0, "no_change": 0,
+            "equal_weight_return_pct": None,
+            "amount_total": 0.0,
+            "amount_unit": "万元",
+            "pending_count": 0, "pending_codes": [],
+            "quarantined_count": 0, "quarantined_codes": [],
+        }
+    if trade_date in (
+        os.environ.get("FAKE_MCP_MARKET_SUMMARY_ZERO_DAYS") or ""
+    ).split(","):
+        equal_weight_return_pct = None
+        amount_total = 0.0
+    return {
+        "trade_date": trade_date,
+        "basis": "stock_daily_qfq 当日全市场（排除北交所）change_percent/amount 聚合",
+        "excludes_bse": True,
+        "total_rows": up + down + flat + no_change,
+        "up": up,
+        "down": down,
+        "flat": flat,
+        "no_change": no_change,
+        "equal_weight_return_pct": equal_weight_return_pct,
+        "amount_total": amount_total,
+        "amount_unit": "万元",
+        "pending_count": 0,
+        "pending_codes": [],
+        "quarantined_count": 0,
+        "quarantined_codes": [],
+    }
 
-    以 TOP_CODES 前 limit 只为基础，按 (下标 + 日期序数) % 4 剔除一部分，使 30 日
-    窗口内各只上榜次数有区分度（便于验证并列全列与排序）。返回 rank/stock_code/amount。
-    """
+
+def _amount_rank_rows(trade_date: str, limit: int) -> list[dict]:
+    """全市场按日成交额排行（#433：默认回满 limit；可用 SKIP_MOD/ROWS 注入缺口）。"""
     try:
         day = date(
             int(trade_date[0:4]), int(trade_date[4:6]), int(trade_date[6:8])
@@ -248,9 +314,10 @@ def _amount_rank_rows(trade_date: str, limit: int) -> list[dict]:
         return []
     ordinal = day.toordinal()
     pool = TOP_CODES[:limit]
+    skip_mod = int(os.environ.get("FAKE_MCP_AMOUNT_RANK_SKIP_MOD") or 0)
     rows = []
     for i, code in enumerate(pool):
-        if (i + ordinal) % 4 == 0:
+        if skip_mod and (i + ordinal) % skip_mod == 0:
             continue
         rows.append(
             {
@@ -259,10 +326,35 @@ def _amount_rank_rows(trade_date: str, limit: int) -> list[dict]:
                 "amount": round(1000000.0 - i * 100.0, 2),
             }
         )
+    override_count = os.environ.get("FAKE_MCP_AMOUNT_RANK_ROWS")
+    if override_count is not None:
+        rows = rows[: int(override_count)]
+        for index, row in enumerate(rows, start=1):
+            row["rank"] = index
     return rows
 
 
 def _aggregate_payload(trade_date: str, up: int) -> dict:
+    if os.environ.get("FAKE_MCP_SNAPSHOT_MISSING"):
+        return {
+            "status": "ok",
+            "tool": "query_snapshot",
+            "params": {"trade_date": trade_date, "aggregate": "breadth,amount"},
+            "trade_date": trade_date,
+            "aggregates": {
+                "breadth": {
+                    "total": {"up": 0, "down": 0, "flat": 0, "no_price": 0},
+                    "by_market": {
+                        m: {"up": 0, "down": 0, "flat": 0, "no_price": 0}
+                        for m in ("sh", "sz", "bj")
+                    },
+                },
+                "amount": {
+                    "total_amount": 0.0,
+                    "by_market": {"sh": 0.0, "sz": 0.0, "bj": 0.0},
+                },
+            },
+        }
     return {
         "status": "ok",
         "tool": "query_snapshot",
@@ -328,6 +420,10 @@ def _zt_pool_rows(trade_date: str) -> list[dict]:
                 "stock_name": f"股票{code}",
                 "pool_type": pool,
                 "consecutive_boards": boards,
+                # ST 口径（#433）：只读 zt_pool.is_st 原值（1 是 / 0 否 / null 未知）
+                "is_st": (
+                    1 if code == "600003" else (None if code == "600006" else 0)
+                ),
             }
             if trade_date == ZT_ANCHOR:
                 # 池内列填充（L12 口径）：zt 有题材/封单额/封板时间，dt 只有时间+板型，
@@ -401,6 +497,9 @@ def _ledger_rows() -> list[dict]:
         ("indices", "ok"),
         ("lhb", "empty"),
     ]
+    stock_daily_status = os.environ.get("FAKE_MCP_STOCK_DAILY_LEDGER", "ok")
+    if stock_daily_status != "missing":
+        sections.append(("stock_daily", stock_daily_status))
     index_daily_status = os.environ.get("FAKE_MCP_INDEX_DAILY_LEDGER")
     if index_daily_status:
         sections.append(("index_daily", index_daily_status))
@@ -660,7 +759,26 @@ def _dispatch(tool: str, args: dict) -> dict:
         }
     if tool == "query_amount_rank":
         limit = int(args.get("limit") or 75)
-        rows = _amount_rank_rows(str(trade_date or ""), limit)
+        stmt_date = str(trade_date or "")
+        rows = _amount_rank_rows(stmt_date, limit)
+        details = []
+        for row in rows:
+            code = str(row["stock_code"])
+            try:
+                bars = _stock_bars(stmt_date, code)
+            except (ValueError, TypeError):
+                bars = []
+            last = bars[-1] if bars else {}
+            details.append(
+                {
+                    **row,
+                    "stock_name": f"股票{code}",
+                    "latest_price": last.get("close"),
+                    "change_percent": last.get("change_percent"),
+                    "high": last.get("high"),
+                    "low": last.get("low"),
+                }
+            )
         return {
             "status": "ok",
             "tool": tool,
@@ -669,6 +787,8 @@ def _dispatch(tool: str, args: dict) -> dict:
             "amount_unit": "万元",
             "count": len(rows),
             "rows": rows,
+            "details": details,
+            "market_summary": _market_summary(stmt_date),
         }
     if tool == "query_collection_log":
         rows = _ledger_rows()

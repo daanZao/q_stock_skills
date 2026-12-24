@@ -189,6 +189,120 @@ def select_amount_rank(conn, trade_date: str, limit: int) -> list[dict]:
             dict(zip(_AMOUNT_RANK_COLS, row)) for row in cur.fetchall()
         ]
 
+# 全市场日线聚合口径（#433 / ADR 0035 §2）：`stock_daily_qfq` 当日全市场，排除北交所
+# （4/8/9 开头，与 qfq 默认 Universe 及快照分市场口径一致）。
+_NOT_BSE_SQL = (
+    " stock_code NOT LIKE '4%%' AND stock_code NOT LIKE '8%%'"
+    " AND stock_code NOT LIKE '9%%'"
+)
+
+_AMOUNT_RANK_DETAIL_COLS = (
+    "stock_code", "stock_name", "amount", "close", "change_percent", "high", "low",
+)
+
+def select_amount_rank_detailed(
+    conn, trade_date: str, limit: int
+) -> list[dict]:
+    """成交额前 N 的展示明细（issue #433）：保持 `select_amount_rank` 排序不变，
+    通过 `stock_list` 左连接补名称，并带当日 `stock_daily_qfq` 的收盘/涨跌幅/极值。
+    价格/涨跌幅仅作报告展示与 CLV 辅助，金额单位万元（ADR 0006）。"""
+    with conn.cursor() as cur:
+        # MCP 受限角色不授予 stock_list 读权（ADR 0022 只读白名单）；仅在有权限时
+        # 连接补名称，无权限则返回 NULL 名称而不触发权限错误（价格/涨跌幅仍来自
+        # stock_daily_qfq，不依赖 snapshot）。
+        can_name = False
+        cur.execute(
+            "SELECT to_regclass('public.stock_list') IS NOT NULL"
+        )
+        stock_list_exists = bool(cur.fetchone()[0])
+        if stock_list_exists:
+            cur.execute(
+                "SELECT has_table_privilege(current_user,"
+                " 'public.stock_list', 'SELECT')"
+            )
+            can_name = bool(cur.fetchone()[0])
+        name_expr = "s.stock_name" if can_name else "NULL::text"
+        join_sql = (
+            " LEFT JOIN stock_list s ON s.stock_code = d.stock_code"
+            if can_name else ""
+        )
+        cur.execute(
+            f"SELECT d.stock_code, {name_expr}, d.amount, d.close,"
+            f" d.change_percent, d.high, d.low"
+            f" FROM stock_daily_qfq d{join_sql}"
+            f" WHERE d.trade_date=%s AND d.amount IS NOT NULL"
+            f" ORDER BY d.amount DESC, d.stock_code ASC LIMIT %s",
+            (trade_date, limit),
+        )
+        rows = []
+        for row in cur.fetchall():
+            item = dict(zip(_AMOUNT_RANK_DETAIL_COLS, row))
+            for key in ("amount", "close", "change_percent", "high", "low"):
+                value = item.get(key)
+                item[key] = None if value is None else float(value)
+            rows.append(item)
+        return rows
+
+_MARKET_SUMMARY_SQL = (
+    "SELECT count(*),"
+    " count(*) FILTER (WHERE change_percent > 0),"
+    " count(*) FILTER (WHERE change_percent < 0),"
+    " count(*) FILTER (WHERE change_percent = 0),"
+    " count(*) FILTER (WHERE change_percent IS NULL),"
+    " avg(change_percent) FILTER (WHERE change_percent IS NOT NULL),"
+    " sum(amount) FILTER (WHERE amount IS NOT NULL)"
+    " FROM stock_daily_qfq WHERE trade_date=%s AND" + _NOT_BSE_SQL
+)
+
+def _select_disclosure_codes(conn, trade_date: str, where: str) -> list[str]:
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT DISTINCT stock_code FROM stock_daily_qfq"
+            f" WHERE trade_date=%s AND {where} AND" + _NOT_BSE_SQL +
+            " ORDER BY stock_code",
+            (trade_date,),
+        )
+        return [str(row[0]) for row in cur.fetchall()]
+
+def select_market_daily_summary(conn, trade_date: str) -> dict:
+    """`stock_daily_qfq` 当日全市场（排除北交所）聚合（#433 / ADR 0035 §2）。
+
+    up/down/flat 按 `change_percent` 符号判定；`change_percent IS NULL`（停牌/缺值）
+    单列 no_change，保证 total_rows = up+down+flat+no_change；等权收益 =
+    `avg(change_percent)`（百分数值平均）；成交额合计为万元（ADR 0006）。同时披露
+    同日同 Universe 的 pending（adjustment_status 非空）与混合隔离（adjustflag=3）
+    代码清单，不绕过既有披露口径。
+    """
+    with conn.cursor() as cur:
+        cur.execute(_MARKET_SUMMARY_SQL, (trade_date,))
+        row = cur.fetchone()
+    total, up, down, flat, no_change, avg_pct, amount_total = row
+    pending_codes = _select_disclosure_codes(
+        conn, trade_date, "adjustment_status IS NOT NULL"
+    )
+    quarantined_codes = _select_disclosure_codes(
+        conn, trade_date, "adjustflag = 3"
+    )
+    return {
+        "trade_date": trade_date,
+        "basis": "stock_daily_qfq 当日全市场（排除北交所）change_percent/amount 聚合",
+        "excludes_bse": True,
+        "total_rows": int(total or 0),
+        "up": int(up or 0),
+        "down": int(down or 0),
+        "flat": int(flat or 0),
+        "no_change": int(no_change or 0),
+        "equal_weight_return_pct": (
+            None if avg_pct is None else round(float(avg_pct), 4)
+        ),
+        "amount_total": 0.0 if amount_total is None else float(amount_total),
+        "amount_unit": "万元",
+        "pending_count": len(pending_codes),
+        "pending_codes": pending_codes,
+        "quarantined_count": len(quarantined_codes),
+        "quarantined_codes": quarantined_codes,
+    }
+
 def select_qfq_pending_rows(conn, stock_code: str) -> list[dict]:
     with conn.cursor() as cur:
         cur.execute(
