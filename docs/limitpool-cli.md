@@ -101,7 +101,7 @@ DELETE FROM zt_pool
 -- collection_log 是 append-only 审计表（ADR 0007）：不删行，按 trade_date/section 查询即可还原经过
 ```
 
-- 本入口**不提供按日强制重抓**：已有行的池按设计不覆盖（要统一口径另开票）。
+- 本入口**不提供按日强制重抓**：已有行的池按设计不覆盖。旧源/混源历史错误行的统一修复走独立固定入口 `qstock-scheduler zt-pool-repair --start --end --backup-dir [--dry-run]`（issue #435 / ADR 0035 §6，手册 `docs/zt-pool-repair-cli.md`）：显式 repair 入口绕开每日一次守卫、逐日整日整池原子替换并写前逐日备份可还原；本命令仍只补缺的、不覆盖既有行。
 - **生产执行纪律**（AGENTS.md）：运行前记录目标库、窗口、当前最大交易日、预计请求数、
   写入表（`zt_pool` + `collection_log`）与备份/恢复方式；执行留 stdout 与工件；完工后
   逐日对账（三池行数 vs 台账）并确认既有日期不回归。

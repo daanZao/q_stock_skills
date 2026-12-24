@@ -131,7 +131,7 @@ psql "$ADMIN_DSN"
 
 **现役契约（#239）**：
 
-- CLI 数据命令与核心默认使用写账号 `PG_DSN`；CLI 的 34 个命令不变。
+- CLI 数据命令与核心默认使用写账号 `PG_DSN`；CLI 的 36 个命令不变（新增 `zt-pool-repair` 不改变受限角色权限面）。
 - MCP 使用显式受限账号 `MCP_PG_DSN`，不回退到 `PG_DSN`。缺失时 11 个 DB 工具返回明确配置错误；连接失败沿用统一错误契约；stdio server 启动本身不依赖数据库可达。
 - DSN 形态为 `postgresql://qstock_mcp@host:5432/目标库`，密码经 `.pgpass`/service/密钥管理提供，不写入仓库或命令行；示例中不得出现明文密码。
 - 运行时接入由 `tests/mcp/test_mcp_dsn.py` 与 `tests/integration/test_mcp_stdio_dsn.py` 覆盖，授权/回滚矩阵由 `tests/integration/test_mcp_pg_role.py` 在隔离库覆盖；隔离测试均不能替代生产授权与生产只读验证。
