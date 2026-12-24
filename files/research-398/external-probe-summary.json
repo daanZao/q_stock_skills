@@ -1,0 +1,113 @@
+{
+  "meta": {
+    "audit_date": "2026-12-24",
+    "network_discipline": "串行并发=1，相邻间隔>=1.5s；baostock login/query=0，mx调用=0，fuyao GET=0；未注册账号、未采购、未绕反爬",
+    "note": "所有实测只代表当次样本条件，不外推长期稳定性"
+  },
+  "probes": [
+    {
+      "time_cst": "2026-12-24 ~11:40",
+      "method": "POST(公开网页文档菜单)",
+      "url": "https://baostock.com/helpdocs/api/menu 与 /helpdocs/api/markdown/{file}",
+      "params": "menu{}; markdown files: home.md, stockKData.md, valuationDaily.md, seasonProfit.md, seasonBalance.md, seasonGrowth.md, stockBasic.md, zz500Stock.md, dataExplain.md, factorInfo.md, dividInfo.md",
+      "status": "HTTP 200",
+      "result": "官方文档markdown全文读取成功；default.md返回内容为K线说明副本（官网菜单文件配置现象）"
+    },
+    {
+      "time_cst": "2026-12-24 ~11:30",
+      "method": "GET",
+      "url": "https://www.msci.com/our-solutions/analytics/equity-risk-models",
+      "status": "HTTP 200 但 body 为 JS Challenge Validation 页（1855 bytes）",
+      "result": "MSCI官网反爬拦截，未重试绕过；改用GitHub公开镜像中MSCI官方PDF原文"
+    },
+    {
+      "time_cst": "2026-12-24 ~12:07",
+      "method": "GET",
+      "url": "https://raw.githubusercontent.com/xinyue6688/Barra-CNE5/4cecd2a6ed5466017ee8f3620eb3d0e9436e7f6a/Barra_CNE5.pdf",
+      "status": "HTTP 200 (194,844 bytes, 5页)",
+      "result": "MSCI官方《Barra China Equity Model (CNE5) Descriptor Details》September 2013, ©2013 MSCI Inc. 原文（版权页©2013 MSCI）"
+    },
+    {
+      "time_cst": "2026-12-24 ~12:09-12:10",
+      "method": "GET (curl)",
+      "url": "https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/autofile/cons/000905cons.xls 及 closeweight/000905closeweight.xls",
+      "status": "HTTP 200（closeweight 用 urllib 两次20s超时，curl 1.65s成功）",
+      "result": "000905cons.xls 500行日期20261223；000905closeweight.xls 500行日期20261130（月末），权重列合计99.995%"
+    },
+    {
+      "time_cst": "2026-12-24 ~12:15",
+      "method": "GET",
+      "url": "https://oss-ch.csindex.com.cn/.../autofile/closeweightlintiao/{YYYYMMDD}/000905closeweight.xls 及 closeweight/{YYYYMMDD}/000905closeweight.xls（YYYYMMDD=20260529/20240102/20231229）",
+      "status": "HTTP 404（返回JFIF 404占位图片）",
+      "result": "中证官网OSS无公开按历史日期归档的月末权重文件"
+    },
+    {
+      "time_cst": "2026-12-24 ~12:17",
+      "method": "GET",
+      "url": "https://www.csindex.com.cn/csindex-home/indexInfo/index-details-data?fileLang=2&indexCode=000905 与 index-basic-info/000905 与 announcement/queryAnnouncementById?id=3006324",
+      "status": "HTTP 200 code=200",
+      "result": "编制方案PDF、cons/closeweight链接、中证500调样公告详情与附件PDF链接可读"
+    },
+    {
+      "time_cst": "2026-12-24 ~12:20",
+      "method": "POST(curl)",
+      "url": "https://www.csindex.com.cn/csindex-home/announcement/queryAnnouncementByVo",
+      "params": "page={desc:'',key:'',page:N,rows:10,sortBy:''}, relatedTopics=['index_rebalance']（不传空数组classList等）",
+      "status": "HTTP 200 code=200",
+      "result": "total=2300条指数调样公告，末页最早2005-06-22；加searchInput='中证500'得63条（标题/正文命中子集，非全量校准依据）"
+    },
+    {
+      "time_cst": "2026-12-24 ~12:00",
+      "method": "GET",
+      "url": "https://datacenter-web.eastmoney.com/api/data/v1/get (reportName=RPT_VALUEANALYSIS_DET)",
+      "params": "SECURITY_CODE='600519'（另测退市股'002450','000018'）, pageSize=5000, sortColumns=TRADE_DATE desc",
+      "status": "HTTP 200",
+      "result": "600519 count=2178, pages=1，日期2018-01-02至2026-12-23（2.178千个交易日一次返回），含TOTAL_MARKET_CAP(元)/NOTLIMITED_MARKETCAP_A/TOTAL_SHARES/FREE_SHARES_A/PE_TTM/PB_MRQ/PCF_OCF_TTM；退市股002450与000018返回'返回数据为空'"
+    },
+    {
+      "time_cst": "2026-12-24 ~12:00-12:08",
+      "method": "GET",
+      "url": "https://reportapi.eastmoney.com/report/list",
+      "params": "code=600519, qType=0, beginTime=2000-01-01, endTime=2027-01-01, 分页pageNo=1..8, pageSize传100/500均按100返回",
+      "status": "HTTP 200",
+      "result": "TotalPage=8，共约771篇研报，最早publishDate=2017-08-04；历史预测字段滚动错位：2026-04下旬后TY/NY/TY2齐，2025-05至2026-04仅TY/NY且数值错位，2024-04至2025-04仅单列TY非空且对应更远预测年，更早几乎全空仅零星predictLastYearEps"
+    },
+    {
+      "time_cst": "2026-12-24 ~12:01",
+      "method": "GET",
+      "url": "https://www.cninfo.com.cn/new/hisAnnouncement/query 与 POST http://www.cninfo.com.cn/new/information/getPrbookInfo",
+      "params": "hisAnnouncement: 600519/000001 定期报告 2019-01-01~2026-12-24；getPrbookInfo: sectionTime=2019-12-31 与 2012-12-31, market=szsh, pagesize=10000",
+      "status": "HTTP 200",
+      "result": "CNINFO公告首披露对照228行lag∈[0,401]天、负lag=0；getPrbookInfo 2019年报返回3582行（600519实际披露f006d_0102=2020-04-22与首公告一致），2012年报返回2273行（推翻akshare docstring'最近四期'限制）"
+    },
+    {
+      "time_cst": "2026-12-24 ~12:25",
+      "method": "GET",
+      "url": "https://quotes.sina.cn/cn/api/openapi.php/CompanyFinanceService.getFinanceReport2022",
+      "params": "paperCode=sh600519, source=fzb, type=0, num=1000",
+      "status": "HTTP 200 (3.47MB)",
+      "result": "返回104个报告期（1998年报至2026三季报），每期141个科目含非流动负债合计与长期借款；20191231 publish_date=20210331（比较期刷新）而update_time=2020-04-21 20:25:04 CST（首披露2020-04-22前晚）"
+    },
+    {
+      "time_cst": "2026-12-24 ~12:45",
+      "method": "GET",
+      "url": "https://en.mingshiim.com/static/CH3_factors_daily_202610.xlsx 与 Wharton CH_3_fac_daily_update_20211231.csv 与 size_value_china_appendix_2_rev.pdf",
+      "status": "HTTP 200",
+      "result": "CH-3日度公开学术序列存在：xlsx 6499个交易日20000104-20261030，列date,rf_dly,mktrf,SMB,VMG（小数单位；旧CSV为百分数单位）"
+    },
+    {
+      "time_cst": "2026-12-24 ~12:25",
+      "method": "GET/POST(官方公开帮助中心/文档页)",
+      "url": "聚宽 /help/api/getContent?name=JQData；米筐 /doc/rqdata/python/{manual,generic-api,stock-mod,indices-mod,risk-factors-mod,alternative-data}；Choice /Upload/EMQuantAPI_Python.html；iFinD quantapi帮助中心静态资源；Wind /portal/zh/WFT/index.html 与 /ClientApi/",
+      "status": "HTTP 200（注：RQData /doc/rqdata/ 目录本身403，具体文档页200；Wind DataInterface旧路径404，ClientApi页200）",
+      "result": "四家商业数据接口官方函数签名、PIT参数、字段、限流配额公开文档核实成功；Wind官网未公开价格（企业级询价）"
+    },
+    {
+      "time_cst": "2026-12-24",
+      "method": "GET",
+      "url": "https://html.duckduckgo.com/html/?q=... 与 https://www.bing.com/search?q=...",
+      "status": "DuckDuckGo HTTP 202（挑战页）；Bing HTTP 200 但返回与查询无关的投毒结果",
+      "result": "通用网页搜索引擎未采用其结果，全部改用官方URL与官方文档API直接核查"
+    }
+  ]
+}
