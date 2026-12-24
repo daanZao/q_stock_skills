@@ -29,3 +29,8 @@ Baseline: 0.1.0rc1
 - 用户于 2026-12-24 确认妙想上游单接口官方日额度为 **500 次/日**（资讯搜寻、金融数据、智能选股等各接口均为 500）。本地配额 ledger 保守缺省由 20 次/日上调至 500 次/日（issue #416）；此前的 20 仅为保守假设，非上游官方额度。
 - 本 ADR 其余决策不变：按 skill 独立记账、`MX_DAILY_LIMIT*` 环境变量覆盖保留；上游 `code=113` 触顶后不再调用；`mx-data` 仍走 proxy 透传、不规格化、不落库、不进通用 fallback 链（自然语言接口的结构化与旧值回退约束不因额度放宽而消失）。若后续需要让妙想数据参与 CLI 规格化业务落库，须另行决策并同步 ADR/`CONTEXT.md`，不借本次配额调整默示突破。
 - 2026-12-24 之前历史调研文档中的「20 次/日」为当时本地缺省记录，保留原文不追改。
+
+## 与 ADR 0037 的边界（2026-12-24）
+
+- 用户 #423 决策仅为例外允许两个 CLI 固定窄池采集命令（`mx-consensus` / `mx-flow` 与 `close` 两个非核心 section）经 `MxClient` + `MxQuota` 调用 `mx-data` 规格化写入 `consensus_forecast` / `stock_fund_flow`；边界、配额与约束见 ADR 0037。
+- 本文其余决策不变：MCP `mx_query` 仍为 proxy 透传、不规格化、不落库、不进通用 fallback 链；`mx_search`/`query_news` 语义不变；`mx-xuangu`/`mx-zixuan`/`mx-moni` 不接入。`mx-data` 其余用途仍不能作批量对账或确定性生产采集；本例外不默示扩展到其他接口或全市场采集。
