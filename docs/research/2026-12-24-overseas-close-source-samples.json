@@ -1,0 +1,3382 @@
+{
+ "meta": {
+  "probe_date_cst": "2026-12-24 15:28-15:35 UTC+8 (07:28-07:35 UTC)",
+  "network": "macOS host, NO_PROXY=* / no_proxy=* direct connection (bypass system proxy 127.0.0.1:7897)",
+  "no_secrets": "No API key / credential / request-id / question-id is stored in this file.",
+  "limits": "Single small round, serial requests; not evidence of long-term TPS or availability.",
+  "counts": {
+   "tencent_http": 12,
+   "sina_http": 16,
+   "mx_data_calls": 10
+  }
+ },
+ "public_http_requests": [
+  {
+   "at": "2026-12-24 15:31:05 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/global/api/json_v2.php/GlobalService.getDailyK?symbol=$ixic",
+   "status": 404,
+   "elapsed_s": 0.32,
+   "bytes": 16
+  },
+  {
+   "at": "2026-12-24 15:31:07 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/global/api/json_v2.php/GlobalService.getDailyK?symbol=$sox",
+   "status": 404,
+   "elapsed_s": 0.31,
+   "bytes": 16
+  },
+  {
+   "at": "2026-12-24 15:31:08 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/global/api/json_v2.php/GlobalService.getDailyK?symbol=.sox",
+   "status": 404,
+   "elapsed_s": 0.31,
+   "bytes": 16
+  },
+  {
+   "at": "2026-12-24 15:29:49 UTC+8",
+   "host": "hq.sinajs.cn",
+   "url_template": "https://hq.sinajs.cn/list=gb_nvda,gb_tsm,gb_ixic,gb_$ixic,gb_ndx,gb_$ndx,gb_spx,gb_$spx,gb_inx,gb_$inx,gb_dji,gb_$dji,gb_sox,gb_$sox,gb_soxx,gb_smh,gb_hxc,gb_$hxc,gb_amd",
+   "status": 200,
+   "elapsed_s": 0.33,
+   "bytes": 5010
+  },
+  {
+   "at": "2026-12-24 15:34:43 UTC+8",
+   "host": "hq.sinajs.cn",
+   "url_template": "https://hq.sinajs.cn/list=gb_nvda",
+   "status": 403,
+   "elapsed_s": 5.35,
+   "bytes": 9
+  },
+  {
+   "at": "2026-12-24 15:31:28 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=.dji",
+   "status": 200,
+   "elapsed_s": 2.66,
+   "bytes": 646996
+  },
+  {
+   "at": "2026-12-24 15:31:19 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=.hxc",
+   "status": 200,
+   "elapsed_s": 1.28,
+   "bytes": 173016
+  },
+  {
+   "at": "2026-12-24 15:31:24 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=.inx",
+   "status": 200,
+   "elapsed_s": 2.21,
+   "bytes": 630546
+  },
+  {
+   "at": "2026-12-24 15:30:45 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=%24ixic",
+   "status": 200,
+   "elapsed_s": 0.56,
+   "bytes": 2
+  },
+  {
+   "at": "2026-12-24 15:31:04 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=ixic",
+   "status": 200,
+   "elapsed_s": 0.41,
+   "bytes": 2
+  },
+  {
+   "at": "2026-12-24 15:31:02 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=.ixic",
+   "status": 200,
+   "elapsed_s": 2.52,
+   "bytes": 638631
+  },
+  {
+   "at": "2026-12-24 15:31:21 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=.ndx",
+   "status": 200,
+   "elapsed_s": 0.96,
+   "bytes": 349281
+  },
+  {
+   "at": "2026-12-24 15:30:25 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=nvda",
+   "status": 200,
+   "elapsed_s": 0.99,
+   "bytes": 553606
+  },
+  {
+   "at": "2026-12-24 15:31:16 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=.sox",
+   "status": 200,
+   "elapsed_s": 0.98,
+   "bytes": 293347
+  },
+  {
+   "at": "2026-12-24 15:30:43 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=tsm",
+   "status": 200,
+   "elapsed_s": 2.07,
+   "bytes": 554803
+  },
+  {
+   "at": "2026-12-24 15:30:23 UTC+8",
+   "host": "stock.finance.sina.com.cn",
+   "url_template": "https://stock.finance.sina.com.cn/usstock/api/jsonp_v2.php/var%20t=/US_MinKService.getDailyK?symbol=nvda",
+   "status": 200,
+   "elapsed_s": 1.33,
+   "bytes": 553664
+  },
+  {
+   "at": "2026-12-24 15:29:48 UTC+8",
+   "host": "web.ifzq.gtimg.cn",
+   "url_template": "https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=usNVDA,day,,,10",
+   "status": 200,
+   "elapsed_s": 0.36,
+   "bytes": 1768
+  },
+  {
+   "at": "2026-12-24 15:29:46 UTC+8",
+   "host": "web.ifzq.gtimg.cn",
+   "url_template": "https://web.ifzq.gtimg.cn/appstock/app/usKline/get?param=usNVDA,day,,,10,qfq",
+   "status": 200,
+   "elapsed_s": 0.41,
+   "bytes": 69
+  },
+  {
+   "at": "2026-12-24 15:29:08 UTC+8",
+   "host": "proxy.finance.qq.com",
+   "url_template": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usHXC,day,,,10,qfq",
+   "status": 200,
+   "elapsed_s": 0.58,
+   "bytes": 1494
+  },
+  {
+   "at": "2026-12-24 15:29:06 UTC+8",
+   "host": "proxy.finance.qq.com",
+   "url_template": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usIXIC,day,,,10,qfq",
+   "status": 200,
+   "elapsed_s": 0.35,
+   "bytes": 1560
+  },
+  {
+   "at": "2026-12-24 15:29:36 UTC+8",
+   "host": "proxy.finance.qq.com",
+   "url_template": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usIXIC,day,2026-12-10,2026-12-24,10,qfq",
+   "status": 200,
+   "elapsed_s": 0.44,
+   "bytes": 1560
+  },
+  {
+   "at": "2026-12-24 15:29:05 UTC+8",
+   "host": "proxy.finance.qq.com",
+   "url_template": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usNVDA,day,,,10,qfq",
+   "status": 200,
+   "elapsed_s": 0.39,
+   "bytes": 1768
+  },
+  {
+   "at": "2026-12-24 15:30:26 UTC+8",
+   "host": "proxy.finance.qq.com",
+   "url_template": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usNVDA,day,,,640,qfq",
+   "status": 200,
+   "elapsed_s": 0.39,
+   "bytes": 1737
+  },
+  {
+   "at": "2026-12-24 15:29:33 UTC+8",
+   "host": "proxy.finance.qq.com",
+   "url_template": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usNVDA,day,,,10,",
+   "status": 200,
+   "elapsed_s": 0.41,
+   "bytes": 1768
+  },
+  {
+   "at": "2026-12-24 15:29:32 UTC+8",
+   "host": "proxy.finance.qq.com",
+   "url_template": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usNVDA,day,2026-12-10,2026-12-24,10,qfq",
+   "status": 200,
+   "elapsed_s": 0.38,
+   "bytes": 1702
+  },
+  {
+   "at": "2026-12-24 15:29:35 UTC+8",
+   "host": "proxy.finance.qq.com",
+   "url_template": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usTSM,day,,,5,qfq",
+   "status": 200,
+   "elapsed_s": 0.45,
+   "bytes": 1763
+  },
+  {
+   "at": "2026-12-24 15:29:04 UTC+8",
+   "host": "web.ifzq.gtimg.cn",
+   "url_template": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=usNVDA,day,,,10,qfq",
+   "status": 200,
+   "elapsed_s": 0.33,
+   "bytes": 1768
+  },
+  {
+   "at": "2026-12-24 15:28:36 UTC+8",
+   "host": "qt.gtimg.cn",
+   "url_template": "https://qt.gtimg.cn/q=usNVDA,usTSM,usAMD,usSOXX,usSMH,usIXIC,usNDX,usSPX,usINX,usDJI,usSOX,usHXC,us.IXIC,us.NDX,us.SPX,us.INX,us.DJI,us.SOX,us.HXC,usNVDA.OQ",
+   "status": 200,
+   "elapsed_s": 0.47,
+   "bytes": 4854
+  }
+ ],
+ "tencent_qt_quote": {
+  "url_template": "GET https://qt.gtimg.cn/q=<code1>,<code2>,...  (charset GBK; HTTP 200, ~0.4s; codes with no data are simply omitted)",
+  "codes_tested": [
+   "usNVDA",
+   "usTSM",
+   "usAMD",
+   "usSOXX",
+   "usSMH",
+   "usIXIC",
+   "usNDX",
+   "usSPX",
+   "usINX",
+   "usDJI",
+   "usSOX",
+   "usHXC",
+   "us.IXIC",
+   "us.NDX",
+   "us.SPX",
+   "us.INX",
+   "us.DJI",
+   "us.SOX",
+   "us.HXC",
+   "usNVDA.OQ"
+  ],
+  "codes_found": [
+   "us.DJI",
+   "us.HXC",
+   "us.INX",
+   "us.IXIC",
+   "us.NDX",
+   "usAMD",
+   "usDJI",
+   "usHXC",
+   "usINX",
+   "usIXIC",
+   "usNDX",
+   "usNVDA",
+   "usSMH",
+   "usSOXX",
+   "usTSM"
+  ],
+  "codes_missing": [
+   "usSPX",
+   "usSOX",
+   "us.SPX",
+   "us.SOX",
+   "usNVDA.OQ"
+  ],
+  "field_format": "v_<code>=\"f0~f1~...~f72\"; tilde-separated; 0-based index",
+  "samples": {
+   "usNVDA": {
+    "f0_status": "200",
+    "f1_name": "英伟达",
+    "f2_code": "NVDA.OQ",
+    "f3_price": "140.81",
+    "f4_prev_close": "134.93",
+    "f5_open": "133.91",
+    "f6_volume": "200505583",
+    "f30_quote_time": "2026-12-23 16:00:01",
+    "f31_change": "5.88",
+    "f32_pct": "4.36",
+    "f33_high": "141.33",
+    "f34_low": "133.61",
+    "f35_currency": "USD",
+    "f36_volume2": "200505583",
+    "f37_amount": "27650044314",
+    "f46_full_name": "Nvidia Corporation"
+   },
+   "usTSM": {
+    "f0_status": "200",
+    "f1_name": "台积电",
+    "f2_code": "TSM.N",
+    "f3_price": "349.85",
+    "f4_prev_close": "347.09",
+    "f5_open": "339.53",
+    "f6_volume": "8184794",
+    "f30_quote_time": "2026-12-23 16:04:23",
+    "f31_change": "2.76",
+    "f32_pct": "0.80",
+    "f33_high": "350.35",
+    "f34_low": "338.97",
+    "f35_currency": "USD",
+    "f36_volume2": "8184794",
+    "f37_amount": "2830390239",
+    "f46_full_name": "Taiwan Semiconductor Manufacturing"
+   },
+   "usSOXX": {
+    "f0_status": "200",
+    "f1_name": "费城半导体ETF-iShares",
+    "f2_code": "SOXX.OQ",
+    "f3_price": "143.13",
+    "f4_prev_close": "140.61",
+    "f5_open": "138.77",
+    "f6_volume": "20150984",
+    "f30_quote_time": "2026-12-23 16:00:01",
+    "f31_change": "2.52",
+    "f32_pct": "1.79",
+    "f33_high": "143.63",
+    "f34_low": "138.18",
+    "f35_currency": "USD",
+    "f36_volume2": "20150984",
+    "f37_amount": "2841703195",
+    "f46_full_name": "Ishares Trust Ishares Semiconductor Etf"
+   },
+   "usSMH": {
+    "f0_status": "200",
+    "f1_name": "半导体指数ETF-VanEck",
+    "f2_code": "SMH.OQ",
+    "f3_price": "451.68",
+    "f4_prev_close": "443.85",
+    "f5_open": "438.33",
+    "f6_volume": "6959470",
+    "f30_quote_time": "2026-12-23 16:00:01",
+    "f31_change": "7.83",
+    "f32_pct": "1.76",
+    "f33_high": "453.03",
+    "f34_low": "436.88",
+    "f35_currency": "USD",
+    "f36_volume2": "6959470",
+    "f37_amount": "3106691607",
+    "f46_full_name": "Vaneck Etf Tr Semiconductor Etf"
+   },
+   "usIXIC": {
+    "f0_status": "200",
+    "f1_name": "纳斯达克",
+    "f2_code": ".IXIC",
+    "f3_price": "25028.96",
+    "f4_prev_close": "24745.98",
+    "f5_open": "24721.83",
+    "f6_volume": "6637260686",
+    "f30_quote_time": "2026-12-23 17:15:59",
+    "f31_change": "282.98",
+    "f32_pct": "1.14",
+    "f33_high": "25039.29",
+    "f34_low": "24659.30",
+    "f35_currency": "USD",
+    "f36_volume2": "6637260686",
+    "f37_amount": "166123748148892",
+    "f46_full_name": "Nasdaq Composite"
+   },
+   "usNDX": {
+    "f0_status": "200",
+    "f1_name": "纳斯达克100",
+    "f2_code": ".NDX",
+    "f3_price": "27865.04",
+    "f4_prev_close": "27528.26",
+    "f5_open": "27488.59",
+    "f6_volume": "1229321328",
+    "f30_quote_time": "2026-12-23 17:15:59",
+    "f31_change": "336.78",
+    "f32_pct": "1.22",
+    "f33_high": "27879.91",
+    "f34_low": "27413.82",
+    "f35_currency": "USD",
+    "f36_volume2": "1229321328",
+    "f37_amount": "34255090805012",
+    "f46_full_name": "Nasdaq 100"
+   },
+   "usINX": {
+    "f0_status": "200",
+    "f1_name": "标普500",
+    "f2_code": ".INX",
+    "f3_price": "7378.44",
+    "f4_prev_close": "7318.07",
+    "f5_open": "7316.93",
+    "f6_volume": "2125244772",
+    "f30_quote_time": "2026-12-23 16:31:24",
+    "f31_change": "60.37",
+    "f32_pct": "0.82",
+    "f33_high": "7380.31",
+    "f34_low": "7301.82",
+    "f35_currency": "USD",
+    "f36_volume2": "2125244772",
+    "f37_amount": "15680991035516",
+    "f46_full_name": "S&P 500 Index"
+   },
+   "usHXC": {
+    "f0_status": "200",
+    "f1_name": "纳斯达克中国金龙指数",
+    "f2_code": ".HXC",
+    "f3_price": "5490.88",
+    "f4_prev_close": "5492.09",
+    "f5_open": "5486.40",
+    "f6_volume": "0",
+    "f30_quote_time": "2026-12-23 17:15:59",
+    "f31_change": "-1.21",
+    "f32_pct": "-0.02",
+    "f33_high": "5514.08",
+    "f34_low": "5468.91",
+    "f35_currency": "USD",
+    "f36_volume2": "0",
+    "f37_amount": "0",
+    "f46_full_name": "Nasdaq Golden Dragon China Index"
+   }
+  }
+ },
+ "tencent_kline": {
+  "url_templates": [
+   "GET https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=<code>,day,<start>,<end>,<count>,qfq",
+   "GET https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=<code>,day,<start>,<end>,<count>,qfq",
+   "alt tested: /appstock/app/usKline/get -> {\"code\":11,\"msg\":\"Can't load controller:UsKlineController\"}; /appstock/app/kline/kline -> same 2 rows"
+  ],
+  "results": {
+   "tx_kline_web_nvda": {
+    "url": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=usNVDA,day,,,10,qfq",
+    "status": 200,
+    "elapsed_s": 0.33,
+    "code": 0,
+    "data_key": "usNVDA",
+    "day_rows": 2,
+    "day": [
+     [
+      "2011-06-02",
+      "19.020",
+      "19.020",
+      "19.280",
+      "18.840",
+      "19701450.000"
+     ],
+     [
+      "2026-12-23",
+      "133.91",
+      "140.81",
+      "141.33",
+      "133.61",
+      "200505583"
+     ]
+    ],
+    "pandata": {
+     "last": "140.45",
+     "volume": "2526256",
+     "pct": "-0.26",
+     "netchange": "-0.36",
+     "time": "2026-12-24 02:28:57",
+     "tag": "after",
+     "season": "EST"
+    },
+    "qt_market": [
+     "2026-12-24 15:29:03|HK_close_圣诞节休市|SH_close_已收盘|SZ_close_已收盘|US_close_未开盘|SQ_close_已休市|DS_close_已休市|ZS_close_已休市|NEWSH_close_已收盘|NEWSZ_close_已收盘|NEWHK_close_圣诞节休市|NEWUS_close_未开盘|REPO_open_交易中|UK_close_未开盘|KCB_open_盘后交易中|HSZB_open_盘后交易中|IT_close_圣诞节休市|MY_open_交易中|EU_close_未开盘|AH_open_交易中|DE_close_圣诞节休市|JW_open_交易中|CYB_open_盘后交易中|USA_close_未开盘|USB_close_未开盘|USN_open_交易中|ZQ_open_交易中"
+    ]
+   },
+   "tx_kline_proxy_nvda": {
+    "url": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usNVDA,day,,,10,qfq",
+    "status": 200,
+    "elapsed_s": 0.39,
+    "code": 0,
+    "data_key": "usNVDA",
+    "day_rows": 2,
+    "day": [
+     [
+      "2011-06-02",
+      "19.020",
+      "19.020",
+      "19.280",
+      "18.840",
+      "19701450.000"
+     ],
+     [
+      "2026-12-23",
+      "133.91",
+      "140.81",
+      "141.33",
+      "133.61",
+      "200505583"
+     ]
+    ],
+    "pandata": {
+     "last": "140.46",
+     "volume": "2526364",
+     "pct": "-0.25",
+     "netchange": "-0.35",
+     "time": "2026-12-24 02:29:01",
+     "tag": "after",
+     "season": "EST"
+    },
+    "qt_market": [
+     "2026-12-24 15:29:05|HK_close_圣诞节休市|SH_close_已收盘|SZ_close_已收盘|US_close_未开盘|SQ_close_已休市|DS_close_已休市|ZS_close_已休市|NEWSH_close_已收盘|NEWSZ_close_已收盘|NEWHK_close_圣诞节休市|NEWUS_close_未开盘|REPO_open_交易中|UK_close_未开盘|KCB_open_盘后交易中|HSZB_open_盘后交易中|IT_close_圣诞节休市|MY_open_交易中|EU_close_未开盘|AH_open_交易中|DE_close_圣诞节休市|JW_open_交易中|CYB_open_盘后交易中|USA_close_未开盘|USB_close_未开盘|USN_open_交易中|ZQ_open_交易中"
+    ]
+   },
+   "tx_kline_proxy_ixic": {
+    "url": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usIXIC,day,,,10,qfq",
+    "status": 200,
+    "elapsed_s": 0.35,
+    "code": 0,
+    "data_key": "usIXIC",
+    "day_rows": 1,
+    "day": [
+     [
+      "2026-12-23",
+      "24721.83",
+      "25028.96",
+      "25039.29",
+      "24659.30",
+      "6637260686"
+     ]
+    ],
+    "pandata": {
+     "last": -1,
+     "volume": "",
+     "pct": "",
+     "netchange": "",
+     "time": "",
+     "tag": "",
+     "season": ""
+    },
+    "qt_market": [
+     "2026-12-24 15:29:06|HK_close_圣诞节休市|SH_close_已收盘|SZ_close_已收盘|US_close_未开盘|SQ_close_已休市|DS_close_已休市|ZS_close_已休市|NEWSH_close_已收盘|NEWSZ_close_已收盘|NEWHK_close_圣诞节休市|NEWUS_close_未开盘|REPO_open_交易中|UK_close_未开盘|KCB_open_盘后交易中|HSZB_open_盘后交易中|IT_close_圣诞节休市|MY_open_交易中|EU_close_未开盘|AH_open_交易中|DE_close_圣诞节休市|JW_open_交易中|CYB_open_盘后交易中|USA_close_未开盘|USB_close_未开盘|USN_open_交易中|ZQ_open_交易中"
+    ]
+   },
+   "tx_kline_proxy_hxc": {
+    "url": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usHXC,day,,,10,qfq",
+    "status": 200,
+    "elapsed_s": 0.58,
+    "code": 0,
+    "data_key": "usHXC",
+    "day_rows": 0,
+    "day": [],
+    "pandata": {
+     "last": -1,
+     "volume": "",
+     "pct": "",
+     "netchange": "",
+     "time": "",
+     "tag": "",
+     "season": ""
+    },
+    "qt_market": [
+     "2026-12-24 15:29:07|HK_close_圣诞节休市|SH_close_已收盘|SZ_close_已收盘|US_close_未开盘|SQ_close_已休市|DS_close_已休市|ZS_close_已休市|NEWSH_close_已收盘|NEWSZ_close_已收盘|NEWHK_close_圣诞节休市|NEWUS_close_未开盘|REPO_open_交易中|UK_close_未开盘|KCB_open_盘后交易中|HSZB_open_盘后交易中|IT_close_圣诞节休市|MY_open_交易中|EU_close_未开盘|AH_open_交易中|DE_close_圣诞节休市|JW_open_交易中|CYB_open_盘后交易中|USA_close_未开盘|USB_close_未开盘|USN_open_交易中|ZQ_open_交易中"
+    ]
+   },
+   "tx_kline_proxy_nvda_range": {
+    "url": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usNVDA,day,2026-12-10,2026-12-24,10,qfq",
+    "status": 200,
+    "elapsed_s": 0.38,
+    "code": 0,
+    "data_key": "usNVDA",
+    "day_rows": 1,
+    "day": [
+     [
+      "2026-12-23",
+      "133.91",
+      "140.81",
+      "141.33",
+      "133.61",
+      "200505583"
+     ]
+    ],
+    "pandata": {
+     "last": "140.42",
+     "volume": "2527935",
+     "pct": "-0.28",
+     "netchange": "-0.39",
+     "time": "2026-12-24 02:29:27",
+     "tag": "after",
+     "season": "EST"
+    },
+    "qt_market": [
+     "2026-12-24 15:29:30|HK_close_圣诞节休市|SH_close_已收盘|SZ_close_已收盘|US_close_未开盘|SQ_close_已休市|DS_close_已休市|ZS_close_已休市|NEWSH_close_已收盘|NEWSZ_close_已收盘|NEWHK_close_圣诞节休市|NEWUS_close_未开盘|REPO_open_交易中|UK_close_未开盘|KCB_open_盘后交易中|HSZB_open_盘后交易中|IT_close_圣诞节休市|MY_open_交易中|EU_close_未开盘|AH_open_交易中|DE_close_圣诞节休市|JW_open_交易中|CYB_open_盘后交易中|USA_close_未开盘|USB_close_未开盘|USN_open_交易中|ZQ_open_交易中"
+    ]
+   },
+   "tx_kline_proxy_nvda_noqfq": {
+    "url": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usNVDA,day,,,10,",
+    "status": 200,
+    "elapsed_s": 0.41,
+    "code": 0,
+    "data_key": "usNVDA",
+    "day_rows": 2,
+    "day": [
+     [
+      "2011-06-02",
+      "19.020",
+      "19.020",
+      "19.280",
+      "18.840",
+      "19701450.000"
+     ],
+     [
+      "2026-12-23",
+      "133.91",
+      "140.81",
+      "141.33",
+      "133.61",
+      "200505583"
+     ]
+    ],
+    "pandata": {
+     "last": "140.42",
+     "volume": "2527935",
+     "pct": "-0.28",
+     "netchange": "-0.39",
+     "time": "2026-12-24 02:29:27",
+     "tag": "after",
+     "season": "EST"
+    },
+    "qt_market": [
+     "2026-12-24 15:29:32|HK_close_圣诞节休市|SH_close_已收盘|SZ_close_已收盘|US_close_未开盘|SQ_close_已休市|DS_close_已休市|ZS_close_已休市|NEWSH_close_已收盘|NEWSZ_close_已收盘|NEWHK_close_圣诞节休市|NEWUS_close_未开盘|REPO_open_交易中|UK_close_未开盘|KCB_open_盘后交易中|HSZB_open_盘后交易中|IT_close_圣诞节休市|MY_open_交易中|EU_close_未开盘|AH_open_交易中|DE_close_圣诞节休市|JW_open_交易中|CYB_open_盘后交易中|USA_close_未开盘|USB_close_未开盘|USN_open_交易中|ZQ_open_交易中"
+    ]
+   },
+   "tx_kline_proxy_tsm": {
+    "url": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usTSM,day,,,5,qfq",
+    "status": 200,
+    "elapsed_s": 0.45,
+    "code": 0,
+    "data_key": "usTSM",
+    "day_rows": 2,
+    "day": [
+     [
+      "2011-06-02",
+      "13.710",
+      "13.710",
+      "13.780",
+      "13.650",
+      "13219350.000"
+     ],
+     [
+      "2026-12-23",
+      "339.53",
+      "349.85",
+      "350.35",
+      "338.97",
+      "8184794"
+     ]
+    ],
+    "pandata": {
+     "last": "350.08",
+     "volume": "99428",
+     "pct": "0.07",
+     "netchange": "0.23",
+     "time": "2026-12-24 02:26:15",
+     "tag": "after",
+     "season": "EST"
+    },
+    "qt_market": [
+     "2026-12-24 15:29:33|HK_close_圣诞节休市|SH_close_已收盘|SZ_close_已收盘|US_close_未开盘|SQ_close_已休市|DS_close_已休市|ZS_close_已休市|NEWSH_close_已收盘|NEWSZ_close_已收盘|NEWHK_close_圣诞节休市|NEWUS_close_未开盘|REPO_open_交易中|UK_close_未开盘|KCB_open_盘后交易中|HSZB_open_盘后交易中|IT_close_圣诞节休市|MY_open_交易中|EU_close_未开盘|AH_open_交易中|DE_close_圣诞节休市|JW_open_交易中|CYB_open_盘后交易中|USA_close_未开盘|USB_close_未开盘|USN_open_交易中|ZQ_open_交易中"
+    ]
+   },
+   "tx_kline_proxy_ixic_range": {
+    "url": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usIXIC,day,2026-12-10,2026-12-24,10,qfq",
+    "status": 200,
+    "elapsed_s": 0.44,
+    "code": 0,
+    "data_key": "usIXIC",
+    "day_rows": 1,
+    "day": [
+     [
+      "2026-12-23",
+      "24721.83",
+      "25028.96",
+      "25039.29",
+      "24659.30",
+      "6637260686"
+     ]
+    ],
+    "pandata": {
+     "last": -1,
+     "volume": "",
+     "pct": "",
+     "netchange": "",
+     "time": "",
+     "tag": "",
+     "season": ""
+    },
+    "qt_market": [
+     "2026-12-24 15:29:35|HK_close_圣诞节休市|SH_close_已收盘|SZ_close_已收盘|US_close_未开盘|SQ_close_已休市|DS_close_已休市|ZS_close_已休市|NEWSH_close_已收盘|NEWSZ_close_已收盘|NEWHK_close_圣诞节休市|NEWUS_close_未开盘|REPO_open_交易中|UK_close_未开盘|KCB_open_盘后交易中|HSZB_open_盘后交易中|IT_close_圣诞节休市|MY_open_交易中|EU_close_未开盘|AH_open_交易中|DE_close_圣诞节休市|JW_open_交易中|CYB_open_盘后交易中|USA_close_未开盘|USB_close_未开盘|USN_open_交易中|ZQ_open_交易中"
+    ]
+   },
+   "tx_kline_proxy_nvda_640": {
+    "url": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/fqkline/get?param=usNVDA,day,,,640,qfq",
+    "status": 200,
+    "elapsed_s": 0.39,
+    "code": 0,
+    "data_key": "usNVDA",
+    "day_rows": 2,
+    "day": [
+     [
+      "2011-06-02",
+      "19.020",
+      "19.020",
+      "19.280",
+      "18.840",
+      "19701450.000"
+     ],
+     [
+      "2026-12-23",
+      "133.91",
+      "140.81",
+      "141.33",
+      "133.61",
+      "200505583"
+     ]
+    ],
+    "pandata": {
+     "last": "140.47",
+     "volume": "2529966",
+     "pct": "-0.24",
+     "netchange": "-0.34",
+     "time": "2026-12-24 02:30:20",
+     "tag": "after",
+     "season": "EST"
+    },
+    "qt_market": [
+     "2026-12-24 15:30:26|HK_close_圣诞节休市|SH_close_已收盘|SZ_close_已收盘|US_close_未开盘|SQ_close_已休市|DS_close_已休市|ZS_close_已休市|NEWSH_close_已收盘|NEWSZ_close_已收盘|NEWHK_close_圣诞节休市|NEWUS_close_未开盘|REPO_close_已收盘|UK_close_未开盘|KCB_close_已收盘|HSZB_close_已收盘|IT_close_圣诞节休市|MY_open_交易中|EU_close_未开盘|AH_open_交易中|DE_close_圣诞节休市|JW_open_交易中|CYB_close_已收盘|USA_close_未开盘|USB_close_未开盘|USN_open_交易中|ZQ_close_已收盘"
+    ]
+   },
+   "tx_alt_kline": {
+    "url": "https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=usNVDA,day,,,10",
+    "status": 200,
+    "elapsed_s": 0.36,
+    "code": 0,
+    "data_key": "usNVDA",
+    "day_rows": 2,
+    "day": [
+     [
+      "2011-06-02",
+      "19.020",
+      "19.020",
+      "19.280",
+      "18.840",
+      "19701450.000"
+     ],
+     [
+      "2026-12-23",
+      "133.91",
+      "140.81",
+      "141.33",
+      "133.61",
+      "200505583"
+     ]
+    ],
+    "pandata": {
+     "last": "140.44",
+     "volume": "2528332",
+     "pct": "-0.26",
+     "netchange": "-0.37",
+     "time": "2026-12-24 02:29:41",
+     "tag": "after",
+     "season": "EST"
+    },
+    "qt_market": [
+     "2026-12-24 15:29:47|HK_close_圣诞节休市|SH_close_已收盘|SZ_close_已收盘|US_close_未开盘|SQ_close_已休市|DS_close_已休市|ZS_close_已休市|NEWSH_close_已收盘|NEWSZ_close_已收盘|NEWHK_close_圣诞节休市|NEWUS_close_未开盘|REPO_open_交易中|UK_close_未开盘|KCB_open_盘后交易中|HSZB_open_盘后交易中|IT_close_圣诞节休市|MY_open_交易中|EU_close_未开盘|AH_open_交易中|DE_close_圣诞节休市|JW_open_交易中|CYB_open_盘后交易中|USA_close_未开盘|USB_close_未开盘|USN_open_交易中|ZQ_open_交易中"
+    ]
+   },
+   "tx_alt_usKline": {
+    "url": "https://web.ifzq.gtimg.cn/appstock/app/usKline/get?param=usNVDA,day,,,10,qfq",
+    "status": 200,
+    "elapsed_s": 0.41,
+    "code": 11,
+    "raw": "{\"code\":11,\"data\":\"\",\"msg\":\"Can't load controller:UsKlineController\"}"
+   }
+  }
+ },
+ "sina_hq": {
+  "url_template": "GET https://hq.sinajs.cn/list=<code1>,<code2>,...  headers: Referer: https://finance.sina.com.cn (charset GBK/GB18030)",
+  "no_referer_probe": "GET https://hq.sinajs.cn/list=gb_nvda without Referer -> HTTP 403 Forbidden (9 bytes, 5.35s)",
+  "codes_tested": [
+   "gb_nvda",
+   "gb_tsm",
+   "gb_ixic",
+   "gb_$ixic",
+   "gb_ndx",
+   "gb_$ndx",
+   "gb_spx",
+   "gb_$spx",
+   "gb_inx",
+   "gb_$inx",
+   "gb_dji",
+   "gb_$dji",
+   "gb_sox",
+   "gb_$sox",
+   "gb_soxx",
+   "gb_smh",
+   "gb_hxc",
+   "gb_$hxc",
+   "gb_amd"
+  ],
+  "codes_found": [
+   "gb_$dji",
+   "gb_$hxc",
+   "gb_$inx",
+   "gb_$ixic",
+   "gb_$ndx",
+   "gb_$sox",
+   "gb_amd",
+   "gb_dji",
+   "gb_hxc",
+   "gb_inx",
+   "gb_ixic",
+   "gb_ndx",
+   "gb_nvda",
+   "gb_smh",
+   "gb_sox",
+   "gb_soxx",
+   "gb_tsm"
+  ],
+  "codes_missing": [
+   "gb_spx",
+   "gb_$spx"
+  ],
+  "notes": [
+   "gb_hxc is NOT the index: separate security named HXC (price 23.85); index requires gb_$hxc",
+   "gb_spx / gb_$spx empty; S&P 500 index is gb_inx / gb_$inx"
+  ],
+  "samples": {
+   "gb_nvda": {
+    "n_fields": 38,
+    "f0_name": "英伟达",
+    "f1_price": "140.8100",
+    "f2_pct": "4.36",
+    "f3_update_time": "2026-12-24 15:29:45",
+    "f4_change": "5.8800",
+    "f5_open": "133.9050",
+    "f6_high": "141.3300",
+    "f7_low": "133.6065",
+    "f8": "243.1200",
+    "f9": "118.2500",
+    "f10": "200505556",
+    "f11": "286718789",
+    "f21_afterhours_price": "140.4400",
+    "f22_afterhours_change": "-0.26",
+    "f23_afterhours_pct": "-0.37",
+    "f24_afterhours_time_et": "Dec 24 02:29AM EST",
+    "f25_regular_quote_time_et": "Dec 23 04:00PM EST",
+    "f26_prev_close": "134.9300",
+    "f30_amount": "27630220920.4463"
+   },
+   "gb_tsm": {
+    "n_fields": 38,
+    "f0_name": "台积电",
+    "f1_price": "349.8500",
+    "f2_pct": "0.80",
+    "f3_update_time": "2026-12-24 15:28:10",
+    "f4_change": "2.7600",
+    "f5_open": "339.5300",
+    "f6_high": "350.3500",
+    "f7_low": "338.9700",
+    "f8": "486.4100",
+    "f9": "294.4850",
+    "f10": "8184784",
+    "f11": "13727955",
+    "f21_afterhours_price": "350.0800",
+    "f22_afterhours_change": "0.10",
+    "f23_afterhours_pct": "0.34",
+    "f24_afterhours_time_et": "Dec 24 02:26AM EST",
+    "f25_regular_quote_time_et": "Dec 23 04:00PM EST",
+    "f26_prev_close": "347.0900",
+    "f30_amount": "2831354243.9638"
+   },
+   "gb_sox": {
+    "n_fields": 38,
+    "f0_name": "费交所半导体股指数",
+    "f1_price": "9831.2648",
+    "f2_pct": "1.75",
+    "f3_update_time": "2026-12-24 09:18:34",
+    "f4_change": "168.6296",
+    "f5_open": "9559.7171",
+    "f6_high": "9857.6348",
+    "f7_low": "9499.3151",
+    "f8": "14655.2861",
+    "f9": "7082.6489",
+    "f10": "0",
+    "f11": "0",
+    "f21_afterhours_price": "0.0000",
+    "f22_afterhours_change": "0.00",
+    "f23_afterhours_pct": "0.00",
+    "f24_afterhours_time_et": "",
+    "f25_regular_quote_time_et": "Dec 23 05:15PM EST",
+    "f26_prev_close": "9662.6352",
+    "f30_amount": "0.0000"
+   },
+   "gb_$ixic": {
+    "n_fields": 38,
+    "f0_name": "纳斯达克",
+    "f1_price": "25028.9624",
+    "f2_pct": "1.14",
+    "f3_update_time": "2026-12-24 09:17:03",
+    "f4_change": "282.9828",
+    "f5_open": "24721.8290",
+    "f6_high": "25039.2905",
+    "f7_low": "24659.3005",
+    "f8": "27722.7480",
+    "f9": "20690.2500",
+    "f10": "6637260686",
+    "f11": "7614021339",
+    "f21_afterhours_price": "0.0000",
+    "f22_afterhours_change": "0.00",
+    "f23_afterhours_pct": "0.00",
+    "f24_afterhours_time_et": "",
+    "f25_regular_quote_time_et": "Dec 23 05:15PM EST",
+    "f26_prev_close": "24745.9796",
+    "f30_amount": "0.0000"
+   },
+   "gb_$hxc": {
+    "n_fields": 31,
+    "f0_name": "纳斯达克中国金龙指数",
+    "f1_price": "5490.8799",
+    "f2_pct": "-0.02",
+    "f3_update_time": "2026-12-24 06:17:00",
+    "f4_change": "-1.2100",
+    "f5_open": "5486.3999",
+    "f6_high": "5514.0801",
+    "f7_low": "5468.9102",
+    "f8": "8056.1001",
+    "f9": "5010.1099",
+    "f10": "0",
+    "f11": "0",
+    "f21_afterhours_price": "0.0000",
+    "f22_afterhours_change": "0.00",
+    "f23_afterhours_pct": "0.0000",
+    "f24_afterhours_time_et": "",
+    "f25_regular_quote_time_et": "Dec 23 5:15PM EST",
+    "f26_prev_close": "5492.0898",
+    "f30_amount": "0"
+   },
+   "gb_inx": {
+    "n_fields": 30,
+    "f0_name": "标普500指数",
+    "f1_price": "7378.4399",
+    "f2_pct": "0.82",
+    "f3_update_time": "2026-12-24 05:31:44",
+    "f4_change": "60.3700",
+    "f5_open": "7316.9302",
+    "f6_high": "7380.3101",
+    "f7_low": "7301.8198",
+    "f8": "7844.5200",
+    "f9": "6316.9102",
+    "f10": "2125244772",
+    "f11": "3610099548",
+    "f21_afterhours_price": "0.0000",
+    "f22_afterhours_change": "0.00",
+    "f23_afterhours_pct": "0.0000",
+    "f24_afterhours_time_et": "",
+    "f25_regular_quote_time_et": "Dec 23 04:31PM EST",
+    "f26_prev_close": "7318.0698",
+    "f30_amount": null
+   },
+   "gb_$inx": {
+    "n_fields": 30,
+    "f0_name": "标普500指数",
+    "f1_price": "7378.4399",
+    "f2_pct": "0.82",
+    "f3_update_time": "2026-12-24 05:31:44",
+    "f4_change": "60.3700",
+    "f5_open": "7316.9302",
+    "f6_high": "7380.3101",
+    "f7_low": "7301.8198",
+    "f8": "7844.5200",
+    "f9": "6316.9102",
+    "f10": "2125244772",
+    "f11": "3610099548",
+    "f21_afterhours_price": "0.0000",
+    "f22_afterhours_change": "0.00",
+    "f23_afterhours_pct": "0.0000",
+    "f24_afterhours_time_et": "",
+    "f25_regular_quote_time_et": "Dec 23 04:31PM EST",
+    "f26_prev_close": "7318.0698",
+    "f30_amount": null
+   },
+   "gb_ndx": {
+    "n_fields": 38,
+    "f0_name": "纳斯达克100",
+    "f1_price": "27865.0423",
+    "f2_pct": "1.22",
+    "f3_update_time": "2026-12-24 09:17:11",
+    "f4_change": "336.7866",
+    "f5_open": "27488.5922",
+    "f6_high": "27879.9103",
+    "f7_low": "27413.8246",
+    "f8": "31361.3691",
+    "f9": "22841.4180",
+    "f10": "1229321328",
+    "f11": "1480117023",
+    "f21_afterhours_price": "0.0000",
+    "f22_afterhours_change": "0.00",
+    "f23_afterhours_pct": "0.00",
+    "f24_afterhours_time_et": "",
+    "f25_regular_quote_time_et": "Dec 23 05:15PM EST",
+    "f26_prev_close": "27528.2557",
+    "f30_amount": "0.0000"
+   },
+   "gb_hxc": {
+    "n_fields": 38,
+    "f0_name": "HXC",
+    "f1_price": "23.8500",
+    "f2_pct": "0.00",
+    "f3_update_time": "2026-12-24 15:29:42",
+    "f4_change": "0.0000",
+    "f5_open": "0.0000",
+    "f6_high": "0.0000",
+    "f7_low": "0.0000",
+    "f8": "26.5100",
+    "f9": "25.0100",
+    "f10": "10",
+    "f11": "120250",
+    "f21_afterhours_price": "0.0000",
+    "f22_afterhours_change": "0.00",
+    "f23_afterhours_pct": "0.00",
+    "f24_afterhours_time_et": "",
+    "f25_regular_quote_time_et": "Dec 23 09:30AM EST",
+    "f26_prev_close": "23.6450",
+    "f30_amount": "236.9247"
+   }
+  }
+ },
+ "sina_daily_k": {
+  "url_templates": [
+   "GET https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=<sym>  (JSON array, charset GBK)",
+   "GET https://stock.finance.sina.com.cn/usstock/api/jsonp_v2.php/var%20t=/US_MinKService.getDailyK?symbol=<sym>  (JSONP wrapper, same payload; tested for nvda only)"
+  ],
+  "symbol_mapping": {
+   "stocks": "lowercase bare ticker (nvda, tsm)",
+   "indices": "dot prefix (.sox, .ixic, .hxc, .ndx, .inx, .dji)",
+   "empty_or_404_tested": [
+    "symbol=$ixic -> []",
+    "symbol=$sox -> []",
+    "symbol=$hxc -> []",
+    "symbol=$ndx -> []",
+    "symbol=$inx -> []",
+    "symbol=ixic -> []",
+    "/global/api/json_v2.php/GlobalService.getDailyK?symbol=$ixic|.sox -> HTTP 404"
+   ]
+  },
+  "row_fields": "{\"d\":\"YYYY-MM-DD\",\"o\",\"h\",\"l\",\"c\",\"v\",\"a\"} - strings; v=volume, a=amount (USD; 0 for all index rows except .ixic/.inx/.dji which carry v but a=0)",
+  "results": {
+   "nvda": {
+    "url": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=nvda",
+    "status": 200,
+    "elapsed_s": 0.99,
+    "rows": 5834,
+    "first_date": "1999-01-22",
+    "last_date": "2026-12-23",
+    "last_3_rows": [
+     {
+      "d": "2026-12-21",
+      "o": "145.02",
+      "h": "145.93",
+      "l": "140.19",
+      "c": "141.44",
+      "v": "239768262",
+      "a": "34060400000"
+     },
+     {
+      "d": "2026-12-22",
+      "o": "134.90",
+      "h": "136.45",
+      "l": "133.89",
+      "c": "134.93",
+      "v": "206977515",
+      "a": "27996500000"
+     },
+     {
+      "d": "2026-12-23",
+      "o": "133.91",
+      "h": "141.33",
+      "l": "133.61",
+      "c": "140.81",
+      "v": "200505556",
+      "a": "27630200000"
+     }
+    ],
+    "first_nonzero_amount_date": "2017-07-11"
+   },
+   "tsm": {
+    "url": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=tsm",
+    "status": 200,
+    "elapsed_s": 2.07,
+    "rows": 5978,
+    "first_date": "2001-01-02",
+    "last_date": "2026-12-23",
+    "last_3_rows": [
+     {
+      "d": "2026-12-21",
+      "o": "361.11",
+      "h": "363.14",
+      "l": "353.84",
+      "c": "358.04",
+      "v": "10677769",
+      "a": "3811200000"
+     },
+     {
+      "d": "2026-12-22",
+      "o": "342.89",
+      "h": "347.19",
+      "l": "341.33",
+      "c": "347.09",
+      "v": "10504289",
+      "a": "3618610000"
+     },
+     {
+      "d": "2026-12-23",
+      "o": "339.53",
+      "h": "350.35",
+      "l": "338.97",
+      "c": "349.85",
+      "v": "8184784",
+      "a": "2831350000"
+     }
+    ],
+    "first_nonzero_amount_date": "2017-07-11"
+   },
+   ".sox": {
+    "url": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=.sox",
+    "status": 200,
+    "elapsed_s": 0.98,
+    "rows": 3253,
+    "first_date": "2014-01-16",
+    "last_date": "2026-12-23",
+    "last_3_rows": [
+     {
+      "d": "2026-12-21",
+      "o": "10121.41",
+      "h": "10202.37",
+      "l": "9919.51",
+      "c": "10125.62",
+      "v": "0",
+      "a": "0"
+     },
+     {
+      "d": "2026-12-22",
+      "o": "9623.36",
+      "h": "9685.11",
+      "l": "9494.75",
+      "c": "9662.63",
+      "v": "0",
+      "a": "0"
+     },
+     {
+      "d": "2026-12-23",
+      "o": "9559.72",
+      "h": "9857.63",
+      "l": "9499.32",
+      "c": "9831.26",
+      "v": "0",
+      "a": "0"
+     }
+    ],
+    "first_nonzero_amount_date": null
+   },
+   ".hxc": {
+    "url": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=.hxc",
+    "status": 200,
+    "elapsed_s": 1.28,
+    "rows": 1882,
+    "first_date": "2019-05-21",
+    "last_date": "2026-12-23",
+    "last_3_rows": [
+     {
+      "d": "2026-12-21",
+      "o": "5460.46",
+      "h": "5487.13",
+      "l": "5399.64",
+      "c": "5424.67",
+      "v": "0",
+      "a": "0"
+     },
+     {
+      "d": "2026-12-22",
+      "o": "5413.45",
+      "h": "5495.54",
+      "l": "5413.24",
+      "c": "5492.09",
+      "v": "0",
+      "a": "0"
+     },
+     {
+      "d": "2026-12-23",
+      "o": "5486.40",
+      "h": "5514.08",
+      "l": "5468.91",
+      "c": "5490.88",
+      "v": "0",
+      "a": "0"
+     }
+    ],
+    "first_nonzero_amount_date": null
+   },
+   ".ixic": {
+    "url": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=.ixic",
+    "status": 200,
+    "elapsed_s": 2.52,
+    "rows": 5781,
+    "first_date": "2004-01-02",
+    "last_date": "2026-12-23",
+    "last_3_rows": [
+     {
+      "d": "2026-12-21",
+      "o": "25069.10",
+      "h": "25174.38",
+      "l": "24881.69",
+      "c": "25017.28",
+      "v": "7706463119",
+      "a": "0"
+     },
+     {
+      "d": "2026-12-22",
+      "o": "24737.41",
+      "h": "24793.60",
+      "l": "24559.45",
+      "c": "24745.98",
+      "v": "6687980271",
+      "a": "0"
+     },
+     {
+      "d": "2026-12-23",
+      "o": "24721.83",
+      "h": "25039.29",
+      "l": "24659.30",
+      "c": "25028.96",
+      "v": "6137567305",
+      "a": "0"
+     }
+    ],
+    "first_nonzero_amount_date": "2004-01-02"
+   },
+   ".ndx": {
+    "url": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=.ndx",
+    "status": 200,
+    "elapsed_s": 0.96,
+    "rows": 3232,
+    "first_date": "2014-02-18",
+    "last_date": "2026-12-23",
+    "last_3_rows": [
+     {
+      "d": "2026-12-21",
+      "o": "27916.17",
+      "h": "28038.60",
+      "l": "27682.31",
+      "c": "27897.92",
+      "v": "1588009640",
+      "a": "0"
+     },
+     {
+      "d": "2026-12-22",
+      "o": "27504.84",
+      "h": "27551.22",
+      "l": "27290.38",
+      "c": "27528.26",
+      "v": "1351057588",
+      "a": "0"
+     },
+     {
+      "d": "2026-12-23",
+      "o": "27488.59",
+      "h": "27879.91",
+      "l": "27413.82",
+      "c": "27865.04",
+      "v": "1142218571",
+      "a": "0"
+     }
+    ],
+    "first_nonzero_amount_date": "2014-02-18"
+   },
+   ".inx": {
+    "url": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=.inx",
+    "status": 200,
+    "elapsed_s": 2.21,
+    "rows": 5784,
+    "first_date": "2004-01-02",
+    "last_date": "2026-12-23",
+    "last_3_rows": [
+     {
+      "d": "2026-12-21",
+      "o": "7345.25",
+      "h": "7366.67",
+      "l": "7316.62",
+      "c": "7349.16",
+      "v": "2973489878",
+      "a": "0"
+     },
+     {
+      "d": "2026-12-22",
+      "o": "7313.68",
+      "h": "7322.54",
+      "l": "7277.36",
+      "c": "7318.07",
+      "v": "2678926172",
+      "a": "0"
+     },
+     {
+      "d": "2026-12-23",
+      "o": "7316.93",
+      "h": "7380.31",
+      "l": "7301.82",
+      "c": "7378.44",
+      "v": "2125244772",
+      "a": "0"
+     }
+    ],
+    "first_nonzero_amount_date": "2004-01-02"
+   },
+   ".dji": {
+    "url": "https://stock.finance.sina.com.cn/usstock/api/json_v2.php/US_MinKService.getDailyK?symbol=.dji",
+    "status": 200,
+    "elapsed_s": 2.66,
+    "rows": 5783,
+    "first_date": "2004-01-02",
+    "last_date": "2026-12-23",
+    "last_3_rows": [
+     {
+      "d": "2026-12-21",
+      "o": "49717.33",
+      "h": "49931.82",
+      "l": "49654.39",
+      "c": "49799.83",
+      "v": "579098283",
+      "a": "0"
+     },
+     {
+      "d": "2026-12-22",
+      "o": "49787.29",
+      "h": "49907.04",
+      "l": "49585.40",
+      "c": "49781.23",
+      "v": "493496960",
+      "a": "0"
+     },
+     {
+      "d": "2026-12-23",
+      "o": "49840.13",
+      "h": "50118.84",
+      "l": "49794.08",
+      "c": "50106.46",
+      "v": "436793872",
+      "a": "0"
+     }
+    ],
+    "first_nonzero_amount_date": "2004-01-02"
+   }
+  }
+ },
+ "mx_data": {
+  "endpoint": "POST https://mkapi2.dfcfs.com/finskillshub/api/claw/query  body {\"toolQuery\": \"<question>\"} (qstock_core.runtime.mx_client.MxClient.query)",
+  "calls": [
+   {
+    "at": "2026-12-24 15:31:59 UTC+8",
+    "tag": "q1_four_core",
+    "query": "费城半导体指数SOX、纳斯达克综合指数IXIC、英伟达NVDA、纳斯达克中国金龙指数HXC 最近5个交易日收盘价和涨跌幅",
+    "elapsed_s": 3.98,
+    "http_ok": true,
+    "code": 0,
+    "n_items": 8,
+    "tableTruncated": false,
+    "items": [
+     {
+      "code": "SOX.GI",
+      "entityName": "费城半导体指数(SOX.GI)(指数)",
+      "title": "费城半导体指数(SOX.GI)(指数)的涨跌幅、收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "IXIC.GI",
+      "entityName": "纳斯达克(IXIC.GI)(指数)",
+      "title": "纳斯达克(IXIC.GI)(指数)的涨跌幅、收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "NVDA.O",
+      "entityName": "英伟达(NVDA.O)",
+      "title": "英伟达(NVDA.O)的涨跌幅、收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "HXC.GI",
+      "entityName": "纳斯达克金龙指数(HXC.GI)(指数)",
+      "title": "纳斯达克金龙指数(HXC.GI)(指数)的涨跌幅、收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "SOX.GI",
+      "entityName": "费城半导体指数(SOX.GI)(指数)",
+      "title": "费城半导体指数(SOX.GI)(指数)当前的涨跌幅",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     },
+     {
+      "code": "HXC.GI",
+      "entityName": "纳斯达克金龙指数(HXC.GI)(指数)",
+      "title": "纳斯达克金龙指数(HXC.GI)(指数)当前的涨跌幅",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     },
+     {
+      "code": "IXIC.GI",
+      "entityName": "纳斯达克(IXIC.GI)(指数)",
+      "title": "纳斯达克(IXIC.GI)(指数)当前的涨跌幅",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     },
+     {
+      "code": "NVDA.O",
+      "entityName": "英伟达(NVDA.O)",
+      "title": "英伟达(NVDA.O)当前的涨跌幅",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     }
+    ],
+    "condition": {
+     "search_data_task_3": [
+      "费城半导体指数",
+      "涨跌幅收盘价",
+      "2026-12-17至2026-12-24"
+     ],
+     "search_data_task_1": [
+      "纳斯达克综合指数",
+      "涨跌幅收盘价",
+      "2026-12-17至2026-12-24"
+     ],
+     "search_data_task_0": [
+      "NVIDIA Corporation Common Stock",
+      "涨跌幅收盘价",
+      "2026-12-17至2026-12-24"
+     ],
+     "search_data_task_2": [
+      "纳斯达克金龙指数",
+      "涨跌幅收盘价",
+      "2026-12-17至2026-12-24"
+     ]
+    },
+    "entityTagDTOList": [
+     {
+      "entityId": "1003396563",
+      "fullName": "费城半导体指数",
+      "secuCode": "SOX",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     {
+      "entityId": "1000163978",
+      "fullName": "纳斯达克综合指数",
+      "secuCode": "NDX",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     {
+      "entityId": "1000200018",
+      "fullName": "NVIDIA Corporation Common Stock",
+      "secuCode": "NVDA",
+      "market": "105",
+      "entityType": "SEC",
+      "className": "美股"
+     },
+     {
+      "entityId": "1002991506",
+      "fullName": "纳斯达克金龙指数",
+      "secuCode": "HXC",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     }
+    ]
+   },
+   {
+    "at": "2026-12-24 15:32:43 UTC+8",
+    "tag": "q2_sox_daily",
+    "query": "费城半导体指数SOX 最近5个交易日历史收盘价（日K收盘价）",
+    "elapsed_s": 3.05,
+    "http_ok": true,
+    "code": 0,
+    "n_items": 1,
+    "tableTruncated": false,
+    "items": [
+     {
+      "code": "SOX.GI",
+      "entityName": "费城半导体指数(SOX.GI)(指数)",
+      "title": "费城半导体指数(SOX.GI)(指数)的收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     }
+    ],
+    "condition": {
+     "search_data_task_0": [
+      "费城半导体指数",
+      "收盘价",
+      "2026-12-17至2026-12-24"
+     ]
+    },
+    "entityTagDTOList": [
+     {
+      "entityId": "1003396563",
+      "fullName": "费城半导体指数",
+      "secuCode": "SOX",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     }
+    ]
+   },
+   {
+    "at": "2026-12-24 15:32:48 UTC+8",
+    "tag": "q3_sox_latest",
+    "query": "费城半导体指数SOX最新价和最新涨跌幅",
+    "elapsed_s": 1.86,
+    "http_ok": true,
+    "code": 0,
+    "n_items": 2,
+    "tableTruncated": false,
+    "items": [
+     {
+      "code": "SOX.GI",
+      "entityName": "费城半导体指数(SOX.GI)(指数)",
+      "title": "费城半导体指数(SOX.GI)(指数)的收盘价、涨跌幅",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "SOX.GI",
+      "entityName": "费城半导体指数(SOX.GI)(指数)",
+      "title": "费城半导体指数(SOX.GI)(指数)当前的最新价、涨跌幅",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     }
+    ],
+    "condition": {
+     "search_data_task_0": [
+      "费城半导体指数",
+      "最新价收盘价涨跌幅",
+      "2026-12-24至2026-12-24"
+     ]
+    },
+    "entityTagDTOList": [
+     {
+      "entityId": "1003396563",
+      "fullName": "费城半导体指数",
+      "secuCode": "SOX",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     }
+    ]
+   },
+   {
+    "at": "2026-12-24 15:33:05 UTC+8",
+    "tag": "q4_ixic_daily",
+    "query": "纳斯达克综合指数IXIC 最近5个交易日历史收盘价（日K收盘价）",
+    "elapsed_s": 2.83,
+    "http_ok": true,
+    "code": 0,
+    "n_items": 1,
+    "tableTruncated": false,
+    "items": [
+     {
+      "code": "IXIC.GI",
+      "entityName": "纳斯达克(IXIC.GI)(指数)",
+      "title": "纳斯达克(IXIC.GI)(指数)的收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     }
+    ],
+    "condition": {
+     "search_data_task_0": [
+      "纳斯达克综合指数",
+      "收盘价",
+      "2026-12-17至2026-12-24"
+     ]
+    },
+    "entityTagDTOList": [
+     {
+      "entityId": "1000163978",
+      "fullName": "纳斯达克综合指数",
+      "secuCode": "NDX",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     }
+    ]
+   },
+   {
+    "at": "2026-12-24 15:33:09 UTC+8",
+    "tag": "q5_ixic_latest",
+    "query": "纳斯达克综合指数IXIC最新价和最新涨跌幅",
+    "elapsed_s": 2.12,
+    "http_ok": true,
+    "code": 0,
+    "n_items": 2,
+    "tableTruncated": false,
+    "items": [
+     {
+      "code": "IXIC.GI",
+      "entityName": "纳斯达克(IXIC.GI)(指数)",
+      "title": "纳斯达克(IXIC.GI)(指数)的收盘价、涨跌幅",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "IXIC.GI",
+      "entityName": "纳斯达克(IXIC.GI)(指数)",
+      "title": "纳斯达克(IXIC.GI)(指数)当前的最新价、涨跌幅",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     }
+    ],
+    "condition": {
+     "search_data_task_0": [
+      "纳斯达克综合指数",
+      "最新价收盘价涨跌幅",
+      "2026-12-24至2026-12-24"
+     ]
+    },
+    "entityTagDTOList": [
+     {
+      "entityId": "1000163978",
+      "fullName": "纳斯达克综合指数",
+      "secuCode": "NDX",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     }
+    ]
+   },
+   {
+    "at": "2026-12-24 15:33:22 UTC+8",
+    "tag": "q6_nvda_latest",
+    "query": "英伟达NVDA最新价和最新涨跌幅",
+    "elapsed_s": 1.85,
+    "http_ok": true,
+    "code": 0,
+    "n_items": 2,
+    "tableTruncated": false,
+    "items": [
+     {
+      "code": "NVDA.O",
+      "entityName": "英伟达(NVDA.O)",
+      "title": "英伟达(NVDA.O)的收盘价、涨跌幅",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "NVDA.O",
+      "entityName": "英伟达(NVDA.O)",
+      "title": "英伟达(NVDA.O)当前的最新价、涨跌幅",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     }
+    ],
+    "condition": {
+     "search_data_task_0": [
+      "NVIDIA Corporation Common Stock",
+      "最新价收盘价涨跌幅",
+      "2026-12-24至2026-12-24"
+     ]
+    },
+    "entityTagDTOList": [
+     {
+      "entityId": "1000200018",
+      "fullName": "NVIDIA Corporation Common Stock",
+      "secuCode": "NVDA",
+      "market": "105",
+      "entityType": "SEC",
+      "className": "美股"
+     }
+    ]
+   },
+   {
+    "at": "2026-12-24 15:33:26 UTC+8",
+    "tag": "q7_ext_batch",
+    "query": "台积电TSM、标普500指数、纳斯达克100指数NDX 最近5个交易日收盘价和涨跌幅",
+    "elapsed_s": 3.42,
+    "http_ok": true,
+    "code": 0,
+    "n_items": 5,
+    "tableTruncated": false,
+    "items": [
+     {
+      "code": "TSM.N",
+      "entityName": "台积电(TSM.N)",
+      "title": "台积电(TSM.N)的涨跌幅、收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "SPX.GI",
+      "entityName": "标普500(SPX.GI)(指数)",
+      "title": "标普500(SPX.GI)(指数)的涨跌幅、收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "NDX.GI",
+      "entityName": "纳斯达克100(NDX.GI)(指数)",
+      "title": "纳斯达克100(NDX.GI)(指数)的涨跌幅、收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "TSM.N",
+      "entityName": "台积电(TSM.N)",
+      "title": "台积电(TSM.N)当前的涨跌幅",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     },
+     {
+      "code": "SPX.GI",
+      "entityName": "标普500(SPX.GI)(指数)",
+      "title": "标普500(SPX.GI)(指数)当前的涨跌幅",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     }
+    ],
+    "condition": {
+     "search_data_task_1": [
+      "Taiwan Semiconductor Manufacturing Company Limited American Depositary Shares, each representing 5 Common Shares",
+      "涨跌幅收盘价",
+      "2026-12-17至2026-12-24"
+     ],
+     "search_data_task_2": [
+      "标准普尔500指数",
+      "涨跌幅收盘价",
+      "2026-12-17至2026-12-24"
+     ],
+     "search_data_task_0": [
+      "纳斯达克100指数",
+      "涨跌幅收盘价",
+      "2026-12-17至2026-12-24"
+     ]
+    },
+    "entityTagDTOList": [
+     {
+      "entityId": "1000196415",
+      "fullName": "Taiwan Semiconductor Manufacturing Company Limited American Depositary Shares, each representing 5 Common Shares",
+      "secuCode": "TSM",
+      "market": "106",
+      "entityType": "SEC",
+      "className": "美股"
+     },
+     {
+      "entityId": "1000163992",
+      "fullName": "标准普尔500指数",
+      "secuCode": "SPX",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     {
+      "entityId": "1000386329",
+      "fullName": "纳斯达克100指数",
+      "secuCode": "NDX100",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     }
+    ]
+   },
+   {
+    "at": "2026-12-24 15:33:44 UTC+8",
+    "tag": "q8_core_latest",
+    "query": "费城半导体指数SOX、纳斯达克综合指数IXIC、英伟达NVDA、纳斯达克中国金龙指数HXC 最新价和最新涨跌幅",
+    "elapsed_s": 3.51,
+    "http_ok": true,
+    "code": 0,
+    "n_items": 8,
+    "tableTruncated": false,
+    "items": [
+     {
+      "code": "SOX.GI",
+      "entityName": "费城半导体指数(SOX.GI)(指数)",
+      "title": "费城半导体指数(SOX.GI)(指数)的涨跌幅、收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "IXIC.GI",
+      "entityName": "纳斯达克(IXIC.GI)(指数)",
+      "title": "纳斯达克(IXIC.GI)(指数)的涨跌幅、收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "NVDA.O",
+      "entityName": "英伟达(NVDA.O)",
+      "title": "英伟达(NVDA.O)的收盘价、涨跌幅",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "HXC.GI",
+      "entityName": "纳斯达克金龙指数(HXC.GI)(指数)",
+      "title": "纳斯达克金龙指数(HXC.GI)(指数)的涨跌幅、收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     },
+     {
+      "code": "SOX.GI",
+      "entityName": "费城半导体指数(SOX.GI)(指数)",
+      "title": "费城半导体指数(SOX.GI)(指数)当前的涨跌幅、最新价",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     },
+     {
+      "code": "HXC.GI",
+      "entityName": "纳斯达克金龙指数(HXC.GI)(指数)",
+      "title": "纳斯达克金龙指数(HXC.GI)(指数)当前的涨跌幅、最新价",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     },
+     {
+      "code": "IXIC.GI",
+      "entityName": "纳斯达克(IXIC.GI)(指数)",
+      "title": "纳斯达克(IXIC.GI)(指数)当前的涨跌幅、最新价",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     },
+     {
+      "code": "NVDA.O",
+      "entityName": "英伟达(NVDA.O)",
+      "title": "英伟达(NVDA.O)当前的最新价、涨跌幅",
+      "dataType": "行情数据",
+      "dataTypeEnum": "HQ"
+     }
+    ],
+    "condition": {
+     "search_data_task_0": [
+      "费城半导体指数",
+      "涨跌幅最新价收盘价",
+      "2026-12-24至2026-12-24"
+     ],
+     "search_data_task_3": [
+      "纳斯达克综合指数",
+      "涨跌幅最新价收盘价",
+      "2026-12-24至2026-12-24"
+     ],
+     "search_data_task_2": [
+      "NVIDIA Corporation Common Stock",
+      "最新价收盘价涨跌幅",
+      "2026-12-24至2026-12-24"
+     ],
+     "search_data_task_1": [
+      "纳斯达克金龙指数",
+      "涨跌幅最新价收盘价",
+      "2026-12-24至2026-12-24"
+     ]
+    },
+    "entityTagDTOList": [
+     {
+      "entityId": "1003396563",
+      "fullName": "费城半导体指数",
+      "secuCode": "SOX",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     {
+      "entityId": "1000163978",
+      "fullName": "纳斯达克综合指数",
+      "secuCode": "NDX",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     {
+      "entityId": "1000200018",
+      "fullName": "NVIDIA Corporation Common Stock",
+      "secuCode": "NVDA",
+      "market": "105",
+      "entityType": "SEC",
+      "className": "美股"
+     },
+     {
+      "entityId": "1002991506",
+      "fullName": "纳斯达克金龙指数",
+      "secuCode": "HXC",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     }
+    ]
+   },
+   {
+    "at": "2026-12-24 15:34:07 UTC+8",
+    "tag": "q9_core_close_only",
+    "query": "费城半导体指数SOX、纳斯达克综合指数IXIC、英伟达NVDA、纳斯达克中国金龙指数HXC 最近5个交易日收盘价",
+    "elapsed_s": 3.6,
+    "http_ok": true,
+    "code": 0,
+    "n_items": 1,
+    "tableTruncated": false,
+    "items": [
+     {
+      "code": "SOX.GI",
+      "entityName": "收盘价",
+      "title": "费城半导体指数(SOX.GI)(指数)等的收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     }
+    ],
+    "condition": {
+     "search_data_task_2": [
+      "费城半导体指数",
+      "收盘价",
+      "2026-12-17至2026-12-24"
+     ],
+     "search_data_task_3": [
+      "纳斯达克综合指数",
+      "收盘价",
+      "2026-12-17至2026-12-24"
+     ],
+     "search_data_task_0": [
+      "NVIDIA Corporation Common Stock",
+      "收盘价",
+      "2026-12-17至2026-12-24"
+     ],
+     "search_data_task_1": [
+      "纳斯达克金龙指数",
+      "收盘价",
+      "2026-12-17至2026-12-24"
+     ]
+    },
+    "entityTagDTOList": [
+     {
+      "entityId": "1003396563",
+      "fullName": "费城半导体指数",
+      "secuCode": "SOX",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     {
+      "entityId": "1000163978",
+      "fullName": "纳斯达克综合指数",
+      "secuCode": "NDX",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     {
+      "entityId": "1000200018",
+      "fullName": "NVIDIA Corporation Common Stock",
+      "secuCode": "NVDA",
+      "market": "105",
+      "entityType": "SEC",
+      "className": "美股"
+     },
+     {
+      "entityId": "1002991506",
+      "fullName": "纳斯达克金龙指数",
+      "secuCode": "HXC",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     }
+    ]
+   },
+   {
+    "at": "2026-12-24 15:34:13 UTC+8",
+    "tag": "q10_ambig_nasdaq",
+    "query": "纳斯达克指数最近5个交易日收盘价",
+    "elapsed_s": 2.4,
+    "http_ok": true,
+    "code": 0,
+    "n_items": 1,
+    "tableTruncated": false,
+    "items": [
+     {
+      "code": "IXIC.GI",
+      "entityName": "纳斯达克(IXIC.GI)(指数)",
+      "title": "纳斯达克(IXIC.GI)(指数)的收盘价",
+      "dataType": "数据浏览器",
+      "dataTypeEnum": "DATA_BROWSER"
+     }
+    ],
+    "condition": {
+     "search_data_task_0": [
+      "纳斯达克综合指数",
+      "收盘价",
+      "2026-12-17至2026-12-24"
+     ]
+    },
+    "entityTagDTOList": [
+     {
+      "entityId": "1000163978",
+      "fullName": "纳斯达克综合指数",
+      "secuCode": "NDX",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     }
+    ]
+   }
+  ],
+  "structure_samples": {
+   "q1_four_core_5d_close_pct": [
+    {
+     "code": "SOX.GI",
+     "entityName": "费城半导体指数(SOX.GI)(指数)",
+     "title": "费城半导体指数(SOX.GI)(指数)的涨跌幅、收盘价",
+     "dataType": "数据浏览器",
+     "dataTypeEnum": "DATA_BROWSER",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "326865": "涨跌幅",
+      "headNameSub": "数据来源",
+      "325898": "收盘价"
+     },
+     "field": {
+      "returnCode": "326865",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-23 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": null
+     },
+     "dataUpdate": {
+      "2026-12-23(日)": false
+     },
+     "fieldParameterStr": "所查指标入参：涨跌幅：[复权方式]不复权；",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1003396563",
+      "fullName": "费城半导体指数",
+      "shortName": "",
+      "secuCode": "SOX",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "326865": [
+       "1.75%",
+       "-4.57%",
+       "-0.67%",
+       "0.14%",
+       "8.65%"
+      ],
+      "325898": [
+       "9831.26点",
+       "9662.64点",
+       "10125.62点",
+       "10194.41点",
+       "10180.03点"
+      ],
+      "headName": [
+       "2026-12-23(日)",
+       "2026-12-22(日)",
+       "2026-12-21(日)",
+       "2026-12-18(日)",
+       "2026-12-17(日)"
+      ]
+     },
+     "rawTable": {
+      "326865": [
+       "1.745071740228351700",
+       "-4.57236198869798900",
+       "-0.674781571469060500",
+       "0.1412569511091735400",
+       "8.64574228409390900"
+      ],
+      "325898": [
+       "9831.26",
+       "9662.64",
+       "10125.62",
+       "10194.41",
+       "10180.03"
+      ],
+      "headName": [
+       "2026-12-23",
+       "2026-12-22",
+       "2026-12-21",
+       "2026-12-18",
+       "2026-12-17"
+      ]
+     }
+    },
+    {
+     "code": "IXIC.GI",
+     "entityName": "纳斯达克(IXIC.GI)(指数)",
+     "title": "纳斯达克(IXIC.GI)(指数)的涨跌幅、收盘价",
+     "dataType": "数据浏览器",
+     "dataTypeEnum": "DATA_BROWSER",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "326865": "涨跌幅",
+      "headNameSub": "数据来源",
+      "325898": "收盘价"
+     },
+     "field": {
+      "returnCode": "326865",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-23 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": null
+     },
+     "dataUpdate": {
+      "2026-12-23(日)": false
+     },
+     "fieldParameterStr": "所查指标入参：涨跌幅：[复权方式]不复权；",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1000163978",
+      "fullName": "纳斯达克综合指数",
+      "shortName": "",
+      "secuCode": "NDX",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "326865": [
+       "1.14%",
+       "-1.08%",
+       "0.52%",
+       "1.92%",
+       "4.14%"
+      ],
+      "325898": [
+       "25028.96点",
+       "24745.98点",
+       "25017.28点",
+       "24888.18点",
+       "24420.18点"
+      ],
+      "headName": [
+       "2026-12-23(日)",
+       "2026-12-22(日)",
+       "2026-12-21(日)",
+       "2026-12-18(日)",
+       "2026-12-17(日)"
+      ]
+     },
+     "rawTable": {
+      "326865": [
+       "1.143547355974586400",
+       "-1.08446624341795100",
+       "0.518740242104492900",
+       "1.916464562600394400",
+       "4.14387274239290100"
+      ],
+      "325898": [
+       "25028.962",
+       "24745.98",
+       "25017.284",
+       "24888.179",
+       "24420.176"
+      ],
+      "headName": [
+       "2026-12-23",
+       "2026-12-22",
+       "2026-12-21",
+       "2026-12-18",
+       "2026-12-17"
+      ]
+     }
+    },
+    {
+     "code": "NVDA.O",
+     "entityName": "英伟达(NVDA.O)",
+     "title": "英伟达(NVDA.O)的涨跌幅、收盘价",
+     "dataType": "数据浏览器",
+     "dataTypeEnum": "DATA_BROWSER",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "326865": "涨跌幅",
+      "headNameSub": "数据来源",
+      "325898": "收盘价"
+     },
+     "field": {
+      "returnCode": "326865",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-23 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": null
+     },
+     "dataUpdate": {
+      "2026-12-23(日)": false
+     },
+     "fieldParameterStr": "所查指标入参：涨跌幅：[复权方式]不复权；",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1000200018",
+      "fullName": "NVIDIA Corporation Common Stock",
+      "shortName": "英伟达",
+      "secuCode": "NVDA",
+      "market": "105",
+      "entityType": "SEC",
+      "className": "美股"
+     },
+     "table": {
+      "326865": [
+       "4.36%",
+       "-4.60%",
+       "0.16%",
+       "2.50%",
+       "11.75%"
+      ],
+      "325898": [
+       "140.81美元",
+       "134.93美元",
+       "141.44美元",
+       "141.22美元",
+       "137.77美元"
+      ],
+      "headName": [
+       "2026-12-23(日)",
+       "2026-12-22(日)",
+       "2026-12-21(日)",
+       "2026-12-18(日)",
+       "2026-12-17(日)"
+      ]
+     },
+     "rawTable": {
+      "326865": [
+       "4.35781516341807900",
+       "-4.602658371040735400",
+       "0.1557852995326368200",
+       "2.50417362270451300",
+       "11.75373134328358800"
+      ],
+      "325898": [
+       "140.81",
+       "134.93",
+       "141.44",
+       "141.22",
+       "137.77"
+      ],
+      "headName": [
+       "2026-12-23",
+       "2026-12-22",
+       "2026-12-21",
+       "2026-12-18",
+       "2026-12-17"
+      ]
+     }
+    },
+    {
+     "code": "HXC.GI",
+     "entityName": "纳斯达克金龙指数(HXC.GI)(指数)",
+     "title": "纳斯达克金龙指数(HXC.GI)(指数)的涨跌幅、收盘价",
+     "dataType": "数据浏览器",
+     "dataTypeEnum": "DATA_BROWSER",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "326865": "涨跌幅",
+      "headNameSub": "数据来源",
+      "325898": "收盘价"
+     },
+     "field": {
+      "returnCode": "326865",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-23 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": null
+     },
+     "dataUpdate": {
+      "2026-12-23(日)": false
+     },
+     "fieldParameterStr": "所查指标入参：涨跌幅：[复权方式]不复权；",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1002991506",
+      "fullName": "纳斯达克金龙指数",
+      "shortName": "",
+      "secuCode": "HXC",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "326865": [
+       "-0.02%",
+       "1.24%",
+       "-0.12%",
+       "0.61%",
+       "0.34%"
+      ],
+      "325898": [
+       "5490.88点",
+       "5492.09点",
+       "5424.67点",
+       "5431.19点",
+       "5398.17点"
+      ],
+      "headName": [
+       "2026-12-23(日)",
+       "2026-12-22(日)",
+       "2026-12-21(日)",
+       "2026-12-18(日)",
+       "2026-12-17(日)"
+      ]
+     },
+     "rawTable": {
+      "326865": [
+       "-0.02214092553437633300",
+       "1.242896110343318300",
+       "-0.1199738178684859800",
+       "0.611577513939445800",
+       "0.337098178729328400"
+      ],
+      "325898": [
+       "5490.876",
+       "5492.092",
+       "5424.669",
+       "5431.185",
+       "5398.171"
+      ],
+      "headName": [
+       "2026-12-23",
+       "2026-12-22",
+       "2026-12-21",
+       "2026-12-18",
+       "2026-12-17"
+      ]
+     }
+    },
+    {
+     "code": "SOX.GI",
+     "entityName": "费城半导体指数(SOX.GI)(指数)",
+     "title": "费城半导体指数(SOX.GI)(指数)当前的涨跌幅",
+     "dataType": "行情数据",
+     "dataTypeEnum": "HQ",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "ZDF_f3_3": "涨跌幅",
+      "headNameSub": "数据来源"
+     },
+     "field": {
+      "returnCode": "ZDF_f3_3",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-24 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": "3"
+     },
+     "dataUpdate": {
+      "2026-12-24 05:00": false
+     },
+     "fieldParameterStr": "",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1003396563",
+      "fullName": "费城半导体指数",
+      "shortName": "",
+      "secuCode": "SOX",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "ZDF_f3_3": [
+       "1.75%"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     },
+     "rawTable": {
+      "ZDF_f3_3": [
+       "1.75"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     }
+    },
+    {
+     "code": "HXC.GI",
+     "entityName": "纳斯达克金龙指数(HXC.GI)(指数)",
+     "title": "纳斯达克金龙指数(HXC.GI)(指数)当前的涨跌幅",
+     "dataType": "行情数据",
+     "dataTypeEnum": "HQ",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "8004": "涨跌幅",
+      "headNameSub": "数据来源"
+     },
+     "field": {
+      "returnCode": "ZDF_8004_choice",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-24 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": "100"
+     },
+     "dataUpdate": {
+      "2026-12-24 05:00": false
+     },
+     "fieldParameterStr": "",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1002991506",
+      "fullName": "纳斯达克金龙指数",
+      "shortName": "",
+      "secuCode": "HXC",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "8004": [
+       "-0.02%"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     },
+     "rawTable": {
+      "8004": [
+       "-0.02000"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     }
+    },
+    {
+     "code": "IXIC.GI",
+     "entityName": "纳斯达克(IXIC.GI)(指数)",
+     "title": "纳斯达克(IXIC.GI)(指数)当前的涨跌幅",
+     "dataType": "行情数据",
+     "dataTypeEnum": "HQ",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "8004": "涨跌幅",
+      "headNameSub": "数据来源"
+     },
+     "field": {
+      "returnCode": "ZDF_8004_choice",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-24 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": "100"
+     },
+     "dataUpdate": {
+      "2026-12-24 05:00": false
+     },
+     "fieldParameterStr": "",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1000163978",
+      "fullName": "纳斯达克综合指数",
+      "shortName": "",
+      "secuCode": "NDX",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "8004": [
+       "1.14%"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     },
+     "rawTable": {
+      "8004": [
+       "1.1400"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     }
+    },
+    {
+     "code": "NVDA.O",
+     "entityName": "英伟达(NVDA.O)",
+     "title": "英伟达(NVDA.O)当前的涨跌幅",
+     "dataType": "行情数据",
+     "dataTypeEnum": "HQ",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "ZDF_f3_3": "涨跌幅",
+      "headNameSub": "数据来源"
+     },
+     "field": {
+      "returnCode": "ZDF_f3_3",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-24 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": "3"
+     },
+     "dataUpdate": {
+      "2026-12-24 05:00": false
+     },
+     "fieldParameterStr": "",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1000200018",
+      "fullName": "NVIDIA Corporation Common Stock",
+      "shortName": "英伟达",
+      "secuCode": "NVDA",
+      "market": "105",
+      "entityType": "SEC",
+      "className": "美股"
+     },
+     "table": {
+      "ZDF_f3_3": [
+       "4.36%"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     },
+     "rawTable": {
+      "ZDF_f3_3": [
+       "4.36"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     }
+    }
+   ],
+   "q9_four_core_5d_close_only_merged_wide_table": [
+    {
+     "code": "SOX.GI",
+     "entityName": "收盘价",
+     "title": "费城半导体指数(SOX.GI)(指数)等的收盘价",
+     "dataType": "数据浏览器",
+     "dataTypeEnum": "DATA_BROWSER",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "325898": "收盘价",
+      "headNameSub": "数据来源"
+     },
+     "field": {
+      "returnCode": "325898",
+      "returnName": "收盘价",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-23 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": null
+     },
+     "dataUpdate": {
+      "2026-12-23(日)": false
+     },
+     "fieldParameterStr": "所查指标入参：收盘价：[复权方式]不复权，[币种]原始币种；",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1003396563",
+      "fullName": "费城半导体指数",
+      "shortName": "",
+      "secuCode": "SOX",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "费城半导体指数(SOX.GI)(指数)": [
+       "9831.26点",
+       "9662.64点",
+       "10125.62点",
+       "10194.41点",
+       "10180.03点"
+      ],
+      "纳斯达克(IXIC.GI)(指数)": [
+       "25028.96点",
+       "24745.98点",
+       "25017.28点",
+       "24888.18点",
+       "24420.18点"
+      ],
+      "英伟达(NVDA.O)": [
+       "140.81美元",
+       "134.93美元",
+       "141.44美元",
+       "141.22美元",
+       "137.77美元"
+      ],
+      "纳斯达克金龙指数(HXC.GI)(指数)": [
+       "5490.88点",
+       "5492.09点",
+       "5424.67点",
+       "5431.19点",
+       "5398.17点"
+      ],
+      "headName": [
+       "2026-12-23(日)",
+       "2026-12-22(日)",
+       "2026-12-21(日)",
+       "2026-12-18(日)",
+       "2026-12-17(日)"
+      ]
+     },
+     "rawTable": {
+      "费城半导体指数(SOX.GI)(指数)": [
+       "9831.26",
+       "9662.64",
+       "10125.62",
+       "10194.41",
+       "10180.03"
+      ],
+      "纳斯达克(IXIC.GI)(指数)": [
+       "25028.962",
+       "24745.98",
+       "25017.284",
+       "24888.179",
+       "24420.176"
+      ],
+      "英伟达(NVDA.O)": [
+       "140.81",
+       "134.93",
+       "141.44",
+       "141.22",
+       "137.77"
+      ],
+      "纳斯达克金龙指数(HXC.GI)(指数)": [
+       "5490.876",
+       "5492.092",
+       "5424.669",
+       "5431.185",
+       "5398.171"
+      ],
+      "headName": [
+       "2026-12-23",
+       "2026-12-22",
+       "2026-12-21",
+       "2026-12-18",
+       "2026-12-17"
+      ]
+     }
+    }
+   ],
+   "q8_four_core_latest_hq_items": [
+    {
+     "code": "SOX.GI",
+     "entityName": "费城半导体指数(SOX.GI)(指数)",
+     "title": "费城半导体指数(SOX.GI)(指数)当前的涨跌幅、最新价",
+     "dataType": "行情数据",
+     "dataTypeEnum": "HQ",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "ZDF_f3_3": "涨跌幅",
+      "headNameSub": "数据来源",
+      "ZXJ_f2_3": "最新价"
+     },
+     "field": {
+      "returnCode": "ZDF_f3_3",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-24 00:00:00",
+      "endDate": "2026-12-24 00:00:00",
+      "dateGranularity": null,
+      "apiCode": "3"
+     },
+     "dataUpdate": {
+      "2026-12-24 05:00": false
+     },
+     "fieldParameterStr": "",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1003396563",
+      "fullName": "费城半导体指数",
+      "shortName": "",
+      "secuCode": "SOX",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "ZDF_f3_3": [
+       "1.75%"
+      ],
+      "ZXJ_f2_3": [
+       "9831.26"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     },
+     "rawTable": {
+      "ZDF_f3_3": [
+       "1.75"
+      ],
+      "ZXJ_f2_3": [
+       "9831.26"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     }
+    },
+    {
+     "code": "HXC.GI",
+     "entityName": "纳斯达克金龙指数(HXC.GI)(指数)",
+     "title": "纳斯达克金龙指数(HXC.GI)(指数)当前的涨跌幅、最新价",
+     "dataType": "行情数据",
+     "dataTypeEnum": "HQ",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "8004": "涨跌幅",
+      "headNameSub": "数据来源",
+      "8002": "最新价"
+     },
+     "field": {
+      "returnCode": "ZDF_8004_choice",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-24 00:00:00",
+      "endDate": "2026-12-24 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": "100"
+     },
+     "dataUpdate": {
+      "2026-12-24 05:00": false
+     },
+     "fieldParameterStr": "",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1002991506",
+      "fullName": "纳斯达克金龙指数",
+      "shortName": "",
+      "secuCode": "HXC",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "8004": [
+       "-0.02%"
+      ],
+      "8002": [
+       "5491"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     },
+     "rawTable": {
+      "8004": [
+       "-0.02000"
+      ],
+      "8002": [
+       "5490.876"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     }
+    },
+    {
+     "code": "IXIC.GI",
+     "entityName": "纳斯达克(IXIC.GI)(指数)",
+     "title": "纳斯达克(IXIC.GI)(指数)当前的涨跌幅、最新价",
+     "dataType": "行情数据",
+     "dataTypeEnum": "HQ",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "8004": "涨跌幅",
+      "headNameSub": "数据来源",
+      "8002": "最新价"
+     },
+     "field": {
+      "returnCode": "ZDF_8004_choice",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-24 00:00:00",
+      "endDate": "2026-12-24 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": "100"
+     },
+     "dataUpdate": {
+      "2026-12-24 05:00": false
+     },
+     "fieldParameterStr": "",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1000163978",
+      "fullName": "纳斯达克综合指数",
+      "shortName": "",
+      "secuCode": "NDX",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "8004": [
+       "1.14%"
+      ],
+      "8002": [
+       "2.503万"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     },
+     "rawTable": {
+      "8004": [
+       "1.1400"
+      ],
+      "8002": [
+       "25028.963"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     }
+    },
+    {
+     "code": "NVDA.O",
+     "entityName": "英伟达(NVDA.O)",
+     "title": "英伟达(NVDA.O)当前的最新价、涨跌幅",
+     "dataType": "行情数据",
+     "dataTypeEnum": "HQ",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "ZXJ_f2_3": "最新价",
+      "headNameSub": "数据来源",
+      "ZDF_f3_3": "涨跌幅"
+     },
+     "field": {
+      "returnCode": "ZXJ_f2_3",
+      "returnName": "最新价",
+      "startDate": "2026-12-24 00:00:00",
+      "endDate": "2026-12-24 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": "3"
+     },
+     "dataUpdate": {
+      "2026-12-24 05:00": false
+     },
+     "fieldParameterStr": "",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1000200018",
+      "fullName": "NVIDIA Corporation Common Stock",
+      "shortName": "英伟达",
+      "secuCode": "NVDA",
+      "market": "105",
+      "entityType": "SEC",
+      "className": "美股"
+     },
+     "table": {
+      "ZXJ_f2_3": [
+       "140.81"
+      ],
+      "ZDF_f3_3": [
+       "4.36%"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     },
+     "rawTable": {
+      "ZXJ_f2_3": [
+       "140.81"
+      ],
+      "ZDF_f3_3": [
+       "4.36"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     }
+    }
+   ],
+   "q7_ext_batch_items": [
+    {
+     "code": "TSM.N",
+     "entityName": "台积电(TSM.N)",
+     "title": "台积电(TSM.N)的涨跌幅、收盘价",
+     "dataType": "数据浏览器",
+     "dataTypeEnum": "DATA_BROWSER",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "326865": "涨跌幅",
+      "headNameSub": "数据来源",
+      "325898": "收盘价"
+     },
+     "field": {
+      "returnCode": "326865",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-23 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": null
+     },
+     "dataUpdate": {
+      "2026-12-23(日)": false
+     },
+     "fieldParameterStr": "所查指标入参：涨跌幅：[复权方式]不复权；",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1000196415",
+      "fullName": "Taiwan Semiconductor Manufacturing Company Limited American Depositary Shares, each representing 5 Common Shares",
+      "shortName": "台积电",
+      "secuCode": "TSM",
+      "market": "106",
+      "entityType": "SEC",
+      "className": "美股"
+     },
+     "table": {
+      "326865": [
+       "0.80%",
+       "-3.06%",
+       "0.84%",
+       "-0.56%",
+       "7.10%"
+      ],
+      "325898": [
+       "349.85美元",
+       "347.09美元",
+       "358.04美元",
+       "355.06美元",
+       "357.07美元"
+      ],
+      "headName": [
+       "2026-12-23(日)",
+       "2026-12-22(日)",
+       "2026-12-21(日)",
+       "2026-12-18(日)",
+       "2026-12-17(日)"
+      ]
+     },
+     "rawTable": {
+      "326865": [
+       "0.79518280561236300",
+       "-3.058317506423854600",
+       "0.839294767081615700",
+       "-0.562914834626249600",
+       "7.09958008398319100"
+      ],
+      "325898": [
+       "349.85",
+       "347.09",
+       "358.04",
+       "355.06",
+       "357.07"
+      ],
+      "headName": [
+       "2026-12-23",
+       "2026-12-22",
+       "2026-12-21",
+       "2026-12-18",
+       "2026-12-17"
+      ]
+     }
+    },
+    {
+     "code": "SPX.GI",
+     "entityName": "标普500(SPX.GI)(指数)",
+     "title": "标普500(SPX.GI)(指数)的涨跌幅、收盘价",
+     "dataType": "数据浏览器",
+     "dataTypeEnum": "DATA_BROWSER",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "326865": "涨跌幅",
+      "headNameSub": "数据来源",
+      "325898": "收盘价"
+     },
+     "field": {
+      "returnCode": "326865",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-23 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": null
+     },
+     "dataUpdate": {
+      "2026-12-23(日)": false
+     },
+     "fieldParameterStr": "所查指标入参：涨跌幅：[复权方式]不复权；",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1000163992",
+      "fullName": "标准普尔500指数",
+      "shortName": "标普500",
+      "secuCode": "SPX",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "326865": [
+       "0.82%",
+       "-0.42%",
+       "0.66%",
+       "1.46%",
+       "3.19%"
+      ],
+      "325898": [
+       "7378.44点",
+       "7318.07点",
+       "7349.16点",
+       "7301.33点",
+       "7196.60点"
+      ],
+      "headName": [
+       "2026-12-23(日)",
+       "2026-12-22(日)",
+       "2026-12-21(日)",
+       "2026-12-18(日)",
+       "2026-12-17(日)"
+      ]
+     },
+     "rawTable": {
+      "326865": [
+       "0.824944281757347200",
+       "-0.423041544884043100",
+       "0.655086128143775600",
+       "1.455270544423749500",
+       "3.19067174451684600"
+      ],
+      "325898": [
+       "7378.44",
+       "7318.07",
+       "7349.16",
+       "7301.33",
+       "7196.6"
+      ],
+      "headName": [
+       "2026-12-23",
+       "2026-12-22",
+       "2026-12-21",
+       "2026-12-18",
+       "2026-12-17"
+      ]
+     }
+    },
+    {
+     "code": "NDX.GI",
+     "entityName": "纳斯达克100(NDX.GI)(指数)",
+     "title": "纳斯达克100(NDX.GI)(指数)的涨跌幅、收盘价",
+     "dataType": "数据浏览器",
+     "dataTypeEnum": "DATA_BROWSER",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "326865": "涨跌幅",
+      "headNameSub": "数据来源",
+      "325898": "收盘价"
+     },
+     "field": {
+      "returnCode": "326865",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-23 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": null
+     },
+     "dataUpdate": {
+      "2026-12-23(日)": false
+     },
+     "fieldParameterStr": "所查指标入参：涨跌幅：[复权方式]不复权；",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1000386329",
+      "fullName": "纳斯达克100指数",
+      "shortName": "",
+      "secuCode": "NDX100",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "326865": [
+       "1.22%",
+       "-1.33%",
+       "0.26%",
+       "1.53%",
+       "4.39%"
+      ],
+      "325898": [
+       "27865.04点",
+       "27528.26点",
+       "27897.92点",
+       "27826.76点",
+       "27406.29点"
+      ],
+      "headName": [
+       "2026-12-23(日)",
+       "2026-12-22(日)",
+       "2026-12-21(日)",
+       "2026-12-18(日)",
+       "2026-12-17(日)"
+      ]
+     },
+     "rawTable": {
+      "326865": [
+       "1.223397337862990600",
+       "-1.325045021277571600",
+       "0.2557250646499982500",
+       "1.5342098474474200",
+       "4.394256129278993600"
+      ],
+      "325898": [
+       "27865.04",
+       "27528.26",
+       "27897.92",
+       "27826.76",
+       "27406.29"
+      ],
+      "headName": [
+       "2026-12-23",
+       "2026-12-22",
+       "2026-12-21",
+       "2026-12-18",
+       "2026-12-17"
+      ]
+     }
+    },
+    {
+     "code": "TSM.N",
+     "entityName": "台积电(TSM.N)",
+     "title": "台积电(TSM.N)当前的涨跌幅",
+     "dataType": "行情数据",
+     "dataTypeEnum": "HQ",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "ZDF_f3_3": "涨跌幅",
+      "headNameSub": "数据来源"
+     },
+     "field": {
+      "returnCode": "ZDF_f3_3",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-24 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": "3"
+     },
+     "dataUpdate": {
+      "2026-12-24 05:00": false
+     },
+     "fieldParameterStr": "",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1000196415",
+      "fullName": "Taiwan Semiconductor Manufacturing Company Limited American Depositary Shares, each representing 5 Common Shares",
+      "shortName": "台积电",
+      "secuCode": "TSM",
+      "market": "106",
+      "entityType": "SEC",
+      "className": "美股"
+     },
+     "table": {
+      "ZDF_f3_3": [
+       "0.8%"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     },
+     "rawTable": {
+      "ZDF_f3_3": [
+       "0.8000"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     }
+    },
+    {
+     "code": "SPX.GI",
+     "entityName": "标普500(SPX.GI)(指数)",
+     "title": "标普500(SPX.GI)(指数)当前的涨跌幅",
+     "dataType": "行情数据",
+     "dataTypeEnum": "HQ",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "8004": "涨跌幅",
+      "headNameSub": "数据来源"
+     },
+     "field": {
+      "returnCode": "ZDF_8004_choice",
+      "returnName": "涨跌幅",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-24 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": "100"
+     },
+     "dataUpdate": {
+      "2026-12-24 04:59": false
+     },
+     "fieldParameterStr": "",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1000163992",
+      "fullName": "标准普尔500指数",
+      "shortName": "标普500",
+      "secuCode": "SPX",
+      "market": "100",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "8004": [
+       "0.82%"
+      ],
+      "headName": [
+       "2026-12-24 04:59"
+      ]
+     },
+     "rawTable": {
+      "8004": [
+       "0.8200"
+      ],
+      "headName": [
+       "2026-12-24 04:59"
+      ]
+     }
+    }
+   ],
+   "q3_sox_latest_items": [
+    {
+     "code": "SOX.GI",
+     "entityName": "费城半导体指数(SOX.GI)(指数)",
+     "title": "费城半导体指数(SOX.GI)(指数)的收盘价、涨跌幅",
+     "dataType": "数据浏览器",
+     "dataTypeEnum": "DATA_BROWSER",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "325898": "收盘价",
+      "headNameSub": "数据来源",
+      "326865": "涨跌幅"
+     },
+     "field": {
+      "returnCode": "325898",
+      "returnName": "收盘价",
+      "startDate": "2026-12-17 00:00:00",
+      "endDate": "2026-12-23 00:00:00",
+      "dateGranularity": "DAY",
+      "apiCode": null
+     },
+     "dataUpdate": {
+      "2026-12-23(日)": false
+     },
+     "fieldParameterStr": "所查指标入参：收盘价：[复权方式]不复权，[币种]原始币种；",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1003396563",
+      "fullName": "费城半导体指数",
+      "shortName": "",
+      "secuCode": "SOX",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "325898": [
+       "9831.26点",
+       "9662.64点",
+       "10125.62点",
+       "10194.41点",
+       "10180.03点",
+       "9369.93点"
+      ],
+      "326865": [
+       "1.75%",
+       "-4.57%",
+       "-0.67%",
+       "0.14%",
+       "8.65%",
+       "5.99%"
+      ],
+      "headName": [
+       "2026-12-23(日)",
+       "2026-12-22(日)",
+       "2026-12-21(日)",
+       "2026-12-18(日)",
+       "2026-12-17(日)",
+       "2026-12-16(日)"
+      ]
+     },
+     "rawTable": {
+      "325898": [
+       "9831.26",
+       "9662.64",
+       "10125.62",
+       "10194.41",
+       "10180.03",
+       "9369.93"
+      ],
+      "326865": [
+       "1.745071740228351700",
+       "-4.57236198869798900",
+       "-0.674781571469060500",
+       "0.1412569511091735400",
+       "8.64574228409390900",
+       "5.99240514061349100"
+      ],
+      "headName": [
+       "2026-12-23",
+       "2026-12-22",
+       "2026-12-21",
+       "2026-12-18",
+       "2026-12-17",
+       "2026-12-16"
+      ]
+     }
+    },
+    {
+     "code": "SOX.GI",
+     "entityName": "费城半导体指数(SOX.GI)(指数)",
+     "title": "费城半导体指数(SOX.GI)(指数)当前的最新价、涨跌幅",
+     "dataType": "行情数据",
+     "dataTypeEnum": "HQ",
+     "dataTableType": "NORM_TABLE",
+     "nameMap": {
+      "ZXJ_f2_3": "最新价",
+      "headNameSub": "数据来源",
+      "ZDF_f3_3": "涨跌幅"
+     },
+     "field": {
+      "returnCode": "ZXJ_f2_3",
+      "returnName": "最新价",
+      "startDate": "2026-12-24 00:00:00",
+      "endDate": "2026-12-24 00:00:00",
+      "dateGranularity": null,
+      "apiCode": "3"
+     },
+     "dataUpdate": {
+      "2026-12-24 05:00": false
+     },
+     "fieldParameterStr": "",
+     "tdayEnum": "NORMAL",
+     "entityTagDTO": {
+      "entityId": "1003396563",
+      "fullName": "费城半导体指数",
+      "shortName": "",
+      "secuCode": "SOX",
+      "market": "251",
+      "entityType": "INDEX",
+      "className": "全球指数"
+     },
+     "table": {
+      "ZXJ_f2_3": [
+       "9831.26"
+      ],
+      "ZDF_f3_3": [
+       "1.75%"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     },
+     "rawTable": {
+      "ZXJ_f2_3": [
+       "9831.26"
+      ],
+      "ZDF_f3_3": [
+       "1.75"
+      ],
+      "headName": [
+       "2026-12-24 05:00"
+      ]
+     }
+    }
+   ]
+  }
+ }
+}
