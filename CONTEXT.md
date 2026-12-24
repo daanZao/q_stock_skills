@@ -149,6 +149,18 @@ _Avoid_: 停牌零值行（指代 60 分钟原始事实）、把停牌日恒当 
 60 分钟线业务键的第三列，保存上游 `time` 原串（17 位 `YYYYMMDDHHMMSSsss`，经 #346 证实为 **bar 收盘时刻** `10:30/11:30/14:00/15:00`）；`trade_date` 由 `bar_time` 前 8 位派生并落列，使重锚边界与日线同形（决策 #348，ADR 0030 §1）。
 _Avoid_: 把 bar_time 截断或改写成 HH:MM、用 bar 开始时刻、把 trade_date 取上游 date 列
 
+**指数 60 分钟线**:
+`index_minute60`：`MAJOR_INDICES` 9 大指数的 60 分钟不复权事实，业务键 `(index_code, trade_date, bar_time)`，`bar_time` 与个股 60m 同形（17 位 bar 收盘时刻，`10:30/11:30/14:00/15:00`）。**单表、无 raw/qfq 之分**——指数不应用个股前复权模型（见数据库字典 `index_daily` 段），因此没有 `adjustment_status`/`qfq_anchor_date`/事件重锚/日线比值门禁；**指数无停牌**，每交易日应恒 4 根标准收盘时刻，「停牌日 0 行豁免」只适用于个股 60m。窗口 `20260101` 起；采集入口 `index --frequency 60`，每日增量挂 `close` 非核心 section（20:30 批内）。决策见 ADR 0036（#425）。
+_Avoid_: 给指数 60m 套 qfq/复权口径、把个股停牌豁免用到指数 60m、把 `index_minute60` 叫 `index_minute60_qfq`、把腾讯只读探针的指数 60m 表当库内事实
+
+**60m 就绪台账**:
+批量 runner `summary.json` 里的 `minute60` 块：按层（指数层 / 全市场个股聚合层 / 窄池逐股明细层）记录 `scope`、`ready`、`covered_symbols`、`missing_symbols`、`suspended_exempt` 与缺口归因标签。**三层独立就绪、独立降级**：任一层未就绪只在自身层记缺口，不得把整节 60m 判为缺失，也不得用另一层数字冒充（指数点位不能替全市场广度，全市场聚合不能替指数点位）。报告正文照抄台账口径，agent 不自算覆盖率（ADR 0036 §5–6）。
+_Avoid_: 三层共用一个就绪判断、用 60m 覆盖子集出「全市场」数字、agent 自己算覆盖率、把「20:30 前跑的复盘缺当日指数 60m」当故障
+
+**60m 缺口归因**:
+60 分钟线消费侧 `data_gaps` 的固定四标签（ADR 0036 §6）：`minute60_not_backfilled`（窗口外或表内该日 0 行，未回填/未覆盖）、`minute60_day_missing`（该日应存在的标的无行）、`minute60_incomplete`（bar 数/收盘时刻不符、pending、量一致性超差）、`minute60_layer_not_ready`（该层未达门槛）。未就绪一律 `data_gaps` 披露并回落到日线口径；**runner 在复盘时零外部取数**，不得临时调公开只读接口代拉 60m 样本。工程阈值（全市场覆盖 ≥95%、量一致性 0.1% + 1 手）均为待验证阈值，不得写成已验证结论。
+_Avoid_: 复盘时代拉 60m 样本冒充库内已消费、把 60m 缺口写成「上游无数据」、把待验证阈值写成已验证、把 60m 缺口混进核心就绪中止线
+
 **每交易日 4 根**:
 60 分钟线原始响应的完整性判据（ADR 0030 §2.4，2026-12-22 #372 抽样纠偏）：**有 bar 的交易日**恰有 4 根标准收盘时刻 bar（`10:30/11:30/14:00/15:00`，1,168 个抽样有 bar 交易日全部 4 后缀），不看价格/成交量；停牌日上游存在 0 行或返回 bar 双形态（见「60 分钟停牌双形态」），经日线 `tradestatus=0` 确认的 0 行停牌日允许无行、不计缺口并单列 `suspended_no_row_days`，停牌日有 bar 时照常校验（部分/错误 bar 不豁免）。仍以上游完整响应、分页完整性与逐票提交台账哈希为主证据。覆盖核验对 `stock_minute60_qfq` 使用同一判据（含 bar 时刻后缀检查），并披露依赖日线 qfq 缺失被分钟派生门禁跳过的日期不在本表、无独立覆盖证明。
 _Avoid_: 把停牌日恒当 4 根全 0、把确认停牌 0 行当缺口、把停牌日部分 bar 用停牌豁免、每交易日 1 根、以价格非零判存在
@@ -262,7 +274,7 @@ baostock `foreAdjustFactor` 的分段前复权乘数；直接价格为 `qfq=raw�
 _Avoid_: 用 back 或 adjustFactor 代替 fore、永久缓存随新事件重锚的 fore 绝对值
 
 **前复权读模型**:
-以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。ADR 0030 另在 PostgreSQL 内新增 60 分钟线（`stock_minute60_qfq`，本地自算）与周线（`stock_weekly_qfq`，全本地自算）两张 qfq 读表，但 MCP 公共读面本期仍只开放日线 `query_daily_qfq`（#352 决定，新频率无 MCP 查询工具）。
+以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。ADR 0030 另在 PostgreSQL 内新增 60 分钟线（`stock_minute60_qfq`，本地自算）与周线（`stock_weekly_qfq`，全本地自算）两张 qfq 读表；「#352 新频率无 MCP 查询工具」已两度修订——周线与财报读面见 ADR 0035 §7（`query_weekly_qfq`/`query_financials`，工具数 14→17），60 分钟线读面见 ADR 0036 §4（`query_index_minute60`/`query_minute60_qfq`，工具数 17→19）。
 _Avoid_: point-in-time qfq、固定历史前复权价、归档响应即 qfq 可用、对外 raw 日线
 
 **涨停池价格口径（未复权原值）**:
