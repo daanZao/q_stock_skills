@@ -167,7 +167,7 @@ def test_baseline_snapshot_is_self_consistent_and_canonical():
 
     cli = contract["cli"]
     assert set(cli) == {"command_count", "commands"}
-    assert cli["command_count"] == len(cli["commands"]) == 36
+    assert cli["command_count"] == len(cli["commands"]) == 37
     assert cli["commands"] == EXPECTED_CLI_COMMANDS
     assert cli["commands"] == sorted(set(cli["commands"]))
     assert "sw-meta" in cli["commands"]

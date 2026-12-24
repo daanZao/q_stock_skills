@@ -1,6 +1,6 @@
 {
   "cli": {
-    "command_count": 36,
+    "command_count": 37,
     "commands": [
       "abnormal-monitor",
       "auction-opportunity",
