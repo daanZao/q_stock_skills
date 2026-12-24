@@ -285,3 +285,46 @@ def test_real_resume_cannot_fetch_long_window_created_by_fake(pg_test, tmp_path,
     assert resumed["status"] == "error"
     assert resumed["error_kind"] == "invalid_args"
     assert "183" in resumed["error"]
+
+
+def test_refresh_production_without_switch_stays_production_disabled(
+    pg_test, tmp_path, monkeypatch
+):
+    """#432：人工/CLI refresh 在生产仍必须显式生产开关；未设即零上游零写入退出。"""
+    adapter = FakeQfqAdapter([_row("2024-01-02")])
+    monkeypatch.delenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", raising=False)
+    monkeypatch.setattr(
+        "qstock_cli.qfq_backfill.database_name", lambda conn: "qstock_production"
+    )
+
+    out = run_qfq_refresh(
+        code="600519", end=END, reason="no production switch",
+        report_dir=str(tmp_path / "production-denied"),
+        backup_dir=str(tmp_path / "production-backup"),
+        max_runtime_seconds=600, adapters=[adapter], throttle=0, now=NOW,
+    )
+
+    assert out["status"] == "error"
+    assert out["error_kind"] == "production_disabled"
+    assert adapter.calls == []
+    assert _fetch(pg_test, "SELECT count(*) FROM stock_daily_qfq") == [(0,)]
+
+
+def test_production_authorization_only_for_daily_single_stock_refresh(tmp_path):
+    """#432：生产授权只对日线单票 refresh 生效；非日线频率与回填入口一律拒绝。"""
+    from qstock_cli.qfq_backfill import TOOL, _run_qfq_operation
+
+    weekly = run_qfq_refresh(
+        code="600519", end=END, reason="x", frequency="w",
+        report_dir=str(tmp_path / "weekly-auth"),
+        production_authorization="daily_increment_recovery",
+    )
+    assert weekly["status"] == "error"
+    assert weekly["error_kind"] == "invalid_args"
+
+    backfill = _run_qfq_operation(
+        all_market=True, operation=TOOL, end=END,
+        production_authorization="daily_increment_recovery",
+    )
+    assert backfill["status"] == "error"
+    assert backfill["error_kind"] == "invalid_args"

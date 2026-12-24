@@ -961,6 +961,62 @@ def test_candidate_mismatch_refreshes_stock_and_unifies_anchor(pg_test, monkeypa
     conn.close()
 
 
+def test_candidate_mismatch_recovery_authorized_on_production_without_switch(
+    pg_test, monkeypatch
+):
+    """#432：生产库上的日常增量自愈不要求外部生产开关，并在 manifest/preflight 留审计。"""
+    from qstock_cli import qfq_backfill
+    from qstock_cli.tools_daily import append_daily_qfq
+
+    monkeypatch.delenv("QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION", raising=False)
+    monkeypatch.setattr(qfq_backfill, "database_name", lambda conn: "qstock_prod")
+    _init(pg_test)
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute("UPDATE stock_daily_qfq SET created_at='2024-01-05 12:00+00'")
+    conn.commit()
+    conn.close()
+    _insert_raw(pg_test)
+    payload = _reconcile_payload()
+    payload["raw_rows"][0][5] = "20.2469135882"
+    payload["raw_rows"][1][5] = "20.2469135882"
+    payload["rows"] = map_qfq_rows(list(FIELDS), payload["raw_rows"])
+    adapter = FakeQfqEventAdapter(
+        daily_events=[{"stock_code": "600519", "ex_date": "20240104"}],
+        factor_history=[
+            {"stock_code": "600519", "ex_date": "20200101", "foreAdjustFactor": Decimal("0.5")},
+            {"stock_code": "600519", "ex_date": "20240104", "foreAdjustFactor": Decimal("1")},
+        ],
+        qfq_payload=payload,
+    )
+
+    result = append_daily_qfq("600519", "20240104", adapters=[adapter])
+
+    assert result["status"] == "ok", result
+    assert result["recovery"]["status"] == "refreshed"
+    assert result["recovery"]["production_authorization"] == "daily_increment_recovery"
+    report = Path(result["recovery"]["report_dir"])
+    manifest = json.loads((report / "manifest.json").read_text())
+    assert manifest["production_authorization"] == "daily_increment_recovery"
+    assert manifest["production_enabled"] is False
+    preflight = json.loads((report / "preflight.json").read_text())
+    checks = {item["check"]: item for item in preflight["checks"]}
+    assert checks["database_authorized"]["ok"] is True
+    assert checks["production_write_enabled"]["ok"] is True
+    assert "daily_increment_recovery" in checks["production_write_enabled"]["detail"]
+    rows = query_daily_qfq("600519", start="20240101", end="20240131")["rows"]
+    assert [row["close"] for row in rows] == [
+        "20.2469135882", "20.2469135882", "20.0000000000",
+    ]
+    assert {row["qfq_anchor_date"] for row in rows} == {"20240104"}
+    assert query_daily_qfq("600519", days=1)["adjustment_pending"] is False
+    conn = psycopg2.connect(pg_test)
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM stock_qfq_event")
+        assert cur.fetchone()[0] == 1
+    conn.close()
+
+
 def test_candidate_refresh_failure_preserves_pending(pg_test):
     from qstock_cli.tools_daily import append_daily_qfq
 

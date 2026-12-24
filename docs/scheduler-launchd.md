@@ -92,3 +92,10 @@ launchd 默认挂在交易日 20:30 满足门禁；不要给 `close` 加非交�
 
 注意：launchd 的 `StartCalendarInterval` 只按日历触发、不感知 A 股交易日；
 节假日触发会产生 empty 台账行，属正常语义（"上游确认无数据"），不是故障。
+
+生产写开关（#432）：日常 `close` / `morning` 的 `stock_daily` 增量在候选事件双日核验
+不符时会自动发起单票 `qfq-refresh` 自愈，不需要在 plist 里常设
+`QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true`（自愈以 `production_authorization=
+daily_increment_recovery` 记入 manifest/preflight）；批量与整窗入口
+（`qfq-backfill`、`qfq-catchup`、`derived-replay`、`direct-restore`、`restore-verify`、
+`qfq-restore`）仍须操作者显式设置该开关。
