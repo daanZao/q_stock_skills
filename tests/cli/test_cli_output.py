@@ -2,6 +2,7 @@ import io
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 import pytest
 
@@ -19,6 +20,39 @@ def test_emit_writes_only_json_to_stdout():
     assert stdout.getvalue().endswith("\n")
     assert stderr.getvalue() == ""
 
+
+
+def test_emit_serializes_decimal_as_json_number_in_nested_payload():
+    """回归 #392：morning/close 汇总含 Decimal 时，已落库后不得在输出 JSON 处崩溃。"""
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    output = CliOutput(stdout=stdout, stderr=stderr)
+
+    output.emit({
+        "status": "partial_error",
+        "parts": {
+            "stock_daily_qfq": {
+                "failures": [{"abs_error": Decimal("0.0000031290")}],
+                "ratio": Decimal("1.5"),
+            }
+        },
+        "prices": [Decimal("-6.92"), Decimal("3578.63")],
+    })
+
+    parsed = json.loads(stdout.getvalue())
+    assert parsed == {
+        "status": "partial_error",
+        "parts": {
+            "stock_daily_qfq": {
+                "failures": [{"abs_error": 0.000003129}],
+                "ratio": 1.5,
+            }
+        },
+        "prices": [-6.92, 3578.63],
+    }
+    assert isinstance(parsed["prices"][1], float)
+    assert stdout.getvalue().endswith("\n")
+    assert stderr.getvalue() == ""
 
 def test_phase_reports_four_columns_and_always_finishes():
     stdout = io.StringIO()

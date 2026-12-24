@@ -4,8 +4,15 @@ import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
+from decimal import Decimal
 from time import monotonic
 from typing import TextIO
+
+
+def _json_default(value: object) -> object:
+    if isinstance(value, Decimal):
+        return float(value)
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
 class _CliProgress:
@@ -63,7 +70,7 @@ class CliOutput:
 
     def emit(self, payload: dict) -> None:
         print(
-            json.dumps(payload, ensure_ascii=False),
+            json.dumps(payload, ensure_ascii=False, default=_json_default),
             file=self._stdout if self._stdout is not None else sys.stdout,
         )
 
