@@ -249,6 +249,7 @@ from .tools_snapshot import fetch_market_snapshot
 CLOSE_SECTIONS = (
     "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
     "strong_stocks", "lhb", "snapshot", "index_daily", "stock_daily",
+    "mx_consensus", "mx_flow",
 )
 
 cli_output = CliOutput()
@@ -1563,6 +1564,53 @@ def cmd_zt_pool_repair(
     return 0 if result.get("status") == "ok" else 1
 
 
+def cmd_mx_consensus(codes_arg: str | None = None) -> int:
+    """妙想一致预期窄池固定入口（issue #442 / T8，ADR 0037）。
+
+    仅当日（不开放 `--date` 历史），`--codes` 为窄池子集补采（强制刷新，受每日
+    25 只预算约束；池外代码忽略并披露）。经 `MxClient` + `MxQuota`（`mx-data`
+    计数）落 `consensus_forecast` 与台账 section `consensus_forecast`；
+    模板 `mx-consensus-v1`、每批 ≤5 只、串行批间 >=8 秒、连续 3 连接失败熔断；
+    非预测/非核心槽位。手册见 `docs/mx-forecast-flow-cli.md`。
+    """
+    tool = "mx-consensus"
+    codes = (
+        [part.strip() for part in codes_arg.split(",") if part.strip()]
+        if codes_arg is not None else None
+    )
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_mx_consensus import fetch_consensus_forecast
+
+    result = fetch_consensus_forecast(codes=codes)
+    _emit({"job": tool, "mode": "daily", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_mx_flow(codes_arg: str | None = None) -> int:
+    """妙想个股主力资金流窄池固定入口（issue #442 / T8，ADR 0037）。
+
+    仅当日（不开放 `--date` 历史），触发子集由当日窄池前 75 按三规则并集去重、
+    `stock_code` 升序、每批 ≤5 只不截断；`--codes` 为触发子集内补采子集。
+    经 `MxClient` + `MxQuota`（`mx-data` 计数）落 `stock_fund_flow` 与台账
+    section `stock_fund_flow`；三重时间校验（分钟戳 >=15:00、startDate=当日、
+    trade_date=采集日）、实体白名单只留 .SH/.SZ；非预测/非核心槽位。手册见
+    `docs/mx-forecast-flow-cli.md`。
+    """
+    tool = "mx-flow"
+    codes = (
+        [part.strip() for part in codes_arg.split(",") if part.strip()]
+        if codes_arg is not None else None
+    )
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_mx_flow import fetch_stock_fund_flow
+
+    result = fetch_stock_fund_flow(codes=codes)
+    _emit({"job": tool, "mode": "daily", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
 def cmd_parity(
     date_arg: str | None = None,
     faces_arg: str | None = None,
@@ -2154,6 +2202,24 @@ def _main(argv: list[str] | None = None,
     p_witness.add_argument(
         "--fallback", choices=("fuyao",), default=None,
         help="必需：显式 --fallback fuyao 才执行旁证（ADR 0026 §5.1 默认关闭）")
+    p_mx_consensus = sub.add_parser(
+        "mx-consensus",
+        help="妙想窄池机构一致预期：固定模板 mx-consensus-v1 落 consensus_forecast"
+             "（仅当日；--codes 窄池子集补采；不开放 --date 历史）",
+    )
+    p_mx_consensus.add_argument(
+        "--codes", default=None,
+        help="窄池子集补采（逗号分隔 6 位代码；强制刷新且仍在每日 25 只预算内）",
+    )
+    p_mx_flow = sub.add_parser(
+        "mx-flow",
+        help="妙想窄池个股主力资金流：当日触发子集落 stock_fund_flow"
+             "（仅当日；--codes 触发子集内补采；不开放 --date 历史）",
+    )
+    p_mx_flow.add_argument(
+        "--codes", default=None,
+        help="触发子集内补采子集（逗号分隔 6 位代码）",
+    )
     p_parity = sub.add_parser(
         "parity",
         help="迁移总验收对拍（issue #122）：五核心面逐面对拍 + 库内历史连续性，不落库")
@@ -2386,6 +2452,10 @@ def _main(argv: list[str] | None = None,
                 args.start, args.end, args.backup_dir,
                 dry_run=args.dry_run, restore=args.restore,
             )
+        if args.command == "mx-consensus":
+            return cmd_mx_consensus(args.codes)
+        if args.command == "mx-flow":
+            return cmd_mx_flow(args.codes)
         if args.command == "parity":
             return cmd_parity(
                 date_arg=args.date,

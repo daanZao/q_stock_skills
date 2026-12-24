@@ -21,6 +21,7 @@ from qstock_core.domain.fields import (
     AUCTION_SNAPSHOT_FIELDS,
     BAR_FIELDS,
     BOARD_FIELDS,
+    CONSENSUS_FORECAST_FIELDS,
     FINANCIAL_STATEMENTS,
     HOT_POOL_FIELDS,
     INDEX_FIELDS,
@@ -30,6 +31,7 @@ from qstock_core.domain.fields import (
     LHB_YYB_CAPITAL_FIELDS,
     LHB_YYB_MOST_FIELDS,
     SNAPSHOT_FIELDS,
+    STOCK_FUND_FLOW_FIELDS,
     STOCK_NOTICE_FIELDS,
     STOCK_NOTICE_POOL_FIELDS,
     ZT_POOL_FIELDS,
@@ -1521,3 +1523,102 @@ def upsert_financial_statement_rows(conn, statement: str, rows: list[dict]) -> i
         conn.rollback()
         raise
     return len(deduped)
+
+
+def upsert_consensus_forecast_rows(conn, rows: list[dict]) -> int:
+    """机构一致预期按业务键 `(stock_code, as_of_date, target_fiscal_year)` 幂等 upsert（#442）。
+
+    - 同一 `as_of_date` 重采 upsert 覆盖预测值/`query_version` 并刷新 `fetched_at`
+      （`CURRENT_TIMESTAMP`）；不同 `as_of_date` 作为新业务键逐日向前积累，不删旧行
+      （历史 as-of 序列不当 PIT、不回填）。
+    - 同批内业务键重复 last-wins 去重（上游脏数据防御）。
+    - 空行列表不写库返回 0；异常 rollback 并上抛。
+    """
+    if not rows:
+        return 0
+    cols = CONSENSUS_FORECAST_FIELDS
+    deduped: dict[tuple, list] = {}
+    for row in rows:
+        key = (
+            row.get("stock_code"),
+            row.get("as_of_date"),
+            row.get("target_fiscal_year"),
+        )
+        deduped[key] = [row.get(field) for field in cols]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_consensus_forecast_rows: 丢弃 %d 行业务键重复行（last-wins）",
+            dropped,
+        )
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}"
+        for field in cols
+        if field not in ("stock_code", "as_of_date", "target_fiscal_year")
+    )
+    statement = (
+        f"INSERT INTO consensus_forecast ({', '.join(cols)}) VALUES %s "
+        "ON CONFLICT (stock_code, as_of_date, target_fiscal_year) "
+        f"DO UPDATE SET {updates}, fetched_at = CURRENT_TIMESTAMP"
+    )
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            execute_values(
+                cur,
+                statement,
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+            )
+            written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written
+
+
+def upsert_stock_fund_flow_rows(conn, rows: list[dict]) -> int:
+    """个股主力资金流当日截面按业务键 `(trade_date, stock_code)` 幂等 upsert（#442）。
+
+    - 同日重跑覆盖数值/`as_of_ts`/`reason` 并刷新 `fetched_at`；跨日互不覆盖。
+    - 同批内业务键重复 last-wins 去重；空行列表返回 0；异常 rollback 并上抛。
+    """
+    if not rows:
+        return 0
+    cols = STOCK_FUND_FLOW_FIELDS
+    deduped: dict[tuple, list] = {}
+    for row in rows:
+        key = (row.get("trade_date"), row.get("stock_code"))
+        deduped[key] = [row.get(field) for field in cols]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_stock_fund_flow_rows: 丢弃 %d 行业务键重复行（last-wins）",
+            dropped,
+        )
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}"
+        for field in cols
+        if field not in ("trade_date", "stock_code")
+    )
+    statement = (
+        f"INSERT INTO stock_fund_flow ({', '.join(cols)}) VALUES %s "
+        "ON CONFLICT (trade_date, stock_code) "
+        f"DO UPDATE SET {updates}, fetched_at = CURRENT_TIMESTAMP"
+    )
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            execute_values(
+                cur,
+                statement,
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+            )
+            written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written

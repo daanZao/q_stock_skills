@@ -162,6 +162,15 @@ CREATE SEQUENCE public.conclusions_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.conclusions_id_seq OWNED BY public.conclusions.id;
+CREATE TABLE public.consensus_forecast (
+    stock_code text NOT NULL,
+    as_of_date text NOT NULL,
+    target_fiscal_year integer NOT NULL,
+    net_profit_forecast_wan numeric(20,4),
+    yoy_pct numeric(12,4),
+    fetched_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    query_version text NOT NULL
+);
 CREATE TABLE public.hot_pool (
     id bigint NOT NULL,
     snap_date text NOT NULL,
@@ -537,6 +546,15 @@ CREATE TABLE public.stock_daily_raw (
     source text NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
+CREATE TABLE public.stock_fund_flow (
+    trade_date text NOT NULL,
+    stock_code text NOT NULL,
+    main_net_inflow_wan numeric(20,4),
+    super_large_net_inflow_wan numeric(20,4),
+    as_of_ts timestamp with time zone NOT NULL,
+    reason text NOT NULL,
+    fetched_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
 CREATE TABLE public.stock_list (
     stock_code text NOT NULL,
     stock_name text NOT NULL,
@@ -799,6 +817,8 @@ ALTER TABLE ONLY public.conclusions
     ADD CONSTRAINT conclusions_business_key UNIQUE (subject_type, subject_code, trade_date, conclusion_type);
 ALTER TABLE ONLY public.conclusions
     ADD CONSTRAINT conclusions_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.consensus_forecast
+    ADD CONSTRAINT consensus_forecast_pkey PRIMARY KEY (stock_code, as_of_date, target_fiscal_year);
 ALTER TABLE ONLY public.hot_pool
     ADD CONSTRAINT hot_pool_date_type_code_key UNIQUE (snap_date, list_type, stock_code);
 ALTER TABLE ONLY public.hot_pool
@@ -855,6 +875,8 @@ ALTER TABLE ONLY public.stock_daily_qfq
     ADD CONSTRAINT stock_daily_qfq_pkey PRIMARY KEY (stock_code, trade_date);
 ALTER TABLE ONLY public.stock_daily_raw
     ADD CONSTRAINT stock_daily_raw_pkey PRIMARY KEY (stock_code, trade_date);
+ALTER TABLE ONLY public.stock_fund_flow
+    ADD CONSTRAINT stock_fund_flow_pkey PRIMARY KEY (trade_date, stock_code);
 ALTER TABLE ONLY public.stock_list
     ADD CONSTRAINT stock_list_pkey PRIMARY KEY (stock_code);
 ALTER TABLE ONLY public.stock_minute60_qfq
@@ -907,6 +929,7 @@ CREATE INDEX idx_collection_log_status ON public.collection_log USING btree (sta
 CREATE INDEX idx_conclusions_date ON public.conclusions USING btree (trade_date);
 CREATE INDEX idx_conclusions_subject ON public.conclusions USING btree (subject_type, subject_code);
 CREATE INDEX idx_conclusions_type ON public.conclusions USING btree (conclusion_type);
+CREATE INDEX idx_consensus_forecast_asof_code ON public.consensus_forecast USING btree (as_of_date, stock_code);
 CREATE INDEX idx_hot_pool_code ON public.hot_pool USING btree (stock_code);
 CREATE INDEX idx_hot_pool_date ON public.hot_pool USING btree (snap_date);
 CREATE INDEX idx_hot_pool_type ON public.hot_pool USING btree (list_type);
@@ -942,6 +965,7 @@ CREATE INDEX idx_news_items_subject ON public.news_items USING btree (subject_ty
 CREATE INDEX idx_qfq_backfill_commit_stock ON public.qfq_backfill_commit USING btree (stock_code);
 CREATE INDEX idx_stock_daily_qfq_date ON public.stock_daily_qfq USING btree (trade_date);
 CREATE INDEX idx_stock_daily_raw_date ON public.stock_daily_raw USING btree (trade_date);
+CREATE INDEX idx_stock_fund_flow_date_reason ON public.stock_fund_flow USING btree (trade_date, reason);
 CREATE INDEX idx_stock_minute60_qfq_date ON public.stock_minute60_qfq USING btree (trade_date);
 CREATE INDEX idx_stock_minute60_raw_date ON public.stock_minute60_raw USING btree (trade_date);
 CREATE INDEX idx_stock_notice_date ON public.stock_notice USING btree (notice_date);

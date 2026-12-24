@@ -1322,6 +1322,105 @@
         ]
       }
     },
+    "consensus_forecast": {
+      "key_columns": [
+        "stock_code",
+        "as_of_date",
+        "target_fiscal_year"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "as_of_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "target_fiscal_year",
+            "not_null": true,
+            "type": "integer"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "net_profit_forecast_wan",
+            "not_null": false,
+            "type": "numeric(20,4)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "yoy_pct",
+            "not_null": false,
+            "type": "numeric(12,4)"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "fetched_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "query_version",
+            "not_null": true,
+            "type": "text"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL as_of_date",
+            "name": "consensus_forecast_as_of_date_not_null"
+          },
+          {
+            "definition": "NOT NULL fetched_at",
+            "name": "consensus_forecast_fetched_at_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (stock_code, as_of_date, target_fiscal_year)",
+            "name": "consensus_forecast_pkey"
+          },
+          {
+            "definition": "NOT NULL query_version",
+            "name": "consensus_forecast_query_version_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "consensus_forecast_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL target_fiscal_year",
+            "name": "consensus_forecast_target_fiscal_year_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE UNIQUE INDEX consensus_forecast_pkey ON public.consensus_forecast USING btree (stock_code, as_of_date, target_fiscal_year)",
+            "name": "consensus_forecast_pkey"
+          },
+          {
+            "definition": "CREATE INDEX idx_consensus_forecast_asof_code ON public.consensus_forecast USING btree (as_of_date, stock_code)",
+            "name": "idx_consensus_forecast_asof_code"
+          }
+        ]
+      }
+    },
     "hot_pool": {
       "key_columns": [
         "snap_date",
@@ -5609,6 +5708,104 @@
           {
             "definition": "CREATE UNIQUE INDEX stock_daily_raw_pkey ON public.stock_daily_raw USING btree (stock_code, trade_date)",
             "name": "stock_daily_raw_pkey"
+          }
+        ]
+      }
+    },
+    "stock_fund_flow": {
+      "key_columns": [
+        "trade_date",
+        "stock_code"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "stock_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "main_net_inflow_wan",
+            "not_null": false,
+            "type": "numeric(20,4)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "super_large_net_inflow_wan",
+            "not_null": false,
+            "type": "numeric(20,4)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "as_of_ts",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "reason",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "fetched_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "NOT NULL as_of_ts",
+            "name": "stock_fund_flow_as_of_ts_not_null"
+          },
+          {
+            "definition": "NOT NULL fetched_at",
+            "name": "stock_fund_flow_fetched_at_not_null"
+          },
+          {
+            "definition": "PRIMARY KEY (trade_date, stock_code)",
+            "name": "stock_fund_flow_pkey"
+          },
+          {
+            "definition": "NOT NULL reason",
+            "name": "stock_fund_flow_reason_not_null"
+          },
+          {
+            "definition": "NOT NULL stock_code",
+            "name": "stock_fund_flow_stock_code_not_null"
+          },
+          {
+            "definition": "NOT NULL trade_date",
+            "name": "stock_fund_flow_trade_date_not_null"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_stock_fund_flow_date_reason ON public.stock_fund_flow USING btree (trade_date, reason)",
+            "name": "idx_stock_fund_flow_date_reason"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX stock_fund_flow_pkey ON public.stock_fund_flow USING btree (trade_date, stock_code)",
+            "name": "stock_fund_flow_pkey"
           }
         ]
       }

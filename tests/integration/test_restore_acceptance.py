@@ -67,7 +67,7 @@ def _seed_qfq(conn, code="600519", day="20240103"):
 
 
 def _seed_frequency_tables(conn, code="600519"):
-    """#367：三张多频率表各 1 行，纳入 36 表备份/恢复保真往返验证。"""
+    """#367：三张多频率表各 1 行，纳入 38 表备份/恢复保真往返验证。"""
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO stock_minute60_raw (stock_code, trade_date, bar_time,"
@@ -84,6 +84,26 @@ def _seed_frequency_tables(conn, code="600519"):
             "INSERT INTO stock_weekly_qfq (stock_code, trade_date, source,"
             " value_origin) VALUES (%s, '20240105', 'local_derived',"
             " 'local_derived')",
+            (code,),
+        )
+    conn.commit()
+
+
+def _seed_mx_tables(conn, code="300308"):
+    """#442：妙想两表各 1 行，纳入 38 表备份/恢复保真往返验证。"""
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO consensus_forecast (stock_code, as_of_date,"
+            " target_fiscal_year, net_profit_forecast_wan, yoy_pct, query_version)"
+            " VALUES (%s, '20261224', 2026, 3394284.9167, 103.3844,"
+            " 'mx-consensus-v1')",
+            (code,),
+        )
+        cur.execute(
+            "INSERT INTO stock_fund_flow (trade_date, stock_code,"
+            " main_net_inflow_wan, super_large_net_inflow_wan, as_of_ts, reason)"
+            " VALUES ('20261224', %s, 50008.7680, 50416.4848,"
+            " '2026-12-24 15:30:00+08', 'new_in')",
             (code,),
         )
     conn.commit()
@@ -106,7 +126,7 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
         "job": "restore-backup",
         "report_dir": str(report_dir),
         "source_database": TEST_DB,
-        "tables": 36,
+        "tables": 38,
         "upstream_requests": 0,
     }
     dump = report_dir / "backup.dump"
@@ -121,14 +141,15 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
     assert manifest["sample_size"] == 20
     assert manifest["upstream_requests"] == 0
     assert manifest["backup"]["sha256"] == hashlib.sha256(dump.read_bytes()).hexdigest()
-    assert len(manifest["tables"]) == 36
+    assert len(manifest["tables"]) == 38
     conn = psycopg2.connect(pg_test)
     assert set(manifest["tables"]) == set(list_tables(conn))
     conn.close()
     qfq = manifest["tables"]["stock_daily_qfq"]
     assert qfq["key_columns"] == ["stock_code", "trade_date"]
     assert qfq["rows"] == 1
-    for table in ("stock_minute60_raw", "stock_minute60_qfq", "stock_weekly_qfq"):
+    for table in ("stock_minute60_raw", "stock_minute60_qfq", "stock_weekly_qfq",
+                  "consensus_forecast", "stock_fund_flow"):
         assert table in manifest["tables"]
     assert manifest["tables"]["stock_minute60_qfq"]["key_columns"] == [
         "stock_code", "trade_date", "bar_time",
@@ -215,6 +236,7 @@ def test_restore_verify_restores_schema_and_sample_hashes(
     conn = psycopg2.connect(pg_test)
     _seed_qfq(conn)
     _seed_frequency_tables(conn)
+    _seed_mx_tables(conn)
     conn.close()
     report_dir = tmp_path / "restore-acceptance"
     assert scheduler.main(["restore-backup", "--report-dir", str(report_dir)]) == 0
@@ -242,13 +264,14 @@ def test_restore_verify_restores_schema_and_sample_hashes(
         (report_dir / "backup-manifest.json").read_bytes()
     ).hexdigest()
     assert report["schema_check"]["status"] == "ok"
-    assert report["schema_check"]["tables"] == 36
+    assert report["schema_check"]["tables"] == 38
     assert report["schema_check"]["mismatches"] == []
     assert report["sample_check"]["status"] == "ok"
-    assert report["sample_check"]["tables"] == 36
-    assert report["sample_check"]["sampled_rows"] == 4
+    assert report["sample_check"]["tables"] == 38
+    assert report["sample_check"]["sampled_rows"] == 6
     assert report["sample_check"]["mismatches"] == []
-    for table in ("stock_minute60_raw", "stock_minute60_qfq", "stock_weekly_qfq"):
+    for table in ("stock_minute60_raw", "stock_minute60_qfq", "stock_weekly_qfq",
+                  "consensus_forecast", "stock_fund_flow"):
         table_result = report["sample_check"]["table_results"][table]
         assert table_result["status"] == "ok"
         assert table_result["rows"] == 1
