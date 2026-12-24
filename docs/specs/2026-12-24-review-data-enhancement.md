@@ -3,7 +3,7 @@
 Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状态：待评审（`needs-triage`）
 来源：wayfinder 地图 [#418](https://github.com/daanZao/q_stock_skills/issues/418)。
 前置一手证据：研究 [#419](https://github.com/daanZao/q_stock_skills/issues/419)、[#420](https://github.com/daanZao/q_stock_skills/issues/420)；决策 [#421](https://github.com/daanZao/q_stock_skills/issues/421)、[#422](https://github.com/daanZao/q_stock_skills/issues/422)、[#423](https://github.com/daanZao/q_stock_skills/issues/423)、[#425](https://github.com/daanZao/q_stock_skills/issues/425)。已移出本轮范围的事项见地图 #418 的 Out of scope（不属本 Spec）。
-配套 ADR：ADR 0035（已合入 `main`）、ADR 0036（PR [#430](https://github.com/daanZao/q_stock_skills/pull/430)，尚未合入 `main`）、本 spec 分支的 ADR 0037 / ADR 0038 草案与 ADR 0005 边界补充（ADR 0037/0038 按仓库 ADR 基线格式写 `Status: Accepted` 随分支呈交，随本 Spec 评审定稿）。
+配套 ADR：ADR 0035（已合入 `main`）、ADR 0036（已合入 `main`，PR [#430](https://github.com/daanZao/q_stock_skills/pull/430)、合并提交 `37992c9`）、本 spec 分支的 ADR 0037 / ADR 0038 草案与 ADR 0005 边界补充（ADR 0037/0038 按仓库 ADR 基线格式写 `Status: Accepted` 随分支呈交，随本 Spec 评审定稿）。
 外部依赖（开放票，不属于本 Spec 的实现任务）：[#390 生产执行：baostock 60 分钟线全市场回填](https://github.com/daanZao/q_stock_skills/issues/390)。
 
 本 Spec 只做规划与契约定稿，不执行生产采集、不回填业务库、不修改业务代码。
@@ -104,7 +104,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 | `reason` | `text NOT NULL` | 触发规则词表按固定顺序以逗号连接：`new_in`、`new_in_streak`、`vol_surge`、`gain_top5`、`loss_top5` |
 | `fetched_at` | `timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP` | 抓取时间 |
 
-`PRIMARY KEY (trade_date, stock_code)`；索引 `(trade_date, reason)` 可省。触发子集规则（共用窄池）：
+`PRIMARY KEY (trade_date, stock_code)`；索引 `(trade_date, reason)` 可省。触发子集规则（共用窄池）：若当日 `stock_daily_qfq` 无行，则该 section `error`（`pool_unavailable`）、零请求、零业务行（**不**沿用一致预期的 `pool_date` 回退，资金流只认当日 `trade_date`）；
 
 1. 窄池 = 当日 `stock_daily_qfq` 成交额前 75（`select_amount_rank`，不二次过滤 ST/北交所/科创板）。
 2. `new_in`：今日新进入前 75；`new_in_streak`：昨日新入（昨日进入前 75 且前日未在）且今日仍在前 75。前日/昨日榜由 `stock_daily_qfq` 历史 `amount` 现算，不存快照表。
@@ -146,7 +146,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 - `close` 新增两个**非核心** section：`mx_consensus`、`mx_flow`，排在当日 raw/qfq 增量之后（依赖当日 `stock_daily_qfq` 算前 75）；MX 故障只记该 section，不拖累 `close` 核心 section 契约（ADR 0029/0031）、不改 `CORE_SECTIONS`，不进 `close` 中止线。
 - 独立子命令 `mx-consensus` / `mx-flow`：仅当日重跑 + `--codes` 子集补采；不开放 `--date` 历史。CLI 顶层命令增加 2 个。
 - 一致预期：池=当日 `stock_daily_qfq` 成交额前 75；当日 qfq 不可得（独立补采早于 close）时回退最近一个有 qfq 行的交易日并披露 `pool_date`；无任何 qfq 行则零请求、台账 `error`（`pool_unavailable`）。TTL 14 自然日；每日最多 5 批 × 5 只=25 只；超出顺延并披露 `deferred_codes`。批间串行静默 ≥8 秒（保守缺省，待验证）。固定问句模板在代码内版控（`query_version` 写行）；上线前用 ≤8 次只读探针验证模板命中 FY1。
-- 资金流：由 `close` 每日从前 75 按 §3.3 三规则取并集子集；每批 ≤5 只、不截断（实测约 2–4 批）；批间串行 ≥8 秒；触发为空零请求、台账 `empty`（detail `no_trigger`）。
+- 资金流：由 `close` 每日从前 75 按 §3.3 三规则取并集子集；每批 ≤5 只、不截断（实测约 2–4 批）；批间串行 ≥8 秒；触发为空零请求、台账 `empty`（detail `no_trigger`）。**若当日 `stock_daily_qfq` 无行 → 该 section `error`（`pool_unavailable`）、零请求、零业务行**（不沿用一致预期的 `pool_date` 回退；资金流只认当日 `trade_date`）。
 - 妙想调用统一经 `qstock_core.runtime.mx_client.MxClient` + `mx_quota.MxQuota`（`mx-data` 计数，与 MCP `mx_query` 共用 `~/.qstock-mcp/quota.json` 日账本；默认 500 次/接口/日，ADR 0005 与 #416）；CLI 只做规格化与落库，MCP `mx_query` proxy 语义不变。配额账本 `_save` 非原子/并发丢计数的文件锁与原子写另立独立 fix 票，不在本 Spec 范围。
 - 状态口径：响应披露 `partial_error` 字段（有校验通过行照落，detail 记 `missing_codes`/`unexpected_entities`/`deferred_codes`）；整批拒收→零业务行、台账 `error`；空集→`empty`。采集台账 `collection_log.status` 仅允许既有四值 `ok/empty/error/planned_absent`（不新造词）：有落库行的 `partial_error` 记 `ok` 且 detail 记明。
 - 不新增 launchd 任务（沿用 `close` 20:30）；MCP `mx_query` 仍为 proxy。
@@ -159,7 +159,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 - `20260101` 至今补全与核对：每交易日恒 4 根标准时刻（无停牌豁免）；`coverage` 新增可选子段 `index_minute60`（窗口外 `applicable=false`，默认七段不变）；生产写入另开生产执行票（写前预检、备份/恢复验证、回滚），本 Spec 不执行。
 - 个股 60 分钟：`close` 不接个股 60m 每日增量；全市场回填由外部 #390 跟踪。窄池每日增量仅作为后续备选方案记录，不得用它冒充全市场广度。
 
-### 4.4 旧源 `zt_pool` 修复 CLI（#421 §6）
+### 4.4 旧源 `zt_pool` 修复 CLI（ADR 0035 §6 / #421 连板与 ST）
 
 固定 CLI `qstock-scheduler zt-pool-repair --start --end --backup-dir [--dry-run]`：修复范围为 `zt_pool` 全表中台账显示非 fuyao/混源日期（现有 245 个交易日 20251219–20261223 全在 fuyao 一年滚动窗口内）；先用 fuyao 官方重取（显式 repair 入口绕开「每日一次」守卫，逐日事务内整日整池原子替换，顺带补齐 `is_st`/`continue_day_text`）；实施首步花 1 次上游请求探 20261218 的 002045 官方连板值确认（若与预期不符停止修复并回 Spec）；重取后仍与日线事实不符的行**不自算改写**，只列出披露。写前逐日逻辑备份、可还原、干跑报受影响日/行数、台账 section `zt_pool` detail 标 `repair`、可断点续跑、不碰其他列不改业务键、不重写已落库历史 `conclusions`。
 
@@ -252,7 +252,7 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 
 | 票 | 内容（输入→输出） | 非目标 | blocked_by | 完成证据 |
 | --- | --- | --- | --- | --- |
-| T1 | runner 本地消费改造 + SKILL 同步（#421 §1–4/§6 原值读取）：3 槽位、替代就绪判据、日线聚合广度/断档、CLV、板块暴跌探针、`data_gaps`；读 `zt_pool` 原值 | 周线标签/财报消费（T3）；不改 CLI 采集核心 section、三态契约 | — | `review_runner.py`/`SKILL.md` 改动 + tests；`tests/cli`/runner 回归及 fake 适配；无新外部请求 |
+| T1 | runner 本地消费改造 + SKILL 同步（ADR 0035 §1–4/§6 原值读取）：3 槽位、替代就绪判据、日线聚合广度/断档、CLV、板块暴跌探针、`data_gaps`；读 `zt_pool` 原值 | 周线标签/财报消费（T3）；不改 CLI 采集核心 section、三态契约 | — | `review_runner.py`/`SKILL.md` 改动 + tests；`tests/cli`/runner 回归及 fake 适配；无新外部请求 |
 | T2 | 新增 MCP `query_financials` + `query_weekly_qfq`（含 PIT/单季差分/服务端聚合模式）；外部契约重捕获、`mcp_pg_role.sql` 白名单（加 `stock_weekly_qfq`）、测试 | 不改自有财报/周线写链；不新增 CLI 写命令 | — | 新工具单测+真 PG 集成；契约 `capture/verify` 通过；角色权限测试通过 |
 | T3 | runner 周线标签 + 财报排雷/预期门槛消费 + SKILL 同步 | 不重算/改写 `stock_weekly_qfq`；不解禁 MCP 直查 SQL；不入预测因子 | T2 | runner/SKILL diff + 回归测试（缺数据降级、规范周末日、财报差分/PIT 声明、银行 NULL） |
 | T4 | `zt-pool-repair` 固定 CLI + 操作手册 + 逻辑备份/干跑/断点/台账；首步执行 1 次只读探针确认 20261218 `002045` 官方值 | 不自算改写；不重写历史 `conclusions`；不在本票外跑生产修复 | —（探针为票内首步） | 探针记录（1 请求、结果与决策一致）；CLI 测试（fake+隔离 PG）；手册；恢复验证 |
@@ -269,14 +269,14 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 | T13 | runner 60m 三层消费（独立就绪/降级）、四标签 `data_gaps`、`summary.json.minute60`、SKILL 红线/复盘窗口 | 不把单根/尾盘 60m 当预测；不把 20:30 前缺口当故障；不把个股增量纳入本 Spec | T12；全市场 ready 路径数据依赖 #390（非实现阻断，降级路径可测试） | runner/SKILL diff；四标签/阈值/独立层测试；与 #390 的依赖在验收报告披露 |
 | T14 | 跨文档/契约/工件总校：40 表现役表、MCP 21 工具、CLI 39 命令、MCP 只读白名单 34（`required_tables` 预检 39）、`scripts/qstock_schema.sql`/锚点/恢复键/字典/知识图谱/CONTEXT/手册与 ADR 0037/0038 一致性 | 不新增功能；不跑生产 | T1–T13、T7P、T10P | 契约 `verify`、anchors/restore/init/schema 测试、文档 diff 清单齐全 |
 
-外部依赖与生产执行另票：`index_minute60` 的 `20260101` 至今生产补全与核对（生产写入前预检/备份恢复/回滚）另立生产执行票；#390 仍负责个股 60m 全市场回填；#430 若先合并，spec 分支需把 ADR 0036 合并状态对齐（本分支引用其路径，不复制内容）。
+外部依赖与生产执行另票：`index_minute60` 的 `20260101` 至今生产补全与核对（生产写入前预检/备份恢复/回滚）另立生产执行票；#390 仍负责个股 60m 全市场回填；#430 的 ADR 0036 已合入 `main`（`37992c9`），本分支已合并最新 `main` 对齐（保留 #430 词条与 0036 文件）。
 
 ## 10. 实施期必须同步的文件（文档/工件清单）
 
-- `docs/adr/`：ADR 0035（已 main）、ADR 0036（PR #430）、本分支 ADR 0037 / ADR 0038 草案与 ADR 0005 边界补充；实施中若编号/边界变化同步本 Spec 与字典/索引（若已有索引目录）。
+- `docs/adr/`：ADR 0035（已 main）、ADR 0036（已 main，PR #430）、本分支 ADR 0037 / ADR 0038 草案与 ADR 0005 边界补充；实施中若编号/边界变化同步本 Spec 与字典/索引（若已有索引目录）。
 - `docs/database-dictionary.md`：新增 4 张表条目（§4.1/§4.4 类）、§3 速查新行、§3.3 归属矩阵、§5「每日复盘：当前实现与目标消费」改为 3 核心槽位 + 周线/财报/60m/海外/mx 新消费、表数 36→40；明确 `overseas_daily` 原币例外与 `index_minute60` 不适用 qfq。
 - `docs/knowledge-graph.md`：实体清单（新模块/新表/新工具/新命令）、流程（global-close、mx 槽位、index 60m、zt-pool-repair）、源适配层、表数/工具数/命令数、入口指引（新增面）。
-- `CONTEXT.md`：「海外收盘批」「机构一致预期」「个股主力资金流」「指数 60 分钟线」等词条与既有「收盘截面」「前复权读模型」「收盘复盘核心输入」边界同步（本分支附海外/妙想词条草案；60m 词条随 ADR 0036/PR #430 落档，实施时合并去重）；保持 proxy 面「mx-data 不规格化、不落库」主定义不变，仅按 ADR 0037 例外边界补注；更新 MCP 工具数/CLI 数表述时以契约快照为权威。
+- `CONTEXT.md`：「海外收盘批」「机构一致预期」「个股主力资金流」「指数 60 分钟线」等词条与既有「收盘截面」「前复权读模型」「收盘复盘核心输入」边界同步（60m 词条「指数 60 分钟线」「60m 就绪台账」「60m 缺口归因」已随 ADR 0036 合入 main；本分支已合并 main 并附海外/妙想词条草案）；保持 proxy 面「mx-data 不规格化、不落库」主定义不变，仅按 ADR 0037 例外边界补注；更新 MCP 工具数/CLI 数表述时以契约快照为权威。
 - `scripts/qstock_schema.sql`：由现役 DDL 重生成（36→40 表、序列/索引/catalog 等价，两个空库对比测试）。
 - `docs/contracts/qstock-external-contract.json`：`scripts/qstock_external_contract.py capture` 重捕获并 `verify`（CLI 35→39、MCP 14→21、全部 inputSchema）；同步 `scripts/qstock_external_contract.py` 帮助/说明文案中的工具数。
 - `docs/contracts/qstock-rc1-database-anchor.json` 与 `tests/infra/test_rc1_anchors.py`：新增 4 表（0 行 0 抽样；总抽样仍 360、表数 36→40；`EXPECTED_KEYS` 加 4 键）；如实现改变表键必须同步。
@@ -345,9 +345,9 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 | #421 决策（本地消费） | 快照退核心 3 槽；日线聚合广度（剔北交所）与替代就绪；断档三指标；CLV；放量贴地暴跌 10 日×1.5（用户决策）；周线 dist20/bias10/ret4/w_bull + 规范周末日；连板读 `zt_pool` 原值与修复 CLI；财报/周线读面 + 五约束；工具数增量 | §2/§3/§4.4/§5/§6.1/§7/§8/§9 T1–T4；ADR 0035（已 main）+ #428 落档 |
 | #422 决策（海外） | 23 只白名单；纯新浪源；`overseas_daily`/`global-close`/`query_overseas_daily`；美股交易日与 `quote_time`；08:20；upsert 防降级；历史回补 NULL 昨收/涨跌幅；MCP 15 工具增量；正文只 4 锚点；ADR 0005 不修订 | §2/§3.1/§4.1/§5/§6.3/§8/§9 T5–T7；ADR 0038 |
 | #423 决策（mx 两槽） | 两槽均落库且非预测非核心；窄池前 75；TTL 14 日/25 只/5 只/≥8s；FY1 与 yoy 互校、`rawTable`、as_of 未来过滤；资金流三规则/三项时间校验/剔 HK-US/不 p4；`consensus_forecast`/`stock_fund_flow`；CLI 2 子命令+close 2 section；MCP 2 工具；ADR 0035（顺延为 0037）+ ADR 0005 补记、CONTEXT 词条、配额账本原子性另票；7 项未验证 | §2/§3.2–3.3/§4.2/§5/§6.4/§7/§8/§9 T7P–T10；ADR 0037 |
-| #425 决策（60m） | 指数 60m 改判入库 `index_minute60`（9 指数、不复权、无 pending/停牌豁免、`20260101` 起）；`index --frequency 60` + close 非核心 section（+9 查询、20:30 前缺、20:00 才齐）；探针先行；`20260101` 补全核对与 coverage 可选段；个股 60m 回填 #390，日常增量开放阻断；MCP 2 工具（含元数据）；三层独立就绪、门槛 100%/≥95%（待验证）、0.1%+1 手；四标签/`summary.json.minute60`；六指标/红线/盘中不取 60m；不动生产 | §2/§3.4/§4.3/§5/§6.2/§7/§8/§9 T10P–T13；ADR 0036（PR #430） |
+| #425 决策（60m） | 指数 60m 改判入库 `index_minute60`（9 指数、不复权、无 pending/停牌豁免、`20260101` 起）；`index --frequency 60` + close 非核心 section（+9 查询、20:30 前缺、20:00 才齐）；探针先行；`20260101` 补全核对与 coverage 可选段；个股 60m 回填 #390，日常增量开放阻断；MCP 2 工具（含元数据）；三层独立就绪、门槛 100%/≥95%（待验证）、0.1%+1 手；四标签/`summary.json.minute60`；六指标/红线/盘中不取 60m；不动生产 | §2/§3.4/§4.3/§5/§6.2/§7/§8/§9 T10P–T13；ADR 0036（已 main，PR #430） |
 | #390（外部） | 股 60m 全市场回填（2026 窗口） | §4.3/§9 T13 外部数据依赖；非本 Spec 实施票 |
-| #428 / #430（配套文档） | #428 ADR 0035 已合入 main；#430 ADR 0036 打开中 | 本分支按引用对齐，合并时保留 |
+| #428 / #430（配套文档） | #428 ADR 0035 已合入 main；#430 ADR 0036 已合入 main（`37992c9`） | 本分支已合并最新 main 对齐，保留双方词条 |
 
 ## 14. 非目标
 

@@ -43,7 +43,7 @@ ADR 0005 与 2026-12-24 补记规定：`mx-data` 以 MCP `mx_query` proxy 透传
   1. **新入**：今日新进入前 75（`new_in`）∪ 昨日新入且今日仍在前 75（`new_in_streak`）；昨日/前日榜由 `stock_daily_qfq` 历史 `amount` 现算，不存快照表；历史样本不足时该规则不触发。
   2. **放量**：当日 `amount` 严格 > 前 10 个交易日（不含当日）`amount` 均值 × 1.5（「量」用成交额口径，遵循 `CONTEXT.md` 技术分析成交额口径）；不足 10 日历史不触发。
   3. **涨跌幅前 5**：当日前 75 内按 `change_percent` 排序取最前 5（`gain_top5`）与最后 5（`loss_top5`），并列 `stock_code` 升序。
-- 触发子集为空 → 零请求，台账 `empty`（detail `no_trigger`）。
+- 触发子集为空 → 零请求，台账 `empty`（detail `no_trigger`）；若当日 `stock_daily_qfq` 无行 → 该 section `error`（`pool_unavailable`）、零请求、零业务行（不沿用一致预期的 `pool_date` 回退；资金流只认当日 `trade_date`）。
 - 三处时间归属校验，任一不符整批拒收：实时块分钟戳 ≥ 当日 15:00:00、`field.startDate` == 当日、`trade_date` == 采集日；20:30 时点的分钟戳/`rawTable` 形态本次未实测 → 首版按「≥15:00 且日期为当日」放行并落台账观察。只落当日截面，拒绝 `trade_date` < 采集日；`p4` 历史区间回读首版不开放。
 - 实体白名单强制过滤：只留请求批内 `.SH/.SZ`；`.HK`/`.US` 等一律剔除并计入 `unexpected_entities`（多塞 `01398.HK` 已复现）；其行 `unitName` 谎报「元」实为港元，更证明必须过滤。`rawTable` 元 ÷10000 → 万元。
 
@@ -69,7 +69,7 @@ ADR 0005 与 2026-12-24 补记规定：`mx-data` 以 MCP `mx_query` proxy 透传
 - 一致预期与个股主力资金流从「临时问答」变为每日可复现的库内事实（仅从上线日起向前积累），但**不是 PIT 历史**，不得用于跨年长序列回测或作为已验证预测因子。
 - 缺失/多塞/顺延都会显式披露为 `partial_error`/`deferred_codes`，不静默丢数；MX 故障或配额触顶只让非核心 section 失败，不阻断收盘复盘。
 - CLI 与 MCP 共享 `mx-data` 日配额账本；高并发账单原子性修复仍待独立 fix 票，落地前应错峰。
-- 新增两表进入 40 表现役 schema、恢复键与只读角色白名单（33 → 39 全量变更的一部分），契约快照工具数 14 → 21 的一部分。
+- 新增两表进入 40 表现役 schema、恢复键与 `GRANT SELECT` 只读白名单（28 → 34）及 `required_tables` schema 预检（33 → 39）的一部分，契约快照工具数 14 → 21 的一部分。
 
 ## 未验证 / 待实施（不得写成已验证结论）
 
