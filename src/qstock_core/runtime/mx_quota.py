@@ -2,7 +2,7 @@
 
 路径：环境变量 MX_QUOTA_FILE 覆盖，默认 ~/.qstock-mcp/quota.json。
 每日上限：MX_DAILY_LIMIT 为通用默认，MX_DAILY_LIMIT_<SKILL>（如
-MX_DAILY_LIMIT_MX_DATA）单 skill 覆盖；缺省 20（保守）。跨日自动重置
+MX_DAILY_LIMIT_MX_DATA）单 skill 覆盖；缺省 500（官方单接口日额度，用户 2026-12-24 确认）。跨日自动重置
 （计数按日期键存储，日期变化即新计数）。构造参数 path/limits/today
 为测试接缝。文件缺失/损坏按零计数处理，不抛异常。
 """
@@ -12,7 +12,7 @@ import os
 from datetime import date
 from pathlib import Path
 
-DEFAULT_DAILY_LIMIT = 20
+DEFAULT_DAILY_LIMIT = 500
 
 _DEFAULT_PATH = Path.home() / ".qstock-mcp" / "quota.json"
 
@@ -31,7 +31,7 @@ class MxQuota:
     """按妙想 skill 分别记账的每日配额。
 
     limits 注入 per-skill 上限（{"mx-data": 3}）；default_limit 注入通用默认
-    （None 时读 MX_DAILY_LIMIT env，再缺省 20）。today 注入日期（YYYY-MM-DD）。
+    （None 时读 MX_DAILY_LIMIT env，再缺省 500）。today 注入日期（YYYY-MM-DD）。
     """
 
     def __init__(

@@ -1,6 +1,6 @@
 """配额 ledger 接缝测试（issue #23/T1）：skill × 日期计数，纯本地 JSON 文件。
 
-契约：按 skill 独立计数；跨日自动重置；每日上限默认 20，MX_DAILY_LIMIT 通用
+契约：按 skill 独立计数；跨日自动重置；每日上限默认 500，MX_DAILY_LIMIT 通用
 覆盖、MX_DAILY_LIMIT_<SKILL> 单 skill 覆盖；构造参数 path/limits/today 为
 测试接缝；进程重启不丢（文件持久化）。
 """
@@ -39,18 +39,18 @@ def test_persistence_roundtrip_across_instances(tmp_path):
     assert raw["2026-09-01"]["mx-data"] == 2
 
 
-def test_default_limit_is_conservative_20(tmp_path, monkeypatch):
+def test_default_limit_matches_official_500(tmp_path, monkeypatch):
     monkeypatch.delenv("MX_DAILY_LIMIT", raising=False)
     monkeypatch.delenv("MX_DAILY_LIMIT_MX_DATA", raising=False)
     q = MxQuota(tmp_path / "quota.json", today="2026-09-01")
-    assert q.limit_for("mx-data") == 20
-    assert q.limit_for("mx-search") == 20
+    assert q.limit_for("mx-data") == 500
+    assert q.limit_for("mx-search") == 500
 
 
 def test_limit_injection_per_skill(tmp_path):
     q = MxQuota(tmp_path / "quota.json", limits={"mx-data": 3}, today="2026-09-01")
     assert q.limit_for("mx-data") == 3
-    assert q.limit_for("mx-search") == 20  # 未注入的走默认
+    assert q.limit_for("mx-search") == 500  # 未注入的走默认
 
 
 def test_limit_env_override(tmp_path, monkeypatch):

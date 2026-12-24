@@ -26,7 +26,7 @@ def test_passthrough_returns_body_verbatim(quota):
     assert result["tool"] == "mx_query"
     assert result["params"] == {"tool_query": "潍柴动力2024年第一季度净利润"}
     assert result["data"] == MX_BODY  # 原样透传，键名不动
-    assert result["quota"] == {"skill": "mx-data", "used": 1, "limit": 20}
+    assert result["quota"] == {"skill": "mx-data", "used": 1, "limit": 500}
     assert client.calls == ["潍柴动力2024年第一季度净利润"]
 
 
@@ -50,7 +50,7 @@ def test_upstream_business_error_code(quota):
     assert result["upstream_message"] == "密钥无效"
     assert "data" not in result
     # 已调上游 → 配额已计数并回显
-    assert result["quota"] == {"skill": "mx-data", "used": 1, "limit": 20}
+    assert result["quota"] == {"skill": "mx-data", "used": 1, "limit": 500}
     assert client.calls == ["问句"]
 
 
@@ -61,7 +61,7 @@ def test_transport_error_returns_clear_error(quota):
     assert "连接超时" in result["error"]
     assert "data" not in result
     # 上游已触达 → 配额照样计数（防止失败调用绕过每日上限）
-    assert result["quota"] == {"skill": "mx-data", "used": 1, "limit": 20}
+    assert result["quota"] == {"skill": "mx-data", "used": 1, "limit": 500}
 
 
 def test_quota_record_failure_does_not_break_passthrough(tmp_path):

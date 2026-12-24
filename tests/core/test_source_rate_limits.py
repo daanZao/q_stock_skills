@@ -7,7 +7,7 @@
 | 源 | 参数所在 | 缺省（截至 2026-12-20） | 依据 |
 | --- | --- | --- | --- |
 | baostock | `baostock_throttle.ThrottlePolicy`（50–888 ms 区间节流）、`baostock_api.DEFAULT_RETRY_BACKOFF_S = 1.5`、`baostock_lease.WARN_AT/STOP_AT = 45,000/50,000`（本地自然日协议动作预算）、`baostock_breaker.ConnectionFailureBreaker(threshold=3)` | 长期安全性与 TPS 仍待验证 | ADR 0019 / #225 |
-| 妙想 | `mx_quota.MxQuota`（`MX_DAILY_LIMIT` / `MX_DAILY_LIMIT_<SKILL>`，缺省 20/日） | 保守缺省 | issue #23/T1 |
+| 妙想 | `mx_quota.MxQuota`（`MX_DAILY_LIMIT` / `MX_DAILY_LIMIT_<SKILL>`，缺省 500/日） | 官方额度缺省（用户 2026-12-24 确认） | ADR 0005 / #416 |
 | fuyao | `fuyao.FuyaoRateLimit`（`min_interval_s` / 两份退避 / `Retry-After` 上限） | 未验证缺省（用户 2026-12-19 决策） | ADR 0024 |
 
 本文件只钉「共享状态的缺席」：fuyao 的限流退避/日额度致命不消耗 baostock 的日
@@ -108,7 +108,7 @@ class TestOwnParameterSets:
         assert baostock_api.DEFAULT_TIMEOUT_S == 60.0
         assert (baostock_lease.WARN_AT, baostock_lease.STOP_AT) == (45_000, 50_000)
         assert baostock_breaker.ConnectionFailureBreaker().threshold == 3
-        assert mx_quota.DEFAULT_DAILY_LIMIT == 20
+        assert mx_quota.DEFAULT_DAILY_LIMIT == 500
 
         # fuyao 的秒间隔/退避没有落进别源自己的参数集合（不是共享常量）
         assert fuyao_config.min_interval_s not in {
@@ -203,7 +203,7 @@ class TestBudgetsAreNotShared:
         }
         assert breaker.failures == 0 and breaker.tripped is False
         assert quota.used("mx-data") == 0 and quota.is_exhausted("mx-data") is False
-        assert quota.limit_for("mx-data") == mx_quota.DEFAULT_DAILY_LIMIT == 20
+        assert quota.limit_for("mx-data") == mx_quota.DEFAULT_DAILY_LIMIT == 500
 
     def test_other_sources_activity_does_not_consume_fuyao_retry_budget(
         self, monkeypatch, tmp_path
