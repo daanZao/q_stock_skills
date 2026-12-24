@@ -49,7 +49,7 @@
   ],
   "issue": 238,
   "mcp": {
-    "tool_count": 16,
+    "tool_count": 17,
     "tools": [
       {
         "inputSchema": {
@@ -465,6 +465,54 @@
           "type": "object"
         },
         "name": "query_news"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "codes": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "end_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "limit": {
+              "default": 200,
+              "type": "integer"
+            },
+            "start_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "type": "object"
+        },
+        "name": "query_overseas_daily"
       },
       {
         "inputSchema": {

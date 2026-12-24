@@ -1,4 +1,4 @@
-"""MCP 运行时双 DSN（#239）：MCP 13 个 DB 工具只读 MCP_PG_DSN、不回退 PG_DSN。
+"""MCP 运行时双 DSN（#239）：MCP 14 个 DB 工具只读 MCP_PG_DSN、不回退 PG_DSN。
 核心缺省 `PG_DSN` 的语义归 `tests/core/test_dsn_env.py`（MCP 套件整套在
 `MCP_PG_DSN` 作用域内运行，观察不到"缺省"本身，#243）。
 """
@@ -36,6 +36,16 @@ DB_TOOL_CASES = [
             "end": None,
             "limit": 260,
             "aggregate": None,
+        },
+    ),
+    (
+        "query_overseas_daily",
+        lambda: server.query_overseas_daily(),
+        {
+            "codes": None,
+            "start_date": None,
+            "end_date": None,
+            "limit": 200,
         },
     ),
     (
@@ -223,3 +233,17 @@ def test_sw_industry_class_query_uses_mcp_pg_dsn_scope(monkeypatch):
         "code": "600519",
     }
     assert "MCP_PG_DSN" in out["error"]
+
+
+def test_query_overseas_daily_description_declares_read_only_and_lag_disclosure():
+    tools = asyncio.run(server.mcp.list_tools())
+    tool = next(tool for tool in tools if tool.name == "query_overseas_daily")
+    description = tool.description or ""
+
+    assert "MCP_PG_DSN" in description
+    assert "只读" in description or "纯读" in description
+    assert "不触发上游" in description
+    assert "is_latest_expected" in description
+    assert "lag_note" in description
+    assert "不硬编码猜测" in description
+    assert "昨夜新收盘" in description

@@ -29,6 +29,7 @@ from qstock_core.read_model.financials import query_financials as _read_financia
 from qstock_core.read_model.board import query_board_data as _read_board_data
 from qstock_core.read_model.daily import query_daily_qfq as _read_daily_qfq
 from qstock_core.read_model.indices import query_index_daily as _read_index_daily
+from qstock_core.read_model.overseas import query_overseas_daily as _read_overseas_daily
 from qstock_core.read_model.snapshot import query_snapshot as _read_snapshot
 from qstock_core.read_model.sw_board import query_sw_board_daily as _read_sw_board_daily
 from qstock_core.read_model.weekly import query_weekly_qfq as _read_weekly_qfq
@@ -176,6 +177,54 @@ def query_financials(
             stock_code,
             statement=statement,
             as_of_date=as_of_date,
+            limit=limit,
+        ),
+    )
+
+
+@mcp.tool()
+def query_overseas_daily(
+    codes: list[str] | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    limit: int = 200,
+) -> dict:
+    """海外收盘锚点 `overseas_daily` 只读查询（纯读库内，不触发上游、不需要 baostock 租约）。
+
+    只读固定 23 只美股白名单（4 指数 `SOX`/`IXIC`/`SPX`/`HXC` + 1 ETF `IWM` +
+    18 个股）的正式收盘原始事实：`codes` 缺省全部 23 只；传非白名单代码或空列表
+    返回统一参数错误（不静默过滤）；大小写不敏感规范为大写。`start_date`/`end_date`
+    为闭区间（yyyymmdd 或 yyyy-mm-dd，可选）；`limit` 缺省 200、上限 1000，取最近
+    limit 行后按 `instrument_code, trade_date` 升序返回原始行：`instrument_code`/
+    `asset_type`/`trade_date`（美股交易日 `yyyymmdd`）/`open`/`high`/`low`/`close`
+    （不复权原始价：美元或点位）/`pre_close`/`change_percent`（百分点）/`volume`
+    （股）/`amount`（**万美元**：上游美元成交额 ÷10000，不换算人民币）/
+    `quote_time`（报价行实际收盘时间 UTC ISO；日 K 回补行 null）/`source`/
+    `fetch_method`（`quote`/`daily_k`）/`fetched_at`。指数行 `volume`/`amount`
+    恒 null；`daily_k` 行 `pre_close`/`change_percent`/`quote_time` 恒 null
+    （不以相邻不复权收盘硬算）。
+
+    日期元信息（保守披露）：`latest_trade_date` 为本次范围内库内最新美股交易日
+    （无行 null）；`is_latest_expected` 为三态（true=按周末/工作日 16:00 ET 常规
+    收盘或库内当日行确认；false=库内存在更晚交易日行的正证据；null=待确认）；
+    `lag_note` 说明时点/滞后/是否可能与休市或提前收盘有关。官方美股节假日与
+    提前收盘日历未完整接入（待验证），不硬编码猜测日期；`null`/旧行绝不当作
+    已确认的「昨夜新收盘」；`date_basis` 回显判定依据。空结果 `count:0` 非错误。
+    只读：数据库连接只经 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），
+    不执行 `ensure_schema`/任何 DDL 或写入，不提供写入口，不触发上游采集。
+    """
+    return _run_db_tool(
+        "query_overseas_daily",
+        {
+            "codes": codes,
+            "start_date": start_date,
+            "end_date": end_date,
+            "limit": limit,
+        },
+        lambda: _read_overseas_daily(
+            codes,
+            start_date=start_date,
+            end_date=end_date,
             limit=limit,
         ),
     )

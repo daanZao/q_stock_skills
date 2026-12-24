@@ -81,7 +81,7 @@
 | 备份/恢复 | 写前 `restore-backup --report-dir <dir>` 全库 `pg_dump` 快照（现役 37 表）+ 空隔离库 `restore-verify` 通过（记录路径/字节数/时间）；首次仅空表也照做 |
 | 耗时上限 | 缺省预估 1–2 分钟（串行 24 请求 + 响应）；填写硬超时阈值（建议 ≤5 分钟，覆盖 24 次串行 + 余量），超时即停并记录 |
 | 回滚 | 本次写入行按业务键 `(instrument_code, trade_date)` 先逻辑导出/备份后删除，或从 `restore-backup` 快照恢复；DDL 回滚 SQL（若首建表）：`DROP TABLE IF EXISTS overseas_daily;`（先确认全表已备份） |
-| 验收查询 | 23/23 有效行或明确缺失披露；`trade_date` 为美股交易日；报价行 `pre_close/change_percent/quote_time` 已填、日 K 行对应列 NULL；`collection_log` section `overseas_daily`、`status=ok`、`rows=23`、无 `date_mismatch`；MCP 只读面由 T6 另票验收（本票不声明/不执行） |
+| 验收查询 | 23/23 有效行或明确缺失披露；`trade_date` 为美股交易日；报价行 `pre_close/change_percent/quote_time` 已填、日 K 行对应列 NULL；`collection_log` section `overseas_daily`、`status=ok`、`rows=23`、无 `date_mismatch`；MCP `query_overseas_daily` 只读回读一致（#440 / T6 已交付；含保守 `latest_trade_date`/`is_latest_expected`/`lag_note` 披露） |
 
 ## 8. 验证命令
 
@@ -91,17 +91,27 @@ PYTHONPATH="$PWD/src" QSTOCK_TEST_MAINT_DSN=postgresql://... QSTOCK_TEST_PG_DSN=
   .venv/bin/pytest tests/cli/test_overseas_daily_ddl.py \
   tests/adapters/test_sina_overseas_adapter.py tests/cli/test_global_close_cli.py -q
 
-# 契约 / 锚点 / 恢复 / schema
+# MCP 只读读面 / 契约 / 锚点 / 恢复 / schema
+.venv/bin/pytest tests/mcp/test_query_overseas_daily.py tests/mcp/test_mcp_dsn.py \
+  tests/mcp/test_mcp_schema_boundary.py -q
 .venv/bin/python scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json
 .venv/bin/pytest tests/infra/test_rc1_anchors.py tests/integration/test_external_contract.py \
   tests/integration/test_restore_acceptance.py tests/cli/test_init_database.py -q
 ```
 
-## 9. 未验证 / 待实施（不得写成已验证结论）
+## 9. MCP 只读读面（`query_overseas_daily`，#440 / T6）
+
+- 工具 `query_overseas_daily(codes?, start_date?, end_date?, limit=200)` 只读 `overseas_daily`，数据库连接只经 `MCP_PG_DSN`（缺失返回统一配置错误、不回退 `PG_DSN`），不触发上游、不需要 baostock 租约、不提供写入口、不执行 `ensure_schema`/DDL。受限角色 `qstock_mcp` 已将该表加入只读白名单（29→30 张，脚本 `scripts/mcp_pg_role.sql`，说明见 [MCP 受限角色授权](mcp-pg-role.md)）。
+- 参数：`codes` 缺省全部 23 只固定白名单；传非白名单代码或空列表返回统一参数错误（不静默过滤）；输入大小写不敏感规范为大写去重。`start_date`/`end_date` 为闭区间，接受 `yyyymmdd` 或 `yyyy-mm-dd`；`limit` 缺省 200、上限 1000（取最近 `limit` 行后按 `instrument_code, trade_date` 升序返回）。空结果 `count:0` 非错误。
+- 返回行：`instrument_code`、`asset_type`、`trade_date`（美股交易日）、`open`/`high`/`low`/`close`（不复权原始价：股票/ETF 美元、指数点位）、`pre_close`、`change_percent`（百分点）、`volume`（股）、`amount`（**万美元**：上游美元 ÷10000，不换算人民币）、`quote_time`（报价行实际收盘时间 UTC ISO；日 K 回补行 null）、`source`、`fetch_method`（`quote`/`daily_k`）、`fetched_at`（UTC ISO）。指数行 `volume`/`amount` 恒 null；`daily_k` 行 `pre_close`/`change_percent`/`quote_time` 恒 null（CHECK 强制）。
+- 日期元信息（**保守披露**）：`latest_trade_date` 为本次查询范围（所选代码 + 日期区间）内库内最新美股交易日；`is_latest_expected` 为三态 `true`/`false`/`null`（`true` 仅按周末休市/工作日已过常规收盘 16:00 ET 且库内有当日行确认；`false` 仅库内存在更晚交易日行的正证据；`null` 为待确认）；`lag_note` 固定说明时点/滞后/是否可能与休市或提前收盘有关；`date_basis` 回显美东时点与判定依据。
+- **官方美股节假日日历与提前收盘日历未完整接入（待验证）**：不硬编码猜测节假日日期；空结果、美东工作日 16:00 前（含提前收盘边界如 13:00 ET 未一手核验）、工作日 16:00 后库内仍为前一日（可能休市或滞后）、以及明显旧数据均返回 `is_latest_expected=null` 并在 `lag_note` 声明待确认；**旧行不得说成昨夜新收盘**。报告正文 4 锚点消费与展示归 T7 另票。
+
+## 10. 未验证 / 待实施（不得写成已验证结论）
 
 - 美股盘中/盘前时段新浪报价 `f1`/`f24`/`f25` 更新行为；`f3` 刷新语义；指数 `v`/`a` 与快照差异；`f30` 等腾讯对拍字段。
 - 新浪长期请求频率/限流/TPS、日额度、并发上限；`SINA_OVERSEAS_MIN_INTERVAL_S=1.0` 与连续 3 连接失败熔断阈值为保守缺省（**待验证**）。
 - 官方美股节假日表与提前收盘日（2026-12-24/12-25 为日历惯例推断，官网未一手核验）；`trade_date` 只由上游 `f25`/日 K `d` 自证。
 - 各标的完整历史深度、退市/停牌处理；报价与日 K 字段长期一致性。
-- MCP 只读查询面与报告 4 锚点消费、休市/滞后 `lag_note` 归 T6/T7 另票；本票不新增 MCP 工具与 `mcp_pg_role` 白名单。
+- MCP 只读查询面 `query_overseas_daily` 与 `mcp_pg_role` 白名单已由 #440（T6）交付；报告 4 锚点消费与展示归 T7 另票。`is_latest_expected`/`lag_note` 的判定基于工作日+常规收盘 16:00 ET 与库内证据的保守口径，官方美股节假日与提前收盘日历仍未完整接入（**待验证**）；`null`/旧行不得说成已确认的昨夜新收盘。
 - 生产首次执行预检、备份/恢复与回滚演练另票执行。

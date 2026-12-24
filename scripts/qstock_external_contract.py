@@ -359,7 +359,7 @@ def _emit(payload):
 
 def _build_parser():
     parser = argparse.ArgumentParser(
-        description="捕获并校验 qstock 外部契约锚点（MCP 16 工具与 CLI 子命令）"
+        description="捕获并校验 qstock 外部契约锚点（MCP 17 工具与 CLI 子命令）"
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 

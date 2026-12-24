@@ -15,6 +15,7 @@ DECLARE
         'auction_opportunity',
         'stock_daily_qfq',
         'stock_weekly_qfq',
+        'overseas_daily',
         'qfq_backfill_commit',
         'index_daily',
         'market_snapshot',
@@ -246,12 +247,13 @@ END $$;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM qstock_mcp;
 GRANT USAGE ON SCHEMA public TO qstock_mcp;
 
--- 显式白名单：29 张只读表仅 SELECT（#328 起含 auction_snapshot；#341 起含 auction_opportunity；#434 起含 stock_weekly_qfq）。
+-- 显式白名单：30 张只读表仅 SELECT（#328 起含 auction_snapshot；#341 起含 auction_opportunity；#434 起含 stock_weekly_qfq；#440 起含 overseas_daily）。
 GRANT SELECT ON TABLE
     public.auction_snapshot,
     public.auction_opportunity,
     public.stock_daily_qfq,
     public.stock_weekly_qfq,
+    public.overseas_daily,
     public.qfq_backfill_commit,
     public.index_daily,
     public.market_snapshot,
@@ -330,7 +332,7 @@ BEGIN
     WITH allowed(table_name, priv) AS (
         SELECT t, 'SELECT'::text
         FROM unnest(ARRAY[
-            'stock_daily_qfq', 'stock_weekly_qfq', 'qfq_backfill_commit', 'index_daily',
+            'stock_daily_qfq', 'stock_weekly_qfq', 'overseas_daily', 'qfq_backfill_commit', 'index_daily',
             'market_snapshot', 'market_indices', 'market_boards',
             'sw_board_valuation', 'zt_pool', 'hot_pool', 'ipo_calendar', 'strong_stocks',
             'lhb_basic', 'income_statement', 'balance_sheet', 'cash_flow_statement',
@@ -415,7 +417,7 @@ BEGIN
     WITH allowed(table_name, priv) AS (
         SELECT t, 'SELECT'::text
         FROM unnest(ARRAY[
-            'stock_daily_qfq', 'stock_weekly_qfq', 'qfq_backfill_commit', 'index_daily',
+            'stock_daily_qfq', 'stock_weekly_qfq', 'overseas_daily', 'qfq_backfill_commit', 'index_daily',
             'market_snapshot', 'market_indices', 'market_boards',
             'sw_board_valuation', 'zt_pool', 'hot_pool', 'ipo_calendar', 'strong_stocks',
             'lhb_basic', 'income_statement', 'balance_sheet', 'cash_flow_statement',

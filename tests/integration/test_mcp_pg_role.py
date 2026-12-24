@@ -32,8 +32,10 @@ ROLE = "qstock_mcp"
 READ_ONLY_TABLES = (
     "abnormal_monitor",
     "auction_snapshot",
+    "auction_opportunity",
     "stock_daily_qfq",
     "stock_weekly_qfq",
+    "overseas_daily",
     "qfq_backfill_commit",
     "index_daily",
     "market_snapshot",
@@ -1222,6 +1224,7 @@ EXPECTED_MCP_TOOLS = {
     "query_amount_rank",
     "query_financials",
     "query_weekly_qfq",
+    "query_overseas_daily",
     "query_sw_board_daily",
     "query_index_daily",
     "query_snapshot",
@@ -1282,7 +1285,7 @@ def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
         client.handshake()
         tools = client._request("tools/list", {})["tools"]
         tool_names = [tool["name"] for tool in tools]
-        assert len(tool_names) == 16
+        assert len(tool_names) == 17
         assert set(tool_names) == EXPECTED_MCP_TOOLS
 
         def call(tool: str, params: dict) -> dict:
@@ -1300,6 +1303,10 @@ def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
         assert weekly["status"] == "ok" and weekly["count"] == 0
         weekly_rows = call("query_weekly_qfq", {"stock_code": "600519"})
         assert weekly_rows["status"] == "ok" and weekly_rows["count"] == 0
+        overseas = call("query_overseas_daily", {})
+        assert overseas["status"] == "ok" and overseas["count"] == 0
+        assert overseas["latest_trade_date"] is None
+        assert overseas["is_latest_expected"] is None
         sw_board = call("query_sw_board_daily", {"level": 1})
         assert sw_board["status"] == "ok" and sw_board["count"] == 0
         index_daily = call("query_index_daily", {"index_code": "000001", "limit": 10})
@@ -1367,7 +1374,7 @@ def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
         assert lock_status["action"] == "status"
         assert lock_status["leased"] is False
 
-    assert len(set(called)) == 16
+    assert len(set(called)) == 17
     assert set(called) == set(tool_names)
 
 

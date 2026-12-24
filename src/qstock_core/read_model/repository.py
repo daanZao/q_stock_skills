@@ -12,6 +12,7 @@ from qstock_core.domain.fields import (
     BAR_FIELDS,
     FINANCIAL_STATEMENTS,
     LHB_STATISTIC_FIELDS,
+    OVERSEAS_DAILY_FIELDS,
     SNAPSHOT_FIELDS,
 )
 
@@ -862,3 +863,84 @@ def select_weekly_breadth(
             dict(zip(_WEEKLY_EXCLUDED_COLUMNS, row)) for row in cur.fetchall()
         ]
     return {"weeks": weeks, "excluded_weeks": excluded}
+
+
+# ------------------------------------------------------------------ 海外收盘读面（#440）
+
+_OVERSEAS_DAILY_QUERY_COLUMNS = OVERSEAS_DAILY_FIELDS + ("fetched_at",)
+
+
+def select_overseas_daily_rows(
+    conn,
+    codes,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """只读 `overseas_daily` 原始行（issue #440，ADR 0038）：纯 SELECT。
+
+    `codes` 为已校验的白名单代码序列；`start`/`end` 为闭区间（yyyymmdd）；
+    `limit` 取最近 limit 行（按 `trade_date DESC, instrument_code ASC` 选窗），
+    返回时按要求的 `instrument_code ASC, trade_date ASC` 升序排列。只发 SELECT，
+    不写库、不执行 DDL、不触发上游。
+    """
+    columns = ", ".join(_OVERSEAS_DAILY_QUERY_COLUMNS)
+    where = ["instrument_code = ANY(%s)"]
+    args: list = [list(codes)]
+    if start is not None:
+        where.append("trade_date >= %s")
+        args.append(start)
+    if end is not None:
+        where.append("trade_date <= %s")
+        args.append(end)
+    where_sql = " AND ".join(where)
+    if limit is not None:
+        sql = (
+            f"SELECT {columns} FROM ("
+            f"SELECT {columns} FROM overseas_daily WHERE {where_sql} "
+            "ORDER BY trade_date DESC, instrument_code ASC LIMIT %s"
+            f") recent ORDER BY instrument_code ASC, trade_date ASC"
+        )
+        args.append(limit)
+    else:
+        sql = (
+            f"SELECT {columns} FROM overseas_daily WHERE {where_sql} "
+            "ORDER BY instrument_code ASC, trade_date ASC"
+        )
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        return [
+            dict(zip(_OVERSEAS_DAILY_QUERY_COLUMNS, row))
+            for row in cur.fetchall()
+        ]
+
+
+def select_overseas_latest_trade_date(
+    conn,
+    codes=None,
+    start: str | None = None,
+    end: str | None = None,
+) -> str | None:
+    """`overseas_daily` 最新交易日（yyyymmdd）（issue #440）：纯 SELECT。
+
+    `codes` 缺省不过滤（全表/全部白名单）；可叠加日期闭区间，用于响应元数据
+    `latest_trade_date` 与库内最新交易日证据比较。
+    """
+    where: list[str] = []
+    args: list = []
+    if codes is not None:
+        where.append("instrument_code = ANY(%s)")
+        args.append(list(codes))
+    if start is not None:
+        where.append("trade_date >= %s")
+        args.append(start)
+    if end is not None:
+        where.append("trade_date <= %s")
+        args.append(end)
+    sql = "SELECT max(trade_date) FROM overseas_daily"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        value = cur.fetchone()[0]
+    return str(value) if value is not None else None
