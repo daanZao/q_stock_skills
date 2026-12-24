@@ -68,7 +68,7 @@ description: 涨停/连板分析编排（收盘后），可单独调用、也是
 ## 资讯佐证（龙头点评）
 
 - 先读库：`query_news(subject_type="stock", subject_code=<6 位代码>, start=<近 7 日起>, limit=10)`（按资讯发布时间倒序；`count:0` 属正常，非错误）。
-- 库内不足再搜（可选降级）：`mx_search(query=<问句>, subject_type="stock", subject_code=<代码>)` 搜近期资讯并落库后重读。mx-search 每日配额有限（默认 20 次/日，响应回显 `quota:{skill,used,limit}`）；本地配额触顶（`status:"error"`）、上游日限（code=113）或 `MX_APIKEY`/数据库连接（MCP 读取 `MCP_PG_DSN`，缺失时在 MX 上游前返回配置错误）未配置时跳过，资讯缺失记入 `data_gaps`，不阻塞分析。
+- 库内不足再搜（可选降级）：`mx_search(query=<问句>, subject_type="stock", subject_code=<代码>)` 搜近期资讯并落库后重读。mx-search 每日配额上限（默认 500 次/日，响应回显 `quota:{skill,used,limit}`）；本地配额触顶（`status:"error"`）、上游日限（code=113）或 `MX_APIKEY`/数据库连接（MCP 读取 `MCP_PG_DSN`，缺失时在 MX 上游前返回配置错误）未配置时跳过，资讯缺失记入 `data_gaps`，不阻塞分析。
 - 引用约定（与 daily-review 一致）：每条引用注明**标题 + 发布时间 + 来源**；`source` 可空，缺失时标"来源未标注"；`url` 可空（有链接附链接，无链接以"标题 + 来源 + 时间"为标识），**不虚构链接**。资讯只作观点佐证，不构成数字来源。
 
 ## 输出形态

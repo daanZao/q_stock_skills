@@ -310,7 +310,7 @@ def mx_query(tool_query: str) -> dict:
     """妙想 mx-data 透传（proxy 能力面）：把自然语言问句原样发给 mx-data，返回上游原始 JSON（data 为完整响应 body），不规格化、不落库、不进 fallback 链。
 
     需要环境变量 MX_APIKEY（妙想开放平台 apikey），未配置返回 status:"error" 与
-    明确原因。本地每日配额：默认上限 20 次/日（MX_DAILY_LIMIT 通用覆盖，
+    明确原因。本地每日配额：默认上限 500 次/日（MX_DAILY_LIMIT 通用覆盖，
     MX_DAILY_LIMIT_MX_DATA 单 skill 覆盖），按日自动重置，持久化于
     ~/.qstock-mcp/quota.json（MX_QUOTA_FILE 覆盖）；触顶时不调上游直接报错。
     每次响应回显 quota:{skill,used,limit}；上游业务码非 0（100 参数错误 /
@@ -328,7 +328,7 @@ def mx_search(
     需要环境变量 MX_APIKEY 与 MCP_PG_DSN，未配置返回 status:"error" 与明确原因。
     subject 缺省大盘级（market/_market）；个股资讯传 subject_type="stock" +
     subject_code=6 位代码，同一资讯可挂多个 subject。本地每日配额独立于
-    mx_query：默认上限 20 次/日（MX_DAILY_LIMIT 通用覆盖，
+    mx_query：默认上限 500 次/日（MX_DAILY_LIMIT 通用覆盖，
     MX_DAILY_LIMIT_MX_SEARCH 单 skill 覆盖），触顶不调上游；每次响应回显
     quota:{skill,used,limit}；上游业务码非 0 走统一 error 契约，绝不伪造数据。
     """

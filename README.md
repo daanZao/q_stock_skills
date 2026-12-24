@@ -81,7 +81,7 @@ python3 -m venv .venv
 | `MCP_PG_DSN` | MCP 受限账号连接串：MCP 的 11 个 DB 工具只读该变量，缺失返回统一配置错误，不回退到 `PG_DSN` |
 | `PG_DSN` | CLI/核心写账号连接串；MCP 不读取 |
 | `MX_APIKEY` | 妙想开放平台 apikey，仅 `mx_query` / `mx_search` 需要 |
-| `MX_DAILY_LIMIT` | 妙想工具每日配额，默认 20 |
+| `MX_DAILY_LIMIT` | 妙想工具每日配额，默认 500 |
 | `MX_DAILY_LIMIT_MX_DATA` / `MX_DAILY_LIMIT_MX_SEARCH` | 单工具配额覆盖 |
 | `MX_QUOTA_FILE` | 配额记录路径，默认 `~/.qstock-mcp/quota.json` |
 

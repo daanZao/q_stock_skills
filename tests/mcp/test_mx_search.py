@@ -188,7 +188,7 @@ def test_search_success_persists_deduped_items(pg_test, quota):
         "AN202608311828758731",
         "WCYQIN2026082817072776999521_2",
     ]
-    assert result["quota"] == {"skill": "mx-search", "used": 1, "limit": 20}
+    assert result["quota"] == {"skill": "mx-search", "used": 1, "limit": 500}
     assert client.search_calls == ["潍柴动力最新消息"]
     # 落库验证：默认主体 market/_market 下 3 行
     conn = psycopg2.connect(pg_test)
@@ -232,7 +232,7 @@ def test_search_upstream_business_error_code(quota):
     assert "113" in result["error"]
     assert result["upstream_code"] == 113
     assert "rows" not in result  # 不伪造数据
-    assert result["quota"] == {"skill": "mx-search", "used": 1, "limit": 20}
+    assert result["quota"] == {"skill": "mx-search", "used": 1, "limit": 500}
     assert client.search_calls == ["问句"]
 
 
@@ -242,7 +242,7 @@ def test_search_transport_error_records_quota(quota):
     assert result["status"] == "error"
     assert "连接超时" in result["error"]
     # 上游已触达 → 配额照样记账（与 mx_query 同一语义）
-    assert result["quota"] == {"skill": "mx-search", "used": 1, "limit": 20}
+    assert result["quota"] == {"skill": "mx-search", "used": 1, "limit": 500}
 
 
 def test_search_missing_api_key_returns_clear_error(tmp_path, monkeypatch):
@@ -296,4 +296,4 @@ def test_search_persist_failure_returns_error_without_raising(quota, monkeypatch
     assert result["status"] == "error"
     assert "落库失败" in result["error"]
     assert "rows" not in result  # 不伪造数据
-    assert result["quota"] == {"skill": "mx-search", "used": 1, "limit": 20}
+    assert result["quota"] == {"skill": "mx-search", "used": 1, "limit": 500}
