@@ -4654,6 +4654,152 @@
         ]
       }
     },
+    "overseas_daily": {
+      "key_columns": [
+        "instrument_code",
+        "trade_date"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "default": null,
+            "identity": "",
+            "name": "instrument_code",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "asset_type",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "trade_date",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "open",
+            "not_null": false,
+            "type": "numeric(18,6)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "high",
+            "not_null": false,
+            "type": "numeric(18,6)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "low",
+            "not_null": false,
+            "type": "numeric(18,6)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "close",
+            "not_null": false,
+            "type": "numeric(18,6)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "pre_close",
+            "not_null": false,
+            "type": "numeric(18,6)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "change_percent",
+            "not_null": false,
+            "type": "numeric(12,4)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "volume",
+            "not_null": false,
+            "type": "bigint"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "amount",
+            "not_null": false,
+            "type": "numeric(24,4)"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "quote_time",
+            "not_null": false,
+            "type": "timestamp with time zone"
+          },
+          {
+            "default": "'sina'::text",
+            "identity": "",
+            "name": "source",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": null,
+            "identity": "",
+            "name": "fetch_method",
+            "not_null": true,
+            "type": "text"
+          },
+          {
+            "default": "CURRENT_TIMESTAMP",
+            "identity": "",
+            "name": "fetched_at",
+            "not_null": true,
+            "type": "timestamp with time zone"
+          }
+        ],
+        "constraints": [
+          {
+            "definition": "CHECK (asset_type = ANY (ARRAY['index'::text, 'etf'::text, 'stock'::text]))",
+            "name": "overseas_daily_asset_type"
+          },
+          {
+            "definition": "CHECK (fetch_method = 'quote'::text OR pre_close IS NULL AND change_percent IS NULL AND quote_time IS NULL)",
+            "name": "overseas_daily_daily_k_null"
+          },
+          {
+            "definition": "CHECK (fetch_method = ANY (ARRAY['quote'::text, 'daily_k'::text]))",
+            "name": "overseas_daily_fetch_method"
+          },
+          {
+            "definition": "PRIMARY KEY (instrument_code, trade_date)",
+            "name": "overseas_daily_pkey"
+          }
+        ],
+        "indexes": [
+          {
+            "definition": "CREATE INDEX idx_overseas_daily_trade_date ON public.overseas_daily USING btree (trade_date)",
+            "name": "idx_overseas_daily_trade_date"
+          },
+          {
+            "definition": "CREATE UNIQUE INDEX overseas_daily_pkey ON public.overseas_daily USING btree (instrument_code, trade_date)",
+            "name": "overseas_daily_pkey"
+          }
+        ]
+      }
+    },
     "qfq_backfill_commit": {
       "key_columns": [
         "run_id",

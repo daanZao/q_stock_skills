@@ -25,6 +25,7 @@ EXPECTED_KEYS = {
     "market_indices": ["trade_date", "index_code"],
     "market_snapshot": ["trade_date", "stock_code"],
     "news_items": ["news_code", "subject_type", "subject_code"],
+    "overseas_daily": ["instrument_code", "trade_date"],
     "qfq_backfill_commit": ["run_id", "stock_code", "frequency"],
     "stock_daily_qfq": ["stock_code", "trade_date"],
     "stock_daily_raw": ["stock_code", "trade_date"],

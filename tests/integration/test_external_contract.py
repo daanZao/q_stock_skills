@@ -59,6 +59,7 @@ EXPECTED_CLI_COMMANDS = sorted(
         "auction-snapshot",
         "close",
         "morning",
+        "global-close",
         "backfill",
         "qfq-backfill",
         "restore-backup",

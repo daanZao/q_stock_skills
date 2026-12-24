@@ -375,3 +375,26 @@ FINANCIAL_STATEMENTS = {
     "balance": ("balance_sheet", BALANCE_SHEET_FIELDS),
     "cash_flow": ("cash_flow_statement", CASH_FLOW_STATEMENT_FIELDS),
 }
+
+# 海外收盘锚点（issue #436，Spec #431 T5，ADR 0038）：`overseas_daily` 行 dict 键集
+# （15 列，含 `source`/`fetch_method`；`fetched_at` 由库默认值/更新语句生成，不在行键集）。
+# 价格保留美元/点位原值（不复权、不换算人民币）；`volume` 股（ADR 0008）；`amount`
+# 万美元（上游美元成交额 ÷10000，ADR 0006 万元单位、币种 USD；指数行恒 NULL）；
+# `pre_close`/`change_percent`/`quote_time` 仅 `fetch_method='quote'` 行可填，
+# `daily_k` 行恒 NULL（禁止相邻不复权收盘硬算）。
+OVERSEAS_DAILY_FIELDS = (
+    "instrument_code",
+    "asset_type",
+    "trade_date",
+    "open",
+    "high",
+    "low",
+    "close",
+    "pre_close",
+    "change_percent",
+    "volume",
+    "amount",
+    "quote_time",
+    "source",
+    "fetch_method",
+)

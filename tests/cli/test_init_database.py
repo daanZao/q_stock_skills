@@ -26,6 +26,7 @@ EXPECTED_TABLES = {
     "stock_daily_raw",
     "stock_daily_qfq",
     "stock_qfq_event",
+    "overseas_daily",
     "stock_minute60_raw",
     "stock_minute60_qfq",
     "stock_weekly_qfq",

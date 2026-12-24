@@ -1653,6 +1653,54 @@ def cmd_stock_list(
         conn.close()
 
 
+def cmd_global_close(
+    date_arg: str | None = None,
+    start_arg: str | None = None,
+    end_arg: str | None = None,
+    codes_arg: str | None = None,
+    adapter=None,
+    now=None,
+) -> int:
+    """海外收盘锚点固定入口（issue #436，Spec #431 T5，ADR 0038）。
+
+    独立顶层命令（不塞进 `morning`/`close` 的 section）：唯一源新浪；
+    缺省采当前最近已收盘美股交易日（1 次批量报价 + 逐标的日 K 交叉核对），
+    `--date`/`--start --end` 走日 K 历史回补（只按美股交易日区间过滤，回补行
+    `pre_close`/`change_percent`/`quote_time` 恒 NULL）；`--codes` 只接受固定 23 只
+    白名单子集（非白名单参数校验直接拒，零请求零写）。写路径显式 `ensure_schema`。
+    手册见 `docs/global-close-cli.md`。
+    """
+    tool = "global-close"
+    codes: list[str] | None = None
+    if codes_arg is not None:
+        codes = _parse_codes(codes_arg)
+    try:
+        from .tools_overseas import _resolve_mode, normalize_overseas_codes
+
+        selected = normalize_overseas_codes(codes)
+        _resolve_mode(date_arg, start_arg, end_arg)
+    except ValueError as exc:
+        _emit({
+            "status": "error", "job": tool, "error": str(exc),
+            "error_kind": "invalid_args", "rows": 0,
+        })
+        return 1
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_overseas import fetch_overseas_daily
+
+    result = fetch_overseas_daily(
+        codes=selected,
+        trade_date=date_arg,
+        start=start_arg,
+        end=end_arg,
+        adapter=adapter,
+        now=now,
+    )
+    _emit({"job": tool, **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
 def _cleanup_cli_lease(context: LeaseContext) -> dict | None:
     if not context.auto_acquired:
         return None
@@ -1683,7 +1731,8 @@ def main(argv: list[str] | None = None,
          lhb_adapters: Sequence[BoardAdapter] | None = None,
          list_adapters: Sequence | None = None,
          qfq_adapters: Sequence | None = None,
-         stock_daily_adapter=None) -> int:
+         stock_daily_adapter=None,
+         overseas_adapter=None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     context = LeaseContext.create(
         "cli", "qstock-scheduler " + " ".join(raw_argv)
@@ -1705,6 +1754,7 @@ def main(argv: list[str] | None = None,
                     list_adapters=list_adapters,
                     qfq_adapters=qfq_adapters,
                     stock_daily_adapter=stock_daily_adapter,
+                    overseas_adapter=overseas_adapter,
                 )
             finally:
                 if raw_argv[:1] in (["qfq-backfill"], ["qfq-refresh"]) and any(
@@ -1743,7 +1793,8 @@ def _main(argv: list[str] | None = None,
           lhb_adapters: Sequence[BoardAdapter] | None = None,
           list_adapters: Sequence | None = None,
           qfq_adapters: Sequence | None = None,
-          stock_daily_adapter=None) -> int:
+          stock_daily_adapter=None,
+          overseas_adapter=None) -> int:
     ap = argparse.ArgumentParser(
         prog="qstock-scheduler",
         description="调度 CLI：定时批采集（直调 tools_* 核心层，不经 MCP）")
@@ -2169,6 +2220,21 @@ def _main(argv: list[str] | None = None,
                           help="快照/板块对拍抽样只数（冒烟用）")
     p_parity.add_argument("--no-probe", action="store_true",
                           help="跳过 THS 封禁探测（离线/网络受限环境）")
+    p_global = sub.add_parser(
+        "global-close",
+        help="海外收盘锚点（issue #436 / ADR 0038）：唯一源新浪，固定 23 只白名单；"
+             "缺省最新已收盘美股交易日（1 次批量报价 + 逐标的日 K 交叉核对），"
+             "--date/--start --end 走日 K 历史回补；落 overseas_daily（业务日期=美股交易日）")
+    p_global.add_argument("--date", default=None,
+                          help="单日历史回补美股交易日 yyyymmdd（走日 K 路径；"
+                               "与 --start/--end 互斥）")
+    p_global.add_argument("--start", default=None,
+                          help="历史区间回补起点 yyyymmdd（与 --end 成对；闭区间）")
+    p_global.add_argument("--end", default=None,
+                          help="历史区间回补终点 yyyymmdd（与 --start 成对；闭区间）")
+    p_global.add_argument("--codes", default=None,
+                          help="白名单子集（逗号分隔，如 SOX,NVDA）；缺省全部 23 只；"
+                               "非白名单代码参数校验直接拒")
     p_slist = sub.add_parser(
         "stock-list",
         help="股票清单：fallback 链抓取落库（巡检/冒烟）/ --check 多源互证")
@@ -2398,6 +2464,14 @@ def _main(argv: list[str] | None = None,
                 index_adapters=index_adapters,
                 lhb_exchange=None,
                 lhb_sina=None,
+            )
+        if args.command == "global-close":
+            return cmd_global_close(
+                date_arg=args.date,
+                start_arg=args.start,
+                end_arg=args.end,
+                codes_arg=args.codes,
+                adapter=overseas_adapter,
             )
         if args.command == "stock-list":
             return cmd_stock_list(check=args.check, list_adapters=list_adapters)

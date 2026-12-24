@@ -106,7 +106,7 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
         "job": "restore-backup",
         "report_dir": str(report_dir),
         "source_database": TEST_DB,
-        "tables": 36,
+        "tables": 37,
         "upstream_requests": 0,
     }
     dump = report_dir / "backup.dump"
@@ -121,7 +121,7 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
     assert manifest["sample_size"] == 20
     assert manifest["upstream_requests"] == 0
     assert manifest["backup"]["sha256"] == hashlib.sha256(dump.read_bytes()).hexdigest()
-    assert len(manifest["tables"]) == 36
+    assert len(manifest["tables"]) == 37
     conn = psycopg2.connect(pg_test)
     assert set(manifest["tables"]) == set(list_tables(conn))
     conn.close()
@@ -242,10 +242,10 @@ def test_restore_verify_restores_schema_and_sample_hashes(
         (report_dir / "backup-manifest.json").read_bytes()
     ).hexdigest()
     assert report["schema_check"]["status"] == "ok"
-    assert report["schema_check"]["tables"] == 36
+    assert report["schema_check"]["tables"] == 37
     assert report["schema_check"]["mismatches"] == []
     assert report["sample_check"]["status"] == "ok"
-    assert report["sample_check"]["tables"] == 36
+    assert report["sample_check"]["tables"] == 37
     assert report["sample_check"]["sampled_rows"] == 4
     assert report["sample_check"]["mismatches"] == []
     for table in ("stock_minute60_raw", "stock_minute60_qfq", "stock_weekly_qfq"):

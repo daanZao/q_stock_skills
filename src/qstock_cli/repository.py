@@ -29,12 +29,14 @@ from qstock_core.domain.fields import (
     LHB_DETAIL_FIELDS,
     LHB_YYB_CAPITAL_FIELDS,
     LHB_YYB_MOST_FIELDS,
+    OVERSEAS_DAILY_FIELDS,
     SNAPSHOT_FIELDS,
     STOCK_NOTICE_FIELDS,
     STOCK_NOTICE_POOL_FIELDS,
     ZT_POOL_FIELDS,
 )
 from qstock_core.domain.fields import STRONG_FIELDS
+from qstock_core.domain.overseas import OVERSEAS_ASSET_TYPES
 from qstock_core.utils.dates import add_days
 
 log = logging.getLogger(__name__)
@@ -1521,3 +1523,119 @@ def upsert_financial_statement_rows(conn, statement: str, rows: list[dict]) -> i
         conn.rollback()
         raise
     return len(deduped)
+
+
+def upsert_overseas_daily_rows(conn, rows: list[dict]) -> int:
+    """`overseas_daily` 按业务键 `(instrument_code, trade_date)` upsert（issue #436）。
+
+    防降级：已有 `fetch_method='quote'` 的行，后续 `daily_k` 重跑**不得覆盖**（SQL
+    `DO UPDATE ... WHERE NOT (existing.fetch_method='quote' AND excluded.fetch_method='daily_k')`，
+    整行保持原值含 `fetched_at`）；反向 `daily_k → quote` 允许补齐 4 位小数 OHLC 与官方
+    `pre_close`/`change_percent`/`quote_time` 并把 `fetch_method` 升级为 `'quote'`。
+    `quote → quote` 同日重跑覆盖为最新报价。
+
+    校验与口径防御：`instrument_code` 必须在固定 23 只白名单且 `asset_type` 取自白名单；
+    `trade_date` 须为合法 `yyyymmdd`；`fetch_method` 只允许 `quote`/`daily_k`；
+    `daily_k` 行 `pre_close`/`change_percent`/`quote_time` 必须 NULL（否则 ValueError，
+    不落库）；指数行 `volume`/`amount` 强制 NULL；个股/ETF `volume <= 0` / `amount <= 0`
+    或缺失 → NULL（不落 0 冒充）；`source` 缺省 `'sina'`。
+    返回实际插入/更新行数（被防降级跳过的 quote 行不计）。
+    """
+    if not rows:
+        return 0
+    cols = OVERSEAS_DAILY_FIELDS
+    deduped: dict[tuple[str, str], list] = {}
+    for row in rows:
+        code = str(row.get("instrument_code") or "").strip().upper()
+        asset_type = OVERSEAS_ASSET_TYPES.get(code)
+        if asset_type is None:
+            raise ValueError(f"upsert_overseas_daily_rows: 未知海外代码 {code!r}")
+        trade_date = str(row.get("trade_date") or "").strip()
+        if len(trade_date) != 8 or not trade_date.isdigit():
+            raise ValueError(
+                f"upsert_overseas_daily_rows: 非法 trade_date {trade_date!r}"
+            )
+        fetch_method = str(row.get("fetch_method") or "").strip()
+        if fetch_method not in ("quote", "daily_k"):
+            raise ValueError(
+                f"upsert_overseas_daily_rows: 非法 fetch_method {fetch_method!r}"
+            )
+        pre_close = row.get("pre_close")
+        change_percent = row.get("change_percent")
+        quote_time = row.get("quote_time")
+        if fetch_method == "daily_k" and (
+            pre_close is not None
+            or change_percent is not None
+            or quote_time is not None
+        ):
+            raise ValueError(
+                "upsert_overseas_daily_rows: daily_k 行 pre_close/change_percent/"
+                "quote_time 必须为 NULL（禁止相邻收盘硬算）"
+            )
+        if asset_type == "index":
+            volume = None
+            amount = None
+        else:
+            raw_volume = row.get("volume")
+            volume = (
+                int(raw_volume)
+                if raw_volume is not None and raw_volume > 0
+                else None
+            )
+            raw_amount = row.get("amount")
+            amount = (
+                raw_amount
+                if raw_amount is not None and raw_amount > 0
+                else None
+            )
+        source = str(row.get("source") or "sina").strip() or "sina"
+        values = {
+            "instrument_code": code,
+            "asset_type": asset_type,
+            "trade_date": trade_date,
+            "open": row.get("open"),
+            "high": row.get("high"),
+            "low": row.get("low"),
+            "close": row.get("close"),
+            "pre_close": pre_close,
+            "change_percent": change_percent,
+            "volume": volume,
+            "amount": amount,
+            "quote_time": quote_time,
+            "source": source,
+            "fetch_method": fetch_method,
+        }
+        deduped[(code, trade_date)] = [values[field] for field in cols]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_overseas_daily_rows: 丢弃 %d 行业务键重复行（last-wins）", dropped
+        )
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}"
+        for field in cols
+        if field not in ("instrument_code", "trade_date")
+    ) + ", fetched_at = CURRENT_TIMESTAMP"
+    statement = (
+        f"INSERT INTO overseas_daily ({', '.join(cols)}) VALUES %s "
+        "ON CONFLICT (instrument_code, trade_date) DO UPDATE SET "
+        f"{updates} "
+        "WHERE NOT ("
+        "overseas_daily.fetch_method = 'quote' "
+        "AND EXCLUDED.fetch_method = 'daily_k'"
+        ") RETURNING 1"
+    )
+    try:
+        with conn.cursor() as cur:
+            returned = execute_values(
+                cur,
+                statement,
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+                fetch=True,
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return len(returned)

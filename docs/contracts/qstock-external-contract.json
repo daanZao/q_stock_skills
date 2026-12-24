@@ -15,6 +15,7 @@
       "direct-restore",
       "financials-store",
       "fundamentals",
+      "global-close",
       "hotpool",
       "index",
       "init",
