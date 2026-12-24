@@ -25,11 +25,13 @@ MCP_DEFAULT_OWNER = "qstock-mcp"
 
 from qstock_core.runtime import fundamentals as _fundamentals
 from qstock_core.read_model.amount_rank import query_amount_rank as _read_amount_rank
+from qstock_core.read_model.financials import query_financials as _read_financials
 from qstock_core.read_model.board import query_board_data as _read_board_data
 from qstock_core.read_model.daily import query_daily_qfq as _read_daily_qfq
 from qstock_core.read_model.indices import query_index_daily as _read_index_daily
 from qstock_core.read_model.snapshot import query_snapshot as _read_snapshot
 from qstock_core.read_model.sw_board import query_sw_board_daily as _read_sw_board_daily
+from qstock_core.read_model.weekly import query_weekly_qfq as _read_weekly_qfq
 from . import (
     tools_conclusions,
     tools_ledger,
@@ -143,6 +145,43 @@ def query_amount_rank(trade_date: str, limit: int = 75) -> dict:
 
 
 @mcp.tool()
+def query_financials(
+    stock_code: str,
+    statement: str = "all",
+    as_of_date: str | None = None,
+    limit: int = 8,
+) -> dict:
+    """三大财务报表只读查询（纯读，不触发上游、不需要 baostock 租约）。
+
+    只读 `income_statement` / `balance_sheet` / `cash_flow_statement`；stock_code 为
+    6 位 A 股代码（映射同花顺 thscode，如 600519→600519.SH）；statement 可选
+    income / balance / cash_flow / all（缺省 all）；as_of_date（yyyymmdd 或
+    yyyy-mm-dd，可选）按法定披露截止日保守 PIT 过滤并显式声明 report_date_ms 不可信、
+    不作时点判据；limit 为每个序列返回的最近期数（缺省 8、上限 40）。
+    quarterly 为年累计差分出的 Q1–Q3 单季（Q1 取原值、Q2=H1−Q1、Q3=Q3累计−H1；
+    资产负债表为时点值不做差分）；annual 取 FY 并去重（20251231 两类型同值并存时
+    保留 annual 行）。金额列为万元（ADR 0006），basic_eps 为元/股不套万元；上游 null
+    保持 null 不补零（银行缺失科目不补零）。缺行/缺季返回空字段并在 data_gaps 披露，
+    不伪造。空结果 count:0 非错误。数据库连接只经 MCP_PG_DSN（缺失返回统一配置错误）。
+    """
+    return _run_db_tool(
+        "query_financials",
+        {
+            "stock_code": stock_code,
+            "statement": statement,
+            "as_of_date": as_of_date,
+            "limit": limit,
+        },
+        lambda: _read_financials(
+            stock_code,
+            statement=statement,
+            as_of_date=as_of_date,
+            limit=limit,
+        ),
+    )
+
+
+@mcp.tool()
 def query_sw_board_daily(
     trade_date: str | None = None,
     level: int = 1,
@@ -191,6 +230,46 @@ def query_index_daily(
         },
         lambda: _read_index_daily(
             index_code, start=start, end=end, limit=limit
+        ),
+    )
+
+
+@mcp.tool()
+def query_weekly_qfq(
+    stock_code: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int = 260,
+    aggregate: str | None = None,
+) -> dict:
+    """周线只读查询（纯读 stock_weekly_qfq，不触发上游、不需要 baostock 租约）。
+
+    两种互斥模式（须二选一）：
+    - 逐股行模式：传 stock_code（6 位 A 股代码），按 start/end 闭区间（yyyymmdd 或
+      yyyy-mm-dd，可选）返回该股周线行，trade_date 升序、最近 limit 行（缺省 260、
+      上限 1000），价格 10 位小数字符串，amount 万元（ADR 0006）；缺周不插值、不生成
+      占位行。
+    - `aggregate="breadth"` 服务端聚合模式（不传 stock_code）：按规范周末日（ISO 周
+      内行数 ≥ 1000 的最后一个交易日）过滤后返回全市场周线广度（涨/跌/平/缺失家数、
+      up_ratio、等权平均周涨跌幅）与全历史分位（percent_rank 在全部规范周上计算）、
+      样本数、覆盖与排除周信息，**不返回原始行**（避免拉全市场数百万行）。缺周不插值。
+    空结果 count:0 非错误。数据库连接只经 MCP_PG_DSN（缺失返回统一配置错误）。
+    """
+    return _run_db_tool(
+        "query_weekly_qfq",
+        {
+            "stock_code": stock_code,
+            "start": start,
+            "end": end,
+            "limit": limit,
+            "aggregate": aggregate,
+        },
+        lambda: _read_weekly_qfq(
+            stock_code,
+            start=start,
+            end=end,
+            limit=limit,
+            aggregate=aggregate,
         ),
     )
 

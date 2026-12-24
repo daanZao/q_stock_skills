@@ -8,7 +8,12 @@ import hashlib
 import json
 from datetime import timedelta, timezone
 from qstock_core.utils.dates import add_days
-from qstock_core.domain.fields import BAR_FIELDS, LHB_STATISTIC_FIELDS, SNAPSHOT_FIELDS
+from qstock_core.domain.fields import (
+    BAR_FIELDS,
+    FINANCIAL_STATEMENTS,
+    LHB_STATISTIC_FIELDS,
+    SNAPSHOT_FIELDS,
+)
 
 
 def select_latest_qfq_trade_date(conn, stock_code: str) -> str | None:
@@ -655,3 +660,205 @@ BOARD_QUERY_TABLES: dict[str, tuple[str, str]] = {
     "lhb_yyb_most": ("trade_date", "seat_name"),
     SW_INDUSTRY_CLASS_TABLE: ("effective_date", "stock_code"),
 }
+
+
+def select_financial_statement_rows(
+    conn, statement: str, thscode: str
+) -> list[dict]:
+    """三大报表按 `(thscode)` 读全部行（issue #434）：纯读，不补抓。
+
+    `statement` 取 `FINANCIAL_STATEMENTS` 的键（income/balance/cash_flow）；
+    返回该票的所有 `report_period` × `report_type` 行（按报告期、类型升序），
+    字段集逐字照上游科目名（含元信息列），单季差分/去重/PIT 过滤由调用方做。
+    """
+    table, fields = FINANCIAL_STATEMENTS[statement]
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT {', '.join(fields)} FROM {table}"
+            " WHERE thscode = %s ORDER BY report_period, report_type",
+            (thscode,),
+        )
+        return [dict(zip(fields, row)) for row in cur.fetchall()]
+
+
+# ------------------------------------------------------------------ 周线读面（#434）
+
+_WEEKLY_QFQ_COLUMNS = (
+    "trade_date",
+    "open",
+    "high",
+    "low",
+    "close",
+    "preclose",
+    "volume",
+    "amount",
+    "adjustflag",
+    "turnover_rate",
+    "change_percent",
+    "tradestatus",
+    "is_st",
+    "source",
+    "value_origin",
+    "qfq_anchor_date",
+    "adjustment_status",
+)
+_WEEKLY_PRICE_FIELDS = ("open", "high", "low", "close", "preclose")
+# 规范周末日的最小当周行数（ADR 0035 §5）：ISO 周内行数 ≥ 1000 的最后一个交易日
+WEEKLY_CANONICAL_MIN_ROWS = 1000
+
+
+def select_weekly_qfq_rows(
+    conn,
+    stock_code: str,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """单票周线行（issue #434）：按日期闭区间过滤，升序返回最近 limit 行。
+
+    价格列保持 10 位小数字符串（与 `select_daily_qfq` 同形），其余列原值。
+    """
+    where = ["stock_code = %s"]
+    args: list = [stock_code]
+    if start is not None:
+        where.append("trade_date >= %s")
+        args.append(start)
+    if end is not None:
+        where.append("trade_date <= %s")
+        args.append(end)
+    sql = (
+        f"SELECT {', '.join(_WEEKLY_QFQ_COLUMNS)} FROM stock_weekly_qfq"
+        f" WHERE {' AND '.join(where)} ORDER BY trade_date DESC"
+    )
+    if limit is not None:
+        sql += " LIMIT %s"
+        args.append(limit)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        raw_rows = cur.fetchall()
+    rows = []
+    for values in raw_rows:
+        row = dict(zip(_WEEKLY_QFQ_COLUMNS, values))
+        for field in _WEEKLY_PRICE_FIELDS:
+            row[field] = format(row[field], "f") if row[field] is not None else None
+        rows.append(row)
+    rows.reverse()
+    return rows
+
+
+_WEEKLY_ISO_YEAR_SQL = "extract(isoyear FROM to_date(trade_date, 'YYYYMMDD'))::int"
+_WEEKLY_ISO_WEEK_SQL = "extract(week FROM to_date(trade_date, 'YYYYMMDD'))::int"
+
+_WEEKLY_BREADTH_SQL = f"""
+WITH week_groups AS (
+    SELECT {_WEEKLY_ISO_YEAR_SQL} AS iso_year,
+           {_WEEKLY_ISO_WEEK_SQL} AS iso_week,
+           max(trade_date) AS last_trade_date,
+           count(*)::bigint AS week_rows
+    FROM stock_weekly_qfq
+    GROUP BY 1, 2
+),
+canonical AS (
+    SELECT iso_year, iso_week, last_trade_date
+    FROM week_groups
+    WHERE week_rows >= %s
+),
+week_metrics AS (
+    SELECT c.iso_year, c.iso_week, c.last_trade_date,
+           count(*)::bigint AS sample_count,
+           count(*) FILTER (WHERE w.change_percent > 0)::bigint AS up,
+           count(*) FILTER (WHERE w.change_percent < 0)::bigint AS down,
+           count(*) FILTER (WHERE w.change_percent = 0)::bigint AS flat,
+           count(*) FILTER (WHERE w.change_percent IS NULL)::bigint
+               AS no_change_percent,
+           avg(w.change_percent) AS equal_weight_change_percent
+    FROM canonical c
+    JOIN stock_weekly_qfq w ON w.trade_date = c.last_trade_date
+    GROUP BY c.iso_year, c.iso_week, c.last_trade_date
+),
+ratios AS (
+    SELECT *,
+           CASE WHEN up + down + flat > 0
+                THEN up::double precision / (up + down + flat)
+                ELSE NULL END AS up_ratio
+    FROM week_metrics
+),
+ranked AS (
+    SELECT *,
+           percent_rank() OVER (ORDER BY up_ratio) AS up_ratio_pct_rank,
+           percent_rank() OVER (ORDER BY equal_weight_change_percent)
+               AS equal_weight_change_pct_rank
+    FROM ratios
+)
+SELECT iso_year, iso_week, last_trade_date, sample_count, up, down, flat,
+       no_change_percent, up_ratio, equal_weight_change_percent,
+       up_ratio_pct_rank, equal_weight_change_pct_rank
+FROM ranked
+WHERE (%s::text IS NULL OR last_trade_date >= %s::text)
+  AND (%s::text IS NULL OR last_trade_date <= %s::text)
+ORDER BY last_trade_date
+"""
+
+_WEEKLY_EXCLUDED_WEEKS_SQL = f"""
+SELECT {_WEEKLY_ISO_YEAR_SQL} AS iso_year,
+       {_WEEKLY_ISO_WEEK_SQL} AS iso_week,
+       max(trade_date) AS last_trade_date,
+       count(*)::bigint AS week_rows
+FROM stock_weekly_qfq
+GROUP BY 1, 2
+HAVING count(*) < %s
+   AND (%s::text IS NULL OR max(trade_date) >= %s::text)
+   AND (%s::text IS NULL OR max(trade_date) <= %s::text)
+ORDER BY max(trade_date)
+"""
+
+_WEEKLY_BREADTH_COLUMNS = (
+    "iso_year",
+    "iso_week",
+    "last_trade_date",
+    "sample_count",
+    "up",
+    "down",
+    "flat",
+    "no_change_percent",
+    "up_ratio",
+    "equal_weight_change_percent",
+    "up_ratio_pct_rank",
+    "equal_weight_change_pct_rank",
+)
+_WEEKLY_EXCLUDED_COLUMNS = (
+    "iso_year", "iso_week", "last_trade_date", "week_rows",
+)
+
+
+def select_weekly_breadth(
+    conn,
+    start: str | None = None,
+    end: str | None = None,
+    min_rows: int = WEEKLY_CANONICAL_MIN_ROWS,
+) -> dict:
+    """全市场周线广度服务端聚合（issue #434，ADR 0035 §5/§7）：不返回原始行。
+
+    规范周末日 = ISO 周分组、当周行数 ≥ `min_rows` 的最后一个交易日；
+    仅该交易日的行参与当周广度。分位 `percent_rank` 在**全部**规范周上计算
+    （不受 start/end 截断影响），缺周不插值。返回 {"weeks": [...],
+    "excluded_weeks": [...]}；excluded_weeks 为当周行数不足门槛的伪周
+    （按各自最后交易日过滤在 start/end 内），只含元数据与行数。
+    全市场周线分位聚合性能未实测（ADR 0035 §8 待验证），不写成已验证结论。
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            _WEEKLY_BREADTH_SQL,
+            (min_rows, start, start, end, end),
+        )
+        weeks = [
+            dict(zip(_WEEKLY_BREADTH_COLUMNS, row)) for row in cur.fetchall()
+        ]
+        cur.execute(
+            _WEEKLY_EXCLUDED_WEEKS_SQL,
+            (min_rows, start, start, end, end),
+        )
+        excluded = [
+            dict(zip(_WEEKLY_EXCLUDED_COLUMNS, row)) for row in cur.fetchall()
+        ]
+    return {"weeks": weeks, "excluded_weeks": excluded}

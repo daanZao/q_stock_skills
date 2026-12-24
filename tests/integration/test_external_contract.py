@@ -27,6 +27,8 @@ EXPECTED_TOOL_NAMES = sorted(
     [
         "query_amount_rank",
         "query_daily_qfq",
+        "query_financials",
+        "query_weekly_qfq",
         "query_index_daily",
         "query_sw_board_daily",
         "query_snapshot",
@@ -150,11 +152,11 @@ def test_baseline_snapshot_is_self_consistent_and_canonical():
 
     mcp = contract["mcp"]
     assert set(mcp) == {"tool_count", "tools"}
-    assert mcp["tool_count"] == len(mcp["tools"]) == 14
+    assert mcp["tool_count"] == len(mcp["tools"]) == 16
     names = [tool["name"] for tool in mcp["tools"]]
     assert names == EXPECTED_TOOL_NAMES
     assert names == sorted(set(names))
-    assert mcp["tool_count"] == 14
+    assert mcp["tool_count"] == 16
     for tool in mcp["tools"]:
         assert set(tool) == {"name", "inputSchema"}
         assert isinstance(tool["inputSchema"], dict)
@@ -267,7 +269,7 @@ def test_verify_detects_tool_input_schema_drift(tmp_path):
                 c["mcp"]["tools"].append(
                     {"name": "ghost_tool", "inputSchema": {"type": "object"}}
                 ),
-                c["mcp"].__setitem__("tool_count", 14),
+                c["mcp"].__setitem__("tool_count", 16),
             ),
             ["ghost_tool"],
             [],
@@ -278,7 +280,7 @@ def test_verify_detects_tool_input_schema_drift(tmp_path):
                     slice(None),
                     [t for t in c["mcp"]["tools"] if t["name"] != "query_news"],
                 ),
-                c["mcp"].__setitem__("tool_count", 12),
+                c["mcp"].__setitem__("tool_count", 14),
             ),
             [],
             ["query_news"],

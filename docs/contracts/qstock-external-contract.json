@@ -47,19 +47,17 @@
   ],
   "issue": 238,
   "mcp": {
-    "tool_count": 14,
+    "tool_count": 16,
     "tools": [
       {
         "inputSchema": {
           "properties": {
             "action": {
               "default": "status",
-              "title": "Action",
               "type": "string"
             },
             "force": {
               "default": false,
-              "title": "Force",
               "type": "boolean"
             },
             "owner": {
@@ -71,8 +69,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Owner"
+              "default": null
             },
             "reason": {
               "anyOf": [
@@ -83,11 +80,9 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Reason"
+              "default": null
             }
           },
-          "title": "baostock_lockArguments",
           "type": "object"
         },
         "name": "baostock_lock"
@@ -96,14 +91,12 @@
         "inputSchema": {
           "properties": {
             "stock_code": {
-              "title": "Stock Code",
               "type": "string"
             }
           },
           "required": [
             "stock_code"
           ],
-          "title": "get_fundamentalsArguments",
           "type": "object"
         },
         "name": "get_fundamentals"
@@ -112,14 +105,12 @@
         "inputSchema": {
           "properties": {
             "tool_query": {
-              "title": "Tool Query",
               "type": "string"
             }
           },
           "required": [
             "tool_query"
           ],
-          "title": "mx_queryArguments",
           "type": "object"
         },
         "name": "mx_query"
@@ -128,24 +119,20 @@
         "inputSchema": {
           "properties": {
             "query": {
-              "title": "Query",
               "type": "string"
             },
             "subject_code": {
               "default": "_market",
-              "title": "Subject Code",
               "type": "string"
             },
             "subject_type": {
               "default": "market",
-              "title": "Subject Type",
               "type": "string"
             }
           },
           "required": [
             "query"
           ],
-          "title": "mx_searchArguments",
           "type": "object"
         },
         "name": "mx_search"
@@ -155,18 +142,15 @@
           "properties": {
             "limit": {
               "default": 75,
-              "title": "Limit",
               "type": "integer"
             },
             "trade_date": {
-              "title": "Trade Date",
               "type": "string"
             }
           },
           "required": [
             "trade_date"
           ],
-          "title": "query_amount_rankArguments",
           "type": "object"
         },
         "name": "query_amount_rank"
@@ -183,11 +167,9 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Code"
+              "default": null
             },
             "table": {
-              "title": "Table",
               "type": "string"
             },
             "trade_date": {
@@ -199,14 +181,12 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Trade Date"
+              "default": null
             }
           },
           "required": [
             "table"
           ],
-          "title": "query_board_dataArguments",
           "type": "object"
         },
         "name": "query_board_data"
@@ -216,7 +196,6 @@
           "properties": {
             "limit": {
               "default": 100,
-              "title": "Limit",
               "type": "integer"
             },
             "section": {
@@ -228,8 +207,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Section"
+              "default": null
             },
             "status": {
               "anyOf": [
@@ -240,8 +218,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Status"
+              "default": null
             },
             "trade_date": {
               "anyOf": [
@@ -252,11 +229,9 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Trade Date"
+              "default": null
             }
           },
-          "title": "query_collection_logArguments",
           "type": "object"
         },
         "name": "query_collection_log"
@@ -273,8 +248,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Conclusion Type"
+              "default": null
             },
             "subject_code": {
               "anyOf": [
@@ -285,8 +259,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Subject Code"
+              "default": null
             },
             "subject_type": {
               "anyOf": [
@@ -297,8 +270,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Subject Type"
+              "default": null
             },
             "trade_date": {
               "anyOf": [
@@ -309,11 +281,9 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Trade Date"
+              "default": null
             }
           },
-          "title": "query_conclusionsArguments",
           "type": "object"
         },
         "name": "query_conclusions"
@@ -330,8 +300,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Days"
+              "default": null
             },
             "end": {
               "anyOf": [
@@ -342,8 +311,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "End"
+              "default": null
             },
             "start": {
               "anyOf": [
@@ -354,21 +322,51 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Start"
+              "default": null
             },
             "stock_code": {
-              "title": "Stock Code",
               "type": "string"
             }
           },
           "required": [
             "stock_code"
           ],
-          "title": "query_daily_qfqArguments",
           "type": "object"
         },
         "name": "query_daily_qfq"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "as_of_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "limit": {
+              "default": 8,
+              "type": "integer"
+            },
+            "statement": {
+              "default": "all",
+              "type": "string"
+            },
+            "stock_code": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "stock_code"
+          ],
+          "type": "object"
+        },
+        "name": "query_financials"
       },
       {
         "inputSchema": {
@@ -382,16 +380,13 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "End"
+              "default": null
             },
             "index_code": {
-              "title": "Index Code",
               "type": "string"
             },
             "limit": {
               "default": 120,
-              "title": "Limit",
               "type": "integer"
             },
             "start": {
@@ -403,14 +398,12 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Start"
+              "default": null
             }
           },
           "required": [
             "index_code"
           ],
-          "title": "query_index_dailyArguments",
           "type": "object"
         },
         "name": "query_index_daily"
@@ -427,12 +420,10 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "End"
+              "default": null
             },
             "limit": {
               "default": 20,
-              "title": "Limit",
               "type": "integer"
             },
             "start": {
@@ -444,8 +435,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Start"
+              "default": null
             },
             "subject_code": {
               "anyOf": [
@@ -456,8 +446,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Subject Code"
+              "default": null
             },
             "subject_type": {
               "anyOf": [
@@ -468,11 +457,9 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Subject Type"
+              "default": null
             }
           },
-          "title": "query_newsArguments",
           "type": "object"
         },
         "name": "query_news"
@@ -489,8 +476,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Aggregate"
+              "default": null
             },
             "limit": {
               "anyOf": [
@@ -501,12 +487,10 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Limit"
+              "default": null
             },
             "order": {
               "default": "desc",
-              "title": "Order",
               "type": "string"
             },
             "order_by": {
@@ -518,8 +502,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Order By"
+              "default": null
             },
             "stock_code": {
               "anyOf": [
@@ -530,8 +513,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Stock Code"
+              "default": null
             },
             "trade_date": {
               "anyOf": [
@@ -542,11 +524,9 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Trade Date"
+              "default": null
             }
           },
-          "title": "query_snapshotArguments",
           "type": "object"
         },
         "name": "query_snapshot"
@@ -563,12 +543,10 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Industry Code"
+              "default": null
             },
             "level": {
               "default": 1,
-              "title": "Level",
               "type": "integer"
             },
             "trade_date": {
@@ -580,11 +558,9 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "title": "Trade Date"
+              "default": null
             }
           },
-          "title": "query_sw_board_dailyArguments",
           "type": "object"
         },
         "name": "query_sw_board_daily"
@@ -592,23 +568,73 @@
       {
         "inputSchema": {
           "properties": {
+            "aggregate": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "end": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "limit": {
+              "default": 260,
+              "type": "integer"
+            },
+            "start": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "stock_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "type": "object"
+        },
+        "name": "query_weekly_qfq"
+      },
+      {
+        "inputSchema": {
+          "properties": {
             "conclusion_type": {
-              "title": "Conclusion Type",
               "type": "string"
             },
-            "payload": {
-              "title": "Payload"
-            },
+            "payload": {},
             "subject_code": {
-              "title": "Subject Code",
               "type": "string"
             },
             "subject_type": {
-              "title": "Subject Type",
               "type": "string"
             },
             "trade_date": {
-              "title": "Trade Date",
               "type": "string"
             }
           },
@@ -619,7 +645,6 @@
             "conclusion_type",
             "payload"
           ],
-          "title": "save_conclusionArguments",
           "type": "object"
         },
         "name": "save_conclusion"
