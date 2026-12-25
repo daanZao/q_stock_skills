@@ -118,3 +118,12 @@
   - `daily_source`/`comparisons`（`qstock_prod` 只读基线行与 `daily_row`；`exactly_4_standard_bars=false` 因 0 行）；
   - `assessment`/`verdict`（`probe_outcome="failed_availability_zero_rows"`、`bar_vs_daily_value_compare="not_executable_zero_bars"`、`blocks_T11=true`、`requires_spec_correction=true`）。
 - 本轮单会话单日单轮样本仅代表当次执行；不推断长期可用性、长期 TPS/最小间隔、并发上限或全市场性能；不因本报告改动产品代码/配置/业务库。
+
+---
+
+## 6. 补记（2026-12-25，官方文档确证根因 / Spec 纠偏输入）
+
+- 用户于 2026-12-25 提供 baostock 官方指数数据文档：https://baostock.com/mainContent?file=indexData.md ，明确说明「指数未提供分钟线数据」。
+- 与第 2 节实测（9/9 指数 `frequency=60` 查询 `status=ok` 但 0 行）一致：零行根因不是单日缺失或请求形态，而是 baostock 不提供指数分钟线数据；第 4 节「零行原因待下一轮探针区分」一项据此关闭。
+- 本轮探针的动作/租约/预算/只读事实与工件继续有效、不改写；被推翻的是「baostock 指数 60m 可得/可入库」这一实施前提。
+- T11 `index_minute60` 不得基于 baostock 实施；在替代源（需新研究/ADR/用户决策）或从本 Spec 移除范围（需用户决策）拍板前，#445/#446/#447/#448 保持阻断/OPEN；不把任何未验证字段/时刻/单位写成已验证。

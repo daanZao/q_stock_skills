@@ -359,3 +359,11 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
 - 个股 60 分钟线每日增量、个股 60m 全市场回填（#390）、ETF 分钟线、5/15/30 分钟线、月线、指数 qfq/pending 语义；盘中读取 60m。
 - 改写既有 `stock_daily_qfq`/`stock_weekly_qfq`/`stock_minute60_*` 写链、`close` 核心 section 契约（ADR 0029/0031）、`coverage` 默认七段、`morning` 结构；新增 `qfq_production_reset` 等清理范围。
 - 在本 Spec 分支/本票执行生产采集、生产回填、写业务库、改业务代码或新建实施票（实施票待 Spec 评审通过后按 §9 拆分）。
+
+## 15. Spec 纠偏记录（2026-12-25）
+
+- **被推翻的命题**：§4.3/§3.4 以 baostock 为 `index_minute60` 上游（假设指数 60m 可得并可经探针验证字段/4 根时刻/单位）。
+- **一手证据**：用户 2026-12-25 提供 baostock 官方指数文档 https://baostock.com/mainContent?file=indexData.md 明确「指数未提供分钟线数据」；与 T10P #438 实测 2026-12-25 九指数 `frequency=60` 9/9 `status=ok` 但 0 行一致（报告 `docs/research/2026-12-25-baostock-index-minute60-probe.md` 与 #438 评论）。
+- **已证实 / 已推翻 / 待验证**：已证实 baostock 不提供指数分钟线、指数 60m 无实测行；T10P 探针动作/租约/预算/只读事实仍有效；已交付票（T1–T10，39 表 / 39 CLI / 19 MCP）不受影响；字段值/4 根时刻/单位/`index_daily` 对拍未验证且不能由 baostock 验证。
+- **影响面**：#438（T10P 结论与报告已补充）、#445（T11 不得启动）、#446（T12）、#447（T13）、#448（T14 总校依赖全量）；未产生 `index_minute60` 的 DDL/适配器/代码/测试（当前仅在文档/规范/ADR 中提及）。
+- **未拍板选择（实施阻断，不静默选边）**：(a) 另立新研究/ADR/用户决策评估替代源（其他行情源指数分钟线）并另定契约；(b) 从本 Spec 当前范围移除 `index_minute60` 及 T11–T13，按已交付 39 表 / 39 CLI / 19 MCP 由 T14 按新范围收口。两者均需用户决策；此前 #445–#448 保留 OPEN 并写入阻断说明，不把未验证项写成已验证。
