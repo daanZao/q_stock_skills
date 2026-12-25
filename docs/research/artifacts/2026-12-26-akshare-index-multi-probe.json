@@ -1,0 +1,2255 @@
+{
+  "probe_round": "P1+P2a+P2b+B2 (2026-12-26 Asia/Shanghai)",
+  "requests": {
+    "first_run_started_at": "2026-12-26T07:30:23+08:00",
+    "first_run_finished_at": "2026-12-26T07:30:56+08:00",
+    "first_run_http_calls": 11,
+    "first_run_cap": 11,
+    "first_run_interval_s": 3.0,
+    "first_run_aborted": false,
+    "p1_retry_started_at": "2026-12-26T07:31:48+08:00",
+    "p1_retry_http_calls": 1,
+    "total_http_calls_this_round": 12,
+    "note": "first-run P1 fetch succeeded but local analysis had a bug; raw not persisted; one extra P1 retry request issued; all 12 HTTP calls HTTP 200; serial >=3s; no connection failures",
+    "calls_first_run": [
+      {
+        "seq": 1,
+        "started_at": "2026-12-26T07:30:23+08:00",
+        "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData",
+        "params": {
+          "symbol": "sh000001",
+          "scale": "1",
+          "ma": "no",
+          "datalen": "1970"
+        },
+        "final_url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData?symbol=sh000001&scale=1&ma=no&datalen=1970",
+        "status_code": 200,
+        "bytes": 295007,
+        "elapsed_s": 0.25,
+        "ok": true
+      },
+      {
+        "seq": 2,
+        "started_at": "2026-12-26T07:30:26+08:00",
+        "url": "http://stock.gtimg.cn/data/index.php",
+        "params": {
+          "appn": "detail",
+          "action": "data",
+          "c": "sh000001",
+          "p": "0"
+        },
+        "final_url": "https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=sh000001&p=0",
+        "status_code": 200,
+        "bytes": 0,
+        "elapsed_s": 0.235,
+        "ok": true
+      },
+      {
+        "seq": 3,
+        "started_at": "2026-12-26T07:30:29+08:00",
+        "url": "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_Bill.GetBillListCount",
+        "params": {
+          "symbol": "sh000001",
+          "num": "60",
+          "page": "1",
+          "sort": "ticktime",
+          "asc": "0",
+          "volume": "0",
+          "amount": "0",
+          "type": "0",
+          "day": "2026-12-24"
+        },
+        "final_url": "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_Bill.GetBillListCount?symbol=sh000001&num=60&page=1&sort=ticktime&asc=0&volume=0&amount=0&type=0&day=2026-12-24",
+        "status_code": 200,
+        "bytes": 3,
+        "elapsed_s": 0.286,
+        "ok": true
+      },
+      {
+        "seq": 4,
+        "started_at": "2026-12-26T07:30:33+08:00",
+        "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData",
+        "params": {
+          "symbol": "sz399001",
+          "scale": "60",
+          "ma": "no",
+          "datalen": "1970"
+        },
+        "final_url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData?symbol=sz399001&scale=60&ma=no&datalen=1970",
+        "status_code": 200,
+        "bytes": 306291,
+        "elapsed_s": 0.321,
+        "ok": true
+      },
+      {
+        "seq": 5,
+        "started_at": "2026-12-26T07:30:36+08:00",
+        "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData",
+        "params": {
+          "symbol": "sz399006",
+          "scale": "60",
+          "ma": "no",
+          "datalen": "1970"
+        },
+        "final_url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData?symbol=sz399006&scale=60&ma=no&datalen=1970",
+        "status_code": 200,
+        "bytes": 298742,
+        "elapsed_s": 0.273,
+        "ok": true
+      },
+      {
+        "seq": 6,
+        "started_at": "2026-12-26T07:30:39+08:00",
+        "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData",
+        "params": {
+          "symbol": "sh000300",
+          "scale": "60",
+          "ma": "no",
+          "datalen": "1970"
+        },
+        "final_url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData?symbol=sh000300&scale=60&ma=no&datalen=1970",
+        "status_code": 200,
+        "bytes": 298708,
+        "elapsed_s": 0.175,
+        "ok": true
+      },
+      {
+        "seq": 7,
+        "started_at": "2026-12-26T07:30:42+08:00",
+        "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData",
+        "params": {
+          "symbol": "sh000016",
+          "scale": "60",
+          "ma": "no",
+          "datalen": "1970"
+        },
+        "final_url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData?symbol=sh000016&scale=60&ma=no&datalen=1970",
+        "status_code": 200,
+        "bytes": 296716,
+        "elapsed_s": 0.213,
+        "ok": true
+      },
+      {
+        "seq": 8,
+        "started_at": "2026-12-26T07:30:46+08:00",
+        "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData",
+        "params": {
+          "symbol": "sh000905",
+          "scale": "60",
+          "ma": "no",
+          "datalen": "1970"
+        },
+        "final_url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData?symbol=sh000905&scale=60&ma=no&datalen=1970",
+        "status_code": 200,
+        "bytes": 298248,
+        "elapsed_s": 0.243,
+        "ok": true
+      },
+      {
+        "seq": 9,
+        "started_at": "2026-12-26T07:30:49+08:00",
+        "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData",
+        "params": {
+          "symbol": "sh000688",
+          "scale": "60",
+          "ma": "no",
+          "datalen": "1970"
+        },
+        "final_url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData?symbol=sh000688&scale=60&ma=no&datalen=1970",
+        "status_code": 200,
+        "bytes": 294026,
+        "elapsed_s": 0.298,
+        "ok": true
+      },
+      {
+        "seq": 10,
+        "started_at": "2026-12-26T07:30:52+08:00",
+        "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData",
+        "params": {
+          "symbol": "sh000852",
+          "scale": "60",
+          "ma": "no",
+          "datalen": "1970"
+        },
+        "final_url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData?symbol=sh000852&scale=60&ma=no&datalen=1970",
+        "status_code": 200,
+        "bytes": 298593,
+        "elapsed_s": 0.237,
+        "ok": true
+      },
+      {
+        "seq": 11,
+        "started_at": "2026-12-26T07:30:55+08:00",
+        "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData",
+        "params": {
+          "symbol": "sh000680",
+          "scale": "60",
+          "ma": "no",
+          "datalen": "1970"
+        },
+        "final_url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData?symbol=sh000680&scale=60&ma=no&datalen=1970",
+        "status_code": 200,
+        "bytes": 283372,
+        "elapsed_s": 0.251,
+        "ok": true
+      }
+    ],
+    "calls_p1_retry": [
+      {
+        "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData",
+        "params": {
+          "symbol": "sh000001",
+          "scale": "1",
+          "ma": "no",
+          "datalen": "1970"
+        },
+        "status_code": 200,
+        "bytes": 295007,
+        "elapsed_s": 0.313
+      }
+    ]
+  },
+  "P1": {
+    "started_at": "2026-12-26T07:31:48+08:00",
+    "http_calls": [
+      {
+        "url": "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData",
+        "params": {
+          "symbol": "sh000001",
+          "scale": "1",
+          "ma": "no",
+          "datalen": "1970"
+        },
+        "status_code": 200,
+        "bytes": 295007,
+        "elapsed_s": 0.313
+      }
+    ],
+    "elapsed_s": 0.322,
+    "rows": 1970,
+    "columns": [
+      "day",
+      "open",
+      "high",
+      "low",
+      "close",
+      "volume",
+      "amount"
+    ],
+    "empty": false,
+    "day_first": "2026-12-15 14:02:00",
+    "day_last": "2026-12-25 15:00:00",
+    "earliest_trade_date": "20261215",
+    "latest_trade_date": "20261225",
+    "days_total": 9,
+    "count_distribution": {
+      "58": 1,
+      "239": 8
+    },
+    "days_counts_tail": {
+      "20261216": 239,
+      "20261217": 239,
+      "20261218": 239,
+      "20261221": 239,
+      "20261222": 239,
+      "20261223": 239,
+      "20261224": 239,
+      "20261225": 239
+    },
+    "days_counts_head": {
+      "20261215": 58,
+      "20261216": 239,
+      "20261217": 239
+    },
+    "time_parts": [
+      "09:31:00",
+      "09:32:00",
+      "09:33:00",
+      "09:34:00",
+      "09:35:00",
+      "09:36:00",
+      "09:37:00",
+      "09:38:00",
+      "09:39:00",
+      "09:40:00",
+      "09:41:00",
+      "09:42:00",
+      "09:43:00",
+      "09:44:00",
+      "09:45:00",
+      "09:46:00",
+      "09:47:00",
+      "09:48:00",
+      "09:49:00",
+      "09:50:00",
+      "09:51:00",
+      "09:52:00",
+      "09:53:00",
+      "09:54:00",
+      "09:55:00",
+      "09:56:00",
+      "09:57:00",
+      "09:58:00",
+      "09:59:00",
+      "10:00:00",
+      "10:01:00",
+      "10:02:00",
+      "10:03:00",
+      "10:04:00",
+      "10:05:00",
+      "10:06:00",
+      "10:07:00",
+      "10:08:00",
+      "10:09:00",
+      "10:10:00",
+      "10:11:00",
+      "10:12:00",
+      "10:13:00",
+      "10:14:00",
+      "10:15:00",
+      "10:16:00",
+      "10:17:00",
+      "10:18:00",
+      "10:19:00",
+      "10:20:00",
+      "10:21:00",
+      "10:22:00",
+      "10:23:00",
+      "10:24:00",
+      "10:25:00",
+      "10:26:00",
+      "10:27:00",
+      "10:28:00",
+      "10:29:00",
+      "10:30:00",
+      "10:31:00",
+      "10:32:00",
+      "10:33:00",
+      "10:34:00",
+      "10:35:00",
+      "10:36:00",
+      "10:37:00",
+      "10:38:00",
+      "10:39:00",
+      "10:40:00",
+      "10:41:00",
+      "10:42:00",
+      "10:43:00",
+      "10:44:00",
+      "10:45:00",
+      "10:46:00",
+      "10:47:00",
+      "10:48:00",
+      "10:49:00",
+      "10:50:00",
+      "10:51:00",
+      "10:52:00",
+      "10:53:00",
+      "10:54:00",
+      "10:55:00",
+      "10:56:00",
+      "10:57:00",
+      "10:58:00",
+      "10:59:00",
+      "11:00:00",
+      "11:01:00",
+      "11:02:00",
+      "11:03:00",
+      "11:04:00",
+      "11:05:00",
+      "11:06:00",
+      "11:07:00",
+      "11:08:00",
+      "11:09:00",
+      "11:10:00",
+      "11:11:00",
+      "11:12:00",
+      "11:13:00",
+      "11:14:00",
+      "11:15:00",
+      "11:16:00",
+      "11:17:00",
+      "11:18:00",
+      "11:19:00",
+      "11:20:00",
+      "11:21:00",
+      "11:22:00",
+      "11:23:00",
+      "11:24:00",
+      "11:25:00",
+      "11:26:00",
+      "11:27:00",
+      "11:28:00",
+      "11:29:00",
+      "11:30:00",
+      "13:01:00",
+      "13:02:00",
+      "13:03:00",
+      "13:04:00",
+      "13:05:00",
+      "13:06:00",
+      "13:07:00",
+      "13:08:00",
+      "13:09:00",
+      "13:10:00",
+      "13:11:00",
+      "13:12:00",
+      "13:13:00",
+      "13:14:00",
+      "13:15:00",
+      "13:16:00",
+      "13:17:00",
+      "13:18:00",
+      "13:19:00",
+      "13:20:00",
+      "13:21:00",
+      "13:22:00",
+      "13:23:00",
+      "13:24:00",
+      "13:25:00",
+      "13:26:00",
+      "13:27:00",
+      "13:28:00",
+      "13:29:00",
+      "13:30:00",
+      "13:31:00",
+      "13:32:00",
+      "13:33:00",
+      "13:34:00",
+      "13:35:00",
+      "13:36:00",
+      "13:37:00",
+      "13:38:00",
+      "13:39:00",
+      "13:40:00",
+      "13:41:00",
+      "13:42:00",
+      "13:43:00",
+      "13:44:00",
+      "13:45:00",
+      "13:46:00",
+      "13:47:00",
+      "13:48:00",
+      "13:49:00",
+      "13:50:00",
+      "13:51:00",
+      "13:52:00",
+      "13:53:00",
+      "13:54:00",
+      "13:55:00",
+      "13:56:00",
+      "13:57:00",
+      "13:58:00",
+      "13:59:00",
+      "14:00:00",
+      "14:01:00",
+      "14:02:00",
+      "14:03:00",
+      "14:04:00",
+      "14:05:00",
+      "14:06:00",
+      "14:07:00",
+      "14:08:00",
+      "14:09:00",
+      "14:10:00",
+      "14:11:00",
+      "14:12:00",
+      "14:13:00",
+      "14:14:00",
+      "14:15:00",
+      "14:16:00",
+      "14:17:00",
+      "14:18:00",
+      "14:19:00",
+      "14:20:00",
+      "14:21:00",
+      "14:22:00",
+      "14:23:00",
+      "14:24:00",
+      "14:25:00",
+      "14:26:00",
+      "14:27:00",
+      "14:28:00",
+      "14:29:00",
+      "14:30:00",
+      "14:31:00",
+      "14:32:00",
+      "14:33:00",
+      "14:34:00",
+      "14:35:00",
+      "14:36:00",
+      "14:37:00",
+      "14:38:00",
+      "14:39:00",
+      "14:40:00",
+      "14:41:00",
+      "14:42:00",
+      "14:43:00",
+      "14:44:00",
+      "14:45:00",
+      "14:46:00",
+      "14:47:00",
+      "14:48:00",
+      "14:49:00",
+      "14:50:00",
+      "14:51:00",
+      "14:52:00",
+      "14:53:00",
+      "14:54:00",
+      "14:55:00",
+      "14:56:00",
+      "14:57:00",
+      "14:58:00",
+      "15:00:00"
+    ],
+    "latest_day_times_first_last": {
+      "first": [
+        "09:31:00",
+        "09:32:00",
+        "09:33:00",
+        "09:34:00",
+        "09:35:00"
+      ],
+      "last": [
+        "14:55:00",
+        "14:56:00",
+        "14:57:00",
+        "14:58:00",
+        "15:00:00"
+      ],
+      "count": 239
+    },
+    "aggregate_1m_to_60m": {
+      "20261224": {
+        "rows_1m": 239,
+        "first_day_time": "2026-12-24 09:31:00",
+        "last_day_time": "2026-12-24 15:00:00",
+        "agg": {
+          "1030": {
+            "rows": 60,
+            "first_time": "09:31:00",
+            "last_time": "10:30:00",
+            "open": 3578.349,
+            "high": 3579.777,
+            "low": 3568.723,
+            "close": 3571.558,
+            "volume": 17021105700.0,
+            "amount": 231145160704.0
+          },
+          "1130": {
+            "rows": 60,
+            "first_time": "10:31:00",
+            "last_time": "11:30:00",
+            "open": 3571.893,
+            "high": 3586.272,
+            "low": 3568.085,
+            "close": 3574.93,
+            "volume": 7235312300.0,
+            "amount": 114340708352.0
+          },
+          "1400": {
+            "rows": 60,
+            "first_time": "13:01:00",
+            "last_time": "14:00:00",
+            "open": 3575.219,
+            "high": 3580.639,
+            "low": 3571.74,
+            "close": 3576.799,
+            "volume": 6293925200.0,
+            "amount": 85642149888.0
+          },
+          "1500": {
+            "rows": 59,
+            "first_time": "14:01:00",
+            "last_time": "15:00:00",
+            "open": 3576.994,
+            "high": 3583.724,
+            "low": 3573.337,
+            "close": 3583.724,
+            "volume": 7526214300.0,
+            "amount": 109241171968.0
+          }
+        },
+        "compare_vs_period60_b1": {
+          "1030": {
+            "agg_rows": 60,
+            "open_diff": 0.0,
+            "close_diff": 0.0,
+            "high_diff": 0.0,
+            "low_diff": 0.0,
+            "volume_diff": 0.0,
+            "amount_diff": 0.0
+          },
+          "1130": {
+            "agg_rows": 60,
+            "open_diff": 0.0,
+            "close_diff": 0.0,
+            "high_diff": 0.0,
+            "low_diff": 0.0,
+            "volume_diff": 0.0,
+            "amount_diff": 0.0
+          },
+          "1400": {
+            "agg_rows": 60,
+            "open_diff": 0.0,
+            "close_diff": 0.0,
+            "high_diff": 0.0,
+            "low_diff": 0.0,
+            "volume_diff": 0.0,
+            "amount_diff": 0.0
+          },
+          "1500": {
+            "agg_rows": 59,
+            "open_diff": 0.0,
+            "close_diff": 0.0,
+            "high_diff": 0.0,
+            "low_diff": 0.0,
+            "volume_diff": 0.0,
+            "amount_diff": 0.0
+          }
+        }
+      },
+      "20261225": {
+        "rows_1m": 239,
+        "first_day_time": "2026-12-25 09:31:00",
+        "last_day_time": "2026-12-25 15:00:00",
+        "agg": {
+          "1030": {
+            "rows": 60,
+            "first_time": "09:31:00",
+            "last_time": "10:30:00",
+            "open": 3577.831,
+            "high": 3600.393,
+            "low": 3576.599,
+            "close": 3578.289,
+            "volume": 17778770500.0,
+            "amount": 247752802304.0
+          },
+          "1130": {
+            "rows": 60,
+            "first_time": "10:31:00",
+            "last_time": "11:30:00",
+            "open": 3578.555,
+            "high": 3580.26,
+            "low": 3568.367,
+            "close": 3568.507,
+            "volume": 6223642200.0,
+            "amount": 95488491520.0
+          },
+          "1400": {
+            "rows": 60,
+            "first_time": "13:01:00",
+            "last_time": "14:00:00",
+            "open": 3567.36,
+            "high": 3572.353,
+            "low": 3555.592,
+            "close": 3565.573,
+            "volume": 6779177500.0,
+            "amount": 97480769536.0
+          },
+          "1500": {
+            "rows": 59,
+            "first_time": "14:01:00",
+            "last_time": "15:00:00",
+            "open": 3565.382,
+            "high": 3571.754,
+            "low": 3557.737,
+            "close": 3557.737,
+            "volume": 7844608400.0,
+            "amount": 115664224256.0
+          }
+        },
+        "compare_vs_period60_b1": {
+          "1030": {
+            "agg_rows": 60,
+            "open_diff": 0.0,
+            "close_diff": 0.0,
+            "high_diff": 0.0,
+            "low_diff": 0.0,
+            "volume_diff": 0.0,
+            "amount_diff": 0.0
+          },
+          "1130": {
+            "agg_rows": 60,
+            "open_diff": 0.0,
+            "close_diff": 0.0,
+            "high_diff": 0.0,
+            "low_diff": 0.0,
+            "volume_diff": 0.0,
+            "amount_diff": 0.0
+          },
+          "1400": {
+            "agg_rows": 60,
+            "open_diff": 0.0,
+            "close_diff": 0.0,
+            "high_diff": 0.0,
+            "low_diff": 0.0,
+            "volume_diff": 0.0,
+            "amount_diff": 0.0
+          },
+          "1500": {
+            "agg_rows": 59,
+            "open_diff": 0.0,
+            "close_diff": 0.0,
+            "high_diff": 0.0,
+            "low_diff": 0.0,
+            "volume_diff": 0.0,
+            "amount_diff": 0.0
+          }
+        }
+      }
+    }
+  },
+  "B2": {
+    "399001": {
+      "symbol": "sz399001",
+      "name": "深证成指",
+      "rows": 1970,
+      "columns": [
+        "day",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount"
+      ],
+      "empty": false,
+      "day_first": "2024-12-16 14:00:00",
+      "day_last": "2026-12-25 15:00:00",
+      "earliest_trade_date": "20241216",
+      "latest_trade_date": "20261225",
+      "days_total": 493,
+      "days_with_4_bars": 492,
+      "days_not_4": {
+        "20241216": 2
+      },
+      "time_parts_unique_first30": [
+        "10:30:00",
+        "11:30:00",
+        "14:00:00",
+        "15:00:00"
+      ],
+      "time_parts_count": 4,
+      "targets": {
+        "20261224": {
+          "rows": 4,
+          "times": [
+            "10:30:00",
+            "11:30:00",
+            "14:00:00",
+            "15:00:00"
+          ],
+          "sum_open": 41896.607,
+          "sum_high": 42040.597,
+          "sum_low": 41794.42,
+          "sum_close": 41894.213,
+          "sum_volume": 13874170663.0,
+          "sum_amount": 306538643456.0,
+          "first_open": "10480.316",
+          "last_close": "10478.057",
+          "rows_detail": [
+            {
+              "day": "2026-12-24 10:30:00",
+              "open": "10480.316",
+              "high": "10494.346",
+              "low": "10442.429",
+              "close": "10485.595",
+              "volume": "5929954671",
+              "amount": "132097482752.0000",
+              "trade_date": "20261224",
+              "time_part": "10:30:00"
+            },
+            {
+              "day": "2026-12-24 11:30:00",
+              "open": "10484.969",
+              "high": "10556.885",
+              "low": "10455.794",
+              "close": "10458.791",
+              "volume": "2865545434",
+              "amount": "68215316480.0000",
+              "trade_date": "20261224",
+              "time_part": "11:30:00"
+            },
+            {
+              "day": "2026-12-24 14:00:00",
+              "open": "10459.343",
+              "high": "10498.695",
+              "low": "10439.160",
+              "close": "10471.770",
+              "volume": "2218292937",
+              "amount": "48866328576.0000",
+              "trade_date": "20261224",
+              "time_part": "14:00:00"
+            },
+            {
+              "day": "2026-12-24 15:00:00",
+              "open": "10471.979",
+              "high": "10490.671",
+              "low": "10457.037",
+              "close": "10478.057",
+              "volume": "2860377621",
+              "amount": "57359515648.0000",
+              "trade_date": "20261224",
+              "time_part": "15:00:00"
+            }
+          ]
+        }
+      },
+      "elapsed_s": 3.327,
+      "compare_to_daily_20261224": {}
+    },
+    "399006": {
+      "symbol": "sz399006",
+      "name": "创业板指",
+      "rows": 1970,
+      "columns": [
+        "day",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount"
+      ],
+      "empty": false,
+      "day_first": "2024-12-16 14:00:00",
+      "day_last": "2026-12-25 15:00:00",
+      "earliest_trade_date": "20241216",
+      "latest_trade_date": "20261225",
+      "days_total": 493,
+      "days_with_4_bars": 492,
+      "days_not_4": {
+        "20241216": 2
+      },
+      "time_parts_unique_first30": [
+        "10:30:00",
+        "11:30:00",
+        "14:00:00",
+        "15:00:00"
+      ],
+      "time_parts_count": 4,
+      "targets": {
+        "20261224": {
+          "rows": 4,
+          "times": [
+            "10:30:00",
+            "11:30:00",
+            "14:00:00",
+            "15:00:00"
+          ],
+          "sum_open": 8946.505000000001,
+          "sum_high": 8994.779,
+          "sum_low": 8911.914,
+          "sum_close": 8945.712,
+          "sum_volume": 13376537289.0,
+          "sum_amount": 297556639744.0,
+          "first_open": "2238.530",
+          "last_close": "2238.043",
+          "rows_detail": [
+            {
+              "day": "2026-12-24 10:30:00",
+              "open": "2238.530",
+              "high": "2245.458",
+              "low": "2227.135",
+              "close": "2241.585",
+              "volume": "5819592344",
+              "amount": "129770643456.0000",
+              "trade_date": "20261224",
+              "time_part": "10:30:00"
+            },
+            {
+              "day": "2026-12-24 11:30:00",
+              "open": "2241.495",
+              "high": "2259.641",
+              "low": "2229.494",
+              "close": "2229.494",
+              "volume": "2811512844",
+              "amount": "66119262208.0000",
+              "trade_date": "20261224",
+              "time_part": "11:30:00"
+            },
+            {
+              "day": "2026-12-24 14:00:00",
+              "open": "2229.767",
+              "high": "2248.345",
+              "low": "2224.057",
+              "close": "2236.590",
+              "volume": "2013996266",
+              "amount": "45523992576.0000",
+              "trade_date": "20261224",
+              "time_part": "14:00:00"
+            },
+            {
+              "day": "2026-12-24 15:00:00",
+              "open": "2236.713",
+              "high": "2241.335",
+              "low": "2231.228",
+              "close": "2238.043",
+              "volume": "2731435835",
+              "amount": "56142741504.0000",
+              "trade_date": "20261224",
+              "time_part": "15:00:00"
+            }
+          ]
+        }
+      },
+      "elapsed_s": 3.268,
+      "compare_to_daily_20261224": {}
+    },
+    "000300": {
+      "symbol": "sh000300",
+      "name": "沪深300",
+      "rows": 1970,
+      "columns": [
+        "day",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount"
+      ],
+      "empty": false,
+      "day_first": "2024-12-16 14:00:00",
+      "day_last": "2026-12-25 15:00:00",
+      "earliest_trade_date": "20241216",
+      "latest_trade_date": "20261225",
+      "days_total": 493,
+      "days_with_4_bars": 492,
+      "days_not_4": {
+        "20241216": 2
+      },
+      "time_parts_unique_first30": [
+        "10:30:00",
+        "11:30:00",
+        "14:00:00",
+        "15:00:00"
+      ],
+      "time_parts_count": 4,
+      "targets": {
+        "20261224": {
+          "rows": 4,
+          "times": [
+            "10:30:00",
+            "11:30:00",
+            "14:00:00",
+            "15:00:00"
+          ],
+          "sum_open": 15696.008,
+          "sum_high": 15726.545,
+          "sum_low": 15666.009,
+          "sum_close": 15691.46,
+          "sum_volume": 12737079700.0,
+          "sum_amount": 311025893376.0,
+          "first_open": "3933.499",
+          "last_close": "3929.497",
+          "rows_detail": [
+            {
+              "day": "2026-12-24 10:30:00",
+              "open": "3933.499",
+              "high": "3935.660",
+              "low": "3917.825",
+              "close": "3920.887",
+              "volume": "4997877200",
+              "amount": "122669940736.0000",
+              "trade_date": "20261224",
+              "time_part": "10:30:00"
+            },
+            {
+              "day": "2026-12-24 11:30:00",
+              "open": "3921.141",
+              "high": "3936.956",
+              "low": "3916.000",
+              "close": "3921.384",
+              "volume": "2742954500",
+              "amount": "70676840448.0000",
+              "trade_date": "20261224",
+              "time_part": "11:30:00"
+            },
+            {
+              "day": "2026-12-24 14:00:00",
+              "open": "3921.702",
+              "high": "3924.386",
+              "low": "3915.144",
+              "close": "3919.692",
+              "volume": "2087232200",
+              "amount": "51685883904.0000",
+              "trade_date": "20261224",
+              "time_part": "14:00:00"
+            },
+            {
+              "day": "2026-12-24 15:00:00",
+              "open": "3919.666",
+              "high": "3929.543",
+              "low": "3917.040",
+              "close": "3929.497",
+              "volume": "2909015800",
+              "amount": "65993228288.0000",
+              "trade_date": "20261224",
+              "time_part": "15:00:00"
+            }
+          ]
+        }
+      },
+      "elapsed_s": 3.173,
+      "compare_to_daily_20261224": {}
+    },
+    "000016": {
+      "symbol": "sh000016",
+      "name": "上证50",
+      "rows": 1970,
+      "columns": [
+        "day",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount"
+      ],
+      "empty": false,
+      "day_first": "2024-12-16 14:00:00",
+      "day_last": "2026-12-25 15:00:00",
+      "earliest_trade_date": "20241216",
+      "latest_trade_date": "20261225",
+      "days_total": 493,
+      "days_with_4_bars": 492,
+      "days_not_4": {
+        "20241216": 2
+      },
+      "time_parts_unique_first30": [
+        "10:30:00",
+        "11:30:00",
+        "14:00:00",
+        "15:00:00"
+      ],
+      "time_parts_count": 4,
+      "targets": {
+        "20261224": {
+          "rows": 4,
+          "times": [
+            "10:30:00",
+            "11:30:00",
+            "14:00:00",
+            "15:00:00"
+          ],
+          "sum_open": 11011.43,
+          "sum_high": 11031.204,
+          "sum_low": 10987.948,
+          "sum_close": 11008.061,
+          "sum_volume": 2876622900.0,
+          "sum_amount": 87230627840.0,
+          "first_open": "2762.130",
+          "last_close": "2759.217",
+          "rows_detail": [
+            {
+              "day": "2026-12-24 10:30:00",
+              "open": "2762.130",
+              "high": "2765.293",
+              "low": "2747.953",
+              "close": "2749.002",
+              "volume": "1124444500",
+              "amount": "32871866368.0000",
+              "trade_date": "20261224",
+              "time_part": "10:30:00"
+            },
+            {
+              "day": "2026-12-24 11:30:00",
+              "open": "2749.182",
+              "high": "2755.035",
+              "low": "2746.763",
+              "close": "2750.679",
+              "volume": "551385200",
+              "amount": "18200162304.0000",
+              "trade_date": "20261224",
+              "time_part": "11:30:00"
+            },
+            {
+              "day": "2026-12-24 14:00:00",
+              "open": "2750.946",
+              "high": "2751.659",
+              "low": "2745.390",
+              "close": "2749.163",
+              "volume": "473332200",
+              "amount": "14922612736.0000",
+              "trade_date": "20261224",
+              "time_part": "14:00:00"
+            },
+            {
+              "day": "2026-12-24 15:00:00",
+              "open": "2749.172",
+              "high": "2759.217",
+              "low": "2747.842",
+              "close": "2759.217",
+              "volume": "727461000",
+              "amount": "21235986432.0000",
+              "trade_date": "20261224",
+              "time_part": "15:00:00"
+            }
+          ]
+        }
+      },
+      "elapsed_s": 3.208,
+      "compare_to_daily_20261224": {}
+    },
+    "000905": {
+      "symbol": "sh000905",
+      "name": "中证500",
+      "rows": 1970,
+      "columns": [
+        "day",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount"
+      ],
+      "empty": false,
+      "day_first": "2024-12-16 14:00:00",
+      "day_last": "2026-12-25 15:00:00",
+      "earliest_trade_date": "20241216",
+      "latest_trade_date": "20261225",
+      "days_total": 493,
+      "days_with_4_bars": 492,
+      "days_not_4": {
+        "20241216": 2
+      },
+      "time_parts_unique_first30": [
+        "10:30:00",
+        "11:30:00",
+        "14:00:00",
+        "15:00:00"
+      ],
+      "time_parts_count": 4,
+      "targets": {
+        "20261224": {
+          "rows": 4,
+          "times": [
+            "10:30:00",
+            "11:30:00",
+            "14:00:00",
+            "15:00:00"
+          ],
+          "sum_open": 25608.537,
+          "sum_high": 25705.396999999997,
+          "sum_low": 25553.958,
+          "sum_close": 25624.364999999998,
+          "sum_volume": 12249133900.0,
+          "sum_amount": 195938795520.0,
+          "first_open": "6396.545",
+          "last_close": "6411.653",
+          "rows_detail": [
+            {
+              "day": "2026-12-24 10:30:00",
+              "open": "6396.545",
+              "high": "6409.362",
+              "low": "6374.495",
+              "close": "6404.027",
+              "volume": "5641302800",
+              "amount": "86562136064.0000",
+              "trade_date": "20261224",
+              "time_part": "10:30:00"
+            },
+            {
+              "day": "2026-12-24 11:30:00",
+              "open": "6403.661",
+              "high": "6453.494",
+              "low": "6388.929",
+              "close": "6399.302",
+              "volume": "2292992000",
+              "amount": "41166315520.0000",
+              "trade_date": "20261224",
+              "time_part": "11:30:00"
+            },
+            {
+              "day": "2026-12-24 14:00:00",
+              "open": "6399.080",
+              "high": "6420.525",
+              "low": "6388.963",
+              "close": "6409.383",
+              "volume": "1996994400",
+              "amount": "30303830016.0000",
+              "trade_date": "20261224",
+              "time_part": "14:00:00"
+            },
+            {
+              "day": "2026-12-24 15:00:00",
+              "open": "6409.251",
+              "high": "6422.016",
+              "low": "6401.571",
+              "close": "6411.653",
+              "volume": "2317844700",
+              "amount": "37906513920.0000",
+              "trade_date": "20261224",
+              "time_part": "15:00:00"
+            }
+          ]
+        }
+      },
+      "elapsed_s": 3.24,
+      "compare_to_daily_20261224": {}
+    },
+    "000688": {
+      "symbol": "sh000688",
+      "name": "科创50",
+      "rows": 1970,
+      "columns": [
+        "day",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount"
+      ],
+      "empty": false,
+      "day_first": "2024-12-16 14:00:00",
+      "day_last": "2026-12-25 15:00:00",
+      "earliest_trade_date": "20241216",
+      "latest_trade_date": "20261225",
+      "days_total": 493,
+      "days_with_4_bars": 492,
+      "days_not_4": {
+        "20241216": 2
+      },
+      "time_parts_unique_first30": [
+        "10:30:00",
+        "11:30:00",
+        "14:00:00",
+        "15:00:00"
+      ],
+      "time_parts_count": 4,
+      "targets": {
+        "20261224": {
+          "rows": 4,
+          "times": [
+            "10:30:00",
+            "11:30:00",
+            "14:00:00",
+            "15:00:00"
+          ],
+          "sum_open": 4993.022,
+          "sum_high": 5041.7119999999995,
+          "sum_low": 4959.984,
+          "sum_close": 5006.892,
+          "sum_volume": 929919200.0,
+          "sum_amount": 73070256128.0,
+          "first_open": "1249.395",
+          "last_close": "1263.059",
+          "rows_detail": [
+            {
+              "day": "2026-12-24 10:30:00",
+              "open": "1249.395",
+              "high": "1250.513",
+              "low": "1233.848",
+              "close": "1246.419",
+              "volume": "288728100",
+              "amount": "25161375744.0000",
+              "trade_date": "20261224",
+              "time_part": "10:30:00"
+            },
+            {
+              "day": "2026-12-24 11:30:00",
+              "open": "1246.685",
+              "high": "1266.040",
+              "low": "1238.686",
+              "close": "1247.585",
+              "volume": "237700200",
+              "amount": "17656975360.0000",
+              "trade_date": "20261224",
+              "time_part": "11:30:00"
+            },
+            {
+              "day": "2026-12-24 14:00:00",
+              "open": "1247.209",
+              "high": "1258.680",
+              "low": "1240.837",
+              "close": "1249.829",
+              "volume": "165514600",
+              "amount": "12780433408.0000",
+              "trade_date": "20261224",
+              "time_part": "14:00:00"
+            },
+            {
+              "day": "2026-12-24 15:00:00",
+              "open": "1249.733",
+              "high": "1266.479",
+              "low": "1246.613",
+              "close": "1263.059",
+              "volume": "237976300",
+              "amount": "17471471616.0000",
+              "trade_date": "20261224",
+              "time_part": "15:00:00"
+            }
+          ]
+        }
+      },
+      "elapsed_s": 3.294,
+      "compare_to_daily_20261224": {}
+    },
+    "000852": {
+      "symbol": "sh000852",
+      "name": "中证1000",
+      "rows": 1970,
+      "columns": [
+        "day",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount"
+      ],
+      "empty": false,
+      "day_first": "2024-12-16 14:00:00",
+      "day_last": "2026-12-25 15:00:00",
+      "earliest_trade_date": "20241216",
+      "latest_trade_date": "20261225",
+      "days_total": 493,
+      "days_with_4_bars": 492,
+      "days_not_4": {
+        "20241216": 2
+      },
+      "time_parts_unique_first30": [
+        "10:30:00",
+        "11:30:00",
+        "14:00:00",
+        "15:00:00"
+      ],
+      "time_parts_count": 4,
+      "targets": {
+        "20261224": {
+          "rows": 4,
+          "times": [
+            "10:30:00",
+            "11:30:00",
+            "14:00:00",
+            "15:00:00"
+          ],
+          "sum_open": 24168.322,
+          "sum_high": 24303.822,
+          "sum_low": 24106.953,
+          "sum_close": 24214.963,
+          "sum_volume": 16963568300.0,
+          "sum_amount": 250979860480.0,
+          "first_open": "6016.338",
+          "last_close": "6064.371",
+          "rows_detail": [
+            {
+              "day": "2026-12-24 10:30:00",
+              "open": "6016.338",
+              "high": "6046.211",
+              "low": "5998.507",
+              "close": "6045.727",
+              "volume": "7657884800",
+              "amount": "113500250112.0000",
+              "trade_date": "20261224",
+              "time_part": "10:30:00"
+            },
+            {
+              "day": "2026-12-24 11:30:00",
+              "open": "6046.217",
+              "high": "6100.742",
+              "low": "6026.205",
+              "close": "6037.216",
+              "volume": "3375952500",
+              "amount": "51793125376.0000",
+              "trade_date": "20261224",
+              "time_part": "11:30:00"
+            },
+            {
+              "day": "2026-12-24 14:00:00",
+              "open": "6038.083",
+              "high": "6082.577",
+              "low": "6028.201",
+              "close": "6067.649",
+              "volume": "2702700900",
+              "amount": "39180173312.0000",
+              "trade_date": "20261224",
+              "time_part": "14:00:00"
+            },
+            {
+              "day": "2026-12-24 15:00:00",
+              "open": "6067.684",
+              "high": "6074.292",
+              "low": "6054.040",
+              "close": "6064.371",
+              "volume": "3227030100",
+              "amount": "46506311680.0000",
+              "trade_date": "20261224",
+              "time_part": "15:00:00"
+            }
+          ]
+        }
+      },
+      "elapsed_s": 3.235,
+      "compare_to_daily_20261224": {}
+    },
+    "000680": {
+      "symbol": "sh000680",
+      "name": "科创综指",
+      "rows": 1876,
+      "columns": [
+        "day",
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "amount"
+      ],
+      "empty": false,
+      "day_first": "2025-01-20 10:30:00",
+      "day_last": "2026-12-25 15:00:00",
+      "earliest_trade_date": "20250120",
+      "latest_trade_date": "20261225",
+      "days_total": 469,
+      "days_with_4_bars": 469,
+      "days_not_4": {},
+      "time_parts_unique_first30": [
+        "10:30:00",
+        "11:30:00",
+        "14:00:00",
+        "15:00:00"
+      ],
+      "time_parts_count": 4,
+      "targets": {
+        "20261224": {
+          "rows": 4,
+          "times": [
+            "10:30:00",
+            "11:30:00",
+            "14:00:00",
+            "15:00:00"
+          ],
+          "sum_open": 5792.681,
+          "sum_high": 5842.1990000000005,
+          "sum_low": 5766.481,
+          "sum_close": 5810.791,
+          "sum_volume": 3586782700.0,
+          "sum_amount": 184349868032.0,
+          "first_open": "1441.573",
+          "last_close": "1459.620",
+          "rows_detail": [
+            {
+              "day": "2026-12-24 10:30:00",
+              "open": "1441.573",
+              "high": "1451.991",
+              "low": "1432.955",
+              "close": "1451.767",
+              "volume": "1427489200",
+              "amount": "74514096128.0000",
+              "trade_date": "20261224",
+              "time_part": "10:30:00"
+            },
+            {
+              "day": "2026-12-24 11:30:00",
+              "open": "1451.995",
+              "high": "1470.448",
+              "low": "1443.479",
+              "close": "1447.724",
+              "volume": "852619800",
+              "amount": "43525627904.0000",
+              "trade_date": "20261224",
+              "time_part": "11:30:00"
+            },
+            {
+              "day": "2026-12-24 14:00:00",
+              "open": "1447.484",
+              "high": "1457.724",
+              "low": "1441.926",
+              "close": "1451.680",
+              "volume": "589407100",
+              "amount": "30391287808.0000",
+              "trade_date": "20261224",
+              "time_part": "14:00:00"
+            },
+            {
+              "day": "2026-12-24 15:00:00",
+              "open": "1451.629",
+              "high": "1462.036",
+              "low": "1448.121",
+              "close": "1459.620",
+              "volume": "717266600",
+              "amount": "35918856192.0000",
+              "trade_date": "20261224",
+              "time_part": "15:00:00"
+            }
+          ]
+        }
+      },
+      "elapsed_s": 3.252,
+      "compare_to_daily_20261224": {}
+    }
+  },
+  "daily_baseline": {
+    "rows": [
+      {
+        "index_code": "000001",
+        "trade_date": "20261224",
+        "open": 3578.35,
+        "high": 3586.27,
+        "low": 3568.09,
+        "close": 3583.72,
+        "volume": 38076557500,
+        "amount": 54036917.88,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000001",
+        "trade_date": "20261225",
+        "open": 3577.83,
+        "high": 3600.39,
+        "low": 3555.59,
+        "close": 3557.74,
+        "volume": 38626198600,
+        "amount": 55638629.76,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000016",
+        "trade_date": "20261224",
+        "open": 2762.13,
+        "high": 2765.29,
+        "low": 2745.39,
+        "close": 2759.22,
+        "volume": 2876622900,
+        "amount": 8723062.8,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000016",
+        "trade_date": "20261225",
+        "open": 2751.58,
+        "high": 2776.43,
+        "low": 2748.99,
+        "close": 2751.7,
+        "volume": 2972171000,
+        "amount": 8827112.74,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000300",
+        "trade_date": "20261224",
+        "open": 3933.5,
+        "high": 3936.96,
+        "low": 3915.14,
+        "close": 3929.5,
+        "volume": 12737079700,
+        "amount": 31102587.94,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000300",
+        "trade_date": "20261225",
+        "open": 3918.15,
+        "high": 3945.18,
+        "low": 3900.68,
+        "close": 3902.84,
+        "volume": 12940137400,
+        "amount": 30548097.74,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000680",
+        "trade_date": "20261224",
+        "open": 1441.57,
+        "high": 1470.45,
+        "low": 1432.96,
+        "close": 1459.62,
+        "volume": 3586782700,
+        "amount": 18434986.51,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000680",
+        "trade_date": "20261225",
+        "open": 1449.66,
+        "high": 1464.38,
+        "low": 1408.71,
+        "close": 1418.59,
+        "volume": 3865686800,
+        "amount": 18956922.0,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000688",
+        "trade_date": "20261224",
+        "open": 1249.4,
+        "high": 1266.48,
+        "low": 1233.85,
+        "close": 1263.06,
+        "volume": 929919200,
+        "amount": 7307025.91,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000688",
+        "trade_date": "20261225",
+        "open": 1250.21,
+        "high": 1266.81,
+        "low": 1219.84,
+        "close": 1234.62,
+        "volume": 932484100,
+        "amount": 7266532.97,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000852",
+        "trade_date": "20261224",
+        "open": 6016.34,
+        "high": 6100.74,
+        "low": 5998.51,
+        "close": 6064.37,
+        "volume": 16963568300,
+        "amount": 25097985.26,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000852",
+        "trade_date": "20261225",
+        "open": 6056.47,
+        "high": 6102.57,
+        "low": 5921.39,
+        "close": 5930.48,
+        "volume": 18015215100,
+        "amount": 26197759.07,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000905",
+        "trade_date": "20261224",
+        "open": 6396.54,
+        "high": 6453.49,
+        "low": 6374.5,
+        "close": 6411.65,
+        "volume": 12249133900,
+        "amount": 19593879.73,
+        "source": "tencent"
+      },
+      {
+        "index_code": "000905",
+        "trade_date": "20261225",
+        "open": 6403.93,
+        "high": 6459.3,
+        "low": 6317.42,
+        "close": 6317.77,
+        "volume": 11998159500,
+        "amount": 20259682.37,
+        "source": "tencent"
+      },
+      {
+        "index_code": "399001",
+        "trade_date": "20261224",
+        "open": 10480.32,
+        "high": 10556.88,
+        "low": 10439.16,
+        "close": 10478.06,
+        "volume": 47544457300,
+        "amount": 65790113.49,
+        "source": "tencent"
+      },
+      {
+        "index_code": "399001",
+        "trade_date": "20261225",
+        "open": 10447.41,
+        "high": 10519.89,
+        "low": 10310.05,
+        "close": 10310.05,
+        "volume": 51667766100,
+        "amount": 67011090.7,
+        "source": "tencent"
+      },
+      {
+        "index_code": "399006",
+        "trade_date": "20261224",
+        "open": 2238.53,
+        "high": 2259.64,
+        "low": 2224.06,
+        "close": 2238.04,
+        "volume": 13376537300,
+        "amount": 29755662.61,
+        "source": "tencent"
+      },
+      {
+        "index_code": "399006",
+        "trade_date": "20261225",
+        "open": 2226.02,
+        "high": 2250.14,
+        "low": 2189.33,
+        "close": 2189.33,
+        "volume": 14596530600,
+        "amount": 30466501.87,
+        "source": "tencent"
+      }
+    ],
+    "max_trade_date": "20261225"
+  },
+  "comparisons": {
+    "000001": {
+      "20261224": {
+        "bars": 4,
+        "first_open": 3578.349,
+        "last_close": 3583.724,
+        "daily_open": 3578.35,
+        "daily_close": 3583.72,
+        "open_diff": -0.001,
+        "close_diff": 0.004,
+        "sum_volume": 38076557500.0,
+        "daily_volume": 38076557500.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 540369190912.0,
+        "daily_amount_wan": 54036917.88,
+        "amount_ratio_probe_over_daily_wan": 10000.000224143057,
+        "daily_source": "tencent"
+      },
+      "20261225": {
+        "bars": 4,
+        "first_open": 3577.831,
+        "last_close": 3557.737,
+        "daily_open": 3577.83,
+        "daily_close": 3557.74,
+        "open_diff": 0.001,
+        "close_diff": -0.003,
+        "sum_volume": 38626198600.0,
+        "daily_volume": 38626198600.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 556386287616.0,
+        "daily_amount_wan": 55638629.76,
+        "amount_ratio_probe_over_daily_wan": 9999.99982055633,
+        "daily_source": "tencent"
+      }
+    },
+    "000016": {
+      "20261224": {
+        "bars": 4,
+        "first_open": 2762.13,
+        "last_close": 2759.217,
+        "daily_open": 2762.13,
+        "daily_close": 2759.22,
+        "open_diff": 0.0,
+        "close_diff": -0.003,
+        "sum_volume": 2876622900.0,
+        "daily_volume": 2876622900.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 87230627840.0,
+        "daily_amount_wan": 8723062.8,
+        "amount_ratio_probe_over_daily_wan": 9999.999981657818,
+        "daily_source": "tencent"
+      },
+      "20261225": {
+        "bars": 4,
+        "first_open": 2751.58,
+        "last_close": 2751.704,
+        "daily_open": 2751.58,
+        "daily_close": 2751.7,
+        "open_diff": 0.0,
+        "close_diff": 0.004,
+        "sum_volume": 2972171000.0,
+        "daily_volume": 2972171000.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 88271126528.0,
+        "daily_amount_wan": 8827112.74,
+        "amount_ratio_probe_over_daily_wan": 9999.999901213452,
+        "daily_source": "tencent"
+      }
+    },
+    "000300": {
+      "20261224": {
+        "bars": 4,
+        "first_open": 3933.499,
+        "last_close": 3929.497,
+        "daily_open": 3933.5,
+        "daily_close": 3929.5,
+        "open_diff": -0.001,
+        "close_diff": -0.003,
+        "sum_volume": 12737079700.0,
+        "daily_volume": 12737079700.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 311025893376.0,
+        "daily_amount_wan": 31102587.94,
+        "amount_ratio_probe_over_daily_wan": 10000.000449351675,
+        "daily_source": "tencent"
+      },
+      "20261225": {
+        "bars": 4,
+        "first_open": 3918.146,
+        "last_close": 3902.842,
+        "daily_open": 3918.15,
+        "daily_close": 3902.84,
+        "open_diff": -0.004,
+        "close_diff": 0.002,
+        "sum_volume": 12940137400.0,
+        "daily_volume": 12940137400.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 305480990720.0,
+        "daily_amount_wan": 30548097.74,
+        "amount_ratio_probe_over_daily_wan": 10000.000436033697,
+        "daily_source": "tencent"
+      }
+    },
+    "000680": {
+      "20261224": {
+        "bars": 4,
+        "first_open": 1441.573,
+        "last_close": 1459.62,
+        "daily_open": 1441.57,
+        "daily_close": 1459.62,
+        "open_diff": 0.003,
+        "close_diff": 0.0,
+        "sum_volume": 3586782700.0,
+        "daily_volume": 3586782700.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 184349868032.0,
+        "daily_amount_wan": 18434986.51,
+        "amount_ratio_probe_over_daily_wan": 10000.00015904541,
+        "daily_source": "tencent"
+      },
+      "20261225": {
+        "bars": 4,
+        "first_open": 1449.662,
+        "last_close": 1418.594,
+        "daily_open": 1449.66,
+        "daily_close": 1418.59,
+        "open_diff": 0.002,
+        "close_diff": 0.004,
+        "sum_volume": 3865686800.0,
+        "daily_volume": 3865686800.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 189569220608.0,
+        "daily_amount_wan": 18956922.0,
+        "amount_ratio_probe_over_daily_wan": 10000.000032072718,
+        "daily_source": "tencent"
+      }
+    },
+    "000688": {
+      "20261224": {
+        "bars": 4,
+        "first_open": 1249.395,
+        "last_close": 1263.059,
+        "daily_open": 1249.4,
+        "daily_close": 1263.06,
+        "open_diff": -0.005,
+        "close_diff": -0.001,
+        "sum_volume": 929919200.0,
+        "daily_volume": 929919200.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 73070256128.0,
+        "daily_amount_wan": 7307025.91,
+        "amount_ratio_probe_over_daily_wan": 9999.999593268172,
+        "daily_source": "tencent"
+      },
+      "20261225": {
+        "bars": 4,
+        "first_open": 1250.215,
+        "last_close": 1234.621,
+        "daily_open": 1250.21,
+        "daily_close": 1234.62,
+        "open_diff": 0.005,
+        "close_diff": 0.001,
+        "sum_volume": 932484100.0,
+        "daily_volume": 932484100.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 72665333760.0,
+        "daily_amount_wan": 7266532.97,
+        "amount_ratio_probe_over_daily_wan": 10000.000558725877,
+        "daily_source": "tencent"
+      }
+    },
+    "000852": {
+      "20261224": {
+        "bars": 4,
+        "first_open": 6016.338,
+        "last_close": 6064.371,
+        "daily_open": 6016.34,
+        "daily_close": 6064.37,
+        "open_diff": -0.002,
+        "close_diff": 0.001,
+        "sum_volume": 16963568300.0,
+        "daily_volume": 16963568300.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 250979860480.0,
+        "daily_amount_wan": 25097985.26,
+        "amount_ratio_probe_over_daily_wan": 10000.000313969424,
+        "daily_source": "tencent"
+      },
+      "20261225": {
+        "bars": 4,
+        "first_open": 6056.468,
+        "last_close": 5930.476,
+        "daily_open": 6056.47,
+        "daily_close": 5930.48,
+        "open_diff": -0.002,
+        "close_diff": -0.004,
+        "sum_volume": 18015215100.0,
+        "daily_volume": 18015215100.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 261977587712.0,
+        "daily_amount_wan": 26197759.07,
+        "amount_ratio_probe_over_daily_wan": 9999.999885944442,
+        "daily_source": "tencent"
+      }
+    },
+    "000905": {
+      "20261224": {
+        "bars": 4,
+        "first_open": 6396.545,
+        "last_close": 6411.653,
+        "daily_open": 6396.54,
+        "daily_close": 6411.65,
+        "open_diff": 0.005,
+        "close_diff": 0.003,
+        "sum_volume": 12249133900.0,
+        "daily_volume": 12249133900.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 195938795520.0,
+        "daily_amount_wan": 19593879.73,
+        "amount_ratio_probe_over_daily_wan": 9999.999909155305,
+        "daily_source": "tencent"
+      },
+      "20261225": {
+        "bars": 4,
+        "first_open": 6403.926,
+        "last_close": 6317.772,
+        "daily_open": 6403.93,
+        "daily_close": 6317.77,
+        "open_diff": -0.004,
+        "close_diff": 0.002,
+        "sum_volume": 11998159500.0,
+        "daily_volume": 11998159500.0,
+        "volume_ratio_probe_over_daily": 1.0,
+        "sum_amount_raw": 202596827136.0,
+        "daily_amount_wan": 20259682.37,
+        "amount_ratio_probe_over_daily_wan": 10000.00016959792,
+        "daily_source": "tencent"
+      }
+    },
+    "399001": {
+      "20261224": {
+        "bars": 4,
+        "first_open": 10480.316,
+        "last_close": 10478.057,
+        "daily_open": 10480.32,
+        "daily_close": 10478.06,
+        "open_diff": -0.004,
+        "close_diff": -0.003,
+        "sum_volume": 13874170663.0,
+        "daily_volume": 47544457300.0,
+        "volume_ratio_probe_over_daily": 0.29181468147707723,
+        "sum_amount_raw": 306538643456.0,
+        "daily_amount_wan": 65790113.49,
+        "amount_ratio_probe_over_daily_wan": 4659.342068205938,
+        "daily_source": "tencent"
+      },
+      "20261225": {
+        "bars": 4,
+        "first_open": 10447.405,
+        "last_close": 10310.053,
+        "daily_open": 10447.41,
+        "daily_close": 10310.05,
+        "open_diff": -0.005,
+        "close_diff": 0.003,
+        "sum_volume": 14491109714.0,
+        "daily_volume": 51667766100.0,
+        "volume_ratio_probe_over_daily": 0.28046712307927707,
+        "sum_amount_raw": 307339067392.0,
+        "daily_amount_wan": 67011090.7,
+        "amount_ratio_probe_over_daily_wan": 4586.3910612635345,
+        "daily_source": "tencent"
+      }
+    },
+    "399006": {
+      "20261224": {
+        "bars": 4,
+        "first_open": 2238.53,
+        "last_close": 2238.043,
+        "daily_open": 2238.53,
+        "daily_close": 2238.04,
+        "open_diff": 0.0,
+        "close_diff": 0.003,
+        "sum_volume": 13376537289.0,
+        "daily_volume": 13376537300.0,
+        "volume_ratio_probe_over_daily": 0.9999999991776646,
+        "sum_amount_raw": 297556639744.0,
+        "daily_amount_wan": 29755662.61,
+        "amount_ratio_probe_over_daily_wan": 10000.000458534572,
+        "daily_source": "tencent"
+      },
+      "20261225": {
+        "bars": 4,
+        "first_open": 2226.017,
+        "last_close": 2189.334,
+        "daily_open": 2226.02,
+        "daily_close": 2189.33,
+        "open_diff": -0.003,
+        "close_diff": 0.004,
+        "sum_volume": 14596530637.0,
+        "daily_volume": 14596530600.0,
+        "volume_ratio_probe_over_daily": 1.000000002534849,
+        "sum_amount_raw": 304665034752.0,
+        "daily_amount_wan": 30466501.87,
+        "amount_ratio_probe_over_daily_wan": 10000.000526873746,
+        "daily_source": "tencent"
+      }
+    }
+  },
+  "anomaly_399001": {
+    "summary": "399001 price matches daily (diff <=0.005) but volume/amount do not follow the same 股/元->万元 ratio as the other 8 indices; ratios vary by date; NOT a stable unit factor; do not use until clarified/alternate source",
+    "multi_day": [
+      {
+        "trade_date": "20261215",
+        "volume_ratio": 0.293946,
+        "amount_ratio_wan": 4989.9447,
+        "probe_close": 10771.868,
+        "daily_close": 10771.87
+      },
+      {
+        "trade_date": "20261216",
+        "volume_ratio": 0.300928,
+        "amount_ratio_wan": 5304.9599,
+        "probe_close": 10806.192,
+        "daily_close": 10806.19
+      },
+      {
+        "trade_date": "20261217",
+        "volume_ratio": 0.28768,
+        "amount_ratio_wan": 5151.647,
+        "probe_close": 10813.228,
+        "daily_close": 10813.23
+      },
+      {
+        "trade_date": "20261218",
+        "volume_ratio": 0.27719,
+        "amount_ratio_wan": 4891.5727,
+        "probe_close": 10722.548,
+        "daily_close": 10722.55
+      },
+      {
+        "trade_date": "20261222",
+        "volume_ratio": 0.306504,
+        "amount_ratio_wan": 4989.0865,
+        "probe_close": 10621.371,
+        "daily_close": 10621.37
+      },
+      {
+        "trade_date": "20261223",
+        "volume_ratio": 0.288547,
+        "amount_ratio_wan": 4845.9902,
+        "probe_close": 10437.285,
+        "daily_close": 10437.29
+      },
+      {
+        "trade_date": "20261224",
+        "volume_ratio": 0.291815,
+        "amount_ratio_wan": 4659.3421,
+        "probe_close": 10478.057,
+        "daily_close": 10478.06
+      },
+      {
+        "trade_date": "20261225",
+        "volume_ratio": 0.280467,
+        "amount_ratio_wan": 4586.3911,
+        "probe_close": 10310.053,
+        "daily_close": 10310.05
+      }
+    ]
+  },
+  "P1_aggregation_1m_to_60m": {
+    "20261224": {
+      "rows_1m": 239,
+      "first_day_time": "2026-12-24 09:31:00",
+      "last_day_time": "2026-12-24 15:00:00",
+      "agg": {
+        "1030": {
+          "rows": 60,
+          "first_time": "09:31:00",
+          "last_time": "10:30:00",
+          "open": 3578.349,
+          "high": 3579.777,
+          "low": 3568.723,
+          "close": 3571.558,
+          "volume": 17021105700.0,
+          "amount": 231145160704.0
+        },
+        "1130": {
+          "rows": 60,
+          "first_time": "10:31:00",
+          "last_time": "11:30:00",
+          "open": 3571.893,
+          "high": 3586.272,
+          "low": 3568.085,
+          "close": 3574.93,
+          "volume": 7235312300.0,
+          "amount": 114340708352.0
+        },
+        "1400": {
+          "rows": 60,
+          "first_time": "13:01:00",
+          "last_time": "14:00:00",
+          "open": 3575.219,
+          "high": 3580.639,
+          "low": 3571.74,
+          "close": 3576.799,
+          "volume": 6293925200.0,
+          "amount": 85642149888.0
+        },
+        "1500": {
+          "rows": 59,
+          "first_time": "14:01:00",
+          "last_time": "15:00:00",
+          "open": 3576.994,
+          "high": 3583.724,
+          "low": 3573.337,
+          "close": 3583.724,
+          "volume": 7526214300.0,
+          "amount": 109241171968.0
+        }
+      },
+      "compare_vs_period60_b1": {
+        "1030": {
+          "agg_rows": 60,
+          "open_diff": 0.0,
+          "close_diff": 0.0,
+          "high_diff": 0.0,
+          "low_diff": 0.0,
+          "volume_diff": 0.0,
+          "amount_diff": 0.0
+        },
+        "1130": {
+          "agg_rows": 60,
+          "open_diff": 0.0,
+          "close_diff": 0.0,
+          "high_diff": 0.0,
+          "low_diff": 0.0,
+          "volume_diff": 0.0,
+          "amount_diff": 0.0
+        },
+        "1400": {
+          "agg_rows": 60,
+          "open_diff": 0.0,
+          "close_diff": 0.0,
+          "high_diff": 0.0,
+          "low_diff": 0.0,
+          "volume_diff": 0.0,
+          "amount_diff": 0.0
+        },
+        "1500": {
+          "agg_rows": 59,
+          "open_diff": 0.0,
+          "close_diff": 0.0,
+          "high_diff": 0.0,
+          "low_diff": 0.0,
+          "volume_diff": 0.0,
+          "amount_diff": 0.0
+        }
+      }
+    },
+    "20261225": {
+      "rows_1m": 239,
+      "first_day_time": "2026-12-25 09:31:00",
+      "last_day_time": "2026-12-25 15:00:00",
+      "agg": {
+        "1030": {
+          "rows": 60,
+          "first_time": "09:31:00",
+          "last_time": "10:30:00",
+          "open": 3577.831,
+          "high": 3600.393,
+          "low": 3576.599,
+          "close": 3578.289,
+          "volume": 17778770500.0,
+          "amount": 247752802304.0
+        },
+        "1130": {
+          "rows": 60,
+          "first_time": "10:31:00",
+          "last_time": "11:30:00",
+          "open": 3578.555,
+          "high": 3580.26,
+          "low": 3568.367,
+          "close": 3568.507,
+          "volume": 6223642200.0,
+          "amount": 95488491520.0
+        },
+        "1400": {
+          "rows": 60,
+          "first_time": "13:01:00",
+          "last_time": "14:00:00",
+          "open": 3567.36,
+          "high": 3572.353,
+          "low": 3555.592,
+          "close": 3565.573,
+          "volume": 6779177500.0,
+          "amount": 97480769536.0
+        },
+        "1500": {
+          "rows": 59,
+          "first_time": "14:01:00",
+          "last_time": "15:00:00",
+          "open": 3565.382,
+          "high": 3571.754,
+          "low": 3557.737,
+          "close": 3557.737,
+          "volume": 7844608400.0,
+          "amount": 115664224256.0
+        }
+      },
+      "compare_vs_period60_b1": {
+        "1030": {
+          "agg_rows": 60,
+          "open_diff": 0.0,
+          "close_diff": 0.0,
+          "high_diff": 0.0,
+          "low_diff": 0.0,
+          "volume_diff": 0.0,
+          "amount_diff": 0.0
+        },
+        "1130": {
+          "agg_rows": 60,
+          "open_diff": 0.0,
+          "close_diff": 0.0,
+          "high_diff": 0.0,
+          "low_diff": 0.0,
+          "volume_diff": 0.0,
+          "amount_diff": 0.0
+        },
+        "1400": {
+          "agg_rows": 60,
+          "open_diff": 0.0,
+          "close_diff": 0.0,
+          "high_diff": 0.0,
+          "low_diff": 0.0,
+          "volume_diff": 0.0,
+          "amount_diff": 0.0
+        },
+        "1500": {
+          "agg_rows": 59,
+          "open_diff": 0.0,
+          "close_diff": 0.0,
+          "high_diff": 0.0,
+          "low_diff": 0.0,
+          "volume_diff": 0.0,
+          "amount_diff": 0.0
+        }
+      }
+    }
+  },
+  "P2a": {
+    "url": "https://stock.gtimg.cn/data/index.php?appn=detail&action=data&c=sh000001&p=0",
+    "status_code": 200,
+    "bytes": 0,
+    "text_preview": "",
+    "empty_text": true
+  },
+  "P2b": {
+    "url": "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_Bill.GetBillListCount?symbol=sh000001&num=60&page=1&sort=ticktime&asc=0&volume=0&amount=0&type=0&day=2026-12-24",
+    "status_code": 200,
+    "bytes": 3,
+    "text_preview": "\"0\"",
+    "count_parse_error": true
+  },
+  "P2b_count_interpretation": "body is JSON string \"0\" (3 bytes); count = 0; no big-order rows",
+  "raw_artifacts_archive": "docs/research/artifacts/2026-12-26-akshare-index-multi-probe-raw.tar.gz"
+}
