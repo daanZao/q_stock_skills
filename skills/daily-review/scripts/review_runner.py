@@ -43,6 +43,7 @@ import importlib.util
 import io
 import json
 import re
+import statistics
 import shlex
 import sys
 import time
@@ -147,25 +148,48 @@ _LEDGER_PARTIAL_ERROR_MARKER = "partial_error="
 DEFAULT_STEP_TIMEOUT_S = 60.0
 DEFAULT_TOTAL_TIMEOUT_S = 900.0
 
-# 收盘复盘核心输入槽位（ADR 0034 / #385，唯一登记处）：顺序即就绪台账展示顺序与
-# 「永久缺失」统计口径。`market_indices` 只作量比列可选值来源、`strong_stocks` 为
-# 非核心参考项，两者都不进本集合（不进核心探针、补采触发、中止线或永久缺失分子）。
+# 收盘复盘核心输入 3 槽（ADR 0035 / #433 修订 ADR 0034）：`market_boards` /
+# `zt_pool` / `index_daily`；`market_snapshot` 已移出核心，缺失只记 data_gaps、
+# 不触发核心补采/中止，存在时仅作口径交叉披露。顺序即就绪台账展示顺序与「永久缺失」
+# 统计口径。
 CORE_INPUT_SLOTS: tuple[str, ...] = (
-    "market_snapshot", "market_boards", "zt_pool", "index_daily",
+    "market_boards", "zt_pool", "index_daily",
 )
-# 就绪检查探针（close 模式唯一登记处）：表 → 台账 section 名、查询工具与参数工厂。
-# `index_daily` 核心槽位不在本表：它复用 step_index_history 已取回的 9 指数序列派生
-# （零额外 MCP 查询），见 `_index_daily_readiness`。`midday` 午市沿用既有探针清单
-# （`MIDDAY_EXTRA_PROBES` 追加 strong_stocks / market_indices），ADR 0034 只约束 close。
+# 替代就绪判据的日线覆盖槽（ADR 0035 §1）：`query_collection_log(section='stock_daily')`
+# 为 ok 且 `query_amount_rank(trade_date, limit=top_n)` 当日回满 top_n 行；覆盖不足按
+# 台账既有归因（无台账=未采集、error=采集失败）计入核心缺失分子；台账 ok 但名单为空/
+# 骤降/未回满属异常缺口披露、不冒充就绪（不进永久缺失分子）。`market_indices` 仅量比
+# 可选来源、`strong_stocks` 非核心参考项，同样不进本集合。
+CORE_COVERAGE_SLOTS: tuple[str, ...] = ("stock_daily",)
+STOCK_DAILY_LEDGER_SECTION = "stock_daily"
+STOCK_DAILY_STEEP_DROP_RATIO = 0.8
+# 断档三指标（ADR 0035 §2）：成交额相对常态的前 5 交易日均额口径与中位数对照。
+DRAWDOWN_AMOUNT_LOOKBACK_DAYS = 5
+# 板块「放量贴地暴跌」探针（ADR 0035 §4 / #421）：仅申万官方
+# `market_boards.board_type='industry_l2'`；阈值为 2026-12-24 用户决策、未验证
+# （研究报告原标定为前 5 日均额 × 1.2），命中频次与次日表现待复核，不写成已验证结论。
+BOARD_CRASH_THRESHOLD_BASIS = (
+    "2026-12-24 #421 用户决策阈值（未验证；研究原标定为前 5 日均额×1.2；"
+    "命中频次与次日表现待复核）"
+)
+BOARD_CRASH_CHANGE_PCT = -5.0
+BOARD_CRASH_AMOUNT_LOOKBACK_DAYS = 10
+BOARD_CRASH_AMOUNT_RATIO = 1.5
+BOARD_CRASH_CLV_MAX = 0.1
+# 就绪检查探针（close 模式）：表 → 台账 section 名、查询工具与参数工厂。
+# `index_daily` 核心槽位复用 step_index_history 已取回的 9 指数序列派生（零额外查询）；
+# `stock_daily` 覆盖槽由 query_amount_rank + 当日台账派生；`market_snapshot` 与
+# `lhb_basic` 均非核心（快照仅交叉披露、缺失只记 data_gaps）。midday 午市沿用
+# 既有探针顺序与旧核心集（ADR 0034 §1，行为不变）。
 READINESS_PROBES: tuple[
     tuple[str, str, str, Callable[[str], dict]], ...
 ] = (
-    ("market_snapshot", "market_snapshot", "query_snapshot",
-     lambda day: {"trade_date": day, "aggregate": "breadth,amount"}),
     ("market_boards", "boards", "query_board_data",
      lambda day: {"table": "market_boards", "trade_date": day}),
     ("zt_pool", "zt_pool", "query_board_data",
      lambda day: {"table": "zt_pool", "trade_date": day}),
+    ("market_snapshot", "market_snapshot", "query_snapshot",
+     lambda day: {"trade_date": day, "aggregate": "breadth,amount"}),
     ("lhb_basic", "lhb", "query_board_data",
      lambda day: {"table": "lhb_basic", "trade_date": day}),
 )
@@ -178,6 +202,19 @@ MIDDAY_EXTRA_PROBES: tuple[
     ("market_indices", "indices", "query_board_data",
      lambda day: {"table": "market_indices", "trade_date": day,
                   "code": MAJOR_INDICES[0]}),
+)
+MIDDAY_READINESS_PROBES: tuple[
+    tuple[str, str, str, Callable[[str], dict]], ...
+] = (
+    ("market_snapshot", "market_snapshot", "query_snapshot",
+     lambda day: {"trade_date": day, "aggregate": "breadth,amount"}),
+    ("market_boards", "boards", "query_board_data",
+     lambda day: {"table": "market_boards", "trade_date": day}),
+    ("zt_pool", "zt_pool", "query_board_data",
+     lambda day: {"table": "zt_pool", "trade_date": day}),
+    *MIDDAY_EXTRA_PROBES,
+    ("lhb_basic", "lhb", "query_board_data",
+     lambda day: {"table": "lhb_basic", "trade_date": day}),
 )
 MIDDAY_CORE_SLOTS: tuple[str, ...] = (
     "market_snapshot", "market_boards", "zt_pool", "strong_stocks", "market_indices",
@@ -337,6 +374,13 @@ class ReviewRunner:
         self.ledger_latest: dict[str, dict] = {}
         self.readiness: dict[str, dict] = {}
         self.snapshot_aggregates: dict | None = None
+        # #433 本地消费：query_amount_rank 提供的当日/历史全市场日线聚合
+        self.market_daily_by_date: dict[str, dict] = {}
+        self.market_daily_missing_days: list[str] = []
+        self.snapshot_cross: dict | None = None
+        self.daily_market_block: dict = {}
+        self.drawdown_indicators: dict = {}
+        self.board_crash_probe: dict = {}
         self.index_rows: dict[str, list[dict]] = {}
         self.index_names: dict[str, str] = {}
         self.market_indices: dict[str, dict] = {}
@@ -496,6 +540,55 @@ class ReviewRunner:
 
     # ------------------------------------------------------------ 步骤
 
+    def _call_optional(self, tool: str, params: dict, label: str) -> dict | None:
+        """非核心可选面查询：status!=ok 只记 data_gaps，不进 failures、不阻断核心。"""
+        payload = self.call(tool, params)
+        if payload.get("status") != "ok":
+            self.gap(
+                f"{label} 可选查询不可用（status={payload.get('status')}）："
+                f"{str(payload.get('error') or '无错误信息')[:200]}"
+            )
+            return None
+        return payload
+
+    def _remember_market_summary(self, day: str, payload: dict) -> None:
+        summary = payload.get("market_summary")
+        if isinstance(summary, dict):
+            self.market_daily_by_date[day] = summary
+        elif day not in self.market_daily_missing_days:
+            self.market_daily_missing_days.append(day)
+
+    @staticmethod
+    def _top_rows_from_amount_rank(payload: dict) -> list[dict]:
+        """query_amount_rank 响应 → runner 前 N 行（保留旧 top_rows 字段形状）。"""
+        details = {
+            str(item.get("stock_code")): item
+            for item in payload.get("details") or []
+            if isinstance(item, dict)
+        }
+        rows: list[dict] = []
+        for row in payload.get("rows") or []:
+            code = str(row.get("stock_code") or "")
+            if not code:
+                continue
+            detail = details.get(code) or {}
+            rows.append(
+                {
+                    "stock_code": code,
+                    "stock_name": detail.get("stock_name"),
+                    "amount": (
+                        row.get("amount")
+                        if row.get("amount") is not None
+                        else detail.get("amount")
+                    ),
+                    "change_percent": detail.get("change_percent"),
+                    "latest_price": detail.get("latest_price"),
+                    "high": detail.get("high"),
+                    "low": detail.get("low"),
+                }
+            )
+        return rows
+
     def step_readiness(self) -> None:
         day = self.trade_date
         ledger = self.call_ok(
@@ -507,13 +600,35 @@ class ReviewRunner:
             if section and section not in self.ledger_latest:
                 self.ledger_latest[section] = row
 
-        probes = READINESS_PROBES
-        if self.mode != "close":
-            # midday 午市保留旧探针顺序（strong_stocks / market_indices 在 lhb_basic 之前）
-            probes = (
-                *READINESS_PROBES[:3], *MIDDAY_EXTRA_PROBES, READINESS_PROBES[3],
-            )
+        probes = READINESS_PROBES if self.mode == "close" else MIDDAY_READINESS_PROBES
         for table, section, tool, params_for in probes:
+            if self.mode == "close" and table == "market_snapshot":
+                # ADR 0035 §1：快照已移出收盘复盘核心输入——只作交叉披露，缺失仅记
+                # data_gaps，不触发核心补采/中止、不进核心缺失分子。
+                payload = self._call_optional(
+                    tool, params_for(day), "market_snapshot 交叉披露"
+                )
+                count = 0
+                if payload is not None:
+                    aggregates = payload.get("aggregates") or {}
+                    self.snapshot_aggregates = aggregates or None
+                    total = (aggregates.get("breadth") or {}).get("total") or {}
+                    count = sum(
+                        int(total.get(key, 0) or 0) for key in ("up", "down", "flat")
+                    )
+                ledger_row = self.ledger_latest.get(section)
+                self.readiness[table] = {
+                    "rows": count,
+                    "verdict": self._verdict(count, ledger_row),
+                    "ledger": _ledger_summary(ledger_row),
+                    "role": "non_core_cross_check",
+                }
+                if count == 0:
+                    self.gap(
+                        "market_snapshot 非核心交叉披露缺失（只记 data_gaps，"
+                        "不阻断核心就绪、不触发补采）"
+                    )
+                continue
             payload = self.call_ok(tool, params_for(day))
             count = 0
             if payload is not None:
@@ -535,6 +650,57 @@ class ReviewRunner:
                 "verdict": self._verdict(count, ledger_row),
                 "ledger": _ledger_summary(ledger_row),
             }
+        if self.mode == "close":
+            self._stock_daily_coverage_readiness()
+
+    def _stock_daily_coverage_readiness(self) -> None:
+        """3 槽替代就绪判据（ADR 0035 §1）：stock_daily 台账 ok + 前 75 当日回满。"""
+        day = self.trade_date
+        payload = self.call_ok(
+            "query_amount_rank", {"trade_date": day, "limit": self.top_n}
+        )
+        ledger_row = self.ledger_latest.get(STOCK_DAILY_LEDGER_SECTION)
+        count = 0
+        if payload is not None:
+            rows = list(payload.get("rows") or [])
+            count = len(rows)
+            self.top_rows = self._top_rows_from_amount_rank(payload)
+            self._remember_market_summary(day, payload)
+        verdict = self._stock_daily_verdict(count, self.top_n, ledger_row)
+        self.readiness[STOCK_DAILY_LEDGER_SECTION] = {
+            "rows": count,
+            "required": self.top_n,
+            "verdict": verdict,
+            "ledger": _ledger_summary(ledger_row),
+        }
+        if verdict != "就绪":
+            self.gap(
+                f"stock_daily 覆盖 {count}/{self.top_n} 行（判定：{verdict}）"
+            )
+        if verdict.startswith("台账 ok"):
+            self.gap(
+                f"stock_daily 覆盖异常缺口披露：台账 ok 但 query_amount_rank "
+                f"回 {count}/{self.top_n} 行——不冒充就绪"
+            )
+
+    @staticmethod
+    def _stock_daily_verdict(
+        count: int, required: int, ledger_row: dict | None
+    ) -> str:
+        """日线覆盖就绪归因（ADR 0035 §1）：回满才就绪；台账 ok 但名单异常单独披露。"""
+        if count >= required and count > 0:
+            return "就绪"
+        if ledger_row is None:
+            return "未采集"
+        status = ledger_row.get("status")
+        if status == "ok":
+            if count <= 0:
+                return "台账 ok 但名单为空（异常缺口）"
+            ratio = count / required if required else 0.0
+            if ratio < STOCK_DAILY_STEEP_DROP_RATIO:
+                return "台账 ok 但名单骤降（异常缺口）"
+            return "台账 ok 但名单未回满（异常缺口）"
+        return _LEDGER_STATUS_VERDICT.get(status, f"未知台账状态:{status}")
 
     @staticmethod
     def _verdict(count: int, ledger_row: dict | None) -> str:
@@ -637,7 +803,73 @@ class ReviewRunner:
             )
 
     def step_snapshot(self) -> None:
+        """主口径改为 stock_daily_qfq 日线聚合（ADR 0035 §2）。
+
+        前 N 名单与当日全市场汇总已在 step_readiness 由 query_amount_rank 取回，
+        本步不再从 market_snapshot 取主数据；快照存在时仅生成交叉披露块，缺失只记
+        data_gaps，不触发核心补采/中止。
+        """
         day = self.trade_date
+        if self.mode != "close":
+            # midday 午市行为不变（ADR 0034 §1）：仍经 query_snapshot 取广度与前 N
+            self._step_snapshot_midday(day)
+            return
+        if not self.top_rows:
+            self.gap("成交额前 75 名单为空（query_amount_rank 未返回行）")
+        if day not in self.market_daily_by_date:
+            self.gap(
+                "日线聚合 market_summary 缺失（query_amount_rank 未返回），"
+                "广度/量能主口径不可用"
+            )
+        snapshot_total = (
+            ((self.snapshot_aggregates or {}).get("breadth") or {}).get("total") or {}
+        )
+        snapshot_amount = (self.snapshot_aggregates or {}).get("amount") or {}
+        snapshot_available = bool(self.snapshot_aggregates) and (
+            sum(int(snapshot_total.get(key, 0) or 0)
+                for key in ("up", "down", "flat", "no_price")) > 0
+            or float(snapshot_amount.get("total_amount") or 0.0) > 0
+        )
+        if snapshot_available:
+            breadth = snapshot_total
+            amount = snapshot_amount
+            cross = {
+                "available": True,
+                "source": "market_snapshot",
+                "status": "cross_disclosure_only",
+                "basis": (
+                    "快照口径（最新价 vs 昨收 / change_percent 回退，含北交所），"
+                    "仅并列交叉披露、不混算"
+                ),
+                "up": int(breadth.get("up") or 0),
+                "down": int(breadth.get("down") or 0),
+                "flat": int(breadth.get("flat") or 0),
+                "no_price": int(breadth.get("no_price") or 0),
+                "amount_total": float(amount.get("total_amount") or 0.0),
+                "amount_unit": "万元",
+            }
+            daily = self.market_daily_by_date.get(day)
+            if daily:
+                cross["count_diff_vs_daily"] = {
+                    key: int(cross[key]) - int(daily.get(key) or 0)
+                    for key in ("up", "down", "flat")
+                }
+                cross["note"] = (
+                    "两口径家数差并列披露、不混算；差异归因（北交所/新股/停牌/退市）未验证"
+                )
+            self.snapshot_cross = cross
+        else:
+            self.snapshot_cross = {
+                "available": False,
+                "source": "market_snapshot",
+                "status": "data_gap",
+                "note": (
+                    "market_snapshot 非核心交叉披露缺失，仅记 data_gaps，不阻断复盘"
+                ),
+            }
+
+    def _step_snapshot_midday(self, day: str) -> None:
+        """midday 午市沿用既有快照主口径（ADR 0034 §1 行为不变）。"""
         if self.snapshot_aggregates is None:
             payload = self.call_ok(
                 "query_snapshot",
@@ -655,7 +887,6 @@ class ReviewRunner:
         )
         rows = list((payload or {}).get("rows") or [])
         if not rows:
-            # 旧版 server 无 order_by/limit，或结果为空：整表查询后本地按成交额取前 N
             full = self.call_ok("query_snapshot", {"trade_date": day})
             rows = sorted(
                 (full or {}).get("rows") or [],
@@ -672,7 +903,6 @@ class ReviewRunner:
         self.top_rows = rows
         if not rows:
             self.gap("成交额前 75 名单为空（market_snapshot 当日无行）")
-
         for back in range(1, PREV_DAY_MAX_LOOKBACK + 1):
             candidate = shift_date(day, -back)
             prev = self.call_ok(
@@ -796,6 +1026,18 @@ class ReviewRunner:
         zb_rate = _zb_rate_pct(counts["zt"], counts["zb"])
         if zb_rate is None:
             self.gap("zt_pool 当日涨停 + 炸板家数为 0，炸板率不可算（报告标「—」）")
+        is_st_counts: dict[str, dict[str, int]] = {}
+        for pool in POOL_TYPES:
+            st = non_st = unknown = 0
+            for row in by_pool[pool]:
+                flag = _is_st_flag(row)
+                if flag is True:
+                    st += 1
+                elif flag is False:
+                    non_st += 1
+                else:
+                    unknown += 1
+            is_st_counts[pool] = {"st": st, "non_st": non_st, "unknown": unknown}
         overview = {
             "counts": counts,
             "total": sum(counts.values()),
@@ -807,6 +1049,12 @@ class ReviewRunner:
                 distribution[0]["consecutive_boards"] if distribution else None
             ),
             "missing_consecutive_boards_rows": distribution_missing,
+            "is_st_counts": is_st_counts,
+            "st_basis": (
+                "ST 只读 zt_pool.is_st 原值（1 是 / 0 否 / null 未知；官方池含 ST）；"
+                "不使用 stock_daily_qfq.is_st（2026-12-02 起大面积 NULL），"
+                "不新增名称前缀过滤"
+            ),
             "registration_basis": (
                 "当日三池行数（zt/dt/zb 各自计数）；consecutive_boards 为 null 的涨停行"
                 "不计入分布与最高连板（不补 1）；连板梯队与晋级率以 limit_up.close 的"
@@ -1095,7 +1343,8 @@ class ReviewRunner:
         """今日前 75 的 30 日上榜次数（#294 M7/M8）：窗口 T-30..T-1（不含当日）逐日调
         `query_amount_rank(trade_date=日, limit=top_n)`（共 30 次），统计今日前 75 各只
         在过去 30 个交易日进入全市场成交额前 75 的天数。排序来源为 `stock_daily_qfq`
-        全市场逐日 `amount` 降序重排（`market_snapshot` 只有 3 天、实时语义不可回补）。
+        全市场逐日 `amount` 降序重排；#433 起同批响应另带 `market_summary`，缓存为
+        断档指标（前 5 日均额与两日广度累计）的日汇总，零额外请求。
         某日无行 → 记 gap，次数为可得日下界（不补 0）。
         """
         day = self.trade_date
@@ -1116,6 +1365,8 @@ class ReviewRunner:
                 "query_amount_rank",
                 {"trade_date": wday, "limit": self.top_n},
             )
+            if payload is not None:
+                self._remember_market_summary(wday, payload)
             rows = (payload or {}).get("rows") or []
             if not rows:
                 missing_days.append(wday)
@@ -1157,8 +1408,358 @@ class ReviewRunner:
         self._board_chg()
         self._board_rotation()
         self._board_rs()
+        # #433 本地消费派生（全部进程内计算，零新增 MCP 请求）
+        self._finalize_market_daily()
+        self._drawdown_indicators()
+        self._board_crash_probe()
         self._technical_states()
 
+    def _finalize_market_daily(self) -> None:
+        """汇总主口径日线聚合块（ADR 0035 §2）并挂快照交叉披露。"""
+        day = self.trade_date
+        current = self.market_daily_by_date.get(day)
+        window = self.top75_30d_meta.get("window") or []
+        prev_day = window[-1] if window else None
+        self.prev_trade_date = prev_day
+        prev = self.market_daily_by_date.get(prev_day) if prev_day else None
+        block: dict[str, Any] = {
+            "trade_date": day,
+            "source": "stock_daily_qfq",
+            "basis": (
+                "stock_daily_qfq 当日全市场（排除北交所）change_percent/amount 聚合"
+            ),
+            "excludes_bse": True,
+            "amount_unit": "万元",
+        }
+        for key in (
+            "total_rows", "up", "down", "flat", "no_change",
+            "equal_weight_return_pct", "amount_total",
+            "pending_count", "pending_codes",
+            "quarantined_count", "quarantined_codes",
+        ):
+            block[key] = current.get(key) if current else None
+        block["prev_trade_date"] = prev_day
+        block["prev_amount_total"] = prev.get("amount_total") if prev else None
+        block["prev_equal_weight_return_pct"] = (
+            prev.get("equal_weight_return_pct") if prev else None
+        )
+        block["amount_chg_pct"] = _amount_pct_change(
+            prev.get("amount_total") if prev else None,
+            current.get("amount_total") if current else None,
+        )
+        if prev_day is None:
+            self.gap("日线聚合前一交易日缺失（交易日历不足），成交额环比不可算")
+        elif prev is None:
+            self.gap(
+                f"日线聚合前一交易日 {prev_day} market_summary 缺失，成交额环比不可算"
+            )
+        block["snapshot_cross"] = self.snapshot_cross
+        self.daily_market_block = block
+
+    def _drawdown_indicators(self) -> None:
+        """断档三指标（ADR 0035 §2）：连续下跌天数、两日累计跌幅、成交额相对常态。"""
+        day = self.trade_date
+        calendar = _trading_calendar(self.index_rows)
+        # ① 上证连续下跌天数 = index_daily 上证收盘连跌交易日数
+        down_days: int | None = None
+        rows_000001 = sorted(
+            self.index_rows.get("000001") or [],
+            key=lambda row: str(row.get("trade_date")),
+        )
+        if not rows_000001 or str(rows_000001[-1].get("trade_date")) != day:
+            self.gap(
+                "断档指标·连续下跌天数：上证 index_daily 缺复盘日行，值记 null"
+            )
+        else:
+            closes = [_as_float(row.get("close")) for row in rows_000001]
+            if len(closes) < 2:
+                self.gap(
+                    "断档指标·连续下跌天数：上证 index_daily 不足 2 根，值记 null"
+                )
+            else:
+                down_days = 0
+                for index in range(len(closes) - 1, 0, -1):
+                    cur, prev = closes[index], closes[index - 1]
+                    if cur is None or prev is None:
+                        down_days = None
+                        self.gap(
+                            "断档指标·连续下跌天数：上证 index_daily 收盘缺失，值记 null"
+                        )
+                        break
+                    if cur < prev:
+                        down_days += 1
+                    else:
+                        break
+        # ② 两日累计跌幅：指数与日线聚合广度分列不混
+        index_pct: float | None = None
+        base_date: str | None = None
+        if day not in calendar or calendar.index(day) < 2:
+            self.gap(
+                "断档指标·两日累计跌幅（指数）：交易日历不足 3 日或复盘日缺失，"
+                "值记 null"
+            )
+        else:
+            pos = calendar.index(day)
+            base_date = calendar[pos - 2]
+            close_by_day = {
+                str(row.get("trade_date")): _as_float(row.get("close"))
+                for row in rows_000001
+            }
+            cur_close = close_by_day.get(day)
+            base_close = close_by_day.get(base_date)
+            if cur_close is None or base_close is None or base_close == 0:
+                self.gap(
+                    f"断档指标·两日累计跌幅（指数）：缺 {base_date} 或 {day} 收盘，"
+                    "值记 null"
+                )
+            else:
+                index_pct = round((cur_close / base_close - 1) * 100, 4)
+        window = self.top75_30d_meta.get("window") or []
+        prev_day = window[-1] if window else None
+        current = self.market_daily_by_date.get(day)
+        prev = self.market_daily_by_date.get(prev_day) if prev_day else None
+        breadth_daily: list[dict] = []
+        missing_breadth: list[str] = []
+        for label_day, summary in ((prev_day, prev), (day, current)):
+            value = (
+                summary.get("equal_weight_return_pct")
+                if isinstance(summary, dict) else None
+            )
+            if not label_day or value is None:
+                missing_breadth.append(str(label_day or "?"))
+            else:
+                breadth_daily.append(
+                    {
+                        "trade_date": label_day,
+                        "equal_weight_return_pct": value,
+                    }
+                )
+        breadth_pct: float | None = None
+        if len(breadth_daily) == 2:
+            r_prev = float(breadth_daily[0]["equal_weight_return_pct"]) / 100.0
+            r_cur = float(breadth_daily[1]["equal_weight_return_pct"]) / 100.0
+            breadth_pct = round(((1 + r_prev) * (1 + r_cur) - 1) * 100, 4)
+        else:
+            self.gap(
+                f"断档指标·两日累计跌幅（广度）：缺 "
+                f"{', '.join(missing_breadth)} 日线等权收益，值记 null"
+            )
+        # ③ 成交额相对常态 = 当日 ÷ 前 5 交易日（不含当日）均额 − 1，附中位数对照
+        prev5 = window[-DRAWDOWN_AMOUNT_LOOKBACK_DAYS:]
+        prev5_amounts: list[float | None] = []
+        missing_amount_days: list[str] = []
+        if len(prev5) < DRAWDOWN_AMOUNT_LOOKBACK_DAYS:
+            self.gap(
+                f"断档指标·成交额相对常态：前 {DRAWDOWN_AMOUNT_LOOKBACK_DAYS} "
+                f"交易日窗口不足（仅 {len(prev5)} 日），值记 null"
+            )
+        for prior_day in prev5:
+            summary = self.market_daily_by_date.get(prior_day)
+            amount = summary.get("amount_total") if isinstance(summary, dict) else None
+            if amount is None or float(amount) <= 0:
+                missing_amount_days.append(prior_day)
+                prev5_amounts.append(None)
+            else:
+                prev5_amounts.append(float(amount))
+        today_amount = (
+            current.get("amount_total") if isinstance(current, dict) else None
+        )
+        if today_amount is None or float(today_amount) <= 0:
+            missing_amount_days.append(day)
+        amount_block: dict[str, Any] = {
+            "today_amount_total": _as_float(today_amount),
+            "prev5_dates": prev5,
+            "prev5_amounts": prev5_amounts,
+            "prev5_mean_amount": None,
+            "prev5_median_amount": None,
+            "ratio_vs_mean": None,
+            "pct_vs_mean": None,
+            "ratio_vs_median": None,
+            "basis": (
+                "当日全市场（剔北交所）stock_daily_qfq amount 合计 ÷ 前 5 个交易日"
+                "（不含当日）均额 − 1，另附前 5 日中位数对照；缺任一交易日该项 null"
+            ),
+        }
+        if missing_amount_days or len(prev5) < DRAWDOWN_AMOUNT_LOOKBACK_DAYS:
+            self.gap(
+                "断档指标·成交额相对常态：缺交易日 "
+                f"{', '.join(sorted(set(missing_amount_days)))}，值记 null"
+            )
+        elif today_amount is not None:
+            amounts = [float(value) for value in prev5_amounts if value is not None]
+            mean_amount = sum(amounts) / len(amounts)
+            median_amount = float(statistics.median(amounts))
+            today_value = float(today_amount)
+            if mean_amount > 0:
+                ratio = today_value / mean_amount
+                amount_block["prev5_mean_amount"] = round(mean_amount, 4)
+                amount_block["prev5_median_amount"] = round(median_amount, 4)
+                amount_block["ratio_vs_mean"] = round(ratio, 6)
+                amount_block["pct_vs_mean"] = round((ratio - 1) * 100, 4)
+                if median_amount > 0:
+                    amount_block["ratio_vs_median"] = round(
+                        today_value / median_amount, 6
+                    )
+        self.drawdown_indicators = {
+            "basis": (
+                "① 上证连续下跌天数 = index_daily 上证(000001)收盘连跌交易日数；"
+                "② 两日累计跌幅 = 上证 close/close_{T-2}−1 与日线聚合等权收益两日累计"
+                "（(1+r_{T-1})(1+r_T)−1，分列不混）；③ 成交额相对常态 = 当日全市场"
+                "（剔北交所）amount 合计 ÷ 前 5 交易日均额 − 1，附前 5 日中位数对照"
+            ),
+            "consecutive_down_days": {
+                "value": down_days,
+                "source": "index_daily 上证(000001) close",
+                "trade_date": day,
+            },
+            "two_day_drop": {
+                "index_pct": index_pct,
+                "index_base_trade_date": base_date,
+                "breadth_pct": breadth_pct,
+                "breadth_daily": breadth_daily,
+                "basis": (
+                    "指数：上证 index_daily close/close_{T-2}−1；广度：日线聚合等权"
+                    "收益两日累计 ((1+r_{T-1})(1+r_T)−1)×100；分列不混"
+                ),
+            },
+            "amount_vs_normal": amount_block,
+        }
+
+    def _board_crash_probe(self) -> None:
+        """板块放量贴地暴跌探针（ADR 0035 §4，用户决策阈值未验证）。
+
+        仅申万官方 `market_boards.board_type='industry_l2'`；当日 change_percent
+        ≤ -5.0、当日 amount ≥ 前 10 个交易日（不含当日）均额 × 1.5、且 CLV ≤ 0.1。
+        `high == low` 一字不触发，仅旁注。current/trend 行同公式同口径。
+        """
+        day = self.trade_date
+        calendar = _trading_calendar(self.index_rows)
+        prior10: list[str] = []
+        if day in calendar:
+            pos = calendar.index(day)
+            prior10 = calendar[max(0, pos - BOARD_CRASH_AMOUNT_LOOKBACK_DAYS):pos]
+        if len(prior10) < BOARD_CRASH_AMOUNT_LOOKBACK_DAYS:
+            self.gap(
+                f"板块放量贴地暴跌探针：交易日历不足前 "
+                f"{BOARD_CRASH_AMOUNT_LOOKBACK_DAYS} 个交易日，前 10 日均额不可算"
+            )
+        current_rows = [
+            row
+            for row in self.board_window.get(day, [])
+            if str(row.get("board_type")) == "industry_l2"
+        ]
+        triggered: list[dict] = []
+        excluded_one_word: list[dict] = []
+        insufficient: list[dict] = []
+        missing_days: set[str] = set()
+        for row in current_rows:
+            change_pct = _as_float(row.get("change_percent"))
+            if change_pct is None or change_pct > BOARD_CRASH_CHANGE_PCT:
+                continue
+            board_code = str(row.get("board_code") or "")
+            board_name = row.get("board_name")
+            clv, clv_label = _clv_values(
+                row.get("latest_price"), row.get("high"), row.get("low")
+            )
+            if clv_label == "一字":
+                excluded_one_word.append(
+                    {
+                        "board_code": board_code,
+                        "board_name": board_name,
+                        "trade_date": day,
+                        "change_percent": change_pct,
+                        "amount": _as_float(row.get("amount")),
+                        "clv_label": clv_label,
+                        "note": "high==low（一字）不触发，仅旁注",
+                    }
+                )
+                continue
+            if clv is None or clv > BOARD_CRASH_CLV_MAX:
+                continue
+            if len(prior10) < BOARD_CRASH_AMOUNT_LOOKBACK_DAYS:
+                insufficient.append(
+                    {
+                        "board_code": board_code,
+                        "board_name": board_name,
+                        "missing_days": prior10,
+                    }
+                )
+                continue
+            prior_amounts: list[float] = []
+            board_missing: list[str] = []
+            for prior_day in prior10:
+                prior_row = next(
+                    (
+                        item for item in self.board_window.get(prior_day, [])
+                        if str(item.get("board_type")) == "industry_l2"
+                        and str(item.get("board_code") or "") == board_code
+                    ),
+                    None,
+                )
+                amount = (
+                    _as_float(prior_row.get("amount")) if prior_row else None
+                )
+                if amount is None or amount <= 0:
+                    board_missing.append(prior_day)
+                else:
+                    prior_amounts.append(amount)
+            if board_missing:
+                missing_days.update(board_missing)
+                insufficient.append(
+                    {
+                        "board_code": board_code,
+                        "board_name": board_name,
+                        "missing_days": sorted(board_missing),
+                        "note": "前 10 交易日缺额，探针不触发、不代填",
+                    }
+                )
+                continue
+            avg_amount = sum(prior_amounts) / len(prior_amounts)
+            today_amount = _as_float(row.get("amount"))
+            if avg_amount <= 0 or today_amount is None:
+                continue
+            if today_amount < avg_amount * BOARD_CRASH_AMOUNT_RATIO:
+                continue
+            triggered.append(
+                {
+                    "board_code": board_code,
+                    "board_name": board_name,
+                    "trade_date": day,
+                    "change_percent": change_pct,
+                    "amount": today_amount,
+                    "prev10_avg_amount": round(avg_amount, 4),
+                    "amount_ratio": round(today_amount / avg_amount, 4),
+                    "clv": clv,
+                    "clv_label": None,
+                    "high": _as_float(row.get("high")),
+                    "low": _as_float(row.get("low")),
+                    "latest_price": _as_float(row.get("latest_price")),
+                    "source": row.get("source"),
+                }
+            )
+        if missing_days:
+            self.gap(
+                "板块放量贴地暴跌探针：前 10 交易日均额缺交易日 "
+                f"{', '.join(sorted(missing_days))}（不代填、不触发）"
+            )
+        self.board_crash_probe = {
+            "thresholds": {
+                "change_percent_max": BOARD_CRASH_CHANGE_PCT,
+                "amount_lookback_days": BOARD_CRASH_AMOUNT_LOOKBACK_DAYS,
+                "amount_ratio_min": BOARD_CRASH_AMOUNT_RATIO,
+                "clv_max": BOARD_CRASH_CLV_MAX,
+            },
+            "threshold_basis": BOARD_CRASH_THRESHOLD_BASIS,
+            "scope": "market_boards.board_type='industry_l2'（申万官方；不含退役 industry/concept、不用自算 sw_amount_weighted）",
+            "basis": (
+                "当日 change_percent ≤ -5.0 且 当日 amount ≥ 前 10 个交易日"
+                "（不含当日）均额 × 1.5 且 CLV ≤ 0.1；high==low 一字不触发仅旁注"
+            ),
+            "triggered": triggered,
+            "excluded_one_word": excluded_one_word,
+            "not_triggered_missing_history": insufficient,
+            "missing_days": sorted(missing_days),
+        }
     # ------------------------------------------------------------ 指标细节
 
     def _index_metrics(self) -> None:
@@ -1498,6 +2099,9 @@ class ReviewRunner:
         self.board_series = series_by_board
         for row in today_rows:
             key = (str(row.get("board_type")), str(row.get("board_name")))
+            clv, clv_label = _clv_values(
+                row.get("latest_price"), row.get("high"), row.get("low")
+            )
             metrics: dict[str, Any] = {
                 "board_type": key[0],
                 "board_name": key[1],
@@ -1505,6 +2109,10 @@ class ReviewRunner:
                 "change_percent": row.get("change_percent"),
                 "amount": row.get("amount"),
                 "latest_price": row.get("latest_price"),
+                "high": row.get("high"),
+                "low": row.get("low"),
+                "clv": clv,
+                "clv_label": clv_label,
                 "source": row.get("source"),
             }
             series = sorted(
@@ -1964,9 +2572,10 @@ class ReviewRunner:
 
     def summary(self, status: str) -> dict:
         if self.mode == "close":
+            core_order = (*CORE_INPUT_SLOTS, *CORE_COVERAGE_SLOTS)
             readiness = {
                 slot: self.readiness[slot]
-                for slot in CORE_INPUT_SLOTS
+                for slot in core_order
                 if slot in self.readiness
             }
             readiness.update(
@@ -1976,11 +2585,29 @@ class ReviewRunner:
                     if table not in readiness
                 }
             )
-            core_slots = CORE_INPUT_SLOTS
+            core_slots = core_order
         else:
             # midday 午市维持既有就绪台账顺序与旧核心集（ADR 0034 §1）
             readiness = dict(self.readiness)
             core_slots = MIDDAY_CORE_SLOTS
+        snapshot_block = {
+            "role": (
+                "non_core_cross_check" if self.mode == "close" else "midday_primary"
+            ),
+            "available": bool(
+                self.snapshot_cross and self.snapshot_cross.get("available")
+            ),
+            "aggregates": self.snapshot_aggregates,
+            "prev_trade_date": self.prev_trade_date,
+            "prev_aggregates": self.prev_aggregates,
+            "amount_chg_pct": (
+                self.daily_market_block.get("amount_chg_pct")
+                if self.mode == "close" and self.daily_market_block
+                else _amount_chg_pct(self.snapshot_aggregates, self.prev_aggregates)
+            ),
+            "top_count": len(self.top_rows),
+            "cross": self.snapshot_cross,
+        }
         return {
             "status": status,
             "tool": "review_runner",
@@ -2005,15 +2632,10 @@ class ReviewRunner:
                 if (self.readiness.get(slot) or {}).get("verdict")
                 in ("未采集", "采集失败")
             ],
-            "snapshot": {
-                "aggregates": self.snapshot_aggregates,
-                "prev_trade_date": self.prev_trade_date,
-                "prev_aggregates": self.prev_aggregates,
-                "amount_chg_pct": _amount_chg_pct(
-                    self.snapshot_aggregates, self.prev_aggregates
-                ),
-                "top_count": len(self.top_rows),
-            },
+            "snapshot": snapshot_block,
+            "market_daily": self.daily_market_block,
+            "drawdown_indicators": self.drawdown_indicators,
+            "board_crash_probe": self.board_crash_probe,
             "indices": [
                 {
                     "index_code": code,
@@ -2023,6 +2645,8 @@ class ReviewRunner:
                     # 三表字段（D11）：daily / ma5 / ma20 / ma20_amount / ma_order /
                     # ma20_spread_pct / last5_change_pct，close 模式外键恒在、值 null
                     **(self.index_tables.get(code) or _empty_index_table()),
+                    "clv": self._index_clv_fields(code)[0],
+                    "clv_label": self._index_clv_fields(code)[1],
                     "history": self.index_metrics.get(code, {}),
                 }
                 for code in MAJOR_INDICES
@@ -2065,16 +2689,47 @@ class ReviewRunner:
             "failures": self.failures,
         }
 
+    def _index_clv_fields(
+        self, code: str
+    ) -> tuple[float | None, str | None]:
+        row = next(
+            (
+                item for item in self.index_rows.get(code) or []
+                if str(item.get("trade_date")) == self.trade_date
+            ),
+            None,
+        )
+        if not row:
+            return None, None
+        return _clv_values(row.get("close"), row.get("high"), row.get("low"))
+
+    def _top_clv_fields(
+        self, code: str
+    ) -> tuple[float | None, str | None]:
+        row = next(
+            (
+                item for item in self.daily.get(code) or []
+                if str(item.get("trade_date")) == self.trade_date
+            ),
+            None,
+        )
+        if not row:
+            return None, None
+        return _clv_values(row.get("close"), row.get("high"), row.get("low"))
+
     def _top_entry(self, row: dict) -> dict:
         code = str(row.get("stock_code") or "")
         industry = self.industry.get(code)
         metrics = self.top_metrics.get(code, {})
+        clv, clv_label = self._top_clv_fields(code)
         entry = {
             "stock_code": code,
             "stock_name": row.get("stock_name"),
             "amount": row.get("amount"),
             "change_percent": row.get("change_percent"),
             "latest_price": row.get("latest_price"),
+            "clv": clv,
+            "clv_label": clv_label,
             "industry": None,
             "industry_query_failed": code in self.industry_failed,
             "industry_effective_date": None,
@@ -2361,6 +3016,23 @@ def _rank_board_rows(
     ]
 
 
+def _is_st_flag(row: dict) -> bool | None:
+    """`zt_pool.is_st` 原值归一：1/True→True，0/False→False，缺失/other→None。"""
+    value = row.get("is_st")
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    text = str(value).strip().lower()
+    if text in ("1", "true", "t", "yes", "是"):
+        return True
+    if text in ("0", "false", "f", "no", "否"):
+        return False
+    return None
+
+
 def _pool_row_entry(row: dict) -> dict:
     """当日池内个股明细（#291 L12）：原样透传池内已有列，缺列 → null。"""
     return {key: row.get(key) for key in _POOL_DETAIL_KEYS}
@@ -2525,9 +3197,9 @@ def _render_index_tables(summary: dict) -> list[str]:
     lines.append("")
     lines.append(
         "| 指数 | 收盘 | 涨跌幅% | 振幅% | 量比 | 成交额(亿元) | 20日均额(亿元) "
-        "| 20日涨跌% | 20日区间位置% | 20日区间(低~高) |"
+        "| 20日涨跌% | 20日区间位置% | 20日区间(低~高) | CLV |"
     )
-    lines.append("|---|---|---|---|---|---|---|---|---|---|")
+    lines.append("|---|---|---|---|---|---|---|---|---|---|---|")
     for item in items:
         daily = item.get("daily") or {}
         market = item.get("market") or {}
@@ -2544,8 +3216,10 @@ def _render_index_tables(summary: dict) -> list[str]:
             f"| {_fmt_wan_to_yi(item.get('ma20_amount'))} "
             f"| {_fmt(history.get('chg20'))} "
             f"| {_fmt(history.get('range_position_pct'))} "
-            f"| {span} |"
+            f"| {span} | {_clv_text(item)} |"
         )
+    lines.append("")
+    lines.append("- CLV = (close − low)/(high − low)，high==low 标「一字」；只作承接证伪，CLV ≤ 0.1 不作买点、不进选股排序。")
     lines.append("")
     lines.append("### 表 2 · 均线关系")
     lines.append("")
@@ -2587,6 +3261,14 @@ def _fmt_signed(value: Any, digits: int = 2) -> str:
     if number is None:
         return "—"
     return f"{number:+.{digits}f}"
+
+def _clv_text(row: dict) -> str:
+    """CLV 展示：一字优先、缺值「—」、其余 4 位小数。"""
+    label = row.get("clv_label")
+    if label:
+        return str(label)
+    value = _as_float(row.get("clv"))
+    return "—" if value is None else f"{value:.4f}"
 
 
 def _render_board_rotation(summary: dict) -> list[str]:
@@ -2698,7 +3380,8 @@ def _render_pool_section(summary: dict) -> list[str]:
     lines.append(
         "- 口径：跌停只给家数 + 明细（不做连板跌停、不做跌停题材归因——dt 行无 "
         "`consecutive_boards`/`reason_type`）；炸板给家数 + `zb_info` 原值；"
-        "`is_st`/`is_new` 等 #270 六列等 prod 迁移后再补规则。"
+        "ST 只读 `zt_pool.is_st` 原值（1 是 / 0 否 / null 未知；官方池含 ST），"
+        "不使用 `stock_daily_qfq.is_st`，不新增名称前缀过滤。"
     )
     lines.append("")
 
@@ -3112,25 +3795,78 @@ def render_markdown(summary: dict) -> str:
                 f"| {history.get('history_rows', 0)} |"
             )
     snapshot = summary["snapshot"]
-    breadth = ((snapshot.get("aggregates") or {}).get("breadth") or {}).get("total") or {}
-    lines.append("")
-    lines.append(
-        f"- 涨跌家数（全市场）：上涨 {breadth.get('up', '—')} / 下跌 {breadth.get('down', '—')} "
-        f"/ 平盘 {breadth.get('flat', '—')} / 无价 {breadth.get('no_price', '—')}"
-    )
-    lines.append(
-        f"- 两市成交额（万元）：{_fmt((((snapshot.get('aggregates') or {}).get('amount') or {}).get('total_amount')))}"
-        f"，前一日 {snapshot.get('prev_trade_date') or '—'}，环比 {_fmt(snapshot.get('amount_chg_pct'))}%"
-    )
-    lines.append("")
+    if summary.get("mode") == "close":
+        daily = summary.get("market_daily") or {}
+        cross = daily.get("snapshot_cross") or (snapshot.get("cross") or {})
+        lines.append("")
+        lines.append(
+            f"- 涨跌家数（主口径：stock_daily_qfq 全市场，剔北交所）：上涨 {daily.get('up', '—')} "
+            f"/ 下跌 {daily.get('down', '—')} / 平盘 {daily.get('flat', '—')} "
+            f"/ 无涨跌幅 {daily.get('no_change', '—')}（样本 {daily.get('total_rows', '—')} 行）"
+        )
+        lines.append(
+            f"- 等权收益（主口径）：{_fmt(_as_float(daily.get('equal_weight_return_pct')))}%"
+        )
+        lines.append(
+            f"- 成交额（主口径，万元）：{_fmt(_as_float(daily.get('amount_total')))} 万元"
+            f"（{_fmt_wan_to_yi(daily.get('amount_total'))} 亿元），"
+            f"前一日 {daily.get('prev_trade_date') or '—'}，环比 {_fmt(daily.get('amount_chg_pct'))}%"
+        )
+        if cross.get("available"):
+            diff = cross.get("count_diff_vs_daily") or {}
+            lines.append(
+                f"- 交叉披露（market_snapshot 快照口径，仅并列不混算）：上涨 {cross.get('up', '—')} "
+                f"/ 下跌 {cross.get('down', '—')} / 平盘 {cross.get('flat', '—')} "
+                f"/ 无价 {cross.get('no_price', '—')}；两口径家数差：上涨 {diff.get('up', '—')} "
+                f"/ 下跌 {diff.get('down', '—')} / 平盘 {diff.get('flat', '—')}"
+            )
+        else:
+            lines.append(
+                f"- 交叉披露（market_snapshot 快照口径）：缺失（{cross.get('note') or '仅记 data_gaps'}）"
+            )
+        dd = summary.get("drawdown_indicators") or {}
+        lines.append("")
+        lines.append("### 断档指标")
+        lines.append("")
+        down = dd.get("consecutive_down_days") or {}
+        lines.append(
+            f"- 上证连续下跌天数：{down.get('value', '—')} 个交易日（index_daily 上证收盘连跌）"
+        )
+        two = dd.get("two_day_drop") or {}
+        lines.append(
+            f"- 两日累计跌幅：指数（上证 close/close_{{T-2}}−1，基准 "
+            f"{two.get('index_base_trade_date') or '—'}）{_fmt(two.get('index_pct'))}%；"
+            f"日线聚合等权收益两日累计 {_fmt(two.get('breadth_pct'))}%（分列不混）"
+        )
+        amount = dd.get("amount_vs_normal") or {}
+        lines.append(
+            f"- 成交额相对常态：当日 {_fmt(amount.get('today_amount_total'))} 万元 ÷ 前 5 日均额 "
+            f"{_fmt(amount.get('prev5_mean_amount'))} 万元 − 1 = {_fmt(amount.get('pct_vs_mean'))}%"
+            f"（前 5 日中位数 {_fmt(amount.get('prev5_median_amount'))} 万元，对照倍数 "
+            f"{_fmt(amount.get('ratio_vs_median'))}）；缺任一日 null"
+        )
+    else:
+        breadth = (
+            ((snapshot.get("aggregates") or {}).get("breadth") or {}).get("total")
+            or {}
+        )
+        lines.append("")
+        lines.append(
+            f"- 涨跌家数（全市场）：上涨 {breadth.get('up', '—')} / 下跌 {breadth.get('down', '—')} "
+            f"/ 平盘 {breadth.get('flat', '—')} / 无价 {breadth.get('no_price', '—')}"
+        )
+        lines.append(
+            f"- 两市成交额（万元）：{_fmt((((snapshot.get('aggregates') or {}).get('amount') or {}).get('total_amount')))}"
+            f"，前一日 {snapshot.get('prev_trade_date') or '—'}，环比 {_fmt(snapshot.get('amount_chg_pct'))}%"
+        )
 
     lines.append("## 二、板块轮动（申万官网 industry_l1/l2）")
     lines.append("")
     boards = summary["boards"]
     lines.append(f"- 窗口交易日：{', '.join(boards['window_days']) or '—'}")
     lines.append("")
-    lines.append("| 板块 | 类型 | 当日涨跌% | 5日% | 10日% | 成交额(万元) |")
-    lines.append("|---|---|---|---|---|---|")
+    lines.append("| 板块 | 类型 | 当日涨跌% | 5日% | 10日% | 成交额(万元) | CLV |")
+    lines.append("|---|---|---|---|---|---|---|")
     for row in sorted(
         boards["rows"],
         key=lambda r: -(float(r.get("change_percent") or 0.0)),
@@ -3138,7 +3874,8 @@ def render_markdown(summary: dict) -> str:
         lines.append(
             f"| {row.get('board_name')} | {row.get('board_type')} "
             f"| {_fmt(row.get('change_percent'))} | {_fmt(row.get('chg5'))} "
-            f"| {_fmt(row.get('chg10'))} | {_fmt(row.get('amount'))} |"
+            f"| {_fmt(row.get('chg10'))} | {_fmt(row.get('amount'))} "
+            f"| {_clv_text(row)} |"
         )
     lines.append("")
     lines.append("")
@@ -3148,8 +3885,35 @@ def render_markdown(summary: dict) -> str:
     lines.append("")
     lines.append(
         "口径（本表）：当日涨跌取申万官网 current；5/10 日列为 chg 管道末点（不同源，"
-        "缺日标「—」）。"
+        "缺日标「—」）；CLV 只作承接证伪，不出买点、不进选股排序。"
     )
+    lines.append("")
+    probe = summary.get("board_crash_probe") or {}
+    lines.append("### 板块放量贴地暴跌探针（申万官方 industry_l2）")
+    lines.append("")
+    lines.append(f"- 阈值：{probe.get('threshold_basis') or '—'}")
+    lines.append(f"- 口径：{probe.get('basis') or '—'}")
+    triggered = probe.get("triggered") or []
+    if triggered:
+        lines.append("| 板块 | 涨跌幅% | 成交额(万元) | 前10日均额(万元) | 倍数 | CLV |")
+        lines.append("|---|---|---|---|---|---|")
+        for item in triggered:
+            lines.append(
+                f"| {item.get('board_name')} | {_fmt(item.get('change_percent'))} "
+                f"| {_fmt(item.get('amount'))} | {_fmt(item.get('prev10_avg_amount'))} "
+                f"| {_fmt(item.get('amount_ratio'))} | {_fmt(item.get('clv'), 4)} |"
+            )
+    else:
+        lines.append("- 命中：无")
+    excluded = probe.get("excluded_one_word") or []
+    if excluded:
+        lines.append(
+            "- 一字排除（high==low，不触发仅旁注）："
+            + "、".join(
+                f"{item.get('board_name')}（{_fmt(item.get('change_percent'))}%）"
+                for item in excluded
+            )
+        )
     lines.append("")
     lines.extend(_render_board_rotation(summary))
     lines.append("## 三、涨停/连板（三池 zt/dt/zb）")
@@ -3173,9 +3937,9 @@ def render_markdown(summary: dict) -> str:
     lines.append("## 四、成交额前 75")
     lines.append("")
     lines.append(
-        "| 代码 | 名称 | 成交额(万元) | 涨跌幅% | 一级行业 | 二级行业 | 生效日 | 所属指数 | 20日相关 | 额环比% | 量价 | 异常放量 |"
+        "| 代码 | 名称 | 成交额(万元) | 涨跌幅% | 一级行业 | 二级行业 | 生效日 | 所属指数 | 20日相关 | 额环比% | 量价 | 异常放量 | CLV |"
     )
-    lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|")
+    lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for row in summary["top75"]:
         industry = row.get("industry") or {}
         benchmark = row.get("benchmark")
@@ -3186,8 +3950,14 @@ def render_markdown(summary: dict) -> str:
             f"| {row.get('industry_effective_date') or '—'} "
             f"| {index_labels.get(benchmark, benchmark) or '—'} "
             f"| {_fmt(row.get('corr_20'), 4)} | {_fmt(row.get('amount_chg'))} "
-            f"| {row.get('vol_price') or '—'} | {'是' if row.get('abnormal_amount') else '否'} |"
+            f"| {row.get('vol_price') or '—'} | {'是' if row.get('abnormal_amount') else '否'} "
+            f"| {_clv_text(row)} |"
         )
+    lines.append("")
+    lines.append(
+        "- 前 75 来源：query_amount_rank（stock_daily_qfq 当日 amount 降序）；"
+        "CLV 只作承接证伪，CLV ≤ 0.1 不作买点、不进选股排序。"
+    )
     lines.append("")
     lines.extend(_render_top75_52w(summary))
 
@@ -3255,6 +4025,32 @@ def _as_float(value: Any) -> float | None:
         return float(str(value))
     except ValueError:
         return None
+
+def _clv_values(
+    close: Any, high: Any, low: Any
+) -> tuple[float | None, str | None]:
+    """收盘位置 CLV = (close − low) / (high − low)（#421 / ADR 0035 §3）。
+
+    `high == low`（一字/无振幅）→ `(None, "一字")`，不以 0 或 1 代替；
+    缺任一值或 high < low → (None, None)。只作承接证伪，`CLV ≤ 0.1` 不作买点、
+    不进选股排序。
+    """
+    c, h, l = _as_float(close), _as_float(high), _as_float(low)
+    if c is None or h is None or l is None:
+        return None, None
+    if h == l:
+        return None, "一字"
+    if h < l:
+        return None, None
+    return round((c - l) / (h - l), 4), None
+
+
+def _amount_pct_change(prev_value: Any, current_value: Any) -> float | None:
+    """成交额环比%（当前/前值 − 1 × 100）；缺值或前值 ≤0 → None。"""
+    prev, current = _as_float(prev_value), _as_float(current_value)
+    if prev is None or current is None or prev <= 0:
+        return None
+    return round((current / prev - 1) * 100, 4)
 
 
 # ---------------------------------------------------------------- CLI

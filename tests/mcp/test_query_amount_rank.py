@@ -8,6 +8,7 @@ PG 不可达自动 skip（见 tests/conftest.py 的 pg_test 夹具）。
 """
 
 import psycopg2
+import pytest
 
 from tests.support.pg import ensure_schema
 from qstock_core.read_model.amount_rank import (
@@ -190,3 +191,81 @@ def test_mcp_tool_wrapper_roundtrip(pg_test):
     conn.close()
     assert server.query_amount_rank(_DAY) == query_amount_rank(_DAY)
     assert server.query_amount_rank(_DAY, limit=2)["count"] == 2
+def _insert_full(
+    conn, code: str, trade_date: str, *, amount, change_percent=None,
+    close=10.0, high=11.0, low=9.0, adjustflag=2, adjustment_status=None,
+) -> None:
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO stock_daily_qfq (stock_code, trade_date, open, high,"
+            " low, close, volume, amount, adjustflag, change_percent, source,"
+            " value_origin, adjustment_status)"
+            " VALUES (%s, %s, 10.0, %s, %s, %s, 1000, %s, %s, %s, 'fake',"
+            " 'upstream_qfq', %s)",
+            (code, trade_date, high, low, close, amount, adjustflag,
+             change_percent, adjustment_status),
+        )
+
+
+def _seed_market(pg_test) -> None:
+    conn = psycopg2.connect(pg_test)
+    ensure_schema(conn)
+    with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO stock_list (stock_code, stock_name, source)"
+            " VALUES ('600000','浦发银行','fake'),"
+            " ('000001','平安银行','fake'),"
+            " ('300750','宁德时代','fake')"
+        )
+    _insert_full(conn, "600000", _DAY, amount=300.0, change_percent=2.0,
+                 close=10.8, high=11.0, low=9.8)
+    _insert_full(conn, "000001", _DAY, amount=100.0, change_percent=-1.0,
+                 close=9.9, high=10.1, low=9.8, adjustment_status="reanchor_pending")
+    _insert_full(conn, "300750", _DAY, amount=200.0, change_percent=0.0,
+                 close=10.0, high=10.2, low=9.9, adjustflag=3)
+    _insert_full(conn, "600519", _DAY, amount=None, change_percent=None,
+                 close=10.0, high=10.0, low=10.0)
+    _insert_full(conn, "830799", _DAY, amount=5.0, change_percent=-9.0)
+    _insert_full(conn, "920001", _DAY, amount=6.0, change_percent=8.0)
+    conn.commit()
+    conn.close()
+
+
+def test_market_summary_aggregates_qfq_excluding_bse(pg_test):
+    _seed_market(pg_test)
+    result = query_amount_rank(_DAY, limit=2)
+    assert result["status"] == "ok"
+    summary = result["market_summary"]
+    # 全市场当日 qfq 排除北交所（4/8/9 开头）后才参与聚合
+    assert summary["excludes_bse"] is True
+    assert summary["total_rows"] == 4
+    assert summary["up"] == 1
+    assert summary["down"] == 1
+    assert summary["flat"] == 1
+    assert summary["no_change"] == 1
+    assert summary["equal_weight_return_pct"] == pytest.approx(0.3333, abs=1e-4)
+    assert summary["amount_total"] == pytest.approx(600.0)
+    assert summary["amount_unit"] == "万元"
+    # pending / 混合隔离不绕过披露（按同日同 Universe 口径）
+    assert summary["pending_codes"] == ["000001"]
+    assert summary["quarantined_codes"] == ["300750"]
+
+
+def test_details_enrich_top_rows_with_name_and_ohlc(pg_test):
+    _seed_market(pg_test)
+    result = query_amount_rank(_DAY, limit=2)
+    # rows 保持既有对外契约（rank/stock_code/amount）
+    assert result["rows"] == [
+        {"rank": 1, "stock_code": "600000", "amount": 300.0},
+        {"rank": 2, "stock_code": "300750", "amount": 200.0},
+    ]
+    details = result["details"]
+    assert [row["stock_code"] for row in details] == ["600000", "300750"]
+    first = details[0]
+    assert first["rank"] == 1
+    assert first["stock_name"] == "浦发银行"
+    assert first["amount"] == pytest.approx(300.0)
+    assert first["latest_price"] == pytest.approx(10.8)
+    assert first["change_percent"] == pytest.approx(2.0)
+    assert first["high"] == pytest.approx(11.0)
+    assert first["low"] == pytest.approx(9.8)
