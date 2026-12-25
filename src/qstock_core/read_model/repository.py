@@ -10,10 +10,12 @@ from datetime import timedelta, timezone
 from qstock_core.utils.dates import add_days
 from qstock_core.domain.fields import (
     BAR_FIELDS,
+    CONSENSUS_FORECAST_FIELDS,
     FINANCIAL_STATEMENTS,
     LHB_STATISTIC_FIELDS,
     OVERSEAS_DAILY_FIELDS,
     SNAPSHOT_FIELDS,
+    STOCK_FUND_FLOW_FIELDS,
 )
 
 
@@ -1058,3 +1060,109 @@ def select_overseas_latest_trade_date(
         cur.execute(sql, args)
         value = cur.fetchone()[0]
     return str(value) if value is not None else None
+
+
+
+# ------------------------------------------------------------------ 妙想窄池读面（#443 / T9，ADR 0037）
+
+_CONSENSUS_FORECAST_QUERY_COLUMNS = CONSENSUS_FORECAST_FIELDS + ("fetched_at",)
+_STOCK_FUND_FLOW_QUERY_COLUMNS = STOCK_FUND_FLOW_FIELDS + ("fetched_at",)
+
+
+def select_consensus_forecast_rows(
+    conn,
+    stock_code: str | None = None,
+    as_of_date: str | None = None,
+    target_fiscal_year: int | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """只读 `consensus_forecast` 行（issue #443 / T9，ADR 0037）：纯 SELECT。
+
+    - `as_of_date` 为 None 时按「每只股票库内最大 `as_of_date`」取该日全部
+      `target_fiscal_year` 行（相关子查询按 `stock_code` 分组，先定最新 as_of
+      再叠加 `target_fiscal_year` 过滤，不退回更旧 as_of 补行）。
+    - 传 `as_of_date` 时严格等于该日。
+    - 行序固定 `stock_code ASC, as_of_date ASC, target_fiscal_year ASC`；
+      `limit` 在该序上截断。
+    不写库、不执行 DDL、不触发 MX/上游。
+    """
+    columns = ", ".join(_CONSENSUS_FORECAST_QUERY_COLUMNS)
+    where: list[str] = []
+    args: list = []
+    if stock_code is not None:
+        where.append("c.stock_code = %s")
+        args.append(stock_code)
+    if as_of_date is not None:
+        where.append("c.as_of_date = %s")
+        args.append(as_of_date)
+    else:
+        where.append(
+            "c.as_of_date = (SELECT max(c2.as_of_date) FROM consensus_forecast c2"
+            " WHERE c2.stock_code = c.stock_code)"
+        )
+    if target_fiscal_year is not None:
+        where.append("c.target_fiscal_year = %s")
+        args.append(target_fiscal_year)
+    sql = (
+        f"SELECT {columns} FROM consensus_forecast c"
+        f" WHERE {' AND '.join(where)}"
+        " ORDER BY c.stock_code ASC, c.as_of_date ASC, c.target_fiscal_year ASC"
+    )
+    if limit is not None:
+        sql += " LIMIT %s"
+        args.append(limit)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        return [
+            dict(zip(_CONSENSUS_FORECAST_QUERY_COLUMNS, row))
+            for row in cur.fetchall()
+        ]
+
+
+def select_latest_stock_fund_flow_date(conn) -> str | None:
+    """`stock_fund_flow` 库内最新交易日（issue #443 / T9）：纯 SELECT。"""
+    with conn.cursor() as cur:
+        cur.execute("SELECT max(trade_date) FROM stock_fund_flow")
+        value = cur.fetchone()[0]
+    return str(value) if value is not None else None
+
+
+def select_stock_fund_flow_rows(
+    conn,
+    trade_date: str | None = None,
+    stock_code: str | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """只读 `stock_fund_flow` 行（issue #443 / T9，ADR 0037）：纯 SELECT。
+
+    `trade_date` 为 None 时取库内最新 `trade_date` 截面（单日，不混日期）；
+    行序固定 `trade_date ASC, stock_code ASC`，`limit` 在该序上截断。
+    不写库、不执行 DDL、不触发 MX/上游。
+    """
+    columns = ", ".join(_STOCK_FUND_FLOW_QUERY_COLUMNS)
+    where: list[str] = []
+    args: list = []
+    if trade_date is not None:
+        where.append("trade_date = %s")
+        args.append(trade_date)
+    else:
+        where.append(
+            "trade_date = (SELECT max(trade_date) FROM stock_fund_flow)"
+        )
+    if stock_code is not None:
+        where.append("stock_code = %s")
+        args.append(stock_code)
+    sql = (
+        f"SELECT {columns} FROM stock_fund_flow"
+        f" WHERE {' AND '.join(where)}"
+        " ORDER BY trade_date ASC, stock_code ASC"
+    )
+    if limit is not None:
+        sql += " LIMIT %s"
+        args.append(limit)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        return [
+            dict(zip(_STOCK_FUND_FLOW_QUERY_COLUMNS, row))
+            for row in cur.fetchall()
+        ]

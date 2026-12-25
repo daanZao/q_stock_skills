@@ -7,7 +7,7 @@
 - `mx-consensus`：窄池机构一致预期。无参数跑当日待采窄池（无行最先、最久未取优先，受 TTL/每日预算约束）；`--codes 600519,000001` 仅对窄池内请求子集强制刷新补采（仍受每日 25 只预算；池外代码忽略并披露 `ignored_codes`）。
 - `mx-flow`：窄池个股主力资金流。无参数跑当日触发子集；`--codes` 仅在触发子集内补采（触发子集外的忽略并披露 `ignored_codes`），不扩大池、不补造触发原因。
 - 两命令**不开放 `--date`**（无历史日期参数），只认执行时刻的上海自然日 `trade_date`；未开放 `p4` 历史区间回读。`close --date` 对两个 section 按实时语义防线拒收历史目标（`realtime_section_no_backfill`，零上游零业务行），不改 `close` 的 `indices`/`boards` 历史豁免与收盘门禁。
-- 共用调用链：`qstock_core.runtime.mx_client.MxClient`（`mx-data` 端点）+ `qstock_core.runtime.mx_quota.MxQuota`（`mx-data` 技能日账本，默认 500 次/日，与 MCP `mx_query` 共用本地账本）。不调用 `mx_search`；**不改变 MCP `mx_query` 的 proxy 透传语义**，本轮不新增 MCP 查询工具。
+- 共用调用链：`qstock_core.runtime.mx_client.MxClient`（`mx-data` 端点）+ `qstock_core.runtime.mx_quota.MxQuota`（`mx-data` 技能日账本，默认 500 次/日，与 MCP `mx_query` 共用本地账本）。不调用 `mx_search`；**不改变 MCP `mx_query` 的 proxy 透传语义**；MCP 只读查询面 `query_consensus_forecast` / `query_stock_fund_flow` 由 #443/T9 接入（见 §7），不提供写入口。
 - 写路径 `ensure_schema` 幂等保障；台账 section 分别为 `consensus_forecast` / `stock_fund_flow`（`collection_log.status` 仅允许既有四值 `ok/empty/error/planned_absent`，`partial_error` 沿用既有响应字段，不新造状态词）。
 
 ## 2. 窄池、TTL、预算与顺延
@@ -70,7 +70,16 @@
 - `close` 的 `ALL_SECTIONS` 增 `mx_consensus` / `mx_flow`，排在 `stock_daily` 后（依赖当日 qfq 窄池）；两者在 `REALTIME_SECTIONS` 内（历史日期拒收），**不在 `CORE_SECTIONS`**、不进 `close` 核心 fail-fast 中止线、不改 `COVERAGE_SECTIONS` 默认七段、不新增 launchd 配置（沿用 `close` 20:30 定时）。失败只记该 section（`status=error`，响应带 `error/error_kind` 与明细），不拖累核心 section 契约。
 - 两槽均**非核心、非预测因子**：一致预期只作「排雷 + 预期兑现门槛」（Q4 环比门槛、低 PE 陷阱），资金流只作辅助交叉证据，不作独立买点、不进隔夜预测打分/选股排序；缺失/未采只披露，不阻断收盘复盘就绪。报告/消费口径归后续实施票，本手册只描述数据采集与落库边界。
 
-## 7. 首次生产执行预检模板（本票未执行）
+## 7. MCP 只读查询面（#443 / T9，已接入）
+
+- 两个只读 MCP 工具（外部契约工具数 17→19，CLI 仍 39 个顶层命令不变）：
+  - `query_consensus_forecast(stock_code?, as_of_date?, target_fiscal_year?, limit=200)`：只读 `consensus_forecast`。**缺省（不传 `as_of_date`）每只股票只返回库内最新 `as_of_date` 的行**（同一 as_of 的各 `target_fiscal_year` 行全部返回，不退回更旧 as_of 补行）；`as_of_date`（`yyyymmdd`/`yyyy-mm-dd`）按严格该日过滤；`stock_code` 可选 6 位 A 股代码（规范化/校验同 `query_financials`）；`target_fiscal_year` 可选正整数；`limit` 缺省 200、上限 1000，行序 `stock_code, as_of_date, target_fiscal_year` 升序后截断。行含 `stock_code`/`as_of_date`/`target_fiscal_year`/`net_profit_forecast_wan`（**万元**，ADR 0006）/`yoy_pct`（百分数值原值，不除以 100）/`fetched_at`（UTC ISO）/`query_version`；空结果 `count:0` 非错误。
+  - `query_stock_fund_flow(trade_date?, stock_code?, limit=200)`：只读 `stock_fund_flow`。`trade_date` 可选（`yyyymmdd`/`yyyy-mm-dd`），**缺省取库内最新交易日截面**（只返回该单日行，不混日期）；缺日/空结果 `count:0` 非错误；`stock_code` 可选 6 位 A 股代码；`limit` 缺省 200、上限 1000，行序 `trade_date, stock_code` 升序后截断。行含 `trade_date`/`stock_code`/`main_net_inflow_wan`/`super_large_net_inflow_wan`（**万元**）/`as_of_ts`（上游实时块分钟戳 UTC ISO）/`reason`（固定顺序词表 `new_in,new_in_streak,vol_surge,gain_top5,loss_top5`）/`fetched_at`（UTC ISO）。
+- 只读边界：两工具只经 `MCP_PG_DSN` 作用域连接（缺失返回统一配置错误、不回退 `PG_DSN`），不触发 MX/上游、不写库、不执行 `ensure_schema`/DDL、不提供写入口；不用 baostock 实例租约。两槽仍非预测因子/非核心，历史 as-of 序列仅上线后自造、非 PIT、无历史回填。
+- 权限/契约同步：`scripts/mcp_pg_role.sql` 只读白名单 30→32 张（加入 `consensus_forecast`、`stock_fund_flow`；`required_tables` schema 预检 35→37）、`docs/mcp-pg-role.md`、`docs/contracts/qstock-external-contract.json` 重捕获并 verify（CLI 39 命令 / MCP 19 工具）、`tests/integration/{test_external_contract,test_mcp_pg_role,test_mcp_stdio_dsn}.py` 与 `tests/mcp/test_mcp_{schema_boundary,dsn}.py`；新增 `tests/mcp/test_query_consensus_forecast.py`、`tests/mcp/test_query_stock_fund_flow.py`（真实 PG 测试库，零真实 MX/上游请求）。
+- 只读实现落点：共享只读模型 `qstock_core/read_model/mx_slots.py` + `repository.select_consensus_forecast_rows`/`select_latest_stock_fund_flow_date`/`select_stock_fund_flow_rows`，`qstock_mcp/server.py` 薄包装经 `_run_db_tool`。
+
+## 8. 首次生产执行预检模板（本票未执行）
 
 本票不执行任何真实 MX 请求或生产写入；首次生产采集须由操作者按此表逐项填写并复核，任一不符即停止：
 
@@ -84,11 +93,12 @@
 | 备份/恢复 | 写前 `restore-backup` 全库快照（现役表 schema 与抽样）并在空隔离库 `restore-verify` 通过；记录路径、字节数、SHA256；冻结回滚点 |
 | 耗时上限 | 填写硬超时阈值（建议 ≥5 分钟：≤5 批 × 响应耗时 + 批间 ≥8s 留余量）；超时停跑并记录已落行/台账 |
 | 回滚 | 按 `(as_of_date, fetched_at)` / `(trade_date, fetched_at)` 备份本次写入行并按业务键删除，或从快照恢复；不手工改 `collection_log`；新表 DDL 回滚仅在备份后执行 |
-| 验收 | `collection_log` 对 section `consensus_forecast` / `stock_fund_flow` 的 `status`（`ok/empty/error/planned_absent`）与 detail（`pool_date`、`pool_fallback`、`deferred_codes`、`missing_codes`、`unexpected_entities`、`requests`、`rows`）；行数与请求对上；业务键唯一；金额万元/同比百分数值；`as_of_date` ≤ 采集日且无未来日；三个时间门与实体白名单（无 `.HK`/`.US` 入库）；同一 `as_of` 重跑 upsert 刷新 `fetched_at`；声明无 PIT/无历史回填；MCP 读面由 T9 另行接入，本票不验 |
+| 验收 | `collection_log` 对 section `consensus_forecast` / `stock_fund_flow` 的 `status`（`ok/empty/error/planned_absent`）与 detail（`pool_date`、`pool_fallback`、`deferred_codes`、`missing_codes`、`unexpected_entities`、`requests`、`rows`）；行数与请求对上；业务键唯一；金额万元/同比百分数值；`as_of_date` ≤ 采集日且无未来日；三个时间门与实体白名单（无 `.HK`/`.US` 入库）；同一 `as_of` 重跑 upsert 刷新 `fetched_at`；声明无 PIT/无历史回填；MCP 读面由 #443/T9 接入（见 §7），本票不验 |
 
-## 8. 代码与测试落点
+## 9. 代码与测试落点
 
 - DDL：`src/qstock_cli/sql/035_consensus_forecast.sql`、`036_stock_fund_flow.sql`；字段词表 `src/qstock_core/domain/fields.py`（`CONSENSUS_FORECAST_FIELDS` / `STOCK_FUND_FLOW_FIELDS`）；upsert `src/qstock_cli/repository.py`。
 - 适配/校验：`src/qstock_cli/adapters/mx_consensus_adapter.py`、`mx_flow_adapter.py`；窄池与触发：`src/qstock_cli/mx_narrow_pool.py`；核心采集：`src/qstock_cli/tools_mx_consensus.py`、`tools_mx_flow.py`；CLI：`scheduler.py`（`mx-consensus` / `mx-flow`）；close 段：`tools_board.py`（`mx_consensus` / `mx_flow` 非核心 section，台账映射 `SECTION_LEDGER_NAMES`）。
+- 只读面（#443/T9）：`src/qstock_core/read_model/mx_slots.py`（`query_consensus_forecast`/`query_stock_fund_flow`）、`src/qstock_core/read_model/repository.py`（`select_consensus_forecast_rows`/`select_latest_stock_fund_flow_date`/`select_stock_fund_flow_rows`）、`src/qstock_mcp/server.py` 薄包装；受限角色白名单 `scripts/mcp_pg_role.sql`；测试 `tests/mcp/test_query_consensus_forecast.py`、`tests/mcp/test_query_stock_fund_flow.py`。
 - 测试（fake `MxClient` + 临时 `MxQuota` + 隔离 PG，零真实上游请求）：`tests/cli/test_mx_storage_ddl.py`、`tests/adapters/test_mx_consensus_adapter.py`、`tests/adapters/test_mx_flow_adapter.py`、`tests/cli/test_mx_consensus_cli.py`、`tests/cli/test_mx_flow_cli.py`、`tests/cli/test_mx_close_sections.py`；共享 fixture/fake 在 `tests/support/mx_fixtures.py`、`tests/support/mx_fakes.py`。
 - 证据：`docs/research/2026-12-25-mx-consensus-template-probe.md` 与 artifact JSON（T7P）；决策 ADR 0037、ADR 0005 边界；表语义见 `docs/database-dictionary.md`。

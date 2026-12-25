@@ -29,6 +29,10 @@ from qstock_core.read_model.financials import query_financials as _read_financia
 from qstock_core.read_model.board import query_board_data as _read_board_data
 from qstock_core.read_model.daily import query_daily_qfq as _read_daily_qfq
 from qstock_core.read_model.indices import query_index_daily as _read_index_daily
+from qstock_core.read_model.mx_slots import (
+    query_consensus_forecast as _read_consensus_forecast,
+    query_stock_fund_flow as _read_stock_fund_flow,
+)
 from qstock_core.read_model.overseas import query_overseas_daily as _read_overseas_daily
 from qstock_core.read_model.snapshot import query_snapshot as _read_snapshot
 from qstock_core.read_model.sw_board import query_sw_board_daily as _read_sw_board_daily
@@ -228,6 +232,80 @@ def query_overseas_daily(
             codes,
             start_date=start_date,
             end_date=end_date,
+            limit=limit,
+        ),
+    )
+
+
+@mcp.tool()
+def query_consensus_forecast(
+    stock_code: str | None = None,
+    as_of_date: str | None = None,
+    target_fiscal_year: int | None = None,
+    limit: int = 200,
+) -> dict:
+    """妙想窄池机构一致预期 `consensus_forecast` 只读查询（纯读库内，不触发 MX/上游、不需要 baostock 租约）。
+
+    只读 `consensus_forecast` 表（妙想 mx-data 窄池规格化落库事实；非预测因子/非核心，
+    缺失只披露不阻断复盘就绪）。参数：`stock_code` 可选 6 位 A 股代码（规范化/校验同
+    `query_financials`，非法错误不连库）；`as_of_date` 可选 `yyyymmdd`/`yyyy-mm-dd`
+    （严格该日过滤）。**缺省（不传 `as_of_date`）每只股票只返回库内最新 `as_of_date`
+    的行**（同一 as_of 的各 `target_fiscal_year` 行全部返回，不退回更旧 as_of 补行）；
+    `target_fiscal_year` 可选正整数过滤预测年度；`limit` 缺省 200、上限 1000，行序固定
+    `stock_code, as_of_date, target_fiscal_year` 升序后截断。行含 `stock_code`/
+    `as_of_date`/`target_fiscal_year`/`net_profit_forecast_wan`（**万元**，ADR 0006）/
+    `yoy_pct`（百分数值原值，不除以 100）/`fetched_at`（UTC ISO）/`query_version`。
+    空结果 `count:0` 非错误。历史 as-of 序列仅上线后自造，非 PIT、不回填。只读：
+    数据库连接只经 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），不写库、
+    不执行 `ensure_schema`/DDL、不提供写入口、不触发 MX/上游采集。
+    """
+    return _run_db_tool(
+        "query_consensus_forecast",
+        {
+            "stock_code": stock_code,
+            "as_of_date": as_of_date,
+            "target_fiscal_year": target_fiscal_year,
+            "limit": limit,
+        },
+        lambda: _read_consensus_forecast(
+            stock_code,
+            as_of_date=as_of_date,
+            target_fiscal_year=target_fiscal_year,
+            limit=limit,
+        ),
+    )
+
+
+@mcp.tool()
+def query_stock_fund_flow(
+    trade_date: str | None = None,
+    stock_code: str | None = None,
+    limit: int = 200,
+) -> dict:
+    """妙想窄池个股主力资金流 `stock_fund_flow` 只读查询（纯读库内，不触发 MX/上游、不需要 baostock 租约）。
+
+    只读 `stock_fund_flow` 表（妙想 mx-data 窄池规格化落库的当日截面事实；非预测因子/
+    非核心，缺失只披露不阻断复盘就绪）。参数：`trade_date` 可选 `yyyymmdd`/
+    `yyyy-mm-dd`，**缺省取库内最新交易日截面**（只返回该单日行，绝不混日期）；缺日或
+    空结果 `count:0` 非错误；`stock_code` 可选 6 位 A 股代码（规范化/校验同
+    `query_financials`，非法错误不连库）；`limit` 缺省 200、上限 1000，行序固定
+    `trade_date, stock_code` 升序后截断。行含 `trade_date`/`stock_code`/
+    `main_net_inflow_wan`/`super_large_net_inflow_wan`（**万元**，ADR 0006）/
+    `as_of_ts`（上游实时块分钟戳 UTC ISO）/`reason`（固定顺序逗号连接词表
+    `new_in,new_in_streak,vol_surge,gain_top5,loss_top5`）/`fetched_at`（UTC ISO）。
+    只读：数据库连接只经 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），
+    不写库、不执行 `ensure_schema`/DDL、不提供写入口、不触发 MX/上游采集。
+    """
+    return _run_db_tool(
+        "query_stock_fund_flow",
+        {
+            "trade_date": trade_date,
+            "stock_code": stock_code,
+            "limit": limit,
+        },
+        lambda: _read_stock_fund_flow(
+            trade_date,
+            stock_code=stock_code,
             limit=limit,
         ),
     )

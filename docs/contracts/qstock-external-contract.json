@@ -51,7 +51,7 @@
   ],
   "issue": 238,
   "mcp": {
-    "tool_count": 17,
+    "tool_count": 19,
     "tools": [
       {
         "inputSchema": {
@@ -291,6 +291,51 @@
           "type": "object"
         },
         "name": "query_conclusions"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "as_of_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "limit": {
+              "default": 200,
+              "type": "integer"
+            },
+            "stock_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "target_fiscal_year": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "type": "object"
+        },
+        "name": "query_consensus_forecast"
       },
       {
         "inputSchema": {
@@ -582,6 +627,40 @@
           "type": "object"
         },
         "name": "query_snapshot"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "limit": {
+              "default": 200,
+              "type": "integer"
+            },
+            "stock_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "trade_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "type": "object"
+        },
+        "name": "query_stock_fund_flow"
       },
       {
         "inputSchema": {

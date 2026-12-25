@@ -1,6 +1,6 @@
 """公共 MCP 工具面与 schema 边界（issue #237、#238，ADR 0022）。
 
-MCP 只保留 17 个查询/透传/资讯与结论工具（#294 票 A 新增 `query_amount_rank`；#434 新增 `query_financials`/`query_weekly_qfq`；#440 新增 `query_overseas_daily`）；四个市场写入口
+MCP 只保留 19 个查询/透传/资讯与结论工具（#294 票 A 新增 `query_amount_rank`；#434 新增 `query_financials`/`query_weekly_qfq`；#440 新增 `query_overseas_daily`；#443 新增 `query_consensus_forecast`/`query_stock_fund_flow`）；四个市场写入口
 （import_board_classification、import_sw_industry_meta、
 fetch_market_snapshot、fetch_board_snapshot）不在公共工具面，且列出或
 调用 MCP 工具不会隐式创建或修改 public schema。schema 初始化与迁移由 CLI 负责。
@@ -22,6 +22,8 @@ ADR0022_TOOLS = {
     "query_financials",
     "query_weekly_qfq",
     "query_overseas_daily",
+    "query_consensus_forecast",
+    "query_stock_fund_flow",
     "query_index_daily",
     "query_sw_board_daily",
     "query_snapshot",
@@ -61,7 +63,7 @@ def _public_tables(dsn: str) -> list[str]:
         conn.close()
 
 
-def test_mcp_public_tool_surface_is_exactly_adr0022_seventeen():
+def test_mcp_public_tool_surface_is_exactly_adr0022_nineteen():
     names = _tool_names()
 
     assert names == ADR0022_TOOLS

@@ -1,4 +1,4 @@
-"""MCP 运行时双 DSN（#239）：MCP 14 个 DB 工具只读 MCP_PG_DSN、不回退 PG_DSN。
+"""MCP 运行时双 DSN（#239）：MCP 16 个 DB 工具只读 MCP_PG_DSN、不回退 PG_DSN。
 核心缺省 `PG_DSN` 的语义归 `tests/core/test_dsn_env.py`（MCP 套件整套在
 `MCP_PG_DSN` 作用域内运行，观察不到"缺省"本身，#243）。
 """
@@ -62,6 +62,21 @@ DB_TOOL_CASES = [
             "end": None,
             "limit": 10,
         },
+    ),
+    (
+        "query_consensus_forecast",
+        lambda: server.query_consensus_forecast(),
+        {
+            "stock_code": None,
+            "as_of_date": None,
+            "target_fiscal_year": None,
+            "limit": 200,
+        },
+    ),
+    (
+        "query_stock_fund_flow",
+        lambda: server.query_stock_fund_flow(),
+        {"trade_date": None, "stock_code": None, "limit": 200},
     ),
     (
         "query_snapshot",
@@ -247,3 +262,25 @@ def test_query_overseas_daily_description_declares_read_only_and_lag_disclosure(
     assert "lag_note" in description
     assert "不硬编码猜测" in description
     assert "昨夜新收盘" in description
+
+
+def test_mx_slot_queries_description_declares_read_only_and_dsn():
+    tools = asyncio.run(server.mcp.list_tools())
+    consensus = next(t for t in tools if t.name == "query_consensus_forecast")
+    flow = next(t for t in tools if t.name == "query_stock_fund_flow")
+
+    consensus_desc = consensus.description or ""
+    assert "MCP_PG_DSN" in consensus_desc
+    assert "只读" in consensus_desc
+    assert "不触发 MX/上游" in consensus_desc
+    assert "最新 `as_of_date`" in consensus_desc
+    assert "count:0" in consensus_desc
+    assert "不除以 100" in consensus_desc
+
+    flow_desc = flow.description or ""
+    assert "MCP_PG_DSN" in flow_desc
+    assert "只读" in flow_desc
+    assert "不触发 MX/上游" in flow_desc
+    assert "最新交易日截面" in flow_desc
+    assert "count:0" in flow_desc
+    assert "new_in,new_in_streak,vol_surge,gain_top5,loss_top5" in flow_desc

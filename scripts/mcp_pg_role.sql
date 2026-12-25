@@ -45,7 +45,9 @@ DECLARE
         'abnormal_monitor',
         'stock_notice',
         'stock_notice_cursor',
-        'stock_notice_pool'
+        'stock_notice_pool',
+        'consensus_forecast',
+        'stock_fund_flow'
     ];
     required_sequences text[] := ARRAY[
         'news_items_id_seq',
@@ -247,7 +249,7 @@ END $$;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM qstock_mcp;
 GRANT USAGE ON SCHEMA public TO qstock_mcp;
 
--- 显式白名单：30 张只读表仅 SELECT（#328 起含 auction_snapshot；#341 起含 auction_opportunity；#434 起含 stock_weekly_qfq；#440 起含 overseas_daily）。
+-- 显式白名单：32 张只读表仅 SELECT（#328 起含 auction_snapshot；#341 起含 auction_opportunity；#434 起含 stock_weekly_qfq；#440 起含 overseas_daily；#442/T8 起含 consensus_forecast、stock_fund_flow）。
 GRANT SELECT ON TABLE
     public.auction_snapshot,
     public.auction_opportunity,
@@ -278,7 +280,9 @@ GRANT SELECT ON TABLE
     public.abnormal_monitor,
     public.stock_notice,
     public.stock_notice_cursor,
-    public.stock_notice_pool
+    public.stock_notice_pool,
+    public.consensus_forecast,
+    public.stock_fund_flow
 TO qstock_mcp;
 
 -- 仅 news_items/conclusions 允许 SELECT/INSERT/UPDATE；不授予 DELETE/TRUNCATE/REFERENCES/TRIGGER。
@@ -341,7 +345,8 @@ BEGIN
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
             'collection_log', 'news_items', 'conclusions', 'abnormal_monitor',
-            'stock_notice', 'stock_notice_cursor', 'stock_notice_pool'
+            'stock_notice', 'stock_notice_cursor', 'stock_notice_pool',
+            'consensus_forecast', 'stock_fund_flow'
         ]) AS t
         UNION ALL
         SELECT t, p
@@ -426,7 +431,8 @@ BEGIN
             'lhb_stock_detail', 'lhb_stock_statistic', 'lhb_yyb_capital',
             'lhb_yyb_most', 'sw_industry_class', 'sw_industry_meta',
             'collection_log', 'news_items', 'conclusions', 'abnormal_monitor',
-            'stock_notice', 'stock_notice_cursor', 'stock_notice_pool'
+            'stock_notice', 'stock_notice_cursor', 'stock_notice_pool',
+            'consensus_forecast', 'stock_fund_flow'
         ]) AS t
         UNION ALL
         SELECT t, p
