@@ -19,6 +19,9 @@
   环境变量 FAKE_MCP_CALL_LOG=<path> → 每次 tools/call 追加一行 JSON（会话数与调用顺序断言用）。
 
   工具分派：
+  环境变量 FAKE_MCP_OVERSEAS_* → query_overseas_daily 场景（#441）：
+  ERROR / EMPTY / STALE / HOLIDAY / EARLY_CLOSE / DAILY_K / MISSING_ANCHOR /
+  EXTRA_NON_ANCHOR（默认 4 锚点最新已收盘 quote 行）。
   - query_snapshot：aggregate → 聚合载荷；order_by/limit → 成交额前 N 行；其余 → 小快照载荷；
   - query_index_daily：index_code → 以 end（缺省 20261014）为末日的 60 个工作日行；
   - query_board_data：market_indices / market_boards / zt_pool / strong_stocks /
@@ -98,6 +101,10 @@ FINANCIALS_NON_BANK_MISSING_RD_CODE = "600521"
 FINANCIALS_MISSING_QUARTER_CODE = "600522"
 FINANCIALS_EMPTY_CODE = "600523"
 FINANCIALS_ERROR_CODE = "600524"
+# 海外收盘锚点只读消费场景码（#441 fake，形状对齐服务端 query_overseas_daily）
+OVERSEAS_ANCHORS = ("SOX", "IXIC", "NVDA", "HXC")
+OVERSEAS_DEFAULT_LATEST = "20261217"
+OVERSEAS_EXTRA_NON_ANCHORS = ("SPX", "TSM")  # 仅 FAKE_MCP_OVERSEAS_EXTRA_NON_ANCHOR 注入
 
 BOARDS = (
     ("industry_l1", "480000", "银行"),
@@ -957,6 +964,250 @@ def _financials_payload(code: str, args: dict) -> dict:
     }
 
 
+def _overseas_row(
+    code: str,
+    trade_date: str,
+    *,
+    asset_type: str,
+    close: float,
+    change_percent: float | None,
+    pre_close: float | None,
+    open_: float,
+    high: float,
+    low: float,
+    volume: int | None,
+    amount: float | None,
+    quote_time: str | None,
+    fetch_method: str = "quote",
+) -> dict:
+    return {
+        "instrument_code": code,
+        "asset_type": asset_type,
+        "trade_date": trade_date,
+        "open": open_,
+        "high": high,
+        "low": low,
+        "close": close,
+        "pre_close": pre_close,
+        "change_percent": change_percent,
+        "volume": volume,
+        "amount": amount,
+        "quote_time": quote_time,
+        "source": "sina",
+        "fetch_method": fetch_method,
+        "fetched_at": "2026-12-18T00:20:00+00:00",
+    }
+
+
+def _overseas_date_basis(
+    *,
+    latest: str | None,
+    ny_date: str,
+    ny_time: str,
+    global_latest: str | None,
+) -> dict:
+    return {
+        "checked_at_utc": "2026-12-18T00:20:00+00:00",
+        "ny_date": ny_date,
+        "ny_time": ny_time,
+        "regular_close_et": "16:00",
+        "holiday_calendar_integrated": False,
+        "early_close_calendar_integrated": False,
+        "calendar_verified": False,
+        "latest_trade_date_scope": (
+            "所选白名单代码 + start_date/end_date 范围内的库内最新美股交易日"
+            "（不受 limit 截断）"
+        ),
+        "global_latest_trade_date": global_latest,
+        "conservative_note": (
+            "官方美股节假日日历与提前收盘日历未完整接入（待验证）；"
+            "is_latest_expected 为三态：true 仅按工作日+常规收盘 16:00 ET 且库内"
+            "有当日/最近交易日行确认；false 仅当库内存在更晚交易日行的正证据；"
+            "null 为待确认（可能休市/提前收盘/采集滞后等），一律不视为已确认的"
+            "昨夜新收盘。不硬编码猜测美股节假日日期。"
+        ),
+    }
+
+
+def _overseas_payload(args: dict) -> dict:
+    requested = args.get("codes")
+    if isinstance(requested, str):
+        selected = [c.strip().upper() for c in requested.split(",") if c.strip()]
+    elif isinstance(requested, (list, tuple)):
+        selected = [
+            str(c).strip().upper() for c in requested if str(c).strip()
+        ]
+    else:
+        selected = list(OVERSEAS_ANCHORS)
+    if os.environ.get("FAKE_MCP_OVERSEAS_ERROR"):
+        return {
+            "status": "error",
+            "tool": "query_overseas_daily",
+            "params": args,
+            "error": "海外收盘查询失败（测试注入）",
+            "error_kind": "query_failed",
+        }
+    empty = bool(os.environ.get("FAKE_MCP_OVERSEAS_EMPTY"))
+    stale = bool(os.environ.get("FAKE_MCP_OVERSEAS_STALE"))
+    holiday = bool(os.environ.get("FAKE_MCP_OVERSEAS_HOLIDAY"))
+    early = bool(os.environ.get("FAKE_MCP_OVERSEAS_EARLY_CLOSE"))
+    daily_k = bool(os.environ.get("FAKE_MCP_OVERSEAS_DAILY_K"))
+    missing_anchor = bool(os.environ.get("FAKE_MCP_OVERSEAS_MISSING_ANCHOR"))
+    extra_non_anchor = bool(
+        os.environ.get("FAKE_MCP_OVERSEAS_EXTRA_NON_ANCHOR")
+    )
+    rows: list[dict] = []
+    if empty:
+        latest = None
+        is_latest_expected = None
+        lag_note = (
+            "所选白名单代码/日期范围内无 overseas_daily 行（不猜测最近交易日；"
+            "不把任何旧行当昨夜新收盘；是否尚未采集待确认）。"
+        )
+        ny_date, ny_time = "20261217", "16:30"
+    else:
+        quote_time = "2026-12-17T21:00:00+00:00"
+        if stale:
+            trade_date = "20261215"
+            latest = trade_date
+            is_latest_expected = False
+            quote_time = "2026-12-15T21:00:00+00:00"
+            lag_note = (
+                "本次最新美股交易日为 20261215，早于库内白名单最新 20261217"
+                "（库内已有更晚交易日数据）；该结果不是最新美股收盘，存在滞后/"
+                "未覆盖。官方美股节假日/提前收盘日历未完整接入（待验证），"
+                "不宣称其他日期为已确认昨夜新收盘。"
+            )
+            ny_date, ny_time = "20261217", "16:30"
+        elif early:
+            trade_date = "20261224"
+            latest = trade_date
+            is_latest_expected = None
+            quote_time = "2026-12-24T18:00:00+00:00"  # 13:00 EST 提前收盘
+            lag_note = (
+                "当前美东 20261224 提前收盘日边界：实际收盘时刻以行内 "
+                "quote_time 为准（如 13:00 ET 提前收盘，不硬编码 16:00）；"
+                "官方提前收盘/节假日日历未完整接入（待验证），保守不判定为"
+                "已确认的昨夜新收盘。"
+            )
+            ny_date, ny_time = "20261224", "13:05"
+        elif holiday:
+            trade_date = "20261216"
+            latest = trade_date
+            is_latest_expected = None
+            quote_time = "2026-12-16T21:00:00+00:00"
+            lag_note = (
+                "当前美东 20261217 已过常规收盘 16:00 ET，但库内最新为前一工作日"
+                " 20261216（当日 20261217 无行）；可能当日为美股节假日休市"
+                "（官方日历未接入）或采集滞后，待确认；不将 20261216 视为"
+                "已确认的昨夜新收盘。"
+            )
+            ny_date, ny_time = "20261217", "16:30"
+        else:
+            trade_date = OVERSEAS_DEFAULT_LATEST
+            latest = trade_date
+            is_latest_expected = True
+            lag_note = (
+                "当前美东 20261217 16:30（16:00 EST 后）已过常规收盘 16:00 ET；"
+                "库内最新 20261217 为当日正式收盘，视为最近已收盘美股交易日。"
+                "官方美股节假日与提前收盘日历未完整接入（待验证），按工作日+"
+                "常规收盘时点保守判定；实际收盘时刻以行内 quote_time 为准。"
+            )
+            ny_date, ny_time = "20261217", "16:30"
+        base_by_code = {
+            "SOX": _overseas_row(
+                "SOX", trade_date, asset_type="index", close=5100.25,
+                change_percent=1.25, pre_close=5037.28, open_=5040.0,
+                high=5112.0, low=5025.0, volume=None, amount=None,
+                quote_time=quote_time,
+            ),
+            "IXIC": _overseas_row(
+                "IXIC", trade_date, asset_type="index", close=20100.5,
+                change_percent=-0.42, pre_close=20185.3, open_=20150.0,
+                high=20220.0, low=20050.0, volume=None, amount=None,
+                quote_time=quote_time,
+            ),
+            "NVDA": _overseas_row(
+                "NVDA", trade_date, asset_type="stock", close=185.4321,
+                change_percent=2.15, pre_close=181.53, open_=182.0,
+                high=186.5, low=181.2, volume=123456789, amount=2345678.9012,
+                quote_time=None if daily_k else quote_time,
+                fetch_method="daily_k" if daily_k else "quote",
+            ),
+            "HXC": _overseas_row(
+                "HXC", trade_date, asset_type="index", close=7200.12,
+                change_percent=0.88, pre_close=7137.31, open_=7140.0,
+                high=7222.0, low=7128.0, volume=None, amount=None,
+                quote_time=quote_time,
+            ),
+            "SPX": _overseas_row(
+                "SPX", trade_date, asset_type="index", close=6100.4,
+                change_percent=0.35, pre_close=6079.1, open_=6085.0,
+                high=6112.0, low=6070.0, volume=None, amount=None,
+                quote_time=quote_time,
+            ),
+            "TSM": _overseas_row(
+                "TSM", trade_date, asset_type="stock", close=200.5,
+                change_percent=1.1, pre_close=198.32, open_=199.0,
+                high=201.2, low=198.4, volume=45678901, amount=912345.6789,
+                quote_time=quote_time,
+            ),
+        }
+        if daily_k:
+            nvda = base_by_code["NVDA"]
+            nvda["pre_close"] = None
+            nvda["change_percent"] = None
+            nvda["quote_time"] = None
+        if missing_anchor:
+            base_by_code.pop("HXC", None)
+        for code in selected:
+            if code in base_by_code:
+                rows.append(base_by_code[code])
+        if extra_non_anchor:
+            for code in OVERSEAS_EXTRA_NON_ANCHORS:
+                if code not in selected:
+                    rows.append(base_by_code[code])
+        rows.sort(key=lambda row: (row["instrument_code"], row["trade_date"]))
+        limit = args.get("limit")
+        if isinstance(limit, int) and limit > 0 and len(rows) > limit:
+            rows = rows[-limit:]
+        latest = latest or None
+    date_basis = _overseas_date_basis(
+        latest=latest,
+        ny_date=ny_date,
+        ny_time=ny_time,
+        global_latest=OVERSEAS_DEFAULT_LATEST,
+    )
+    return {
+        "status": "ok",
+        "tool": "query_overseas_daily",
+        "params": args,
+        "codes": selected,
+        "range": {
+            "start": args.get("start_date"),
+            "end": args.get("end_date"),
+        },
+        "limit": args.get("limit"),
+        "amount_unit": "万美元",
+        "volume_unit": "股",
+        "price_basis": (
+            "未复权原始价：股票/ETF 为美元原价、指数为点位，不换算人民币"
+        ),
+        "units_note": (
+            "价格保留上游原币原值（不复权、不换算人民币）；volume 为股"
+            "（ADR 0008）；amount 为万美元（上游美元成交额 ÷10000，遵循 "
+            "ADR 0006 万元单位、币种 USD、不换算人民币）；指数行 volume/amount "
+            "恒 NULL；daily_k 回补行 pre_close/change_percent/quote_time 恒 NULL"
+        ),
+        "count": len(rows),
+        "rows": rows,
+        "latest_trade_date": latest,
+        "is_latest_expected": is_latest_expected,
+        "lag_note": lag_note,
+        "date_basis": date_basis,
+    }
+
+
 def _dispatch(tool: str, args: dict) -> dict:
     trade_date = args.get("trade_date")
     if tool == "query_snapshot":
@@ -1249,6 +1500,8 @@ def _dispatch(tool: str, args: dict) -> dict:
                 "error": "须指定 stock_code 或 aggregate='breadth'",
             }
         return _weekly_stock_payload(code, args)
+    if tool == "query_overseas_daily":
+        return _overseas_payload(args)
     if tool == "query_financials":
         code = str(args.get("stock_code") or "")
         if not code:

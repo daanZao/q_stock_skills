@@ -79,6 +79,7 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
         "indicators",
         "weekly_labels",
         "financials",
+        "overseas_anchors",
     ]
     for step in summary["steps"]:
         assert step["elapsed_s"] >= 0
@@ -87,6 +88,8 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
     # #439：周线标签 1 次 aggregate="breadth" + 75 次逐股周线；财报 75 次 query_financials
     assert by_step["weekly_labels"]["requests"] == 76
     assert by_step["financials"]["requests"] == 75
+    # #441：海外收盘锚点仅 1 次 query_overseas_daily（4 锚点），零外部请求
+    assert by_step["overseas_anchors"]["requests"] == 1
     assert by_step["index_history"]["requests"] == 9
     assert by_step["market_indices"]["requests"] == 9
     assert by_step["top_daily"]["requests"] == 75
@@ -786,6 +789,7 @@ def test_runner_only_calls_read_only_mcp_query_tools(
         "query_amount_rank",
         "query_weekly_qfq",
         "query_financials",
+        "query_overseas_daily",
     }
 
 
@@ -1995,3 +1999,406 @@ def test_weekly_financials_midday_skipped(capsys, tmp_path):
     assert summary["weekly_labels"]["rows"] == []
     assert summary["financials"]["status"] == "skipped"
     assert summary["financials"]["rows"] == []
+
+
+# ---------------------------------------------------------------- 海外收盘锚点（#441，ADR 0038）
+
+
+def _overseas_section(render: str) -> str:
+    marker = "## 附：海外收盘锚点"
+    assert marker in render
+    return render.split(marker, 1)[1].split("\n## ", 1)[0]
+
+
+def test_overseas_anchors_normal_latest_close_four_anchors(
+    monkeypatch, capsys, tmp_path
+):
+    """正常最近已收盘：只请求/展示 4 锚点，附时点/是否昨夜新收盘/滞后说明。"""
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "calls.jsonl"))
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["overseas_anchors"]
+    assert block["status"] == "ok"
+    assert block["non_core"] is True
+    assert block["overnight_scoring"] is False
+    assert "非核心" in block["role"] and "海外先行变量" in block["role"]
+    assert "不进 A 股个股/板块隔夜荐股预测打分" in block["role"]
+    declaration = block["declaration"]
+    assert "不进 A 股个股/板块隔夜荐股预测打分或排序" in declaration
+    assert "不阻断收盘复盘就绪" in declaration
+    assert "19 只" in declaration and "不进正文默认表" in declaration
+    assert block["body_anchor_codes"] == ["SOX", "IXIC", "NVDA", "HXC"]
+    assert block["non_anchor_policy"] == (
+        "其余 19 只只落库/MCP 可查，不进正文默认表"
+    )
+    assert block["latest_trade_date"] == "20261217"
+    assert block["is_latest_expected"] is True
+    assert "是" in block["is_latest_expected_label"]
+    assert "最近已收盘" in block["is_latest_expected_label"]
+    assert "16:00" in block["lag_note"] and "20261217" in block["lag_note"]
+    basis = block["date_basis"]
+    assert basis["holiday_calendar_integrated"] is False
+    assert basis["early_close_calendar_integrated"] is False
+    assert basis["calendar_verified"] is False
+    assert "未完整接入" in block["calendar_disclosure"]
+    assert "待验证" in block["calendar_disclosure"]
+    assert "昨夜新收盘" in block["calendar_disclosure"]
+    rows = block["rows"]
+    assert [row["instrument_code"] for row in rows] == [
+        "SOX", "IXIC", "NVDA", "HXC",
+    ]
+    by_code = {row["instrument_code"]: row for row in rows}
+    sox = by_code["SOX"]
+    assert sox["status"] == "ok"
+    assert sox["asset_type"] == "index"
+    assert sox["trade_date"] == "20261217"
+    assert sox["close"] == pytest.approx(5100.25)
+    assert sox["change_percent"] == pytest.approx(1.25)
+    assert sox["pre_close"] == pytest.approx(5037.28)
+    assert sox["volume"] is None and sox["amount"] is None
+    assert sox["quote_time"] == "2026-12-17T21:00:00+00:00"
+    assert sox["source"] == "sina"
+    nvda = by_code["NVDA"]
+    assert nvda["asset_type"] == "stock"
+    assert nvda["close"] == pytest.approx(185.4321)
+    assert nvda["change_percent"] == pytest.approx(2.15)
+    assert nvda["volume"] == 123456789
+    assert nvda["amount"] == pytest.approx(2345678.9012)
+    assert block["missing_codes"] == []
+    assert block["data_gaps"] == []
+    assert not any("海外收盘锚点" in gap for gap in summary["data_gaps"])
+    # 单次只读 MCP，请求 codes 仅 4 锚点（其余 19 只不请求、不落正文）
+    calls = [
+        event for event in _call_log(tmp_path)
+        if event["event"] == "tools/call"
+        and event["tool"] == "query_overseas_daily"
+    ]
+    assert len(calls) == 1
+    assert calls[0]["arguments"]["codes"] == ["SOX", "IXIC", "NVDA", "HXC"]
+    assert calls[0]["arguments"]["limit"] == (
+        review_runner.OVERSEAS_ANCHOR_LIMIT
+    )
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _overseas_section(render)
+    for code in ("SOX", "IXIC", "NVDA", "HXC"):
+        assert code in section
+    assert "20261217" in section
+    assert "5100.25" in section and "185.4321" in section
+    assert "2026-12-17T21:00:00+00:00" in section
+    assert "最近已收盘美股交易日" in section
+    assert "是否昨夜新收盘" in section
+    assert "不阻断收盘复盘就绪" in section
+    for code in (
+        "SPX", "IWM", "TSM", "AAPL", "TSLA", "PLTR", "AVGO", "MSFT",
+    ):
+        assert code not in section
+    # 非核心：不进入 A 股个股/板块隔夜荐股预测打分或排序字段
+    assert not any(
+        "overseas" in key.lower() for key in summary["top75"][0]
+    )
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+
+
+def test_overseas_anchors_stale_old_data_not_called_overnight(
+    monkeypatch, capsys, tmp_path
+):
+    """旧数据/滞后：is_latest_expected=false，披露非昨夜新收盘，不伪造、不阻断。"""
+    monkeypatch.setenv("FAKE_MCP_OVERSEAS_STALE", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["overseas_anchors"]
+    assert block["status"] == "ok"
+    assert block["latest_trade_date"] == "20261215"
+    assert block["is_latest_expected"] is False
+    assert "否" in block["is_latest_expected_label"]
+    assert "非昨夜新收盘" in block["is_latest_expected_label"]
+    assert "不是最新" in block["lag_note"] and "滞后" in block["lag_note"]
+    assert all(row["trade_date"] == "20261215" for row in block["rows"])
+    gaps = [
+        gap for gap in summary["data_gaps"] if "海外收盘锚点" in gap
+    ]
+    assert gaps
+    assert any(
+        "is_latest_expected=false" in gap
+        and ("滞后" in gap or "非最新" in gap)
+        and "不阻断" in gap
+        for gap in gaps
+    )
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _overseas_section(render)
+    assert "20261215" in section
+    assert "否" in section and "非昨夜新收盘" in section
+    assert "不是最新" in section
+    assert "不视为已确认的昨夜新收盘" in section
+    # 不阻断核心复盘就绪
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    assert summary["readiness"]["stock_daily"]["verdict"] == "就绪"
+    assert summary["readiness"]["index_daily"]["verdict"] == "就绪"
+
+
+def test_overseas_anchors_holiday_unconfirmed_disclosure(
+    monkeypatch, capsys, tmp_path
+):
+    """休市可能（官方日历未接入）：null 三态保守披露，不说成昨夜新收盘。"""
+    monkeypatch.setenv("FAKE_MCP_OVERSEAS_HOLIDAY", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["overseas_anchors"]
+    assert block["latest_trade_date"] == "20261216"
+    assert block["is_latest_expected"] is None
+    assert "待确认" in block["is_latest_expected_label"]
+    assert "节假日" in block["lag_note"]
+    assert "待确认" in block["lag_note"] and "不将" in block["lag_note"]
+    gaps = [
+        gap for gap in summary["data_gaps"] if "海外收盘锚点" in gap
+    ]
+    assert any(
+        "is_latest_expected=null" in gap
+        and "待确认" in gap
+        and "不视为已确认的昨夜新收盘" in gap
+        for gap in gaps
+    )
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _overseas_section(render)
+    assert "20261216" in section
+    assert "待确认" in section
+    assert "null/旧行不视为已确认的昨夜新收盘" in section
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+
+
+def test_overseas_anchors_early_close_quote_time_disclosure(
+    monkeypatch, capsys, tmp_path
+):
+    """提前收盘：照实展示行内 quote_time（13:00 ET=18:00Z），不硬编码 16:00。"""
+    monkeypatch.setenv("FAKE_MCP_OVERSEAS_EARLY_CLOSE", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["overseas_anchors"]
+    assert block["latest_trade_date"] == "20261224"
+    assert block["is_latest_expected"] is None
+    assert "提前收盘" in block["lag_note"]
+    assert "quote_time" in block["lag_note"]
+    assert "13:00" in block["lag_note"]
+    assert all(
+        row["quote_time"] == "2026-12-24T18:00:00+00:00"
+        for row in block["rows"]
+    )
+    gaps = [
+        gap for gap in summary["data_gaps"] if "海外收盘锚点" in gap
+    ]
+    assert any("待确认" in gap and "不视为已确认的昨夜新收盘" in gap for gap in gaps)
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _overseas_section(render)
+    assert "20261224" in section
+    assert "2026-12-24T18:00:00+00:00" in section
+    assert "提前收盘" in section and "不硬编码 16:00" in section
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+
+
+def test_overseas_anchors_missing_anchor_degrades_without_blocking(
+    monkeypatch, capsys, tmp_path
+):
+    """单锚点缺失：行留空不伪造、data_gaps 披露，不阻断核心复盘。"""
+    monkeypatch.setenv("FAKE_MCP_OVERSEAS_MISSING_ANCHOR", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["overseas_anchors"]
+    assert block["status"] == "degraded"
+    assert block["missing_codes"] == ["HXC"]
+    rows = {
+        row["instrument_code"]: row for row in block["rows"]
+    }
+    assert [row["instrument_code"] for row in block["rows"]] == [
+        "SOX", "IXIC", "NVDA", "HXC",
+    ]
+    missing = rows["HXC"]
+    assert missing["status"] == "missing"
+    assert missing["trade_date"] is None
+    assert missing["close"] is None and missing["change_percent"] is None
+    assert any(
+        "HXC" in gap and "缺失" in gap and "不阻断" in gap
+        for gap in summary["data_gaps"]
+    )
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _overseas_section(render)
+    hxc_line = next(
+        line for line in section.splitlines() if line.startswith("| HXC |")
+    )
+    assert "缺失" in hxc_line and "—" in hxc_line
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    assert summary["readiness"]["index_daily"]["verdict"] == "就绪"
+    assert summary["readiness"]["stock_daily"]["verdict"] == "就绪"
+
+
+def test_overseas_anchors_empty_result_degrades_without_blocking(
+    monkeypatch, capsys, tmp_path
+):
+    """空结果：4 锚点留空、时点/滞后原样披露，不补采、不阻断。"""
+    monkeypatch.setenv("FAKE_MCP_OVERSEAS_EMPTY", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["overseas_anchors"]
+    assert block["status"] == "degraded"
+    assert block["latest_trade_date"] is None
+    assert block["is_latest_expected"] is None
+    assert "无 overseas_daily 行" in block["lag_note"]
+    assert "不把任何旧行当昨夜新收盘" in block["lag_note"]
+    assert [row["instrument_code"] for row in block["rows"]] == [
+        "SOX", "IXIC", "NVDA", "HXC",
+    ]
+    assert all(row["status"] == "missing" for row in block["rows"])
+    assert block["missing_codes"] == ["SOX", "IXIC", "NVDA", "HXC"]
+    gaps = [
+        gap for gap in summary["data_gaps"] if "海外收盘锚点" in gap
+    ]
+    assert any(
+        "空结果" in gap and "不阻断" in gap and "不猜测" in gap
+        for gap in gaps
+    )
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _overseas_section(render)
+    assert section.count("缺失") >= 4
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    assert summary["readiness"]["stock_daily"]["verdict"] == "就绪"
+
+
+def test_overseas_anchors_mcp_error_only_in_data_gaps_not_failures(
+    monkeypatch, capsys, tmp_path
+):
+    """MCP 错误：只进 data_gaps/披露段、不进 failures、不阻断其余步骤。"""
+    monkeypatch.setenv("FAKE_MCP_OVERSEAS_ERROR", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["overseas_anchors"]
+    assert block["status"] == "degraded"
+    assert "海外收盘查询失败" in block["error"]
+    assert block["latest_trade_date"] is None
+    assert block["is_latest_expected"] is None
+    assert "不伪造" in block["lag_note"] or "不视作" in block["lag_note"]
+    assert all(row["status"] == "missing" for row in block["rows"])
+    gaps = [
+        gap for gap in summary["data_gaps"] if "海外收盘锚点" in gap
+    ]
+    assert any(
+        "query_overseas_daily" in gap
+        and "不可用" in gap
+        and "不阻断" in gap
+        for gap in gaps
+    )
+    assert not any(
+        failure["tool"] == "query_overseas_daily"
+        for failure in summary["failures"]
+    )
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _overseas_section(render)
+    assert "降级" in section
+    assert "缺失" in section
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    assert summary["weekly_labels"]["status"] == "ok"
+    assert summary["financials"]["status"] == "ok"
+    assert summary["readiness"]["index_daily"]["verdict"] == "就绪"
+
+
+def test_overseas_anchors_non_anchor_19_filtered_out_of_body(
+    monkeypatch, capsys, tmp_path
+):
+    """其余 19 只（即使响应多返回）不进正文默认表；请求只报 4 锚点。"""
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "calls.jsonl"))
+    monkeypatch.setenv("FAKE_MCP_OVERSEAS_EXTRA_NON_ANCHOR", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["overseas_anchors"]
+    assert [row["instrument_code"] for row in block["rows"]] == [
+        "SOX", "IXIC", "NVDA", "HXC",
+    ]
+    assert block["non_anchor_policy"] == (
+        "其余 19 只只落库/MCP 可查，不进正文默认表"
+    )
+    calls = [
+        event for event in _call_log(tmp_path)
+        if event["event"] == "tools/call"
+        and event["tool"] == "query_overseas_daily"
+    ]
+    assert calls[0]["arguments"]["codes"] == ["SOX", "IXIC", "NVDA", "HXC"]
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _overseas_section(render)
+    for code in ("SPX", "TSM"):
+        assert f"| {code} |" not in section
+        assert code not in section
+
+
+def test_overseas_anchors_daily_k_null_fields_not_backfilled(
+    monkeypatch, capsys, tmp_path
+):
+    """daily_k 行 pre_close/change_percent/quote_time 恒 NULL，不硬算、不补造。"""
+    monkeypatch.setenv("FAKE_MCP_OVERSEAS_DAILY_K", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    rows = {
+        row["instrument_code"]: row
+        for row in summary["overseas_anchors"]["rows"]
+    }
+    nvda = rows["NVDA"]
+    assert nvda["fetch_method"] == "daily_k"
+    assert nvda["close"] == pytest.approx(185.4321)
+    assert nvda["pre_close"] is None
+    assert nvda["change_percent"] is None
+    assert nvda["quote_time"] is None
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _overseas_section(render)
+    nvda_line = next(
+        line for line in section.splitlines()
+        if line.startswith("| NVDA |")
+    )
+    assert "日K回补" in nvda_line
+    assert "2026-12-17T21:00:00+00:00" not in nvda_line
+    assert "—" in nvda_line
+
+
+def test_overseas_anchors_midday_skipped_no_query(
+    monkeypatch, capsys, tmp_path
+):
+    """midday 午市跳过海外锚点消费：零 query_overseas_daily 请求、无缺口。"""
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "calls.jsonl"))
+    rc, _, out_dir = _run(capsys, tmp_path, "--mode", "midday")
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["overseas_anchors"]
+    assert block["status"] == "skipped"
+    assert "midday" in block["reason"]
+    assert block["rows"] == []
+    assert block["latest_trade_date"] is None
+    assert block["is_latest_expected"] is None
+    assert block["body_anchor_codes"] == ["SOX", "IXIC", "NVDA", "HXC"]
+    calls = [
+        event for event in _call_log(tmp_path)
+        if event["event"] == "tools/call"
+    ]
+    assert not any(
+        event["tool"] == "query_overseas_daily" for event in calls
+    )
+    by_step = {step["step"]: step for step in summary["steps"]}
+    assert by_step["overseas_anchors"]["requests"] == 0
+    assert not any(
+        "海外收盘锚点" in gap for gap in summary["data_gaps"]
+    )
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _overseas_section(render)
+    assert "midday" in section and "跳过" in section
+    assert summary["status"] == "ok"

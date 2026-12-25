@@ -254,6 +254,46 @@ FINANCIALS_BASIS = {
     "missing_policy": "缺季/缺行返回空字段并披露，不伪造、不补零；空结果 count=0 非错误",
     "role": FINANCIALS_DECLARATION,
 }
+# 海外收盘锚点（ADR 0038 / #441）：runner 只经只读 MCP `query_overseas_daily`
+# 消费（零外部请求、不直查 SQL、不需要 baostock 租约）。非核心「海外先行变量」，
+# 缺失/滞后/错误只进 data_gaps 与披露段、不阻断核心复盘就绪，不进 A 股个股/板块
+# 隔夜荐股预测打分或排序。报告正文固定只展示 4 锚点（其余 19 只只落库/MCP 可查、
+# 不进正文默认表）。官方美股节假日与提前收盘日历未完整接入（待验证），保守披露
+# 时点/滞后，null/旧行不得说成已确认的昨夜新收盘。
+OVERSEAS_ANCHORS: tuple[str, ...] = ("SOX", "IXIC", "NVDA", "HXC")
+OVERSEAS_ANCHOR_NAMES = {
+    "SOX": "费城半导体",
+    "IXIC": "纳斯达克综指",
+    "NVDA": "英伟达",
+    "HXC": "纳斯达克中国金龙",
+}
+OVERSEAS_ANCHOR_LIMIT = 40
+OVERSEAS_ROLE = (
+    "非核心「海外先行变量」：只管开盘方向与外部情绪映射，"
+    "不进 A 股个股/板块隔夜荐股预测打分或排序"
+)
+OVERSEAS_DECLARATION = (
+    "非核心海外先行变量：只作开盘方向/外部情绪映射，"
+    "不进 A 股个股/板块隔夜荐股预测打分或排序；"
+    "缺失或滞后只披露，不阻断收盘复盘就绪；"
+    "其余 19 只只落库/MCP 可查、不进正文默认表"
+)
+OVERSEAS_NON_ANCHOR_POLICY = "其余 19 只只落库/MCP 可查，不进正文默认表"
+OVERSEAS_BASIS = (
+    "美股正式收盘原始事实（不复权原价/点位：股票美元、指数点位；volume 股、"
+    "amount 万美元；trade_date 为美股交易日自证）；"
+    "实际收盘时点以行内 quote_time 为准（提前收盘日照实存，不硬编码 16:00）；"
+    "daily_k 回补行 pre_close/change_percent/quote_time 恒 NULL，"
+    "不以相邻不复权收盘硬算；指数行 volume/amount 恒 NULL"
+)
+OVERSEAS_CALENDAR_DISCLOSURE = (
+    "官方美股节假日日历与提前收盘日历未完整接入（待验证）；"
+    "is_latest_expected 三态 true/false/null 按保守口径给出，"
+    "null/旧行不视为已确认的昨夜新收盘，不硬编码猜测美股节假日日期"
+)
+OVERSEAS_SOURCE = (
+    "query_overseas_daily（MCP 只读；零外部请求、不直查 SQL、不需要 baostock 租约）"
+)
 # 就绪检查探针（close 模式）：表 → 台账 section 名、查询工具与参数工厂。
 # `index_daily` 核心槽位复用 step_index_history 已取回的 9 指数序列派生（零额外查询）；
 # `stock_daily` 覆盖槽由 query_amount_rank + 当日台账派生；`market_snapshot` 与
@@ -462,6 +502,8 @@ class ReviewRunner:
         # #439：周线趋势成色标签与财报排雷/兑现门槛消费块（只读 MCP；非核心）
         self.weekly_labels: dict = {}
         self.financials: dict = {}
+        # #441：海外收盘锚点（只读 MCP `query_overseas_daily`；非核心海外先行变量）
+        self.overseas_anchors: dict = {}
         self.index_rows: dict[str, list[dict]] = {}
         self.index_names: dict[str, str] = {}
         self.market_indices: dict[str, dict] = {}
@@ -1961,6 +2003,164 @@ class ReviewRunner:
         block["rows"] = rows_out
         return block
 
+    # ------------------------------------------------------------ 海外收盘锚点（#441）
+
+    def step_overseas_anchors(self) -> None:
+        if self.mode != "close":
+            self.overseas_anchors = {
+                "status": "skipped",
+                "reason": (
+                    "midday 午市不做海外收盘锚点消费（ADR 0038 close 模式口径；零 MCP 请求）"
+                ),
+                "role": OVERSEAS_ROLE,
+                "declaration": OVERSEAS_DECLARATION,
+                "basis": OVERSEAS_BASIS,
+                "source": OVERSEAS_SOURCE,
+                "non_core": True,
+                "overnight_scoring": False,
+                "body_anchor_codes": list(OVERSEAS_ANCHORS),
+                "non_anchor_policy": OVERSEAS_NON_ANCHOR_POLICY,
+                "latest_trade_date": None,
+                "is_latest_expected": None,
+                "is_latest_expected_label": "—",
+                "lag_note": None,
+                "date_basis": None,
+                "calendar_disclosure": OVERSEAS_CALENDAR_DISCLOSURE,
+                "rows": [],
+                "missing_codes": [],
+                "error": None,
+                "data_gaps": [],
+            }
+            return
+        self.overseas_anchors = self._collect_overseas_anchors()
+
+    def _collect_overseas_anchors(self) -> dict:
+        """海外收盘 4 锚点（ADR 0038）：只经 MCP `query_overseas_daily` 只读消费。"""
+        block: dict[str, Any] = {
+            "status": "ok",
+            "role": OVERSEAS_ROLE,
+            "declaration": OVERSEAS_DECLARATION,
+            "basis": OVERSEAS_BASIS,
+            "source": OVERSEAS_SOURCE,
+            "non_core": True,
+            "overnight_scoring": False,
+            "body_anchor_codes": list(OVERSEAS_ANCHORS),
+            "non_anchor_policy": OVERSEAS_NON_ANCHOR_POLICY,
+            "latest_trade_date": None,
+            "is_latest_expected": None,
+            "is_latest_expected_label": "—",
+            "lag_note": None,
+            "date_basis": None,
+            "calendar_disclosure": OVERSEAS_CALENDAR_DISCLOSURE,
+            "rows": [_overseas_empty_row(code) for code in OVERSEAS_ANCHORS],
+            "missing_codes": list(OVERSEAS_ANCHORS),
+            "error": None,
+            "data_gaps": [],
+        }
+        gaps: list[str] = block["data_gaps"]
+
+        def add_gap(message: str) -> None:
+            gaps.append(message)
+            self.gap(message)
+
+        payload = self.call(
+            "query_overseas_daily",
+            {
+                "codes": list(OVERSEAS_ANCHORS),
+                "limit": OVERSEAS_ANCHOR_LIMIT,
+            },
+        )
+        if payload.get("status") != "ok":
+            error = str(
+                payload.get("error") or payload.get("status") or "无错误信息"
+            )[:200]
+            block["status"] = "degraded"
+            block["error"] = error
+            block["lag_note"] = (
+                "query_overseas_daily 不可用，4 锚点缺失（不伪造；"
+                "不视作已确认的昨夜新收盘）"
+            )
+            add_gap(
+                "海外收盘锚点：query_overseas_daily 不可用"
+                f"（status={payload.get('status')}）：{error}；"
+                "4 锚点缺失只记 data_gaps/披露、不阻断核心复盘（不补采、不换源、不伪造）"
+            )
+            return block
+        raw_rows = [
+            row
+            for row in (payload.get("rows") or [])
+            if isinstance(row, dict)
+        ]
+        latest_by_code: dict[str, dict] = {}
+        for row in raw_rows:
+            code = str(row.get("instrument_code") or "").strip().upper()
+            if code not in OVERSEAS_ANCHORS:
+                continue  # 严格过滤：其余 19 只不进正文默认表/汇总锚点
+            trade_date = str(row.get("trade_date") or "")
+            if not trade_date:
+                continue
+            prev = latest_by_code.get(code)
+            if prev is None or trade_date > str(prev.get("trade_date") or ""):
+                latest_by_code[code] = row
+        rows_out: list[dict] = []
+        missing: list[str] = []
+        for code in OVERSEAS_ANCHORS:
+            row = latest_by_code.get(code)
+            if row is None:
+                missing.append(code)
+                rows_out.append(_overseas_empty_row(code))
+            else:
+                rows_out.append(_overseas_row_entry(code, row))
+        block["rows"] = rows_out
+        block["missing_codes"] = missing
+        latest = payload.get("latest_trade_date")
+        block["latest_trade_date"] = (
+            str(latest) if latest is not None else None
+        )
+        expected = payload.get("is_latest_expected")
+        if expected is not None and not isinstance(expected, bool):
+            expected = None
+        block["is_latest_expected"] = expected
+        block["is_latest_expected_label"] = _overseas_latest_label(expected)
+        lag_note = payload.get("lag_note")
+        block["lag_note"] = (
+            str(lag_note)
+            if lag_note
+            else "库内响应未提供 lag_note（待确认；保守不视为已确认的昨夜新收盘）"
+        )
+        date_basis = payload.get("date_basis")
+        if isinstance(date_basis, dict):
+            block["date_basis"] = date_basis
+        if not raw_rows or not latest_by_code:
+            block["status"] = "degraded"
+            add_gap(
+                "海外收盘锚点：query_overseas_daily 空结果（count=0，4 锚点无行）；"
+                f"时点/滞后：{block['lag_note']}（不猜测最近交易日、不把旧行当"
+                "昨夜新收盘；不阻断核心复盘、不补采）"
+            )
+            return block
+        if missing:
+            block["status"] = "degraded"
+            add_gap(
+                f"海外收盘锚点：锚点缺失 {', '.join(missing)}（无行不伪造）；"
+                "缺失只记披露、不阻断核心复盘（其余锚点照常展示）"
+            )
+        if expected is not True:
+            if expected is False:
+                add_gap(
+                    f"海外收盘锚点：最新美股交易日 {block['latest_trade_date'] or '—'} "
+                    f"非最新/旧数据滞后（is_latest_expected=false）；{block['lag_note']}"
+                    "（不当作昨夜新收盘；不阻断核心复盘）"
+                )
+            else:
+                add_gap(
+                    f"海外收盘锚点：最新美股交易日 {block['latest_trade_date'] or '—'} "
+                    "是否昨夜新收盘待确认（is_latest_expected=null，可能休市/提前收盘/"
+                    f"采集滞后）；{block['lag_note']}"
+                    "（不视为已确认的昨夜新收盘；不阻断核心复盘）"
+                )
+        return block
+
     def _finalize_market_daily(self) -> None:
         """汇总主口径日线聚合块（ADR 0035 §2）并挂快照交叉披露。"""
         day = self.trade_date
@@ -3095,6 +3295,7 @@ class ReviewRunner:
             ("indicators", self.step_indicators),
             ("weekly_labels", self.step_weekly_labels),
             ("financials", self.step_financials),
+            ("overseas_anchors", self.step_overseas_anchors),
         )
         status = "ok"
         try:
@@ -3217,6 +3418,8 @@ class ReviewRunner:
             # 周线趋势成色标签与财报排雷/兑现门槛（#439，ADR 0035 §5/§8）；midday skipped
             "weekly_labels": self.weekly_labels,
             "financials": self.financials,
+            # 海外收盘锚点 4 锚点与非核心披露（#441，ADR 0038）；midday skipped
+            "overseas_anchors": self.overseas_anchors,
             # 三池（#291 L1–L7）：当日概览 + 当日板块分布（申万一级）+ 10 日回溯（不含当日）
             "zt_pool": self.pool_section,
             "lhb": {
@@ -4438,6 +4641,185 @@ def _render_financials_section(summary: dict) -> list[str]:
     return lines
 
 
+def _overseas_empty_row(code: str, note: str = "缺失（无行，不伪造）") -> dict:
+    return {
+        "instrument_code": code,
+        "name": OVERSEAS_ANCHOR_NAMES.get(code),
+        "asset_type": None,
+        "trade_date": None,
+        "open": None,
+        "high": None,
+        "low": None,
+        "close": None,
+        "pre_close": None,
+        "change_percent": None,
+        "volume": None,
+        "amount": None,
+        "quote_time": None,
+        "source": None,
+        "fetch_method": None,
+        "fetched_at": None,
+        "status": "missing",
+        "note": note,
+    }
+
+
+def _overseas_row_entry(code: str, row: dict) -> dict:
+    fetch_method = row.get("fetch_method")
+    if fetch_method == "quote":
+        note = "报价行（官方昨收/涨跌幅/实际收盘时刻）"
+    elif fetch_method == "daily_k":
+        note = "日K回补（无官方昨收/涨跌幅/时刻，NULL 不硬算）"
+    else:
+        note = "—"
+    volume_raw = row.get("volume")
+    if volume_raw is None:
+        volume = None
+    else:
+        try:
+            volume = int(volume_raw)
+        except (TypeError, ValueError):
+            volume = None
+    return {
+        "instrument_code": code,
+        "name": OVERSEAS_ANCHOR_NAMES.get(code),
+        "asset_type": row.get("asset_type"),
+        "trade_date": row.get("trade_date"),
+        "open": _as_float(row.get("open")),
+        "high": _as_float(row.get("high")),
+        "low": _as_float(row.get("low")),
+        "close": _as_float(row.get("close")),
+        "pre_close": _as_float(row.get("pre_close")),
+        "change_percent": _as_float(row.get("change_percent")),
+        "volume": volume,
+        "amount": _as_float(row.get("amount")),
+        "quote_time": row.get("quote_time"),
+        "source": row.get("source"),
+        "fetch_method": fetch_method,
+        "fetched_at": row.get("fetched_at"),
+        "status": "ok",
+        "note": note,
+    }
+
+
+def _overseas_latest_label(value: Any) -> str:
+    if value is True:
+        return (
+            "是（最近已收盘美股交易日；仍按保守口径，"
+            "官方节假日与提前收盘日历未完整接入待验证）"
+        )
+    if value is False:
+        return "否（非昨夜新收盘/旧数据滞后）"
+    return "待确认（不视为已确认的昨夜新收盘；可能休市/提前收盘/采集滞后）"
+
+
+def _overseas_latest_raw(value: Any) -> str:
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    return "null"
+
+
+def _render_overseas_anchors(summary: dict) -> list[str]:
+    block = summary.get("overseas_anchors") or {}
+    lines = ["## 附：海外收盘锚点（非核心海外先行变量，正文固定 4 锚点）", ""]
+    lines.append(
+        f"- 声明：{block.get('declaration') or OVERSEAS_DECLARATION}"
+    )
+    lines.append(f"- 口径：{block.get('basis') or OVERSEAS_BASIS}")
+    anchors = (
+        block.get("body_anchor_codes") or list(OVERSEAS_ANCHORS)
+    )
+    anchors_text = "、".join(
+        f"{code}（{OVERSEAS_ANCHOR_NAMES.get(code, code)}）" for code in anchors
+    )
+    lines.append(
+        f"- 正文固定 4 锚点：{anchors_text}；"
+        f"{block.get('non_anchor_policy') or OVERSEAS_NON_ANCHOR_POLICY}"
+    )
+    lines.append(
+        "- 日历保守披露："
+        f"{block.get('calendar_disclosure') or OVERSEAS_CALENDAR_DISCLOSURE}"
+    )
+    if block.get("status") == "skipped":
+        lines.append(
+            f"- 状态：midday 午市跳过（{block.get('reason') or '仅 close 模式消费'}）；"
+            "非核心、不阻断核心复盘"
+        )
+        lines.append("")
+        return lines
+    expected = block.get("is_latest_expected")
+    lines.append(
+        f"- 最近已收盘美股交易日（latest_trade_date）：{block.get('latest_trade_date') or '—'}；"
+        f"是否昨夜新收盘（is_latest_expected={_overseas_latest_raw(expected)}）："
+        f"{block.get('is_latest_expected_label') or _overseas_latest_label(expected)}"
+    )
+    lines.append(f"- 时点/滞后说明：{block.get('lag_note') or '—'}")
+    if block.get("status") == "degraded":
+        detail = block.get("error") or block.get("lag_note") or "缺失/不可用"
+        lines.append(
+            f"- 状态：降级（{detail}；缺失/错误只披露，不补采、不换源、"
+            "不阻断核心复盘；缺失行不伪造）"
+        )
+    else:
+        lines.append(
+            "- 状态：ok（非核心海外先行变量，不进 A 股个股/板块隔夜荐股预测打分或排序）"
+        )
+    lines.append("")
+    lines.append(
+        "| 锚点 | 名称 | 交易日 | 收盘 | 涨跌幅% | 昨收 | 开盘 | 最高 | 最低 "
+        "| 成交量(股) | 成交额(万美元) | 收盘时点(UTC) | 取数方式 | 说明 |"
+    )
+    lines.append("|" + "---|" * 14)
+    for row in block.get("rows") or []:
+        code = row.get("instrument_code")
+        if row.get("status") != "ok":
+            fields = [str(code), str(row.get("name") or "—")] + ["—"] * 11 + [
+                str(row.get("note") or "缺失（未落库该锚点，不伪造）")
+            ]
+            lines.append("| " + " | ".join(fields) + " |")
+            continue
+        quote = row.get("quote_time")
+        if quote:
+            quote_text = str(quote)
+        elif row.get("fetch_method") == "daily_k":
+            quote_text = "—（日K回补无时刻）"
+        else:
+            quote_text = "—"
+        fields = [
+            str(code),
+            str(row.get("name") or "—"),
+            str(row.get("trade_date") or "—"),
+            _fmt(row.get("close"), 4),
+            _fmt(row.get("change_percent"), 2),
+            _fmt(row.get("pre_close"), 4),
+            _fmt(row.get("open"), 4),
+            _fmt(row.get("high"), 4),
+            _fmt(row.get("low"), 4),
+            _fmt(row.get("volume"), 0),
+            _fmt(row.get("amount"), 4),
+            quote_text,
+            str(row.get("fetch_method") or "—"),
+            str(row.get("note") or "—"),
+        ]
+        lines.append("| " + " | ".join(fields) + " |")
+    lines.append("")
+    lines.append(
+        "- 说明：实际收盘时点以行内 quote_time 为准（提前收盘日照实存，不硬编码 16:00）；"
+        "daily_k 回补行 pre_close/change_percent/quote_time 恒 NULL、不用相邻不复权收盘硬算；"
+        "指数行 volume/amount 恒 NULL；价格保留美元/点位原始不复权价，"
+        "amount 为万美元（不换算人民币）。"
+    )
+    if block.get("missing_codes"):
+        lines.append(
+            f"- 缺失锚点：{', '.join(block['missing_codes'])}"
+            "（已记 data_gaps，不伪造；不阻断核心复盘）"
+        )
+    lines.append("")
+    return lines
+
+
 def render_markdown(summary: dict) -> str:
     lines: list[str] = []
     day = summary["trade_date"]
@@ -4691,6 +5073,7 @@ def render_markdown(summary: dict) -> str:
     lines.extend(_render_board_rs_appendix(summary))
     lines.extend(_render_weekly_labels(summary))
     lines.extend(_render_financials_section(summary))
+    lines.extend(_render_overseas_anchors(summary))
     lines.append("## 数据缺口")
     lines.append("")
     if summary["data_gaps"]:
