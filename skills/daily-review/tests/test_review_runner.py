@@ -77,11 +77,16 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
         "top_industry",
         "amount_rank",
         "indicators",
+        "weekly_labels",
+        "financials",
     ]
     for step in summary["steps"]:
         assert step["elapsed_s"] >= 0
         assert "requests" in step and "failures" in step
     by_step = {s["step"]: s for s in summary["steps"]}
+    # #439：周线标签 1 次 aggregate="breadth" + 75 次逐股周线；财报 75 次 query_financials
+    assert by_step["weekly_labels"]["requests"] == 76
+    assert by_step["financials"]["requests"] == 75
     assert by_step["index_history"]["requests"] == 9
     assert by_step["market_indices"]["requests"] == 9
     assert by_step["top_daily"]["requests"] == 75
@@ -779,6 +784,8 @@ def test_runner_only_calls_read_only_mcp_query_tools(
         "query_index_daily",
         "query_daily_qfq",
         "query_amount_rank",
+        "query_weekly_qfq",
+        "query_financials",
     }
 
 
@@ -1665,3 +1672,326 @@ def test_zt_pool_st_reads_raw_is_st_and_no_name_prefix_filter(
     render = (out_dir / "render.md").read_text(encoding="utf-8")
     assert "zt_pool.is_st" in render
     assert "不新增名称前缀过滤" in render
+
+
+# ---------------------------------------------------------------- #439 周线标签与财报消费
+
+WEEKLY_BIAS_WARN_CODE = "600511"
+WEEKLY_BIAS_NO_CHASE_CODE = "600512"
+WEEKLY_BIAS_HIGH_CODE = "600513"
+WEEKLY_MISSING_WEEK_CODE = "600514"
+WEEKLY_EMPTY_CODE = "600515"
+WEEKLY_ERROR_CODE = "600516"
+WEEKLY_BEAR_CODE = "600518"
+FIN_MARGIN_CODE = "600520"
+FIN_MISSING_RD_CODE = "600521"
+FIN_MISSING_QUARTER_CODE = "600522"
+FIN_EMPTY_CODE = "600523"
+FIN_ERROR_CODE = "600524"
+
+
+def test_weekly_labels_formula_canonical_weeks_and_timing_declaration(
+    capsys, tmp_path
+):
+    """ADR 0035 §5：四项标签公式、规范周末日、排除/缺周不插值、禁择时声明。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["weekly_labels"]
+    assert block["status"] == "ok"
+    assert "只作结构成色与风控阈值" in block["declaration"]
+    assert "不作下周涨跌择时器" in block["declaration"]
+    basis = block["basis"]
+    assert "dist20 = close / MA20周 − 1" in basis
+    assert "bias10 = close / MA10周 − 1" in basis
+    assert "ret4" in basis and "w_bull" in basis
+    assert "不使用「高于 10 周线 +40%」旧口径" in basis
+    assert block["thresholds"] == {
+        "bias10_warn_pct": 15.0,
+        "bias10_no_chase_pct": 20.0,
+        "bias10_high_risk_pct": 30.0,
+    }
+    # 规范周末日：ISO 周分组、行数 ≥1000 的最后一个交易日（服务端过滤结果）
+    assert block["min_canonical_rows"] == 1000
+    assert block["canonical_weeks"]["last_trade_date"] == "20261211"
+    assert block["canonical_weeks"]["last_iso_year"] == 2026
+    assert block["canonical_weeks"]["last_iso_week"] == 50
+    assert block["canonical_weeks"]["count"] == 59
+    assert block["excluded_weeks"] == [
+        {
+            "iso_year": 2026,
+            "iso_week": 11,
+            "last_trade_date": "20260313",
+            "week_rows": 999,
+            "reason": "week_rows_below_min",
+        }
+    ]
+    assert any(
+        "20260313" in gap and "非规范周" in gap and "不插值" in gap
+        for gap in summary["data_gaps"]
+    )
+    rows = {row["stock_code"]: row for row in block["rows"]}
+    assert len(rows) == 75
+    # 默认线性序列 close=10+j（59 个规范周，异常 999 行在非规范周被忽略）
+    normal = rows["600500"]
+    assert normal["status"] == "ok"
+    assert normal["week_trade_date"] == "20261211"
+    assert (normal["iso_year"], normal["iso_week"]) == (2026, 50)
+    assert normal["close"] == pytest.approx(68.0)
+    assert normal["ma20"] == pytest.approx(58.5)
+    assert normal["dist20"] == pytest.approx(68.0 / 58.5 - 1, abs=1e-6)
+    assert normal["dist20_pct"] == pytest.approx((68.0 / 58.5 - 1) * 100, abs=1e-3)
+    assert normal["ma10"] == pytest.approx(63.5)
+    assert normal["bias10"] == pytest.approx(68.0 / 63.5 - 1, abs=1e-6)
+    assert normal["bias10_pct"] == pytest.approx((68.0 / 63.5 - 1) * 100, abs=1e-3)
+    assert normal["bias10_level"] == "正常"
+    assert normal["ma10_4w_ago"] == pytest.approx(59.5)
+    assert normal["ret4"] == pytest.approx(0.0625)
+    assert normal["ret4_pct"] == pytest.approx(6.25)
+    assert normal["ret4_history_samples"] == 55
+    assert normal["ret4_pct_rank"] == pytest.approx(100 / 55, abs=1e-3)
+    assert normal["w_bull"] is True
+    assert normal["missing_weeks"] == []
+    # 只作结构成色/风控：报告强制声明且在 render.md 中可见
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "只作结构成色与风控阈值，不作下周涨跌择时器" in render
+    assert "不使用「高于 10 周线 +40%」旧口径" in render
+
+
+def test_weekly_labels_bias10_risk_thresholds_and_w_bull(capsys, tmp_path):
+    """bias10 仅作乖离风控阈值（>15/>20/>30）；w_bull 需 close>MA10 且 MA10 上行。"""
+    assert review_runner._bias10_level(None) is None
+    assert review_runner._bias10_level(15.0) == "正常"
+    assert review_runner._bias10_level(15.0001) == "警戒（>15%）"
+    assert review_runner._bias10_level(20.0) == "警戒（>15%）"
+    assert review_runner._bias10_level(20.0001) == "禁追买（>20%）"
+    assert review_runner._bias10_level(30.0) == "禁追买（>20%）"
+    assert review_runner._bias10_level(30.0001) == "高危（>30%）"
+
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    rows = {
+        row["stock_code"]: row
+        for row in _summary(out_dir)["weekly_labels"]["rows"]
+    }
+    warn = rows[WEEKLY_BIAS_WARN_CODE]
+    assert warn["bias10_level"] == "警戒（>15%）"
+    assert warn["bias10_pct"] == pytest.approx(18.549, abs=0.01)
+    no_chase = rows[WEEKLY_BIAS_NO_CHASE_CODE]
+    assert no_chase["bias10_level"] == "禁追买（>20%）"
+    assert no_chase["bias10_pct"] == pytest.approx(28.177, abs=0.01)
+    high = rows[WEEKLY_BIAS_HIGH_CODE]
+    assert high["bias10_level"] == "高危（>30%）"
+    assert high["bias10_pct"] == pytest.approx(37.990, abs=0.01)
+    # 上行序列 MA10(t) > MA10(t-4) 且 close > MA10 → w_bull=True
+    assert warn["w_bull"] is True and high["w_bull"] is True
+    bear = rows[WEEKLY_BEAR_CODE]
+    assert bear["close"] == pytest.approx(10.0)
+    assert bear["ma10"] == pytest.approx(14.5)
+    assert bear["ma10_4w_ago"] == pytest.approx(18.5)
+    assert bear["bias10"] == pytest.approx(10.0 / 14.5 - 1, abs=1e-6)
+    assert bear["bias10_level"] == "正常"  # 负乖离不进入追买/高危档（只作上行风控阈值）
+    assert bear["w_bull"] is False
+
+
+def test_weekly_labels_missing_week_empty_and_error_degrade_no_interpolation(
+    capsys, tmp_path
+):
+    """缺周不插值（MA 窗口留 null、缺口披露）；空结果/失败不阻断核心复盘。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    rows = {
+        row["stock_code"]: row
+        for row in summary["weekly_labels"]["rows"]
+    }
+    missing = rows[WEEKLY_MISSING_WEEK_CODE]
+    assert missing["status"] == "ok"
+    assert missing["missing_weeks"] == ["20260807"]
+    # 缺周落在 MA20 窗口内 → dist20/MA20 留 null，不插值、不用相邻周补造
+    assert missing["dist20"] is None and missing["ma20"] is None
+    # MA10 / MA10(t-4) / ret4 不受该缺周影响，仍按规范周序列计算
+    assert missing["bias10"] == pytest.approx(68.0 / 63.5 - 1, abs=1e-6)
+    assert missing["w_bull"] is True
+    assert missing["ret4"] == pytest.approx(0.0625)
+    assert missing["ret4_history_samples"] == 53
+    assert missing["ret4_pct_rank"] == pytest.approx(100 / 53, abs=1e-3)
+    assert any(
+        WEEKLY_MISSING_WEEK_CODE in gap and "20260807" in gap and "不插值" in gap
+        for gap in summary["data_gaps"]
+    )
+    empty = rows[WEEKLY_EMPTY_CODE]
+    assert empty["status"] == "no_data"
+    assert empty["dist20"] is None and empty["bias10"] is None
+    assert empty["ret4"] is None and empty["w_bull"] is None
+    assert any(
+        WEEKLY_EMPTY_CODE in gap and "空结果" in gap and "不插值" in gap
+        for gap in summary["data_gaps"]
+    )
+    failed = rows[WEEKLY_ERROR_CODE]
+    assert failed["status"] == "error"
+    assert failed["dist20"] is None and failed["w_bull"] is None
+    assert any(
+        failure["tool"] == "query_weekly_qfq"
+        and failure["params"].get("stock_code") == WEEKLY_ERROR_CODE
+        for failure in summary["failures"]
+    )
+    assert any(WEEKLY_ERROR_CODE in gap for gap in summary["data_gaps"])
+    # 不阻断核心复盘
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    assert summary["readiness"]["stock_daily"]["verdict"] == "就绪"
+
+
+def test_weekly_labels_breadth_unavailable_degrades_without_blocking(
+    monkeypatch, capsys, tmp_path
+):
+    monkeypatch.setenv("FAKE_MCP_WEEKLY_BREADTH_ERROR", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["weekly_labels"]
+    assert block["status"] == "degraded"
+    assert block["declaration"]
+    assert len(block["rows"]) == 75
+    assert all(
+        row["status"] == "weekly_basis_unavailable"
+        and row["dist20"] is None
+        and row["bias10"] is None
+        for row in block["rows"]
+    )
+    assert any(
+        "规范周末日" in gap and "不阻断" in gap
+        for gap in summary["data_gaps"]
+    )
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+
+
+def test_financials_constraints_pit_bank_missing_and_no_prediction_role(
+    capsys, tmp_path
+):
+    """ADR 0035 §8 五约束：Q1–Q3 单季/FY 去重、保守 PIT 声明、银行不补零只算非银、
+    万元、只作排雷+一致预期兑现门槛（不作增速排名预测因子）。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["financials"]
+    assert block["status"] == "ok"
+    assert block["amount_unit"] == "万元"
+    role = block["role"]
+    assert "排雷" in role and "一致预期兑现门槛" in role
+    assert "Q4 环比门槛" in role and "低 PE 陷阱" in role
+    assert "不作增速排名预测因子" in role
+    assert "不作选股排序因子" in role
+    assert "不宣称预测力" in role
+    basis = block["basis"]
+    assert "Q1–Q3" in basis["quarterly"]
+    assert "年累计" in basis["quarterly"] and "差分" in basis["quarterly"]
+    assert "FY 去重" in basis["annual"] or "去重" in basis["annual"]
+    assert "万元" in basis["amount_unit"] and "basic_eps" in basis["amount_unit"]
+    assert "只算非银" in basis["bank_policy"]
+    assert "不补零" in basis["bank_policy"]
+    assert "不伪造" in basis["missing_policy"]
+    assert "Q1–Q3" in block["series_basis"]["quarterly"]
+    pit = block["pit_basis"]
+    assert pit["applied"] is True
+    assert pit["as_of_date"] == TRADE_DATE
+    assert pit["report_date_ms_trusted"] is False
+    assert pit["report_date_ms_used"] is False
+    assert "report_date_ms" in pit["declaration"]
+    assert "不可信" in pit["declaration"]
+    assert "法定披露截止日" in pit["rule"]
+    rows = {row["stock_code"]: row for row in block["rows"]}
+    assert len(rows) == 75
+    # 银行：operating_costs/研发 NULL，不补零、不计算毛利率/研发强度
+    bank = rows["600500"]
+    assert bank["status"] == "ok"
+    assert bank["amount_unit"] == "万元"
+    assert bank["bank_excluded"] is True
+    assert bank["gross_margin_pct"] is None
+    assert bank["rd_intensity_pct"] is None
+    assert bank["quarterly"]["operating_costs"] is None
+    assert bank["quarterly"]["research_and_development_expenses"] is None
+    assert "银行" in bank["margin_note"] and "不补零" in bank["margin_note"]
+    assert bank["risk_flags"] == []
+    # annual FY 去重（20251231 同值并存只留 annual）与 quarterly 取 Q1–Q3 单季
+    assert bank["deduped_report_periods"] == ["20251231"]
+    assert bank["annual"]["report_period"] == "20251231"
+    assert bank["annual"]["basis"] == "annual_fy"
+    assert bank["annual"]["operating_income"] == 120000.0  # 已是万元，不再换算
+    assert bank["annual"]["basic_eps"] == 1.8  # 元/股不套万元
+    assert bank["quarterly"]["report_period"] == "20260930"
+    assert bank["quarterly"]["fiscal_quarter"] == "Q3"
+    assert bank["quarterly"]["basis"] == "single_quarter_diff"
+    # 非银：毛利率与研发强度只在非银计算
+    nonbank = rows[FIN_MARGIN_CODE]
+    assert nonbank["bank_excluded"] is False
+    assert nonbank["gross_margin_pct"] == pytest.approx(40.0)
+    assert nonbank["rd_intensity_pct"] == pytest.approx(8.0)
+    assert nonbank["margin_basis_period"] == "20260930"
+    # 非银研发 NULL：毛利率照算，研发强度留 null（不补零）并披露
+    miss_rd = rows[FIN_MISSING_RD_CODE]
+    assert miss_rd["bank_excluded"] is False
+    assert miss_rd["gross_margin_pct"] == pytest.approx(25.0)
+    assert miss_rd["rd_intensity_pct"] is None
+    assert any("研发费用缺失" in flag for flag in miss_rd["risk_flags"])
+    assert any(
+        FIN_MISSING_RD_CODE in gap and "不补零" in gap
+        for gap in summary["data_gaps"]
+    )
+    # 缺季：单季差分基期缺失 → 字段 null 不伪造；缺口来自服务端并再披露
+    miss_q = rows[FIN_MISSING_QUARTER_CODE]
+    assert miss_q["quarterly"]["report_period"] == "20260930"
+    assert miss_q["quarterly"]["basis"] == "missing_prior_cumulative"
+    assert miss_q["quarterly"]["operating_income"] is None
+    assert miss_q["quarterly"]["net_profit"] is None
+    assert miss_q["quarterly"]["basic_eps"] is None
+    assert miss_q["gross_margin_pct"] is None
+    assert any(
+        gap["kind"] == "missing_prior_cumulative"
+        for gap in miss_q["data_gaps"]
+    )
+    assert any(
+        "单季差分基期缺失" in flag for flag in miss_q["risk_flags"]
+    )
+    assert any(
+        FIN_MISSING_QUARTER_CODE in gap and "missing_prior_cumulative" in gap
+        for gap in summary["data_gaps"]
+    )
+    # 缺行：空字段 + 缺口披露，不伪造
+    empty = rows[FIN_EMPTY_CODE]
+    assert empty["status"] == "no_data"
+    assert empty["annual"] is None and empty["quarterly"] is None
+    assert any(gap["kind"] == "no_rows" for gap in empty["data_gaps"])
+    assert any("缺年度" in flag or "缺单季" in flag for flag in empty["risk_flags"])
+    assert any(FIN_EMPTY_CODE in gap for gap in summary["data_gaps"])
+    # 查询失败：只记 failures/data_gaps，不阻断其余复盘
+    failed = rows[FIN_ERROR_CODE]
+    assert failed["status"] == "error"
+    assert failed["annual"] is None and failed["quarterly"] is None
+    assert failed["gross_margin_pct"] is None
+    assert any(
+        failure["tool"] == "query_financials"
+        and failure["params"].get("stock_code") == FIN_ERROR_CODE
+        for failure in summary["failures"]
+    )
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    # render.md 强制披露
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "排雷" in render and "一致预期兑现门槛" in render
+    assert "不作增速排名预测因子" in render
+    assert "report_date_ms" in render and "法定披露截止日" in render
+    assert "只算非银" in render
+    assert "银行不适用" in render or "银行" in render and "不补零" in render
+
+
+def test_weekly_financials_midday_skipped(capsys, tmp_path):
+    rc, _, out_dir = _run(capsys, tmp_path, "--mode", "midday")
+    assert rc == 0
+    summary = _summary(out_dir)
+    assert summary["weekly_labels"]["status"] == "skipped"
+    assert summary["weekly_labels"]["rows"] == []
+    assert summary["financials"]["status"] == "skipped"
+    assert summary["financials"]["rows"] == []

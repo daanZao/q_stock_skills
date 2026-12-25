@@ -176,6 +176,84 @@ BOARD_CRASH_CHANGE_PCT = -5.0
 BOARD_CRASH_AMOUNT_LOOKBACK_DAYS = 10
 BOARD_CRASH_AMOUNT_RATIO = 1.5
 BOARD_CRASH_CLV_MAX = 0.1
+# 周线趋势成色标签（ADR 0035 §5 / #439）：runner 只经 MCP `query_weekly_qfq`
+# 只读消费，不直查 SQL、不重算/改写 `stock_weekly_qfq`。`aggregate="breadth"`
+# 取服务端规范周末日（ISO 周分组、当周行数 ≥1000 的最后一个交易日）；缺周不插值、
+# 不生成占位行。只作结构成色与风控阈值，**不作下周涨跌择时器**（周线广度与下周上证
+# 相关 ≈ 0）；阈值来自 #421 / ADR 0035 决策口径，不写成已验证择时结论。
+WEEKLY_MA_SHORT = 10
+WEEKLY_MA_LONG = 20
+WEEKLY_MA_SLOPE_WEEKS = 4
+WEEKLY_RET_WEEKS = 4
+WEEKLY_HISTORY_LIMIT = 260
+WEEKLY_MIN_CANONICAL_ROWS = 1000
+WEEKLY_BIAS_WARN_PCT = 15.0
+WEEKLY_BIAS_NO_CHASE_PCT = 20.0
+WEEKLY_BIAS_HIGH_RISK_PCT = 30.0
+WEEKLY_LABEL_DECLARATION = "周线标签只作结构成色与风控阈值，不作下周涨跌择时器"
+WEEKLY_LABEL_BASIS = (
+    "dist20 = close / MA20周 − 1（分层主口径）；"
+    "bias10 = close / MA10周 − 1 仅作乖离风控阈值（>15% 警戒、>20% 禁追买、>30% 高危）；"
+    "ret4 = 近 4 周涨幅（close / 4 周前 close − 1）及其自身历史分位；"
+    "w_bull = close > MA10周 且 MA10周相对 4 周前上行；"
+    "仅用规范周末日（ISO 周分组、当周行数 ≥1000 的最后一个交易日），缺周不插值；"
+    "不使用「高于 10 周线 +40%」旧口径；只作结构成色与风控阈值，不作下周涨跌择时器"
+)
+WEEKLY_OLD_BASIS_RETIRED = "不使用「高于 10 周线 +40%」旧口径"
+# 财报消费（ADR 0035 §8 / #439）：runner 只经 MCP `query_financials` 只读消费，
+# 不直查 SQL、不触发上游；只作排雷 + 一致预期兑现门槛，不作增速排名预测因子/
+# 选股排序因子/预测力声明。固定 `quarterly` 取 Q1–Q3 单季差分、`annual` 取 FY 去重；
+# 报告期披露只用法定披露截止日保守近似并显式声明 `report_date_ms` 不可信；
+# 金额单位万元（不换算）、`basic_eps` 元/股不套万元；银行 `operating_costs`/研发
+# 100% NULL，毛利率与研发强度只算非银、缺失保持 null 不补零、不编造；缺季/缺行
+# 返回空字段并披露、不伪造。
+FINANCIALS_LIMIT = 8
+FINANCIALS_AMOUNT_UNIT = "万元"
+FINANCIALS_QUARTERS = ("Q1", "Q2", "Q3")
+FINANCIALS_DECLARATION = (
+    "财报只作排雷与一致预期兑现门槛（如 Q4 环比门槛、低 PE 陷阱等按 Spec/研究界限表述），"
+    "不作增速排名预测因子、不作选股排序因子、不宣称预测力"
+    "（研究：单季增速对当日跌幅 R²≈0.01%）"
+)
+FINANCIALS_PIT_FALLBACK = {
+    "applied": True,
+    "as_of_date": None,
+    "rule": (
+        "历史时点过滤只用法定披露截止日保守近似："
+        "Q1(0331)→当年0430、H1(0630)→当年0831、Q3(0930)→当年1031、"
+        "FY(1231)→次年0430；仅截止日 ≤ as_of_date 的行可见"
+    ),
+    "report_date_ms_trusted": False,
+    "report_date_ms_used": False,
+    "declaration": (
+        "report_date_ms 为上游披露日毫秒戳原值，不可信、不作时点判据；"
+        "过滤仅按法定披露截止日保守近似，不等于真实披露时刻"
+    ),
+}
+FINANCIALS_BASIS = {
+    "quarterly": (
+        "固定取 Q1–Q3 单季：quarterly 是年累计，单季必须差分（Q1 取原值、"
+        "Q2=H1−Q1、Q3=Q3累计−H1；服务端差分）；Q4 单季不派生，FY 见 annual"
+    ),
+    "annual": (
+        "固定取 annual FY 并去重（同一 report_period 的 annual/quarterly 两类型"
+        "同值并存时保留 annual 行；仅 quarterly Q4(1231) 存在时回退并标 quarterly_q4_fy）"
+    ),
+    "amount_unit": (
+        "金额列为万元（ADR 0006；本次不换算）；basic_eps 为元/股不套万元；"
+        "上游 null 保持 null 不补零"
+    ),
+    "pit": (
+        "报告期披露只用法定披露截止日保守近似（Q1→当年0430、H1→当年0831、"
+        "Q3→当年1031、FY→次年0430）并显式声明：report_date_ms 不可信、不作时点判据"
+    ),
+    "bank_policy": (
+        "银行 operating_costs/研发 100% NULL：毛利率与研发强度只算非银，"
+        "缺失保持 null 不补零、不编造"
+    ),
+    "missing_policy": "缺季/缺行返回空字段并披露，不伪造、不补零；空结果 count=0 非错误",
+    "role": FINANCIALS_DECLARATION,
+}
 # 就绪检查探针（close 模式）：表 → 台账 section 名、查询工具与参数工厂。
 # `index_daily` 核心槽位复用 step_index_history 已取回的 9 指数序列派生（零额外查询）；
 # `stock_daily` 覆盖槽由 query_amount_rank + 当日台账派生；`market_snapshot` 与
@@ -381,6 +459,9 @@ class ReviewRunner:
         self.daily_market_block: dict = {}
         self.drawdown_indicators: dict = {}
         self.board_crash_probe: dict = {}
+        # #439：周线趋势成色标签与财报排雷/兑现门槛消费块（只读 MCP；非核心）
+        self.weekly_labels: dict = {}
+        self.financials: dict = {}
         self.index_rows: dict[str, list[dict]] = {}
         self.index_names: dict[str, str] = {}
         self.market_indices: dict[str, dict] = {}
@@ -1413,6 +1494,472 @@ class ReviewRunner:
         self._drawdown_indicators()
         self._board_crash_probe()
         self._technical_states()
+
+    # ------------------------------------------------------------ 周线标签 / 财报（#439）
+
+    def step_weekly_labels(self) -> None:
+        if self.mode != "close":
+            self.weekly_labels = {
+                "status": "skipped",
+                "reason": "midday 午市不做周线标签消费（ADR 0035 close 模式口径）",
+                "role": "结构成色与风控阈值（不作下周涨跌择时器）",
+                "declaration": WEEKLY_LABEL_DECLARATION,
+                "basis": WEEKLY_LABEL_BASIS,
+                "old_basis_retired": WEEKLY_OLD_BASIS_RETIRED,
+                "thresholds": {
+                    "bias10_warn_pct": WEEKLY_BIAS_WARN_PCT,
+                    "bias10_no_chase_pct": WEEKLY_BIAS_NO_CHASE_PCT,
+                    "bias10_high_risk_pct": WEEKLY_BIAS_HIGH_RISK_PCT,
+                },
+                "rows": [],
+            }
+            return
+        self.weekly_labels = self._collect_weekly_labels()
+
+    def _weekly_empty_entry(self, row: dict, status: str) -> dict:
+        return {
+            "stock_code": str(row.get("stock_code") or ""),
+            "stock_name": row.get("stock_name"),
+            **_weekly_empty_labels(status),
+        }
+
+    def _collect_weekly_labels(self) -> dict:
+        """周线四项标签（ADR 0035 §5）：只经 MCP `query_weekly_qfq` 只读消费。"""
+        day = self.trade_date
+        block: dict[str, Any] = {
+            "status": "ok",
+            "role": "结构成色与风控阈值（不作下周涨跌择时器）",
+            "declaration": WEEKLY_LABEL_DECLARATION,
+            "basis": WEEKLY_LABEL_BASIS,
+            "old_basis_retired": WEEKLY_OLD_BASIS_RETIRED,
+            "source": (
+                "query_weekly_qfq（MCP 只读；不直查 SQL、不重算/改写 stock_weekly_qfq）"
+            ),
+            "as_of_trade_date": day,
+            "min_canonical_rows": WEEKLY_MIN_CANONICAL_ROWS,
+            "thresholds": {
+                "bias10_warn_pct": WEEKLY_BIAS_WARN_PCT,
+                "bias10_no_chase_pct": WEEKLY_BIAS_NO_CHASE_PCT,
+                "bias10_high_risk_pct": WEEKLY_BIAS_HIGH_RISK_PCT,
+            },
+            "ma_windows": {
+                "short": WEEKLY_MA_SHORT,
+                "long": WEEKLY_MA_LONG,
+                "slope_weeks": WEEKLY_MA_SLOPE_WEEKS,
+                "ret_weeks": WEEKLY_RET_WEEKS,
+            },
+            "canonical_week_basis": {
+                "min_rows": WEEKLY_MIN_CANONICAL_ROWS,
+                "rule": (
+                    "按 ISO 周分组，取当周 stock_weekly_qfq 行数 ≥ "
+                    f"{WEEKLY_MIN_CANONICAL_ROWS} 的最后一个交易日作为规范周末日"
+                ),
+                "missing_week_policy": "缺周不插值、不生成占位行；非规范周不参与任何周线标签",
+            },
+            "canonical_weeks": {
+                "count": 0,
+                "first_trade_date": None,
+                "last_trade_date": None,
+                "last_iso_year": None,
+                "last_iso_week": None,
+            },
+            "excluded_weeks": [],
+            "rows": [],
+        }
+        top_rows = list(self.top_rows or [])
+        breadth = self.call_ok(
+            "query_weekly_qfq",
+            {
+                "aggregate": "breadth",
+                "end": day,
+                "limit": WEEKLY_HISTORY_LIMIT,
+            },
+        )
+        if breadth is None:
+            block["status"] = "degraded"
+            self.gap(
+                "周线标签：query_weekly_qfq(aggregate='breadth') 规范周末日聚合不可用，"
+                "全部标签留 null（不阻断核心复盘）"
+            )
+            block["rows"] = [
+                self._weekly_empty_entry(row, "weekly_basis_unavailable")
+                for row in top_rows
+            ]
+            return block
+        basis_raw = breadth.get("canonical_week_basis")
+        if isinstance(basis_raw, dict):
+            if basis_raw.get("min_rows") is not None:
+                block["canonical_week_basis"]["min_rows"] = int(
+                    basis_raw.get("min_rows") or WEEKLY_MIN_CANONICAL_ROWS
+                )
+            if basis_raw.get("rule"):
+                block["canonical_week_basis"]["rule"] = basis_raw["rule"]
+            if basis_raw.get("missing_week_policy"):
+                block["canonical_week_basis"]["missing_week_policy"] = basis_raw[
+                    "missing_week_policy"
+                ]
+        canonical: list[dict] = []
+        for item in breadth.get("weeks") or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                canonical.append(
+                    {
+                        "iso_year": int(item["iso_year"]),
+                        "iso_week": int(item["iso_week"]),
+                        "trade_date": str(item["trade_date"]),
+                    }
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+        canonical.sort(
+            key=lambda item: (
+                item["iso_year"],
+                item["iso_week"],
+                item["trade_date"],
+            )
+        )
+        canonical_keys = {
+            (item["iso_year"], item["iso_week"]) for item in canonical
+        }
+        excluded: list[dict] = []
+        for item in breadth.get("excluded_weeks") or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                excluded.append(
+                    {
+                        "iso_year": int(item["iso_year"]),
+                        "iso_week": int(item["iso_week"]),
+                        "last_trade_date": str(item["last_trade_date"]),
+                        "week_rows": int(item["week_rows"]),
+                        "reason": str(item.get("reason") or "week_rows_below_min"),
+                    }
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+        block["excluded_weeks"] = excluded
+        if excluded:
+            labels = [
+                f"{item['iso_year']}-W{item['iso_week']:02d}"
+                f"({item['last_trade_date']},rows={item['week_rows']})"
+                for item in excluded
+            ]
+            self.gap(
+                f"周线标签：规范周末日排除 {len(excluded)} 个非规范周"
+                f"（当周行数 < {WEEKLY_MIN_CANONICAL_ROWS}，不参与任何周线标签、不插值）："
+                + ", ".join(labels)
+            )
+        if not canonical:
+            block["status"] = "degraded"
+            self.gap(
+                "周线标签：所选范围内无规范周末日（缺周不插值）；标签留 null、不阻断核心复盘"
+            )
+            block["rows"] = [
+                self._weekly_empty_entry(row, "no_canonical_weeks")
+                for row in top_rows
+            ]
+            return block
+        last_week = canonical[-1]
+        block["canonical_weeks"] = {
+            "count": len(canonical),
+            "first_trade_date": canonical[0]["trade_date"],
+            "last_trade_date": last_week["trade_date"],
+            "last_iso_year": last_week["iso_year"],
+            "last_iso_week": last_week["iso_week"],
+            "history_limit": WEEKLY_HISTORY_LIMIT,
+        }
+        rows_out: list[dict] = []
+        for row in top_rows:
+            code = str(row.get("stock_code") or "")
+            if not code:
+                continue
+            payload = self.call_ok(
+                "query_weekly_qfq",
+                {
+                    "stock_code": code,
+                    "end": day,
+                    "limit": WEEKLY_HISTORY_LIMIT,
+                },
+            )
+            if payload is None:
+                self.gap(
+                    f"周线标签：{code} query_weekly_qfq 失败，标签留 null 并按数据缺口"
+                    "披露（不阻断核心复盘）"
+                )
+                rows_out.append(self._weekly_empty_entry(row, "error"))
+                continue
+            raw_rows = payload.get("rows") or []
+            if not raw_rows:
+                self.gap(
+                    f"周线标签：{code} 周线空结果（count=0），标签留 null、不插值"
+                    "（不阻断核心复盘）"
+                )
+                rows_out.append(self._weekly_empty_entry(row, "no_data"))
+                continue
+            close_by_iso: dict[tuple[int, int], float] = {}
+            for item in raw_rows:
+                if not isinstance(item, dict):
+                    continue
+                td = str(item.get("trade_date") or "")
+                if not td or td > day:
+                    continue
+                try:
+                    parsed = parse_date(td)
+                except ValueError:
+                    continue
+                iso = parsed.isocalendar()
+                key = (int(iso[0]), int(iso[1]))
+                if key not in canonical_keys:
+                    continue  # 非规范周行不参与任何周线标签
+                close = _as_float(item.get("close"))
+                if close is None:
+                    continue
+                if key not in close_by_iso:
+                    close_by_iso[key] = close
+            labels = _weekly_labels_from_canonical(canonical, close_by_iso)
+            entry = {"stock_code": code, "stock_name": row.get("stock_name"), **labels}
+            missing = labels.get("missing_weeks") or []
+            if missing:
+                self.gap(
+                    f"周线标签：{code} 规范周缺周 {', '.join(missing)}"
+                    "（不插值，相关 MA/标签留 null）"
+                )
+            rows_out.append(entry)
+        block["rows"] = rows_out
+        return block
+
+    def step_financials(self) -> None:
+        if self.mode != "close":
+            self.financials = {
+                "status": "skipped",
+                "reason": "midday 午市不做财报消费（ADR 0035 close 模式口径）",
+                "role": FINANCIALS_DECLARATION,
+                "declaration": FINANCIALS_DECLARATION,
+                "amount_unit": FINANCIALS_AMOUNT_UNIT,
+                "basis": dict(FINANCIALS_BASIS),
+                "rows": [],
+            }
+            return
+        self.financials = self._collect_financials()
+
+    def _financial_pit_basis(self, source: dict | None, day: str) -> dict:
+        """PIT 声明：只用服务端声明的法定披露截止日保守近似；report_date_ms 不可信。"""
+        out = dict(FINANCIALS_PIT_FALLBACK)
+        if isinstance(source, dict):
+            for key in (
+                "rule",
+                "declaration",
+                "as_of_date",
+            ):
+                if source.get(key) is not None:
+                    out[key] = source[key]
+        out["applied"] = True
+        out["as_of_date"] = out.get("as_of_date") or day
+        out["report_date_ms_trusted"] = False
+        out["report_date_ms_used"] = False
+        return out
+
+    def _collect_financials(self) -> dict:
+        """财报排雷/一致预期兑现门槛（ADR 0035 §8）：只经 MCP `query_financials`。"""
+        day = self.trade_date
+        block: dict[str, Any] = {
+            "status": "ok",
+            "role": FINANCIALS_DECLARATION,
+            "declaration": FINANCIALS_DECLARATION,
+            "source": (
+                "query_financials（MCP 只读；不直查 SQL、不触发上游、不换算金额单位）"
+            ),
+            "as_of_trade_date": day,
+            "amount_unit": FINANCIALS_AMOUNT_UNIT,
+            "basis": dict(FINANCIALS_BASIS),
+            "series_basis": {},
+            "pit_basis": self._financial_pit_basis(None, day),
+            "rows": [],
+        }
+        top_rows = list(self.top_rows or [])
+        if not top_rows:
+            block["status"] = "degraded"
+            self.gap("财报消费：前 75 名单为空，财报字段留 null（不阻断核心复盘）")
+            return block
+        rows_out: list[dict] = []
+        pit_source: dict | None = None
+        series_source: dict | None = None
+        for row in top_rows:
+            code = str(row.get("stock_code") or "")
+            if not code:
+                continue
+            name = row.get("stock_name")
+            payload = self.call_ok(
+                "query_financials",
+                {
+                    "stock_code": code,
+                    "statement": "income",
+                    "as_of_date": day,
+                    "limit": FINANCIALS_LIMIT,
+                },
+            )
+            if payload is None:
+                self.gap(
+                    f"财报消费：{code} query_financials 失败，空字段并披露"
+                    "（不阻断核心复盘、不伪造）"
+                )
+                entry = _financial_entry_base(code, name, "error")
+                entry["risk_flags"].append("财报查询失败（空字段披露，不伪造）")
+                rows_out.append(entry)
+                continue
+            if pit_source is None and isinstance(payload.get("pit_basis"), dict):
+                pit_source = payload["pit_basis"]
+            if series_source is None and isinstance(payload.get("basis"), dict):
+                series_source = payload["basis"]
+            statements = payload.get("statements")
+            statements = statements if isinstance(statements, dict) else {}
+            income = statements.get("income")
+            income = income if isinstance(income, dict) else {}
+            annual_block = income.get("annual")
+            annual_block = annual_block if isinstance(annual_block, dict) else {}
+            quarterly_block = income.get("quarterly")
+            quarterly_block = (
+                quarterly_block if isinstance(quarterly_block, dict) else {}
+            )
+            annual_rows = [
+                item
+                for item in (annual_block.get("rows") or [])
+                if isinstance(item, dict)
+            ]
+            # 固定 quarterly 取 Q1–Q3 单季（服务端已差分；此处再约束季度范围）
+            quarterly_rows = [
+                item
+                for item in (quarterly_block.get("rows") or [])
+                if isinstance(item, dict)
+                and str(item.get("fiscal_quarter") or "") in FINANCIALS_QUARTERS
+            ]
+            server_gaps = [
+                gap for gap in (income.get("data_gaps") or []) if isinstance(gap, dict)
+            ]
+            latest_annual = _latest_period_row(annual_rows)
+            latest_quarter = _latest_period_row(quarterly_rows)
+            entry = _financial_entry_base(code, name, "ok")
+            entry["amount_unit"] = (
+                payload.get("amount_unit") or FINANCIALS_AMOUNT_UNIT
+            )
+            entry["as_of_date"] = payload.get("as_of_date") or day
+            entry["data_gaps"] = server_gaps
+            entry["deduped_report_periods"] = list(
+                annual_block.get("deduped_report_periods") or []
+            )
+            if latest_annual is not None:
+                entry["annual"] = _fin_selected_row(latest_annual)
+            if latest_quarter is not None:
+                entry["quarterly"] = _fin_selected_row(latest_quarter, quarterly=True)
+            if not annual_rows and not quarterly_rows:
+                entry["status"] = "no_data"
+            if latest_annual is None:
+                self.gap(f"财报消费：{code} 无年度 FY 行（缺行披露，不伪造）")
+                entry["risk_flags"].append("缺年度 FY 行（空字段不伪造）")
+            if latest_quarter is None:
+                self.gap(f"财报消费：{code} 无单季 Q1–Q3 行（缺季披露，不伪造）")
+                entry["risk_flags"].append("缺单季 Q1–Q3 行（空字段不伪造）")
+            if server_gaps:
+                kinds = sorted(
+                    {
+                        str(gap.get("kind"))
+                        for gap in server_gaps
+                        if gap.get("kind")
+                    }
+                )
+                self.gap(
+                    f"财报消费：{code} 服务端披露缺口 {', '.join(kinds)}"
+                    "（字段留 null 不伪造）"
+                )
+            if (
+                latest_quarter is not None
+                and latest_quarter.get("basis") == "missing_prior_cumulative"
+            ):
+                entry["risk_flags"].append("单季差分基期缺失（null 不伪造）")
+            # 银行判定：申万一级 industry 归属（point-in-time，非银才计算毛利率/研发强度）
+            industry = self.industry.get(code)
+            industry = industry if isinstance(industry, dict) else {}
+            is_bank: bool | None
+            if industry:
+                level1_code = str(industry.get("level1_code") or "")
+                level1_name = str(industry.get("level1_name") or "")
+                is_bank = level1_code == "480000" or "银行" in level1_name
+            else:
+                is_bank = None
+            if is_bank is True:
+                entry["bank_excluded"] = True
+                entry["margin_note"] = (
+                    "银行：operating_costs/研发 100% NULL，"
+                    "毛利率/研发强度只算非银、不计算不补零"
+                )
+            else:
+                entry["bank_excluded"] = False if is_bank is False else None
+                if latest_quarter is None:
+                    entry["gross_margin_pct"] = None
+                    entry["rd_intensity_pct"] = None
+                else:
+                    oi = _as_float(latest_quarter.get("operating_income"))
+                    oc = _as_float(latest_quarter.get("operating_costs"))
+                    rd = _as_float(
+                        latest_quarter.get("research_and_development_expenses")
+                    )
+                    entry["margin_basis_period"] = latest_quarter.get("report_period")
+                    if oi is not None and oi != 0 and oc is not None:
+                        entry["gross_margin_pct"] = round(
+                            (oi - oc) / oi * 100, 4
+                        )
+                    else:
+                        entry["gross_margin_pct"] = None
+                        if is_bank is False:
+                            entry["risk_flags"].append(
+                                "非银营业成本缺失（null 不补零）"
+                            )
+                            self.gap(
+                                f"财报消费：{code} 非银营业成本/营收缺失，"
+                                "毛利率留 null（不补零）"
+                            )
+                        else:
+                            entry["margin_note"] = (
+                                "行业归属未确认或营业成本/营收缺失，"
+                                "毛利率留 null（不补零）"
+                            )
+                    if oi is not None and oi != 0 and rd is not None:
+                        entry["rd_intensity_pct"] = round(rd / oi * 100, 4)
+                    else:
+                        entry["rd_intensity_pct"] = None
+                        if is_bank is False:
+                            entry["risk_flags"].append(
+                                "非银研发费用缺失（null 不补零）"
+                            )
+                            self.gap(
+                                f"财报消费：{code} 非银研发费用缺失，"
+                                "研发强度留 null（不补零）"
+                            )
+                        elif is_bank is None:
+                            entry["margin_note"] = (
+                                "行业归属未确认且研发费用缺失，"
+                                "研发强度留 null（不补零）"
+                            )
+            quarterly_net = _as_float(
+                (entry.get("quarterly") or {}).get("net_profit")
+            )
+            annual_net = _as_float((entry.get("annual") or {}).get("net_profit"))
+            if quarterly_net is not None and quarterly_net < 0:
+                entry["risk_flags"].append("最新单季净利润为负（排雷）")
+            if annual_net is not None and annual_net < 0:
+                entry["risk_flags"].append("最新年报净利润为负（排雷）")
+            rows_out.append(entry)
+        if isinstance(series_source, dict):
+            block["series_basis"] = dict(series_source)
+        block["pit_basis"] = self._financial_pit_basis(pit_source, day)
+        if pit_source is None:
+            self.gap(
+                "财报消费：未取得服务端 PIT 声明，使用本地保守声明"
+                "（仅法定披露截止日近似、report_date_ms 不可信）"
+            )
+        block["rows"] = rows_out
+        return block
 
     def _finalize_market_daily(self) -> None:
         """汇总主口径日线聚合块（ADR 0035 §2）并挂快照交叉披露。"""
@@ -2546,6 +3093,8 @@ class ReviewRunner:
             ("top_industry", self.step_top_industry),
             ("amount_rank", self.step_amount_rank),
             ("indicators", self.step_indicators),
+            ("weekly_labels", self.step_weekly_labels),
+            ("financials", self.step_financials),
         )
         status = "ok"
         try:
@@ -2665,6 +3214,9 @@ class ReviewRunner:
             "board_rs": self.board_rs,
             # v4 技术状态（#338）：两个组合管道结果；midday status=skipped。
             "technical": self.technical,
+            # 周线趋势成色标签与财报排雷/兑现门槛（#439，ADR 0035 §5/§8）；midday skipped
+            "weekly_labels": self.weekly_labels,
+            "financials": self.financials,
             # 三池（#291 L1–L7）：当日概览 + 当日板块分布（申万一级）+ 10 日回溯（不含当日）
             "zt_pool": self.pool_section,
             "lhb": {
@@ -3746,6 +4298,146 @@ def _render_technical(summary: dict) -> list[str]:
     return lines
 
 
+def _render_weekly_labels(summary: dict) -> list[str]:
+    block = summary.get("weekly_labels") or {}
+    lines = ["## 附：周线趋势成色标签（只作结构成色与风控阈值）", ""]
+    lines.append(
+        f"- 声明：{block.get('declaration') or WEEKLY_LABEL_DECLARATION}"
+    )
+    lines.append(f"- 口径：{block.get('basis') or WEEKLY_LABEL_BASIS}")
+    lines.append(
+        f"- 旧口径：{block.get('old_basis_retired') or WEEKLY_OLD_BASIS_RETIRED}"
+    )
+    if block.get("status") == "skipped":
+        lines.append("- 状态：midday 午市跳过（仅 close 模式消费）")
+        lines.append("")
+        return lines
+    cw = block.get("canonical_weeks") or {}
+    if cw:
+        lines.append(
+            f"- 规范周末日：最近 {cw.get('last_trade_date') or '—'}"
+            f"（ISO {cw.get('last_iso_year') or '—'}-W{cw.get('last_iso_week') or '—'}），"
+            f"窗口 {cw.get('count')} 个规范周；缺周不插值、非规范周不参与任何标签"
+        )
+    excluded = block.get("excluded_weeks") or []
+    if excluded:
+        text = "、".join(
+            f"{item.get('iso_year')}-W{int(item.get('iso_week') or 0):02d}"
+            f"({item.get('last_trade_date')},rows={item.get('week_rows')})"
+            for item in excluded
+        )
+        lines.append(
+            f"- 排除非规范周：{len(excluded)} 个（当周行数 < "
+            f"{block.get('min_canonical_rows') or WEEKLY_MIN_CANONICAL_ROWS}，"
+            f"不参与任何标签）：{text}"
+        )
+    rows = block.get("rows") or []
+    if not rows:
+        lines.append("- 无周线标签行")
+        lines.append("")
+        return lines
+    lines.append(
+        "| 代码 | 名称 | 规范周末日 | 收盘 | dist20% | bias10% | 乖离档位 "
+        "| ret4% | ret4历史分位% | w_bull | 说明 |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|---|---|")
+    for row in rows:
+        w_bull = row.get("w_bull")
+        w_text = "是" if w_bull is True else ("否" if w_bull is False else "—")
+        notes: list[str] = []
+        if row.get("status") != "ok":
+            notes.append(str(row.get("status") or "—"))
+        if row.get("missing_weeks"):
+            notes.append("缺周不插值:" + ",".join(row["missing_weeks"]))
+        lines.append(
+            f"| {row.get('stock_code')} | {row.get('stock_name') or '—'} "
+            f"| {row.get('week_trade_date') or '—'} | {_fmt(row.get('close'))} "
+            f"| {_fmt(row.get('dist20_pct'))} | {_fmt(row.get('bias10_pct'))} "
+            f"| {row.get('bias10_level') or '—'} | {_fmt(row.get('ret4_pct'))} "
+            f"| {_fmt(row.get('ret4_pct_rank'))} | {w_text} "
+            f"| {'；'.join(notes) or '—'} |"
+        )
+    lines.append("")
+    lines.append(
+        "- 周线标签只作结构成色与风控阈值，不作下周涨跌择时器"
+        "（周线广度与下周上证相关 ≈ 0）。"
+    )
+    lines.append("")
+    return lines
+
+
+def _render_financials_section(summary: dict) -> list[str]:
+    block = summary.get("financials") or {}
+    lines = ["## 附：财报排雷与一致预期兑现门槛（非预测因子）", ""]
+    lines.append(
+        f"- 声明：{block.get('role') or block.get('declaration') or FINANCIALS_DECLARATION}"
+    )
+    lines.append(
+        f"- 金额单位：{block.get('amount_unit') or FINANCIALS_AMOUNT_UNIT}"
+        "（本次不换算；basic_eps 为元/股不套万元）"
+    )
+    basis = block.get("basis") or FINANCIALS_BASIS
+    if isinstance(basis, dict):
+        lines.append(f"- 季度口径：{basis.get('quarterly') or '—'}")
+        lines.append(f"- 年度口径：{basis.get('annual') or '—'}")
+        lines.append(f"- 银行口径：{basis.get('bank_policy') or '—'}")
+        lines.append(f"- 缺口口径：{basis.get('missing_policy') or '—'}")
+    if block.get("status") == "skipped":
+        lines.append("- 状态：midday 午市跳过（仅 close 模式消费）")
+        lines.append("")
+        return lines
+    pit = block.get("pit_basis") or {}
+    if pit:
+        lines.append(
+            f"- PIT 口径：{pit.get('rule') or '—'}；"
+            f"report_date_ms_trusted={pit.get('report_date_ms_trusted')}、"
+            f"report_date_ms_used={pit.get('report_date_ms_used')}；"
+            f"{pit.get('declaration') or '—'}"
+        )
+    rows = block.get("rows") or []
+    if not rows:
+        lines.append("- 无财报消费行")
+        lines.append("")
+        return lines
+    lines.append(
+        "| 代码 | 名称 | 最新单季 | 单季营收(万元) | 单季净利(万元) | 最新年报 "
+        "| 年报净利(万元) | 毛利率%(非银) | 研发强度%(非银) | 风险标记/说明 |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|---|")
+    for row in rows:
+        quarter = row.get("quarterly") or {}
+        annual = row.get("annual") or {}
+        if row.get("bank_excluded") is True:
+            margin_text = "银行不适用"
+            rd_text = "银行不适用"
+        else:
+            margin_text = _fmt(row.get("gross_margin_pct"))
+            rd_text = _fmt(row.get("rd_intensity_pct"))
+        notes = [str(flag) for flag in (row.get("risk_flags") or [])]
+        if row.get("margin_note"):
+            notes.append(str(row["margin_note"]))
+        if row.get("status") != "ok":
+            notes.append(str(row.get("status")))
+        lines.append(
+            f"| {row.get('stock_code')} | {row.get('stock_name') or '—'} "
+            f"| {quarter.get('report_period') or '—'}"
+            f"({quarter.get('fiscal_quarter') or '—'}/{quarter.get('basis') or '—'}) "
+            f"| {_fmt(quarter.get('operating_income'))} "
+            f"| {_fmt(quarter.get('net_profit'))} "
+            f"| {annual.get('report_period') or '—'}"
+            f"({annual.get('basis') or '—'}) "
+            f"| {_fmt(annual.get('net_profit'))} "
+            f"| {margin_text} | {rd_text} | {'；'.join(notes) or '—'} |"
+        )
+    lines.append("")
+    lines.append(
+        "- 财报只作排雷与一致预期兑现门槛，不作增速排名预测因子、"
+        "不作选股排序因子、不宣称预测力。"
+    )
+    lines.append("")
+    return lines
+
+
 def render_markdown(summary: dict) -> str:
     lines: list[str] = []
     day = summary["trade_date"]
@@ -3997,6 +4689,8 @@ def render_markdown(summary: dict) -> str:
 
     lines.extend(_render_technical(summary))
     lines.extend(_render_board_rs_appendix(summary))
+    lines.extend(_render_weekly_labels(summary))
+    lines.extend(_render_financials_section(summary))
     lines.append("## 数据缺口")
     lines.append("")
     if summary["data_gaps"]:
@@ -4014,6 +4708,208 @@ def render_markdown(summary: dict) -> str:
             )
         lines.append("")
     return "\n".join(lines) + "\n"
+
+
+def _bias10_level(pct: float | None) -> str | None:
+    """bias10 仅作乖离风控阈值（严格 >，ADR 0035 §5）。"""
+    if pct is None:
+        return None
+    if pct > WEEKLY_BIAS_HIGH_RISK_PCT:
+        return "高危（>30%）"
+    if pct > WEEKLY_BIAS_NO_CHASE_PCT:
+        return "禁追买（>20%）"
+    if pct > WEEKLY_BIAS_WARN_PCT:
+        return "警戒（>15%）"
+    return "正常"
+
+
+def _weekly_empty_labels(status: str) -> dict:
+    return {
+        "status": status,
+        "week_trade_date": None,
+        "iso_year": None,
+        "iso_week": None,
+        "close": None,
+        "ma20": None,
+        "dist20": None,
+        "dist20_pct": None,
+        "ma10": None,
+        "bias10": None,
+        "bias10_pct": None,
+        "bias10_level": None,
+        "ma10_4w_ago": None,
+        "ret4": None,
+        "ret4_pct": None,
+        "ret4_pct_rank": None,
+        "ret4_history_samples": 0,
+        "w_bull": None,
+        "missing_weeks": [],
+    }
+
+
+def _weekly_mean(values: list[float | None]) -> float | None:
+    """窗口均值：任一缺失即 None（缺周不插值、不以相邻周补造）。"""
+    if not values or any(value is None for value in values):
+        return None
+    nums = [float(value) for value in values if value is not None]
+    return sum(nums) / len(nums)
+
+
+def _weekly_labels_from_canonical(
+    canonical: list[dict], close_by_iso: dict[tuple[int, int], float]
+) -> dict:
+    """按规范周末日轴计算周线四项标签（ADR 0035 §5）。
+
+    - `dist20 = close / MA20周 − 1`（分层主口径）
+    - `bias10 = close / MA10周 − 1`（仅乖离风控阈值）
+    - `ret4` = 近 4 周涨幅（close/4 周前 close − 1）及自身历史分位
+    - `w_bull` = close > MA10周 且 MA10周相对 4 周前上行
+    仅消费规范周轴；缺周不插值（窗口内有缺周时该 MA 及依赖标签留 null）。
+    """
+    out = _weekly_empty_labels("no_canonical_weeks")
+    if not canonical:
+        return out
+    weeks = sorted(
+        canonical,
+        key=lambda item: (
+            int(item["iso_year"]),
+            int(item["iso_week"]),
+            str(item["trade_date"]),
+        ),
+    )
+    last = weeks[-1]
+    last_key = (int(last["iso_year"]), int(last["iso_week"]))
+    out["week_trade_date"] = str(last["trade_date"])
+    out["iso_year"] = last_key[0]
+    out["iso_week"] = last_key[1]
+    keys = [(int(item["iso_year"]), int(item["iso_week"])) for item in weeks]
+    present: list[float | None] = [close_by_iso.get(key) for key in keys]
+    recent_start = max(0, len(weeks) - WEEKLY_MA_LONG)
+    out["missing_weeks"] = [
+        str(weeks[idx]["trade_date"])
+        for idx in range(recent_start, len(weeks))
+        if present[idx] is None
+    ]
+    history: list[float] = []
+    for idx in range(WEEKLY_RET_WEEKS, len(present)):
+        prior = present[idx - WEEKLY_RET_WEEKS]
+        current = present[idx]
+        if prior is None or current is None or prior == 0:
+            continue
+        history.append(current / prior - 1.0)
+    out["ret4_history_samples"] = len(history)
+    if last_key not in close_by_iso or present[-1] is None:
+        out["status"] = "no_latest_week" if len(weeks) else "no_canonical_weeks"
+        return out
+    latest = float(present[-1])
+    out["close"] = round(latest, 6)
+    ma20 = (
+        _weekly_mean(present[-WEEKLY_MA_LONG:])
+        if len(present) >= WEEKLY_MA_LONG
+        else None
+    )
+    if ma20 is not None and ma20 > 0:
+        dist20 = latest / ma20 - 1.0
+        out["ma20"] = round(ma20, 6)
+        out["dist20"] = round(dist20, 6)
+        out["dist20_pct"] = round(dist20 * 100, 4)
+    ma10 = (
+        _weekly_mean(present[-WEEKLY_MA_SHORT:])
+        if len(present) >= WEEKLY_MA_SHORT
+        else None
+    )
+    if ma10 is not None and ma10 > 0:
+        bias10 = latest / ma10 - 1.0
+        bias10_pct = round(bias10 * 100, 4)
+        out["ma10"] = round(ma10, 6)
+        out["bias10"] = round(bias10, 6)
+        out["bias10_pct"] = bias10_pct
+        out["bias10_level"] = _bias10_level(bias10_pct)
+    ma10_prev: float | None = None
+    if len(present) >= WEEKLY_MA_SHORT + WEEKLY_MA_SLOPE_WEEKS:
+        ma10_prev = _weekly_mean(
+            present[
+                -(WEEKLY_MA_SHORT + WEEKLY_MA_SLOPE_WEEKS):
+                -WEEKLY_MA_SLOPE_WEEKS
+            ]
+        )
+        if ma10_prev is not None:
+            out["ma10_4w_ago"] = round(ma10_prev, 6)
+    if ma10 is not None and ma10_prev is not None:
+        out["w_bull"] = bool(latest > ma10 and ma10 > ma10_prev)
+    if len(present) >= WEEKLY_RET_WEEKS + 1:
+        base = present[-1 - WEEKLY_RET_WEEKS]
+        if base is not None and base != 0:
+            ret4 = latest / base - 1.0
+            out["ret4"] = round(ret4, 6)
+            out["ret4_pct"] = round(ret4 * 100, 4)
+            if history:
+                out["ret4_pct_rank"] = round(
+                    sum(1 for value in history if value <= ret4)
+                    / len(history)
+                    * 100,
+                    4,
+                )
+    if any(
+        out[field] is not None
+        for field in ("dist20", "bias10", "ret4", "w_bull")
+    ):
+        out["status"] = "ok"
+    else:
+        out["status"] = "insufficient_history"
+    return out
+
+
+def _latest_period_row(rows: list[dict]) -> dict | None:
+    if not rows:
+        return None
+    return max(rows, key=lambda item: str(item.get("report_period") or ""))
+
+
+def _fin_selected_row(row: dict, *, quarterly: bool = False) -> dict:
+    """财报单行摘要：字段原值照搬（万元，不换算、不补零）。"""
+    out = {
+        "report_period": row.get("report_period"),
+        "report_type": row.get("report_type"),
+        "fiscal_period": row.get("fiscal_period"),
+        "basis": row.get("basis"),
+        "operating_income": row.get("operating_income"),
+        "operating_costs": row.get("operating_costs"),
+        "research_and_development_expenses": row.get(
+            "research_and_development_expenses"
+        ),
+        "net_profit": row.get("net_profit"),
+        "parent_holder_net_profit": row.get("parent_holder_net_profit"),
+        "basic_eps": row.get("basic_eps"),
+    }
+    if quarterly:
+        out["fiscal_quarter"] = row.get("fiscal_quarter")
+    if row.get("missing_report_periods") is not None:
+        out["missing_report_periods"] = list(
+            row.get("missing_report_periods") or []
+        )
+    return out
+
+
+def _financial_entry_base(code: str, name: Any, status: str) -> dict:
+    return {
+        "stock_code": code,
+        "stock_name": name,
+        "status": status,
+        "role": FINANCIALS_DECLARATION,
+        "amount_unit": FINANCIALS_AMOUNT_UNIT,
+        "as_of_date": None,
+        "bank_excluded": None,
+        "gross_margin_pct": None,
+        "rd_intensity_pct": None,
+        "margin_basis_period": None,
+        "margin_note": None,
+        "annual": None,
+        "quarterly": None,
+        "deduped_report_periods": [],
+        "risk_flags": [],
+        "data_gaps": [],
+    }
 
 
 def _as_float(value: Any) -> float | None:

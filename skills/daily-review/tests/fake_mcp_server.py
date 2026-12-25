@@ -75,6 +75,29 @@ FAILING_CODE = "600569"  # query_daily_qfq 返回 error，验证单股失败降�
 FAILING_INDUSTRY_CODE = "600568"  # sw_industry_class 返回 error，验证归属查询失败可区分
 SHORT_HISTORY_CODE = "600567"  # 日线仅 10 根，验证 52 周窗口 <20 日不计算（#294 M6）
 BSE_PREFIXES = ("4", "8", "9")
+# 周线 / 财报只读消费场景码（#439 fake，形状对齐服务端 query_weekly_qfq / query_financials）
+WEEKLY_BIAS_WARN_CODE = "600511"  # bias10 ≈ +17% → 警戒（>15%）
+WEEKLY_BIAS_NO_CHASE_CODE = "600512"  # bias10 ≈ +25% → 禁追买（>20%）
+WEEKLY_BIAS_HIGH_CODE = "600513"  # bias10 ≈ +34% → 高危（>30%）
+WEEKLY_MISSING_WEEK_CODE = "600514"  # 缺一个规范周（不插值）
+WEEKLY_EMPTY_CODE = "600515"  # 空结果 count=0
+WEEKLY_ERROR_CODE = "600516"  # status=error
+WEEKLY_BEAR_CODE = "600518"  # 下行序列 → w_bull=False
+WEEKLY_CANONICAL_WINDOW = 60
+WEEKLY_EXCLUDED_WEEK_INDEX = 20  # 一个非规范周（当周行数 999，不参与标签）
+# 非银顶部样本（其余代码默认申万一级「银行」）：
+NON_BANK_TOP_CODES = {
+    "600520": ("110000", "农林牧渔", "110200", "种植业"),
+    "600521": ("110000", "农林牧渔", "110200", "种植业"),
+    "600522": ("370000", "医药生物", "370100", "化学制药"),
+    "600523": ("370000", "医药生物", "370100", "化学制药"),
+    "600524": ("370000", "医药生物", "370100", "化学制药"),
+}
+FINANCIALS_NON_BANK_MARGIN_CODE = "600520"
+FINANCIALS_NON_BANK_MISSING_RD_CODE = "600521"
+FINANCIALS_MISSING_QUARTER_CODE = "600522"
+FINANCIALS_EMPTY_CODE = "600523"
+FINANCIALS_ERROR_CODE = "600524"
 
 BOARDS = (
     ("industry_l1", "480000", "银行"),
@@ -520,6 +543,420 @@ def _ledger_rows() -> list[dict]:
         for section, status in sections
     ] + ([] if os.environ.get("FAKE_MCP_ZT_LEDGER_OFF") else _zt_window_ledger_rows())
 
+def _fridays_before(end: str, count: int) -> list[str]:
+    try:
+        day = date(int(end[:4]), int(end[4:6]), int(end[6:8]))
+    except (ValueError, TypeError):
+        day = date(2026, 12, 17)
+    while day.weekday() != 4:
+        day -= timedelta(days=1)
+    out: list[str] = []
+    for _ in range(count):
+        out.append(day.strftime("%Y%m%d"))
+        day -= timedelta(days=7)
+    return list(reversed(out))
+
+
+def _weekly_calendar(end: str) -> tuple[list[dict], list[dict]]:
+    """规范周（最后周五）列表 + 1 个非规范周（当周行数 999，应被排除/忽略）。"""
+    dates = _fridays_before(end, WEEKLY_CANONICAL_WINDOW)
+    excluded_date = dates[WEEKLY_EXCLUDED_WEEK_INDEX]
+    canonical: list[dict] = []
+    for d in dates:
+        if d == excluded_date:
+            continue
+        iso = date(int(d[:4]), int(d[4:6]), int(d[6:8])).isocalendar()
+        canonical.append({"trade_date": d, "iso_year": iso[0], "iso_week": iso[1]})
+    eiso = date(
+        int(excluded_date[:4]), int(excluded_date[4:6]), int(excluded_date[6:8])
+    ).isocalendar()
+    excluded = [
+        {
+            "iso_year": eiso[0],
+            "iso_week": eiso[1],
+            "last_trade_date": excluded_date,
+            "week_rows": 999,
+            "reason": "week_rows_below_min",
+        }
+    ]
+    return canonical, excluded
+
+
+def _weekly_breadth_payload(end: str, args: dict) -> dict:
+    if os.environ.get("FAKE_MCP_WEEKLY_BREADTH_ERROR"):
+        return {
+            "status": "error",
+            "tool": "query_weekly_qfq",
+            "error": "周线聚合失败（测试注入）",
+        }
+    canonical, excluded = _weekly_calendar(end)
+    weeks = []
+    span = max(len(canonical) - 1, 1)
+    for idx, week in enumerate(canonical):
+        up = 600 + (idx % 5) * 10
+        down = 300
+        flat = 50
+        weeks.append(
+            {
+                "trade_date": week["trade_date"],
+                "iso_year": week["iso_year"],
+                "iso_week": week["iso_week"],
+                "sample_count": 1000,
+                "up": up,
+                "down": down,
+                "flat": flat,
+                "no_change_percent": 0,
+                "up_ratio": round(up / 1000.0, 4),
+                "equal_weight_change_percent": round((up - down) / 1000.0, 4),
+                "up_ratio_pct_rank": round(idx / span, 4),
+                "equal_weight_change_pct_rank": round(idx / span, 4),
+            }
+        )
+    limit = args.get("limit") or 260
+    if isinstance(limit, int) and limit > 0:
+        weeks = weeks[-limit:]
+    return {
+        "status": "ok",
+        "tool": "query_weekly_qfq",
+        "params": args,
+        "mode": "aggregate",
+        "aggregate": "breadth",
+        "amount_unit": "万元",
+        "canonical_week_basis": {
+            "min_rows": 1000,
+            "rule": (
+                "按 ISO 周分组，取当周 stock_weekly_qfq 行数 ≥ 1000 的最后一个交易日"
+                "作为规范周末日；仅该交易日的行参与广度聚合"
+            ),
+            "missing_week_policy": (
+                "缺周不插值、不生成占位行（当周行数不足的伪周/未收全周列入 excluded_weeks）"
+            ),
+            "percentile_basis": (
+                "percent_rank 在全部规范周上计算（0=最低、1=最高），"
+                "不受 start/end/limit 截断影响"
+            ),
+            "breadth_rule": (
+                "up/down/flat 按 change_percent >0 / <0 / =0 计数，NULL 计入 "
+                "no_change_percent；up_ratio = up/(up+down+flat)（NULL 不计入分母）；"
+                "equal_weight_change_percent = 非 NULL change_percent 等权平均（百分点）"
+            ),
+        },
+        "range": {"start": args.get("start"), "end": args.get("end")},
+        "count": len(weeks),
+        "canonical_week_count": len(canonical),
+        "sample_rows": len(weeks) * 1000,
+        "weeks": weeks,
+        "coverage": {
+            "start": args.get("start"),
+            "end": args.get("end"),
+            "canonical_weeks_in_range": len(canonical),
+            "returned_weeks": len(weeks),
+            "excluded_weeks_in_range": len(excluded),
+            "first_trade_date": weeks[0]["trade_date"] if weeks else None,
+            "last_trade_date": weeks[-1]["trade_date"] if weeks else None,
+        },
+        "excluded_weeks": excluded,
+        "data_gaps": [
+            {
+                "kind": "excluded_weeks",
+                "count": len(excluded),
+                "note": "当周行数不足 1000 的伪周/未收全周不参与广度聚合且不插值",
+            }
+        ],
+    }
+
+
+def _weekly_price_row(trade_date: str, close: float) -> dict:
+    return {
+        "trade_date": trade_date,
+        "open": f"{round(close - 0.1, 4):.10f}",
+        "high": f"{round(close + 0.1, 4):.10f}",
+        "low": f"{round(close - 0.2, 4):.10f}",
+        "close": f"{close:.10f}",
+        "preclose": None,
+        "volume": 1000,
+        "amount": 5000.0,
+        "adjustflag": 2,
+        "turnover_rate": 1.0,
+        "change_percent": None,
+        "tradestatus": None,
+        "is_st": None,
+        "source": "local_derived",
+        "value_origin": "local_derived",
+        "qfq_anchor_date": trade_date,
+        "adjustment_status": None,
+    }
+
+
+def _weekly_stock_payload(code: str, args: dict) -> dict:
+    if code == WEEKLY_ERROR_CODE:
+        return {
+            "status": "error",
+            "tool": "query_weekly_qfq",
+            "error": "周线查询失败（测试注入）",
+        }
+    end = str(args.get("end") or "20261217")
+    canonical, excluded = _weekly_calendar(end)
+    rows: list[dict] = []
+    if code != WEEKLY_EMPTY_CODE:
+        n = len(canonical)
+        if code == WEEKLY_BIAS_WARN_CODE:
+            closes = [10.0 * (1.04**j) for j in range(n)]
+        elif code == WEEKLY_BIAS_NO_CHASE_CODE:
+            closes = [10.0 * (1.06**j) for j in range(n)]
+        elif code == WEEKLY_BIAS_HIGH_CODE:
+            closes = [10.0 * (1.08**j) for j in range(n)]
+        elif code == WEEKLY_BEAR_CODE:
+            closes = [10.0 + (n - 1 - j) for j in range(n)]
+        else:
+            closes = [10.0 + j for j in range(n)]
+        pairs: list[tuple[str, float]] = []
+        for j, (week, close) in enumerate(zip(canonical, closes)):
+            if (
+                code == WEEKLY_MISSING_WEEK_CODE
+                and week["trade_date"] == canonical[40]["trade_date"]
+            ):
+                continue  # 缺一个规范周：不插值
+            pairs.append((week["trade_date"], close))
+        # 非规范周行（异常 close=999）：按规范周末日口径必须被忽略
+        pairs.append((excluded[0]["last_trade_date"], 999.0))
+        pairs.sort(key=lambda item: item[0])
+        for d, close in pairs:
+            rows.append(_weekly_price_row(d, close))
+    start = args.get("start")
+    end_arg = args.get("end")
+    if start:
+        rows = [r for r in rows if r["trade_date"] >= start]
+    if end_arg:
+        rows = [r for r in rows if r["trade_date"] <= end_arg]
+    limit = args.get("limit") or 260
+    if isinstance(limit, int) and limit > 0:
+        rows = rows[-limit:]
+    return {
+        "status": "ok",
+        "tool": "query_weekly_qfq",
+        "params": args,
+        "mode": "rows",
+        "stock_code": code,
+        "amount_unit": "万元",
+        "range": {"start": start, "end": end_arg},
+        "count": len(rows),
+        "rows": rows,
+        "note": (
+            "按 trade_date 升序返回最近 limit 行；缺周不插值、不生成占位行（缺周即无行）；"
+            "价格列为 10 位小数字符串，amount 为万元（ADR 0006）"
+        ),
+    }
+
+
+_FINANCIALS_PIT = {
+    "applied": True,
+    "as_of_date": None,
+    "rule": (
+        "历史时点过滤只用法定披露截止日保守近似："
+        "Q1(0331)→当年0430、H1(0630)→当年0831、Q3(0930)→当年1031、"
+        "FY(1231)→次年0430；仅截止日 ≤ as_of_date 的行可见"
+    ),
+    "report_date_ms_trusted": False,
+    "report_date_ms_used": False,
+    "declaration": (
+        "report_date_ms 为上游披露日毫秒戳原值，不可信、不作时点判据；"
+        "过滤仅按法定披露截止日保守近似，不等于真实披露时刻"
+    ),
+}
+_FINANCIALS_BASIS = {
+    "quarterly": (
+        "quarterly 是年累计，单季必须差分：Q1 取原值、Q2=H1−Q1、"
+        "Q3=Q3累计−H1；固定取 Q1–Q3，Q4 单季不派生（FY 见 annual）；"
+        "资产负债表为时点值不做差分"
+    ),
+    "annual": (
+        "annual 取 FY 并去重：同一 report_period 的 annual/quarterly 两类型"
+        "同值并存时保留 annual 行；仅 quarterly Q4(1231) 存在时回退 FY 并标 "
+        "quarterly_q4_fy"
+    ),
+    "order": "各序列按 report_period 升序返回最近 limit 期；缺季基期缺失时字段留 null 不伪造",
+}
+
+
+def _fin_row(
+    report_period: str,
+    *,
+    report_type: str,
+    fiscal_period: str,
+    basis: str,
+    fiscal_quarter: str | None = None,
+    operating_income: float | None = None,
+    operating_costs: float | None = None,
+    research: float | None = None,
+    net_profit: float | None = None,
+    basic_eps: float | None = None,
+    missing_report_periods: list[str] | None = None,
+) -> dict:
+    row = {
+        "report_period": report_period,
+        "report_type": report_type,
+        "fiscal_year": int(report_period[:4]),
+        "fiscal_period": fiscal_period,
+        "period_end_ms": None,
+        "report_date_ms": 1746000000000,
+        "currency": "CNY",
+        "source": "fuyao",
+        "basis": basis,
+        "operating_income": operating_income,
+        "operating_costs": operating_costs,
+        "operating_expenses": None,
+        "sales_fee": None,
+        "manage_fee": None,
+        "research_and_development_expenses": research,
+        "operating_profit": None,
+        "interest_expenses": None,
+        "profit_total": None,
+        "income_tax_expense": None,
+        "net_profit": net_profit,
+        "parent_holder_net_profit": net_profit,
+        "basic_eps": basic_eps,
+    }
+    if fiscal_quarter is not None:
+        row["fiscal_quarter"] = fiscal_quarter
+    if missing_report_periods is not None:
+        row["missing_report_periods"] = missing_report_periods
+    return row
+
+
+def _financials_payload(code: str, args: dict) -> dict:
+    if code == FINANCIALS_ERROR_CODE:
+        return {
+            "status": "error",
+            "tool": "query_financials",
+            "error": "财报查询失败（测试注入）",
+        }
+    annual_rows: list[dict] = []
+    quarterly_rows: list[dict] = []
+    deduped: list[str] = []
+    gaps: list[dict] = []
+    if code == FINANCIALS_EMPTY_CODE:
+        gaps = [
+            {"kind": "no_rows", "series": "annual", "note": "无可用年度（FY）行；不伪造"},
+            {"kind": "no_rows", "series": "quarterly", "note": "无可用季度行；不伪造"},
+        ]
+    elif code == FINANCIALS_MISSING_QUARTER_CODE:
+        annual_rows = [
+            _fin_row(
+                "20251231", report_type="annual", fiscal_period="FY",
+                basis="annual_fy", operating_income=100000.0,
+                operating_costs=60000.0, research=5000.0, net_profit=6000.0,
+                basic_eps=1.8,
+            )
+        ]
+        quarterly_rows = [
+            _fin_row(
+                "20260331", report_type="quarterly", fiscal_period="Q1",
+                basis="q1_as_reported", fiscal_quarter="Q1",
+                operating_income=32000.0, operating_costs=20000.0,
+                research=1600.0, net_profit=1300.0, basic_eps=0.32,
+            ),
+            _fin_row(
+                "20260930", report_type="quarterly", fiscal_period="Q3",
+                basis="missing_prior_cumulative", fiscal_quarter="Q3",
+                missing_report_periods=["20260630"],
+            ),
+        ]
+        gaps = [
+            {
+                "kind": "missing_prior_cumulative",
+                "report_period": "20260930",
+                "fiscal_quarter": "Q3",
+                "missing_report_periods": ["20260630"],
+                "note": "单季差分基期缺失，字段留 null 不伪造",
+            }
+        ]
+    else:
+        bank = code not in NON_BANK_TOP_CODES
+        is_margin_code = code == FINANCIALS_NON_BANK_MARGIN_CODE
+        is_missing_rd_code = code == FINANCIALS_NON_BANK_MISSING_RD_CODE
+        if is_margin_code:
+            annual_cost, annual_rd = 70000.0, 9000.0
+            q_cost, q_rd = 24000.0, 3200.0
+        elif is_missing_rd_code:
+            annual_cost, annual_rd = 75000.0, None
+            q_cost, q_rd = 30000.0, None
+        elif bank:
+            annual_cost, annual_rd = None, None
+            q_cost, q_rd = None, None
+        else:
+            annual_cost, annual_rd = 60000.0, 4000.0
+            q_cost, q_rd = 22000.0, 2000.0
+        annual_rows = [
+            _fin_row(
+                "20241231", report_type="annual", fiscal_period="FY",
+                basis="annual_fy", operating_income=100000.0,
+                operating_costs=annual_cost,
+                research=annual_rd, net_profit=5000.0, basic_eps=1.5,
+            ),
+            _fin_row(
+                "20251231", report_type="annual", fiscal_period="FY",
+                basis="annual_fy", operating_income=120000.0,
+                operating_costs=annual_cost,
+                research=annual_rd, net_profit=6000.0, basic_eps=1.8,
+            ),
+        ]
+        deduped = ["20251231"]
+        quarterly_rows = [
+            _fin_row(
+                "20260331", report_type="quarterly", fiscal_period="Q1",
+                basis="q1_as_reported", fiscal_quarter="Q1",
+                operating_income=32000.0, operating_costs=q_cost,
+                research=q_rd, net_profit=1300.0, basic_eps=0.32,
+            ),
+            _fin_row(
+                "20260630", report_type="quarterly", fiscal_period="Q2",
+                basis="single_quarter_diff", fiscal_quarter="Q2",
+                operating_income=38000.0, operating_costs=q_cost,
+                research=q_rd, net_profit=1500.0, basic_eps=0.37,
+            ),
+            _fin_row(
+                "20260930", report_type="quarterly", fiscal_period="Q3",
+                basis="single_quarter_diff", fiscal_quarter="Q3",
+                operating_income=40000.0, operating_costs=q_cost,
+                research=q_rd, net_profit=1700.0, basic_eps=0.43,
+            ),
+        ]
+    income = {
+        "table": "income_statement",
+        "annual": {
+            "count": len(annual_rows),
+            "rows": annual_rows,
+            "deduped_report_periods": deduped,
+        },
+        "quarterly": {"count": len(quarterly_rows), "rows": quarterly_rows},
+        "data_gaps": gaps,
+    }
+    pit = dict(_FINANCIALS_PIT)
+    pit["as_of_date"] = args.get("as_of_date")
+    return {
+        "status": "ok",
+        "tool": "query_financials",
+        "params": args,
+        "stock_code": code,
+        "thscode": f"{code}.SH",
+        "amount_unit": "万元",
+        "units": {
+            "money": "万元",
+            "basic_eps": "元/股",
+            "note": (
+                "金额列为万元（ADR 0006；上游原币元 ÷10000 在适配器映射层换算）；"
+                "basic_eps 为元/股不套万元；上游 null 保持 null 不补零"
+                "（银行等缺失科目不补零）"
+            ),
+        },
+        "basis": dict(_FINANCIALS_BASIS),
+        "as_of_date": args.get("as_of_date"),
+        "pit_basis": pit,
+        "statements": {"income": income},
+    }
+
+
 def _dispatch(tool: str, args: dict) -> dict:
     trade_date = args.get("trade_date")
     if tool == "query_snapshot":
@@ -691,8 +1128,10 @@ def _dispatch(tool: str, args: dict) -> dict:
                     "count": 0,
                     "rows": [],
                 }
-            level1_code, level1_name, level2_code, level2_name = POOL_INDUSTRY_BY_CODE.get(
-                code, ("480000", "银行", "480100", "银行Ⅱ")
+            level1_code, level1_name, level2_code, level2_name = (
+                POOL_INDUSTRY_BY_CODE.get(code)
+                or NON_BANK_TOP_CODES.get(code)
+                or ("480000", "银行", "480100", "银行Ⅱ")
             )
             return {
                 "status": "ok",
@@ -799,6 +1238,22 @@ def _dispatch(tool: str, args: dict) -> dict:
             "count": len(rows),
             "rows": rows,
         }
+    if tool == "query_weekly_qfq":
+        if args.get("aggregate"):
+            return _weekly_breadth_payload(str(args.get("end") or "20261217"), args)
+        code = str(args.get("stock_code") or "")
+        if not code:
+            return {
+                "status": "error",
+                "tool": tool,
+                "error": "须指定 stock_code 或 aggregate='breadth'",
+            }
+        return _weekly_stock_payload(code, args)
+    if tool == "query_financials":
+        code = str(args.get("stock_code") or "")
+        if not code:
+            return {"status": "error", "tool": tool, "error": "stock_code 必填"}
+        return _financials_payload(code, args)
     return {"status": "ok", "tool": tool, "params": args, "count": 0, "rows": []}
 
 
