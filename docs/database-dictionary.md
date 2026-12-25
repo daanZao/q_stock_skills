@@ -2,13 +2,13 @@
 
 本字典回答五个问题：这张表是什么、从哪里来、谁在读、按什么日期查询、以后如何重新取得或重算。迁移真源以 `src/qstock_cli/sql/` 为准；`scripts/qstock_schema.sql` 是由其生成的空库安装快照，二者通过空库 catalog 对比保持一致。本文件不复制整段 DDL。
 
-> **职责与配置时点（2026-12-16 #238/#239）**：CLI 是唯一市场数据写方；当前 MCP 恰好 17 工具（#294 票 A 新增 `query_amount_rank` 全市场按日成交额排行；#434 新增 `query_financials`/`query_weekly_qfq`；#440 新增只读 `query_overseas_daily` 海外收盘锚点查询），只做市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传，已退出 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个旧写工具（核心 `tools_*` 保留供 CLI 调用）。CLI 当前共 37 个命令，新增 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）和 `sw-meta`，以及热榜快照 `hotpool`（#292，ADR 0025）、qfq 事件旁证 `qfq-event-witness`（#314，只读）、三大报表落库 `financials-store`（#331，落 `income_statement`/`balance_sheet`/`cash_flow_statement`，`financials/indicators` 不落库）、个股公告列表 `stock-notice`（#329，落 `stock_notice`/`stock_notice_cursor`/`stock_notice_pool`，只存列表元数据 + 原文链接）旧源 `zt_pool` 修复 `zt-pool-repair`（#435，手册 `docs/zt-pool-repair-cli.md`）与海外收盘锚点 `global-close`（#436，落 `overseas_daily`，手册 `docs/global-close-cli.md`）；`sw-dict`（本地文件或在线）与 `sw-meta` 写路径显式执行 `ensure_schema`。轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。市场采集与派生只经 CLI。MCP 的 14 个 DB 工具只读受限账号 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），CLI/核心默认 `PG_DSN`；受限角色与验证见 `docs/mcp-pg-role.md`，生产授权未执行。空库 schema 初始化使用生成型 `scripts/qstock_schema.sql`，存量库迁移仍只经 CLI。
+> **职责与配置时点（2026-12-16 #238/#239）**：CLI 是唯一市场数据写方；当前 MCP 恰好 17 工具（#294 票 A 新增 `query_amount_rank` 全市场按日成交额排行；#434 新增 `query_financials`/`query_weekly_qfq`；#440 新增只读 `query_overseas_daily` 海外收盘锚点查询），只做市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传，已退出 `import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot` 四个旧写工具（核心 `tools_*` 保留供 CLI 调用）。CLI 当前共 39 个命令，新增 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）和 `sw-meta`，以及热榜快照 `hotpool`（#292，ADR 0025）、qfq 事件旁证 `qfq-event-witness`（#314，只读）、三大报表落库 `financials-store`（#331，落 `income_statement`/`balance_sheet`/`cash_flow_statement`，`financials/indicators` 不落库）、个股公告列表 `stock-notice`（#329，落 `stock_notice`/`stock_notice_cursor`/`stock_notice_pool`，只存列表元数据 + 原文链接）旧源 `zt_pool` 修复 `zt-pool-repair`（#435，手册 `docs/zt-pool-repair-cli.md`）、海外收盘锚点 `global-close`（#436，落 `overseas_daily`，手册 `docs/global-close-cli.md`）与妙想窄池 `mx-consensus`/`mx-flow`（#442/T8，ADR 0037，落 `consensus_forecast`/`stock_fund_flow`，手册 `docs/mx-forecast-flow-cli.md`）；`sw-dict`（本地文件或在线）与 `sw-meta` 写路径显式执行 `ensure_schema`。轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。市场采集与派生只经 CLI。MCP 的 14 个 DB 工具只读受限账号 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），CLI/核心默认 `PG_DSN`；受限角色与验证见 `docs/mcp-pg-role.md`，生产授权未执行。空库 schema 初始化使用生成型 `scripts/qstock_schema.sql`，存量库迁移仍只经 CLI。
 
 ## 1. 阅读约定
 
 ### 1.1 现役表与历史证据分开
 
-- 本字典只列 active schema 的现役表及其写方、读方和存储方式。#234 的新库不再创建已退出价格模型表；既有数据库中的历史对象由 #221 的备份/恢复边界处理，不列入现役表清单。`restore-backup` / `restore-verify` 对 37 张现役表只读生成表定义与抽样哈希，并在空目标库恢复后复核；完整备份同时保留历史对象，不把它们重新纳入现役读写路径。
+- 本字典只列 active schema 的现役表及其写方、读方和存储方式。#234 的新库不再创建已退出价格模型表；既有数据库中的历史对象由 #221 的备份/恢复边界处理，不列入现役表清单。`restore-backup` / `restore-verify` 对 39 张现役表只读生成表定义与抽样哈希，并在空目标库恢复后复核；完整备份同时保留历史对象，不把它们重新纳入现役读写路径。
 - 历史研究报告和 `files/` 工件可以记录旧对象与旧命令，但只作发生时点的证据，不构成当前读写路径。
 - 数据是否完整、某日是否可复盘，不在本字典中判断；完备等级和水位归 `data-status` 地图 #174。
 
@@ -97,6 +97,8 @@
 | `stock_notice` | 原始事实（O1 公告列表元数据 + 原文链接） | `notice_date`（上游 `date` 原值 `yyyy-mm-dd`）+ `publish_time`（上游 `time` 换算；`publish_ts` 为同值 epoch 秒原值） | 按票重取（`thscode` 必填 → **只有重点池内能取**；上游翻页深度未验证）；增量靠每票游标 `stock_notice_cursor` | 离线 fixture（按 2026-12-20 探针字段形状手写）+ 真实 PG 测试库；隔离库真实上游样本见明细 |
 | `stock_notice_cursor` | 系统记录（每票增量游标） | 无业务日期轴；按 `thscode` | 只能备份恢复；本地运行史，上游无端点 | 未专项验证 |
 | `stock_notice_pool` | 派生结果（每次运行的重点池快照） | `pool_date`（池计算目标交易日 `yyyymmdd`） | 本地四表并集重算（`--date` 可复算历史池） | 未专项验证 |
+| `consensus_forecast` | 原始事实（妙想 mx-data 规格化落库，含本地 `as_of_date`/`query_version`/`fetched_at` 元数据） | `as_of_date`（上游 `headName` 中 ≤ 采集日的最大日期 `yyyymmdd`） | 仅当日窄池按 TTL 重取（`mx-consensus` / close `mx_consensus`；不开放历史 `--date`/p4 回填） | 离线 fake `MxClient` fixture + 隔离 PG；T7P 单轮模板探针（2026-12-25）；**无生产采集** |
+| `stock_fund_flow` | 原始事实（妙想 mx-data 规格化落库，含本地 `reason`/`as_of_ts`/`fetched_at` 元数据） | `trade_date`（= 采集日 `yyyymmdd`；只落当日截面） | 仅当日窄池触发子集重取（`mx-flow` / close `mx_flow`；不开放历史 `--date`/p4 回读） | 离线 fake `MxClient` fixture + 隔离 PG；#420 单样本（15:30）；**20:30 未验证** |
 | `auction_snapshot` | 原始事实（混合） | `trade_date`（**本地交易日历判定**，不是响应时间） | 不可重取过去时点（竞价只在时点可读；跑过的交易日才有行，未跑不可回填） | 离线 fixture（取自一次真实只读探针响应）+ 真实 PG 测试库；全市场 55+ 请求轮次未实跑 |
 | `strong_stocks` | 派生结果 | `trade_date` | 本地重算 | #215/#216 fake + 测试库；#224 测试库机检/抽样通过；#218 已在 qstock_prod 完成生产重放与机检/抽样；#219 已完成只读切读验收 |
 | `ipo_calendar` | 原始事实（唯一源 fuyao） | `subscription_date`（申购日，主轴）+ `listing_date`（上市日，可空） | **按天采即积累；过去的新股日历不可回补**（上游只给当前 2 market × 3 status 的日历） | 离线 fixture（手写自一手实测字段形状）+ 真实 PG 测试库；未做历史回补 |
@@ -115,7 +117,7 @@
 
 > **fuyao（同花顺官方数据服务）分级**（Spec [#300](https://github.com/daanZao/q_stock_skills/issues/300)、决策 ADR 0026、证据 `docs/research/2026-12-19-ths-fuyao-source-triage.md`）：A 替换候选 2 表（`stock_daily_raw`、`stock_list`）｜已替换 1 表（`zt_pool`）｜B 灾备 2 表（`index_daily`、`market_indices`）｜C 不可替换 18 表（#328 新增 `auction_snapshot` 为 fuyao 唯一源 C 本地事实，ADR 0026 分级原文未改写）。逐表依据见 §3.1，逐表明细的 **fuyao 分级** 行给出该表一句结论。
 >
-> **表数**：§3 速查与 §4 明细现列 **37 张现役表**——#300 的 23 表分级不含 #330 新建的 `abnormal_monitor`（唯一源 fuyao 的 `a-share/special-data/abnormal-monitor-list`，见 §4.2，不分级）、#332 新建的 `ipo_calendar`（唯一源 fuyao 的 `a-share/ipo/calendar-list`，见 §4.5，不分级）、#331 新建的三张财务事实表 `income_statement`/`balance_sheet`/`cash_flow_statement`（同花顺官方报表直接落库，见 §4.6，不分级）、#329 新建的三张公告表 `stock_notice`/`stock_notice_cursor`/`stock_notice_pool`（唯一源 fuyao `news/notice/list`，见 §4.4，不分级）、#328 新建的 `auction_snapshot`（唯一源 fuyao `a-share/auction/snapshot`，见 §4.2，不分级）、#354/#362 新建的三张多频率 K 线表 `stock_minute60_raw`/`stock_minute60_qfq`/`stock_weekly_qfq`（ADR 0030，见 §4.1，不分级）与 #436 新建的 `overseas_daily`（唯一源新浪海外收盘，ADR 0038，见 §4.1，不分级）。
+> **表数**：§3 速查与 §4 明细现列 **39 张现役表**——#300 的 23 表分级不含 #330 新建的 `abnormal_monitor`（唯一源 fuyao 的 `a-share/special-data/abnormal-monitor-list`，见 §4.2，不分级）、#332 新建的 `ipo_calendar`（唯一源 fuyao 的 `a-share/ipo/calendar-list`，见 §4.5，不分级）、#331 新建的三张财务事实表 `income_statement`/`balance_sheet`/`cash_flow_statement`（同花顺官方报表直接落库，见 §4.6，不分级）、#329 新建的三张公告表 `stock_notice`/`stock_notice_cursor`/`stock_notice_pool`（唯一源 fuyao `news/notice/list`，见 §4.4，不分级）、#328 新建的 `auction_snapshot`（唯一源 fuyao `a-share/auction/snapshot`，见 §4.2，不分级）、#354/#362 新建的三张多频率 K 线表 `stock_minute60_raw`/`stock_minute60_qfq`/`stock_weekly_qfq`（ADR 0030，见 §4.1，不分级）与 #436 新建的 `overseas_daily`（唯一源新浪海外收盘，ADR 0038，见 §4.1，不分级）与 #442 新建的两张妙想窄池表 `consensus_forecast`/`stock_fund_flow`（ADR 0037，见 §4.7，不分级）。
 
 ### 3.1 fuyao 分级依据（为何 A / B / C）
 
@@ -541,6 +543,26 @@
 - **fuyao 分级**：同 `income_statement`。
 - **时点证据（同日单轮样本）**：2026-12-20 隔离测试库三表各 8 行、台账 3 行（含本表 section）；**回源抽查** 600519.SH 2026 Q3 6 个金额列 = 上游元 ÷10000 精确相等。不外推长期稳定性与额度。
 
+### 4.7 妙想增强槽位（#442 / T8，ADR 0037）
+
+两表均为妙想 mx-data 窄池规格化落库的**原始事实**（含本地元数据列）；只经固定 CLI `qstock-scheduler mx-consensus` / `mx-flow` 或 `close` 两个非核心 section `mx_consensus` / `mx_flow` 写入（`MxClient` + `MxQuota`，`mx-data` 计数），不调用 `mx_search`，不改 MCP `mx_query` proxy 语义。**非预测因子、非核心槽位**，缺失只披露不阻断收盘复盘核心就绪。当前 MCP 查询面未注册（由后续 T9 承接），两表当前只作 CLI/人工验收与后续消费输入。
+
+#### `consensus_forecast`
+
+- **含义/键**：机构一致预期（`src/qstock_cli/sql/035_consensus_forecast.sql`），业务键 `(stock_code, as_of_date, target_fiscal_year)`；附索引 `(as_of_date, stock_code)`。`stock_code` 6 位 A 股代码；`as_of_date` 为上游日度 `headName` 中 `≤ 采集日（Asia/Shanghai 自然日）` 的最大日期 `yyyymmdd`（未来日前向填充点过滤，不落库）；`target_fiscal_year` 预测年度（按 `as_of_date` 所在自然年 = FY1、FY2=+1、FY3=+2 滚动推断，**待官方确认**）；`query_version` 固定模板版本（当前 `mx-consensus-v1`，正文逐字固化自 T7P 2026-12-25 探针）。
+- **单位**：`net_profit_forecast_wan` 万元（`rawTable` 上游元 ÷10000，`numeric(20,4)`）；`yoy_pct` 为百分数值**原值**（不除以 100，验证时按 `FY2/(1+yoyFY2/100) ≈ FY1`，相对误差容差 0.5%）；数值只读 `rawTable`，不读取 `table` 展示串。
+- **日期轴/获取边界**：窄池 = 当日 `stock_daily_qfq` 成交额前 75（复用 `select_amount_rank`，不二次过滤）；当日窄池不可得时回退最近一个有 qfq 非空成交额行的交易日并披露 `pool_date`/`pool_fallback`，无任何 qfq 行 → 零请求 + 台账 `error`（`pool_unavailable`）。TTL 14 自然日（仅认成功落库 `fetched_at` 的上海自然日；无行最先、最久未取优先、并列 `stock_code` 升序），每日预算 25 只（5 批 × ≤5 只），超预算顺延次日并披露 `deferred_codes`；每批 ≤5 只、串行、批间静默 ≥8 秒（保守缺省，长期待验证）；连续 3 个连接级失败熔断停轮，配额触顶/配置错误立即停轮零重试。`--codes` 仅窄池子集强制刷新补采（仍受预算约束），无 `--date` 历史；不开放 p4/PIT 回填。
+- **写方/读方/台账**：写方 `tools_mx_consensus.fetch_consensus_forecast` → `repository.upsert_consensus_forecast_rows`（同 `(stock_code, as_of_date, target_fiscal_year)` 重采 upsert 覆盖预测值/`query_version` 并刷新 `fetched_at`；不同 `as_of_date` 逐日向前积累）；台账 section `consensus_forecast`；读方仅后续 MCP `query_consensus_forecast`（T9，未注册）与人工核验，不触发上游。实体缺漏/多塞以 `partial_error`（`missing_codes`/`unexpected_entities`）披露且已校验行照落；硬校验失败整批零行 + `error`。历史 as-of 序列不当 PIT、不回填，上线后自造。
+- **测试/证据**：fake `MxClient` fixture + 隔离 PG（`tests/adapters/test_mx_consensus_adapter.py`、`tests/cli/test_mx_consensus_cli.py`、`test_mx_storage_ddl.py`）；T7P 单轮只读探针报告与工件 `docs/research/2026-12-25-mx-consensus-template-probe.md`；**本票零真实 MX 请求、无生产写入**；FY 映射、单问句 5 上限边界、≥8s 长期稳定性均待验证。
+
+#### `stock_fund_flow`
+
+- **含义/键**：个股主力资金流当日截面（`src/qstock_cli/sql/036_stock_fund_flow.sql`），业务键 `(trade_date, stock_code)`；索引 `(trade_date, reason)`。`trade_date` 必须等于当日采集日 `yyyymmdd`；`as_of_ts` 为上游实时块分钟戳（Asia/Shanghai 解析为 `timestamptz`）；`reason` 为固定顺序逗号连接的触发规则词表 `new_in`、`new_in_streak`、`vol_surge`、`gain_top5`、`loss_top5`。
+- **单位**：`main_net_inflow_wan` / `super_large_net_inflow_wan` 万元（`rawTable` 上游元 ÷10000，`numeric(20,4)`）；只读 `rawTable`，`unit="1"`、`unitName="元"`。
+- **日期轴/获取边界**：只落当日；当日 `stock_daily_qfq` 无行 → 零请求、台账 `error`（`pool_unavailable`）、零业务行（**不沿用一致预期的 `pool_date` 回退**）。触发子集由当日窄池前 75 现算并集去重、`stock_code` 升序、每批 ≤5 只、**不截断**：`new_in`（今日新进前 75）、`new_in_streak`（昨日新入且今日仍在前 75）、`vol_surge`（当日 `amount` 严格 > 前 10 个交易日不含当日均额 × 1.5，不足 10 日/缺失不触发）、`gain_top5`/`loss_top5`（当日窄池 `change_percent` 降序/升序各前 5，并列 `stock_code` 升序）；前日/昨日榜由 `stock_daily_qfq` 历史 `amount` 现算，不存快照表。触发空集 → 零请求、台账 `empty`（`no_trigger`）。硬校验：实时分钟戳日期为采集日且 ≥15:00:00、`field.startDate` == 当日、行/条件窗口 `trade_date` == 采集日，任一不符整批拒收；实体白名单只留请求批内 `.SH`/`.SZ`，`.HK`/`.US` 等剔除并记 `unexpected_entities`；缺漏按 `partial_error` 披露，已校验行照落；不开放 p4 历史回读。
+- **写方/读方/台账**：写方 `tools_mx_flow.fetch_stock_fund_flow` → `repository.upsert_stock_fund_flow_rows`（同日重跑覆盖刷新 `fetched_at`，跨日互不覆盖）；台账 section `stock_fund_flow`；读方仅后续 MCP `query_stock_fund_flow`（T9，未注册）与人工核验，不触发上游。独立 `mx-flow` / close `mx_flow` 子集补采（`--codes`），不开放 `--date`。
+- **测试/证据**：fake `MxClient` fixture + 隔离 PG（`tests/adapters/test_mx_flow_adapter.py`、`tests/cli/test_mx_flow_cli.py`、`test_mx_close_sections.py`）；**本票零真实 MX 请求、无生产写入**；20:30 close 时点分钟戳形态/日期与长期批量节奏待验证（#420 仅 15:30 单样本）。
+
 ## 5. 每日复盘：当前实现与目标消费
 
 > 本节列出每日复盘的现役消费实现与已确认边界。ADR 0034（#385 已实现）的收盘复盘核心输入规则已随 `review_runner.py` 与 `skills/daily-review/SKILL.md` 同步生效；本字典与两者保持同一口径。
@@ -603,5 +625,5 @@
 - [静态表语义研究](https://github.com/daanZao/q_stock_skills/blob/research/database-table-semantics-20261118/docs/research/2026-11-18-database-table-semantics.md)（issue #190）。
 - [业务库只读核验](https://github.com/daanZao/q_stock_skills/blob/research/database-live-schema-20261118/docs/research/2026-11-18-database-live-schema.md)（issue #191）。
 - 分类决策：issue #192；词汇同步到根 `CONTEXT.md`。
-- 决策原因：ADR 0003（结论）、0006/0008（单位）、0007（错误语义）、0012（涨停与强势股）、0014–0017（龙虎榜）、0019（baostock 租约）、[0020](adr/0020-sw-boards-published-and-selfcalc.md)（申万官网发布、自算与 source 层级）、[0021](adr/0021-raw-qfq-event-reanchor.md)（对外 qfq、数据来源与前向事件）、[0024](adr/0024-zt-pool-fuyao-official-rest-and-unadjusted-price.md)/[0025](adr/0025-hot-pool-snapshot-at-collection-time.md)（zt_pool 换源 fuyao、hot_pool 热榜快照）、[0026](adr/0026-fuyao-source-grades-and-explicit-fallback-switch.md)（fuyao 分级结论与 B 级灾备显式开关）、[0030](adr/0030-minute-weekly-frequency-adjustment-split.md)（多频率 K 线：60 分钟自算与周线双来源）——`auction_snapshot`（#328）沿用 0025 同族的「时点快照不可回补」语义与 0006/0008 单位规约，未另立新 ADR。ADR 0018 只作被取代决策的历史证据。
-- 操作手册：`docs/daily-source-cli.md`、`docs/qfq-cli-design.md`、`docs/minute-weekly-qfq-cli.md`、`docs/index-source-cli.md`、`docs/sw-boards-cli.md`、`docs/lhb-source-cli.md`、`docs/financial-statements-cli.md`、`docs/auction-snapshot-cli.md`。
+- 决策原因：ADR 0003（结论）、0006/0008（单位）、0007（错误语义）、0012（涨停与强势股）、0014–0017（龙虎榜）、0019（baostock 租约）、[0020](adr/0020-sw-boards-published-and-selfcalc.md)（申万官网发布、自算与 source 层级）、[0021](adr/0021-raw-qfq-event-reanchor.md)（对外 qfq、数据来源与前向事件）、[0024](adr/0024-zt-pool-fuyao-official-rest-and-unadjusted-price.md)/[0025](adr/0025-hot-pool-snapshot-at-collection-time.md)（zt_pool 换源 fuyao、hot_pool 热榜快照）、[0026](adr/0026-fuyao-source-grades-and-explicit-fallback-switch.md)（fuyao 分级结论与 B 级灾备显式开关）、[0030](adr/0030-minute-weekly-frequency-adjustment-split.md)（多频率 K 线：60 分钟自算与周线双来源）、[0037](adr/0037-mx-narrow-pool-normalized-storage.md)（妙想窄池一致预期/资金流规格化落库）——`auction_snapshot`（#328）沿用 0025 同族的「时点快照不可回补」语义与 0006/0008 单位规约，未另立新 ADR。ADR 0018 只作被取代决策的历史证据。
+- 操作手册：`docs/daily-source-cli.md`、`docs/qfq-cli-design.md`、`docs/minute-weekly-qfq-cli.md`、`docs/index-source-cli.md`、`docs/sw-boards-cli.md`、`docs/lhb-source-cli.md`、`docs/financial-statements-cli.md`、`docs/auction-snapshot-cli.md`、`docs/mx-forecast-flow-cli.md`。

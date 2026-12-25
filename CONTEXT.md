@@ -7,11 +7,11 @@
 ### 项目定位
 
 **MCP 数据服务**:
-本项目的核心交付物：一个 MCP server，作为旧 B/S 分析系统 Server 端的替代品，直接向 AI agent 提供市场数据查询、透传、资讯与分析结论持久化能力。市场数据与存量库 schema 迁移的生产写方统一为 CLI；空库 schema 初始化由独立 SQL 快照承担，MCP 不执行市场数据写入或 DDL；资讯与业务产物是指定的可写例外。2026-12-16 #238 起当前 MCP 恰好为 ADR 0022 的 14 工具（#294 票 A 新增 `query_amount_rank`；市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传）；四个旧市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）已退出 MCP 工具面，核心逻辑保留供 CLI 调用。
+本项目的核心交付物：一个 MCP server，作为旧 B/S 分析系统 Server 端的替代品，直接向 AI agent 提供市场数据查询、透传、资讯与分析结论持久化能力。市场数据与存量库 schema 迁移的生产写方统一为 CLI；空库 schema 初始化由独立 SQL 快照承担，MCP 不执行市场数据写入或 DDL；资讯与业务产物是指定的可写例外。2026-12-16 #238 起当前 MCP 恰好为 ADR 0022 的 17 工具（#294 票 A 新增 `query_amount_rank` 全市场按日成交额排行；#434 新增 `query_financials`/`query_weekly_qfq`；#440 新增只读 `query_overseas_daily`；市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传）；四个旧市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）已退出 MCP 工具面，核心逻辑保留供 CLI 调用。
 _Avoid_: 后端、B/S 服务
 
 **CLI 写库 / MCP 消费**:
-市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、三大报表、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。市场采集与派生只经 CLI（当前 36 个命令，含 `sw-dict --file PATH`/在线 `sw-dict`、`sw-meta`、热榜快照 `hotpool`、qfq 事件旁证 `qfq-event-witness`（#314，只读）、三大报表落库 `financials-store`（#331）与旧源 `zt_pool` 修复 `zt-pool-repair`（#435，手册 `docs/zt-pool-repair-cli.md`），相关写路径显式执行 `ensure_schema`）。空库 schema 初始化由现役 DDL 生成的独立 SQL 快照承担；CLI 继续提供幂等建表、轻量数据初始化和存量库 schema 迁移，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。配置契约（#239 已实现）：MCP 的 11 个 DB 工具只读独立受限 `MCP_PG_DSN`（缺失返回统一配置错误，不回退到 `PG_DSN`），CLI/核心默认使用 `PG_DSN`；生产授权未执行。两端入口与测试各自独立，共同能力只经显式共享核心复用，表结构是两端共同契约。
+市场数据（个股/板块/指数日线、快照、涨跌停、强势股、龙虎榜、清单、行业参考与估值、三大报表、派生结果和采集台账）由 CLI 从远端采集、派生并写入 PostgreSQL，MCP 只读消费。`news_items` 与 `conclusions` 允许 MCP 读写；无 PostgreSQL 写入的透传保持。市场采集与派生只经 CLI（当前 39 个命令，含 `sw-dict --file PATH`/在线 `sw-dict`、`sw-meta`、热榜快照 `hotpool`、qfq 事件旁证 `qfq-event-witness`（#314，只读）、三大报表落库 `financials-store`（#331）、旧源 `zt_pool` 修复 `zt-pool-repair`（#435，手册 `docs/zt-pool-repair-cli.md`）、海外收盘锚点 `global-close`（#436，落 `overseas_daily`，手册 `docs/global-close-cli.md`）与妙想窄池 `mx-consensus`/`mx-flow`（#442/T8，ADR 0037，手册 `docs/mx-forecast-flow-cli.md`），相关写路径显式执行 `ensure_schema`）。空库 schema 初始化由现役 DDL 生成的独立 SQL 快照承担；CLI 继续提供幂等建表、轻量数据初始化和存量库 schema 迁移，其他现役 CLI 固定入口保留自身幂等 schema 保障；MCP 工具不隐式执行 `ensure_schema`。配置契约（#239 已实现）：MCP 的 14 个 DB 工具只读独立受限 `MCP_PG_DSN`（缺失返回统一配置错误，不回退到 `PG_DSN`），CLI/核心默认使用 `PG_DSN`；生产授权未执行。两端入口与测试各自独立，共同能力只经显式共享核心复用，表结构是两端共同契约。
 _Avoid_: MCP 市场数据写入、MCP 初始化、MCP DDL、MCP 与 CLI 共用写账号、CLI/MCP 互相依赖、独立 SQL 承担旧库迁移
 
 **生产库**:
@@ -235,11 +235,11 @@ _Avoid_: 海外实时行情、海外盘中快照、美股盘后价格、把海�
 _Avoid_: 人工自选池、按题材圈定的池、把窄池冒称全市场
 
 **机构一致预期**:
-妙想 mx-data 规格化落库的机构预测净利润及同比数据（ADR 0037，决策 #423，待实施）：表 `consensus_forecast`，业务键 `(stock_code, as_of_date, target_fiscal_year)`；仅窄池前 75、每批 ≤5 只、串行批间 ≥8 秒、连续 3 个连接级失败熔断、TTL 14 自然日、每日最多 25 只；数值只读 `rawTable`（元 ÷10000 → 万元，同比为百分数值）；固定问句模板版本化（`query_version`），落库前硬校验显式命中 FY1、yoy 恒等式（百分数值 /100，0.5% 容差）与 `headName ≤ as_of`；`as_of_date` 取 ≤采集日的最大 `headName`，历史 as-of 序列不当 PIT、不回填，仅从上线日起向前积累。只作「排雷 + 预期兑现门槛」（Q4 环比门槛、低 PE 陷阱），非预测因子、非核心槽位；FY 滚动映射待官方确认。
+妙想 mx-data 规格化落库的机构预测净利润及同比数据（ADR 0037，决策 #423；#442/T8 已实现 CLI 与 close 非核心 section，MCP 查询面归 T9）：表 `consensus_forecast`，业务键 `(stock_code, as_of_date, target_fiscal_year)`；仅窄池前 75、每批 ≤5 只、串行批间 ≥8 秒、连续 3 个连接级失败熔断、TTL 14 自然日、每日最多 25 只；数值只读 `rawTable`（元 ÷10000 → 万元，同比为百分数值）；固定问句模板版本化（`query_version`），落库前硬校验显式命中 FY1、yoy 恒等式（百分数值 /100，0.5% 容差）与 `headName ≤ as_of`；`as_of_date` 取 ≤采集日的最大 `headName`，历史 as-of 序列不当 PIT、不回填，仅从上线日起向前积累。只作「排雷 + 预期兑现门槛」（Q4 环比门槛、低 PE 陷阱），非预测因子、非核心槽位；FY 滚动映射、单问句 5 上限边界、批间 ≥8 秒长期稳定性待官方/长期验证。手册 `docs/mx-forecast-flow-cli.md`。
 _Avoid_: PIT 一致预期、一致预期历史回填、盈利预测因子、把 FY1/FY2/FY3 当已验证自然年映射
 
 **个股主力资金流**:
-妙想 mx-data 规格化落库的个股当日主力净流入与超大单净流入（ADR 0037，决策 #423，待实施）：表 `stock_fund_flow`，业务键 `(trade_date, stock_code)`，只落当日截面（`trade_date` = A 股采集日）；触发子集来自窄池前 75 的新入/昨日新入仍在前 75/放量（当日成交额 > 前 10 日不含当日均额×1.5）/涨跌幅前 5 与后 5 并集，按固定 `reason` 词表记录；分钟戳 ≥15:00、`startDate` 与 `trade_date` == 当日三处校验，实体白名单只留 `.SH/.SZ`（`.HK`/`.US` 剔入 `unexpected_entities`）；金额读 `rawTable` 元 ÷10000 → 万元；只作辅助交叉证据、非独立买点，缺失只披露不阻断复盘。与已永久弃用的板块/概念资金流不是同一维度。
+妙想 mx-data 规格化落库的个股当日主力净流入与超大单净流入（ADR 0037，决策 #423；#442/T8 已实现 CLI 与 close 非核心 section，MCP 查询面归 T9）：表 `stock_fund_flow`，业务键 `(trade_date, stock_code)`，只落当日截面（`trade_date` = A 股采集日）；触发子集来自窄池前 75 的新入/昨日新入仍在前 75/放量（当日成交额 > 前 10 日不含当日均额×1.5）/涨跌幅前 5 与后 5 并集，按固定 `reason` 词表记录；分钟戳 ≥15:00、`startDate` 与 `trade_date` == 当日三处校验，实体白名单只留 `.SH/.SZ`（`.HK`/`.US` 剔入 `unexpected_entities`）；金额读 `rawTable` 元 ÷10000 → 万元；只作辅助交叉证据、非独立买点，缺失只披露不阻断复盘。与已永久弃用的板块/概念资金流不是同一维度；20:30 close 时点分钟戳形态待验证。手册 `docs/mx-forecast-flow-cli.md`。
 _Avoid_: 板块资金流、概念资金流、把个股主力资金流当买点信号、混入港股/美股实体
 
 **获取方式**:

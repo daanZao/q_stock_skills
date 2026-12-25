@@ -154,6 +154,7 @@ log = logging.getLogger(__name__)
 ALL_SECTIONS = (
     "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
     "strong_stocks", "lhb", "snapshot", "index_daily", "stock_daily",
+    "mx_consensus", "mx_flow",
 )
 # 缺省 section 集（sections=None）：保持既有盘面七段；ADR 0029 的 snapshot /
 # index_daily / stock_daily 只在显式列出时抓取（CLI `close` 的 CLOSE_SECTIONS 含齐）。
@@ -175,6 +176,7 @@ CORE_SECTIONS = ("indices", "boards", "zt_pool", "strong_stocks")
 REALTIME_SECTIONS = (
     "indices", "boards", "auction_snapshot", "auction_opportunity",
     "snapshot", "index_daily", "stock_daily",
+    "mx_consensus", "mx_flow",
 )
 # ADR 0031 仅豁免 close 的 boards/indices 历史补采；竞价两段与 ADR 0029 新增
 # 三段（snapshot 实时截面 / index_daily / stock_daily 当日增量）在 close
@@ -184,7 +186,11 @@ REALTIME_NO_BACKFILL = "realtime_section_no_backfill"
 
 # close 新增段的台账 section 映射（ADR 0029 / issue #356）：snapshot 面落
 # market_snapshot（与独立 snapshot 命令/复盘就绪探针同一台账 section）。
-SECTION_LEDGER_NAMES = {"snapshot": "market_snapshot"}
+SECTION_LEDGER_NAMES = {
+    "snapshot": "market_snapshot",
+    "mx_consensus": "consensus_forecast",
+    "mx_flow": "stock_fund_flow",
+}
 # close 内部顺序（ADR 0029 §2）：仅把 stock_daily（raw+qfq）提前到最前，其余
 # section 保持传入/CLOSE_SECTIONS 原相对顺序——zt_pool 仍先于 strong_stocks，
 # strong_stocks 自算同时依赖当日 zt_pool 台账与 stock_daily_qfq 行。
@@ -1774,6 +1780,73 @@ def _close_stock_daily_section(conn, effective, started, stock_daily_adapter):
     return entry
 
 
+def _close_mx_consensus_section(effective: str, started) -> dict:
+    """close 的 mx_consensus 非核心面（#442 / ADR 0037）：复用窄池一致预期核心。
+
+    工具函数自行落台账 section `consensus_forecast`；本段只返回 close section 结果。
+    历史日期已由上游实时语义防线拒收（realtime_section_no_backfill），不会到此处。
+    """
+    from .tools_mx_consensus import fetch_consensus_forecast
+
+    result = fetch_consensus_forecast(trade_date=effective)
+    entry: dict = {
+        "rows": int(result.get("rows") or 0),
+        "status": "ok" if result.get("status") == "ok" else "error",
+        "source": "mx-data",
+        "requests": int(result.get("requests") or 0),
+        "pool_date": result.get("pool_date"),
+        "pool_fallback": result.get("pool_fallback"),
+    }
+    if result.get("empty_kind"):
+        entry["empty_kind"] = result["empty_kind"]
+    if result.get("deferred_codes"):
+        entry["deferred_codes"] = result["deferred_codes"]
+    if result.get("ignored_codes"):
+        entry["ignored_codes"] = result["ignored_codes"]
+    if result.get("partial_error"):
+        entry["partial_error"] = result["partial_error"]
+    if result.get("unfinished_codes"):
+        entry["unfinished_codes"] = result["unfinished_codes"]
+    if result.get("status") != "ok":
+        entry["error"] = result.get("error") or "mx_consensus 采集失败"
+        entry["error_kind"] = result.get("error_kind") or "fetch_failed"
+        if result.get("retry_advice"):
+            entry["retry_advice"] = result["retry_advice"]
+    return entry
+
+
+def _close_mx_flow_section(effective: str, started) -> dict:
+    """close 的 mx_flow 非核心面（#442 / ADR 0037）：复用当日主力资金流核心。
+
+    工具函数自行落台账 section `stock_fund_flow`；本段只返回 close section 结果。
+    """
+    from .tools_mx_flow import fetch_stock_fund_flow
+
+    result = fetch_stock_fund_flow(trade_date=effective)
+    entry: dict = {
+        "rows": int(result.get("rows") or 0),
+        "status": "ok" if result.get("status") == "ok" else "error",
+        "source": "mx-data",
+        "requests": int(result.get("requests") or 0),
+        "pool_date": result.get("pool_date"),
+        "trigger_count": result.get("trigger_count"),
+    }
+    if result.get("empty_kind"):
+        entry["empty_kind"] = result["empty_kind"]
+    if result.get("ignored_codes"):
+        entry["ignored_codes"] = result["ignored_codes"]
+    if result.get("partial_error"):
+        entry["partial_error"] = result["partial_error"]
+    if result.get("unfinished_codes"):
+        entry["unfinished_codes"] = result["unfinished_codes"]
+    if result.get("status") != "ok":
+        entry["error"] = result.get("error") or "mx_flow 采集失败"
+        entry["error_kind"] = result.get("error_kind") or "fetch_failed"
+        if result.get("retry_advice"):
+            entry["retry_advice"] = result["retry_advice"]
+    return entry
+
+
 def fetch_board_snapshot(
     trade_date: str | None = None,
     sections: str | Sequence[str] | None = None,
@@ -1938,6 +2011,12 @@ def fetch_board_snapshot(
                 results[name] = _close_stock_daily_section(
                     conn, effective, started, stock_daily_adapter
                 )
+                continue
+            if name == "mx_consensus":
+                results[name] = _close_mx_consensus_section(effective, started)
+                continue
+            if name == "mx_flow":
+                results[name] = _close_mx_flow_section(effective, started)
                 continue
             # 生产链按 section 解析：indices 走腾讯→新浪指数快照链（issue #117），
             # boards 行业段走申万官网单源链（issue #118，申万故障时 daily-review

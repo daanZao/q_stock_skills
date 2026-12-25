@@ -398,3 +398,30 @@ OVERSEAS_DAILY_FIELDS = (
     "source",
     "fetch_method",
 )
+
+# 机构一致预期（issue #442 / T8，ADR 0037）：`consensus_forecast` 行 dict 键集（不含
+# 本地 `fetched_at` 默认时间列；由 repository.upsert_consensus_forecast_rows 刷新）。
+# 业务键 `(stock_code, as_of_date, target_fiscal_year)`；`net_profit_forecast_wan` 万元
+# （rawTable 元 ÷10000）、`yoy_pct` 百分数值原值；`query_version` 固定问句模板版本；
+# FY 年度映射（as_of 自然年=FY1、FY2=+1、FY3=+2）为推断、待官方确认。
+CONSENSUS_FORECAST_FIELDS = (
+    "stock_code",
+    "as_of_date",
+    "target_fiscal_year",
+    "net_profit_forecast_wan",
+    "yoy_pct",
+    "query_version",
+)
+
+# 个股主力资金流当日截面（issue #442 / T8，ADR 0037）：`stock_fund_flow` 行 dict 键集
+# （不含本地 `fetched_at` 默认时间列）。业务键 `(trade_date, stock_code)`；金额万元
+# （rawTable 元 ÷10000）；`as_of_ts` 为实时块分钟戳（>= 当日 15:00）；`reason` 为固定
+# 顺序逗号连接触发规则词表（new_in/new_in_streak/vol_surge/gain_top5/loss_top5）。
+STOCK_FUND_FLOW_FIELDS = (
+    "trade_date",
+    "stock_code",
+    "main_net_inflow_wan",
+    "super_large_net_inflow_wan",
+    "as_of_ts",
+    "reason",
+)

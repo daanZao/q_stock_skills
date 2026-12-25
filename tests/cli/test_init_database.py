@@ -57,6 +57,8 @@ EXPECTED_TABLES = {
     "sw_board_valuation",
     "news_items",
     "collection_log",
+    "consensus_forecast",
+    "stock_fund_flow",
 }
 
 

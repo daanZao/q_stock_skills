@@ -1,6 +1,6 @@
 {
   "cli": {
-    "command_count": 37,
+    "command_count": 39,
     "commands": [
       "abnormal-monitor",
       "auction-opportunity",
@@ -23,6 +23,8 @@
       "lhb",
       "limitpool",
       "morning",
+      "mx-consensus",
+      "mx-flow",
       "parity",
       "qfq-backfill",
       "qfq-catchup",
