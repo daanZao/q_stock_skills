@@ -47,9 +47,10 @@ import statistics
 import shlex
 import sys
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
@@ -294,6 +295,66 @@ OVERSEAS_CALENDAR_DISCLOSURE = (
 OVERSEAS_SOURCE = (
     "query_overseas_daily（MCP 只读；零外部请求、不直查 SQL、不需要 baostock 租约）"
 )
+# 妙想窄池增强槽位（ADR 0037 / #444）：runner 只经 T9 只读 MCP
+# `query_consensus_forecast` / `query_stock_fund_flow` 与既有只读 `query_collection_log`
+# 消费（零外部请求、不直查 SQL、不触发 MX/上游、不写库）；两槽均为**非核心增强槽位、
+# 非预测因子**，只进「排雷 + 一致预期兑现门槛」与辅助交叉证据，不作独立买点、
+# 不进隔夜预测打分或选股排序；缺失/未采/MX 故障/TTL 过期/旧数据只记 data_gaps 与披露，
+# 不阻断收盘复盘核心就绪。
+MX_CONSENSUS_LEDGER_SECTION = "consensus_forecast"
+MX_FLOW_LEDGER_SECTION = "stock_fund_flow"
+MX_LEDGER_QUERY_LIMIT = 10
+# 窄池前 75 × 最多 3 个预测年度（FY1–FY3）= 225 行；limit 取 250 留余量（T9 上限 1000）。
+MX_CONSENSUS_LIMIT = 250
+# 资金流触发子集 ≤ 窄池前 75 行；limit 取 200 覆盖（T9 缺省 200、上限 1000）。
+MX_FLOW_LIMIT = 200
+# TTL=14 自然日（ADR 0037，上海自然日；按 fetched_at 与复盘日之差保守计，>=14 视为过期）。
+MX_CONSENSUS_TTL_DAYS = 14
+# 资金流无 TTL 定义（只落当日截面）；保守披露口径：fetched_at 所在上海自然日须等于
+# 复盘日（年龄 0），年龄 > 0 天视为旧数据只披露、不阻断。
+MX_FLOW_FETCHED_AT_MAX_AGE_DAYS = 0
+MX_SOURCE = (
+    "query_consensus_forecast/query_stock_fund_flow + query_collection_log"
+    "（MCP 只读；零外部请求、不直查 SQL、不触发 MX 上游、不写库）"
+)
+MX_CONSENSUS_ROLE = (
+    "非核心增强槽位、非预测因子：只进「排雷 + 一致预期兑现门槛」小节"
+    "（如 Q4 环比门槛、低 PE 陷阱等按 Spec/研究边界表述），不作独立买点、"
+    "不进隔夜预测打分或选股排序"
+)
+MX_FLOW_ROLE = (
+    "非核心增强槽位、非预测因子：个股主力资金流只作辅助交叉证据，"
+    "不作独立买点、不进隔夜预测打分或选股排序"
+)
+MX_CONSENSUS_DECLARATION = (
+    "非核心增强槽位、非预测因子：一致预期只进「排雷 + 一致预期兑现门槛」"
+    "（Q4 环比门槛、低 PE 陷阱等按 Spec/研究边界表述），不作独立买点、"
+    "不进隔夜预测打分或选股排序；缺失/未采/MX 故障/TTL 过期或 fetched_at 偏老"
+    "只记 data_gaps 与披露，不阻断收盘复盘核心就绪；历史 as-of 序列仅上线后"
+    "逐日积累，非 PIT、不回填"
+)
+MX_FLOW_DECLARATION = (
+    "非核心增强槽位、非预测因子：个股主力资金流只作辅助交叉证据，"
+    "不作独立买点、不宣称预测力、不进隔夜预测打分或选股排序；"
+    "缺失/未采/MX 故障/旧数据只记 data_gaps 与披露，不阻断收盘复盘核心就绪；"
+    "只落当日截面、不开放历史回填/p4；不是板块/概念资金流"
+)
+MX_CONSENSUS_BASIS = (
+    "机构一致预期：net_profit_forecast_wan 万元（ADR 0006）、yoy_pct 百分数值原值"
+    "（不除以 100）、target_fiscal_year 按 as_of_date 所在自然年 = FY1 滚动；"
+    "只经 T9 只读 MCP query_consensus_forecast 取数（缺省每只股票最新 as_of_date 行），"
+    "台账 detail 经只读 query_collection_log(section=\"consensus_forecast\") 解析；"
+    "TTL=14 自然日按 fetched_at 与复盘日（上海自然日）之差保守判断；"
+    "历史 as-of 序列非 PIT、不回填"
+)
+MX_FLOW_BASIS = (
+    "个股主力资金流：main_net_inflow_wan / super_large_net_inflow_wan 万元（ADR 0006）；"
+    "只经 T9 只读 MCP query_stock_fund_flow 取数（显式 trade_date=复盘日，只认当日截面），"
+    "台账 detail 经只读 query_collection_log(section=\"stock_fund_flow\") 解析；"
+    "reason 固定顺序词表 new_in,new_in_streak,vol_surge,gain_top5,loss_top5；"
+    "as_of_ts 为上游实时块分钟戳；ADR 0037 未定义资金流 TTL，fetched_at 年龄"
+    "按复盘日（上海自然日）保守披露（>0 天视为旧数据只披露）；不开放历史回填/p4"
+)
 # 就绪检查探针（close 模式）：表 → 台账 section 名、查询工具与参数工厂。
 # `index_daily` 核心槽位复用 step_index_history 已取回的 9 指数序列派生（零额外查询）；
 # `stock_daily` 覆盖槽由 query_amount_rank + 当日台账派生；`market_snapshot` 与
@@ -504,6 +565,10 @@ class ReviewRunner:
         self.financials: dict = {}
         # #441：海外收盘锚点（只读 MCP `query_overseas_daily`；非核心海外先行变量）
         self.overseas_anchors: dict = {}
+        # #444：妙想窄池增强槽位（只读 MCP query_consensus_forecast / query_stock_fund_flow
+        # + 只读 query_collection_log；非核心、非预测因子）
+        self.mx_consensus: dict = {}
+        self.mx_flow: dict = {}
         self.index_rows: dict[str, list[dict]] = {}
         self.index_names: dict[str, str] = {}
         self.market_indices: dict[str, dict] = {}
@@ -2161,6 +2226,563 @@ class ReviewRunner:
                 )
         return block
 
+    # ------------------------------------------------------------ 妙想增强槽位（#444）
+
+    def _mx_ledger(
+        self, section: str, day: str, add_gap: Callable[[str], None]
+    ) -> tuple[dict | None, dict | None, dict]:
+        """只读 `query_collection_log` 取该 section 当日最新台账行并解析 detail。"""
+        payload = self.call(
+            "query_collection_log",
+            {"trade_date": day, "section": section, "limit": MX_LEDGER_QUERY_LIMIT},
+        )
+        parsed = _mx_parse_ledger_detail(None)
+        if payload.get("status") != "ok":
+            error = str(
+                payload.get("error") or payload.get("status") or "无错误信息"
+            )[:200]
+            add_gap(
+                f"MX 槽位：query_collection_log(section={section}) 不可用"
+                f"（status={payload.get('status')}）：{error}；台账 detail 缺失只披露、"
+                "不阻断核心复盘"
+            )
+            return None, {
+                "status": payload.get("status"),
+                "error": error,
+                "query_error": True,
+            }, parsed
+        rows = [
+            row
+            for row in (payload.get("rows") or [])
+            if isinstance(row, dict)
+            and str(row.get("section") or "") == section
+            and str(row.get("trade_date") or "") == day
+        ]
+        if not rows:
+            add_gap(
+                f"MX 槽位：无 {section} 台账行（未采集/台账启用前或未跑该 section）；"
+                "只披露、不阻断核心复盘"
+            )
+            return None, None, parsed
+        row = rows[0]  # 完成时间倒序 → 首行最新
+        detail_raw = row.get("detail")
+        detail_text = str(detail_raw) if detail_raw is not None else None
+        parsed = _mx_parse_ledger_detail(detail_raw)
+        ledger_block = {
+            "status": row.get("status"),
+            "source": row.get("source"),
+            "rows": row.get("rows"),
+            "error_kind": row.get("error_kind"),
+            "detail": detail_text,
+        }
+        return row, ledger_block, parsed
+
+    def step_mx_consensus(self) -> None:
+        if self.mode != "close":
+            self.mx_consensus = {
+                "status": "skipped",
+                "reason": (
+                    "midday 午市不做妙想一致预期消费（ADR 0037 close 模式口径；"
+                    "零 MCP 请求）"
+                ),
+                "role": MX_CONSENSUS_ROLE,
+                "declaration": MX_CONSENSUS_DECLARATION,
+                "basis": MX_CONSENSUS_BASIS,
+                "source": MX_SOURCE,
+                "non_core": True,
+                "overnight_scoring": False,
+                "predictive_factor": False,
+                "independent_buy_point": False,
+                "ttl_days": MX_CONSENSUS_TTL_DAYS,
+                "collect_day": self.trade_date,
+                "pool_date": None,
+                "pool_fallback": None,
+                "deferred_codes": None,
+                "missing_codes": [],
+                "unexpected_entities": [],
+                "partial_error": None,
+                "sample_stocks": 0,
+                "sample_rows": 0,
+                "as_of_dates": [],
+                "fetched_at_age_days_max": None,
+                "fetched_at_age_days_min": None,
+                "ttl_expired": False,
+                "ttl_expired_codes": [],
+                "ttl_expired_row_count": 0,
+                "ledger": None,
+                "rows": [],
+                "data_gaps": [],
+                "error": None,
+            }
+            return
+        self.mx_consensus = self._collect_mx_consensus()
+
+    def _collect_mx_consensus(self) -> dict:
+        """一致预期只读消费（ADR 0037）：只进排雷 + 一致预期兑现门槛小节。"""
+        day = self.trade_date
+        block: dict[str, Any] = {
+            "status": "ok",
+            "role": MX_CONSENSUS_ROLE,
+            "declaration": MX_CONSENSUS_DECLARATION,
+            "basis": MX_CONSENSUS_BASIS,
+            "source": MX_SOURCE,
+            "non_core": True,
+            "overnight_scoring": False,
+            "predictive_factor": False,
+            "independent_buy_point": False,
+            "ttl_days": MX_CONSENSUS_TTL_DAYS,
+            "collect_day": day,
+            "pool_date": None,
+            "pool_fallback": None,
+            "deferred_codes": None,
+            "missing_codes": [],
+            "unexpected_entities": [],
+            "partial_error": None,
+            "ignored_codes": [],
+            "ledger": None,
+            "selection": None,
+            "query_limit": MX_CONSENSUS_LIMIT,
+            "sample_stocks": 0,
+            "sample_rows": 0,
+            "as_of_dates": [],
+            "fetched_at_age_days_max": None,
+            "fetched_at_age_days_min": None,
+            "fetched_at_age_basis": (
+                "按 Asia/Shanghai 自然日：复盘日 − fetched_at 所在上海自然日（天；"
+                ">=0 表示早于复盘日），>=14 自然日视为 TTL 过期（ADR 0037 保守口径）"
+            ),
+            "ttl_expired": False,
+            "ttl_expired_codes": [],
+            "ttl_expired_row_count": 0,
+            "rows": [],
+            "data_gaps": [],
+            "error": None,
+        }
+        gaps: list[str] = block["data_gaps"]
+        degraded = False
+
+        def add_gap(message: str) -> None:
+            if message not in gaps:
+                gaps.append(message)
+            self.gap(message)
+
+        _, ledger_block, parsed = self._mx_ledger(
+            MX_CONSENSUS_LEDGER_SECTION, day, add_gap
+        )
+        block["ledger"] = ledger_block
+        block["pool_date"] = parsed["pool_date"]
+        block["pool_fallback"] = parsed["pool_fallback"]
+        block["deferred_codes"] = parsed["deferred_codes"]
+        block["missing_codes"] = parsed["missing_codes"]
+        block["unexpected_entities"] = parsed["unexpected_entities"]
+        block["partial_error"] = parsed["partial_error"]
+        block["ignored_codes"] = parsed["ignored_codes"]
+        if ledger_block:
+            ledger_status = ledger_block.get("status")
+            if ledger_block.get("query_error"):
+                degraded = True
+            elif ledger_status == "error":
+                degraded = True
+                add_gap(
+                    "MX 一致预期：consensus_forecast 台账 status=error"
+                    f"（error_kind={ledger_block.get('error_kind')}；"
+                    f"detail={ledger_block.get('detail')}）；采集失败/池不可用只披露、"
+                    "不阻断核心复盘（不补采、不直查 SQL）"
+                )
+            elif ledger_status == "empty":
+                degraded = True
+                add_gap(
+                    "MX 一致预期：consensus_forecast 台账 status=empty"
+                    f"（无待采/无待刷新 no_due；detail={ledger_block.get('detail')}）；"
+                    "上游确认无数据/无待刷新只披露、不阻断核心复盘"
+                )
+            elif ledger_status == "planned_absent":
+                degraded = True
+                add_gap(
+                    "MX 一致预期：consensus_forecast 台账 status=planned_absent"
+                    "（计划缺席，非故障）；只披露、不阻断核心复盘"
+                )
+        if (
+            parsed["partial_error"]
+            or parsed["missing_codes"]
+            or parsed["unexpected_entities"]
+        ):
+            degraded = True
+            add_gap(
+                "MX 一致预期：partial_error 披露"
+                f"（{parsed['partial_error'] or '细节见台账 detail'}）；"
+                f"missing_codes={','.join(parsed['missing_codes']) or '无'}；"
+                f"unexpected_entities="
+                f"{','.join(parsed['unexpected_entities']) or '无'}；"
+                "已校验通过行照落、缺失/多塞只披露、不阻断核心复盘"
+            )
+        if parsed["deferred_codes"]:
+            degraded = True
+            add_gap(
+                f"MX 一致预期：deferred_codes={parsed['deferred_codes']}"
+                "（超出每日 25 只预算顺延次日；台账 detail 只记计数，"
+                "逐码名单在 CLI 响应）；顺延只披露、不阻断核心复盘"
+            )
+        if parsed["pool_fallback"] is True or (
+            parsed["pool_date"] and parsed["pool_date"] != day
+        ):
+            degraded = True
+            add_gap(
+                f"MX 一致预期：pool_date={parsed['pool_date'] or '—'}"
+                f"（pool_fallback={parsed['pool_fallback']}）；"
+                "池日期非复盘日/回退最近有 qfq 行交易日，只披露、不阻断核心复盘"
+            )
+
+        payload = self.call(
+            "query_consensus_forecast", {"limit": MX_CONSENSUS_LIMIT}
+        )
+        if payload.get("status") != "ok":
+            error = str(
+                payload.get("error") or payload.get("status") or "无错误信息"
+            )[:200]
+            block["status"] = "degraded"
+            block["error"] = error
+            add_gap(
+                "MX 一致预期：query_consensus_forecast 不可用"
+                f"（status={payload.get('status')}）：{error}；只披露、不阻断核心复盘"
+                "（不补采、不直查 SQL、不换源）"
+            )
+            return block
+
+        block["selection"] = payload.get("selection")
+        raw_rows = [
+            row
+            for row in (payload.get("rows") or [])
+            if isinstance(row, dict) and row.get("stock_code")
+        ]
+        if not raw_rows:
+            block["status"] = "degraded"
+            add_gap(
+                "MX 一致预期：query_consensus_forecast 空结果（count=0）；"
+                "无一致预期行只披露、不阻断核心复盘（不补采、不伪造）"
+            )
+            return block
+        names = {
+            str(row.get("stock_code")): row.get("stock_name")
+            for row in (self.top_rows or [])
+            if isinstance(row, dict) and row.get("stock_code")
+        }
+        rows_out: list[dict] = []
+        ages: list[int] = []
+        expired_codes: set[str] = set()
+        expired_rows = 0
+        missing_age = 0
+        for row in raw_rows:
+            code = str(row.get("stock_code"))
+            fetched_at = row.get("fetched_at")
+            age = _mx_fetched_at_age_days(fetched_at, day)
+            if age is None:
+                missing_age += 1
+            else:
+                ages.append(age)
+            expired = age is not None and age >= MX_CONSENSUS_TTL_DAYS
+            if expired:
+                expired_rows += 1
+                expired_codes.add(code)
+            entry = {
+                "stock_code": code,
+                "stock_name": names.get(code),
+                "as_of_date": row.get("as_of_date"),
+                "target_fiscal_year": row.get("target_fiscal_year"),
+                "net_profit_forecast_wan": _as_float(
+                    row.get("net_profit_forecast_wan")
+                ),
+                "yoy_pct": _as_float(row.get("yoy_pct")),
+                "fetched_at": fetched_at,
+                "fetched_at_age_days": age,
+                "ttl_expired": expired,
+                "query_version": row.get("query_version"),
+            }
+            rows_out.append(entry)
+        block["rows"] = rows_out
+        block["sample_rows"] = len(rows_out)
+        block["sample_stocks"] = len(
+            {str(row.get("stock_code")) for row in rows_out}
+        )
+        block["as_of_dates"] = sorted(
+            {
+                str(row.get("as_of_date"))
+                for row in rows_out
+                if row.get("as_of_date")
+            }
+        )
+        block["fetched_at_age_days_max"] = max(ages) if ages else None
+        block["fetched_at_age_days_min"] = min(ages) if ages else None
+        block["ttl_expired"] = bool(expired_codes)
+        block["ttl_expired_codes"] = sorted(expired_codes)
+        block["ttl_expired_row_count"] = expired_rows
+        if missing_age:
+            degraded = True
+            add_gap(
+                f"MX 一致预期：{missing_age} 行 fetched_at 缺失或不可解析，"
+                "年龄留 null 保守披露（不阻断核心复盘）"
+            )
+        if expired_rows:
+            degraded = True
+            add_gap(
+                f"MX 一致预期：{expired_rows} 行 fetched_at 年龄 >= TTL "
+                f"{MX_CONSENSUS_TTL_DAYS} 自然日（最老 {max(ages)} 天；"
+                "TTL 过期只披露、不补采、不阻断核心复盘）"
+            )
+        block["status"] = "degraded" if degraded else "ok"
+        return block
+
+    def step_mx_flow(self) -> None:
+        if self.mode != "close":
+            self.mx_flow = {
+                "status": "skipped",
+                "reason": (
+                    "midday 午市不做妙想个股主力资金流消费（ADR 0037 close 模式口径；"
+                    "零 MCP 请求）"
+                ),
+                "role": MX_FLOW_ROLE,
+                "declaration": MX_FLOW_DECLARATION,
+                "basis": MX_FLOW_BASIS,
+                "source": MX_SOURCE,
+                "non_core": True,
+                "overnight_scoring": False,
+                "predictive_factor": False,
+                "independent_buy_point": False,
+                "ttl_days": None,
+                "collect_day": self.trade_date,
+                "pool_date": None,
+                "pool_size": None,
+                "trigger_count": None,
+                "deferred_codes": None,
+                "missing_codes": [],
+                "unexpected_entities": [],
+                "partial_error": None,
+                "sample_stocks": 0,
+                "sample_rows": 0,
+                "fetched_at_age_days_max": None,
+                "fetched_at_age_days_min": None,
+                "fetched_at_stale": False,
+                "fetched_at_stale_codes": [],
+                "ledger": None,
+                "rows": [],
+                "data_gaps": [],
+                "error": None,
+            }
+            return
+        self.mx_flow = self._collect_mx_flow()
+
+    def _collect_mx_flow(self) -> dict:
+        """个股主力资金流只读消费（ADR 0037）：只作辅助交叉证据。"""
+        day = self.trade_date
+        block: dict[str, Any] = {
+            "status": "ok",
+            "role": MX_FLOW_ROLE,
+            "declaration": MX_FLOW_DECLARATION,
+            "basis": MX_FLOW_BASIS,
+            "source": MX_SOURCE,
+            "non_core": True,
+            "overnight_scoring": False,
+            "predictive_factor": False,
+            "independent_buy_point": False,
+            "ttl_days": None,
+            "ttl_note": (
+                "ADR 0037 未定义资金流 TTL（仅当日截面）；fetched_at 年龄按复盘日"
+                "（上海自然日）保守披露，>0 天视为旧数据只披露"
+            ),
+            "collect_day": day,
+            "pool_date": None,
+            "pool_size": None,
+            "trigger_count": None,
+            "deferred_codes": None,
+            "deferred_note": (
+                "ADR 0037 资金流触发子集不截断、无每日顺延（台账 detail 无 "
+                "deferred_codes 字段）"
+            ),
+            "missing_codes": [],
+            "unexpected_entities": [],
+            "partial_error": None,
+            "ignored_codes": [],
+            "ledger": None,
+            "query_limit": MX_FLOW_LIMIT,
+            "reason_vocabulary": None,
+            "sample_stocks": 0,
+            "sample_rows": 0,
+            "fetched_at_age_days_max": None,
+            "fetched_at_age_days_min": None,
+            "fetched_at_age_basis": (
+                "按 Asia/Shanghai 自然日：复盘日 − fetched_at 所在上海自然日（天；"
+                ">=0 表示早于复盘日），>0 天视为旧数据只披露（资金流无 TTL 定义）"
+            ),
+            "fetched_at_stale": False,
+            "fetched_at_stale_codes": [],
+            "rows": [],
+            "data_gaps": [],
+            "error": None,
+        }
+        gaps: list[str] = block["data_gaps"]
+        degraded = False
+
+        def add_gap(message: str) -> None:
+            if message not in gaps:
+                gaps.append(message)
+            self.gap(message)
+
+        _, ledger_block, parsed = self._mx_ledger(
+            MX_FLOW_LEDGER_SECTION, day, add_gap
+        )
+        block["ledger"] = ledger_block
+        block["pool_date"] = parsed["pool_date"]
+        block["pool_size"] = parsed["pool_size"]
+        block["trigger_count"] = parsed["trigger_count"]
+        block["missing_codes"] = parsed["missing_codes"]
+        block["unexpected_entities"] = parsed["unexpected_entities"]
+        block["partial_error"] = parsed["partial_error"]
+        block["ignored_codes"] = parsed["ignored_codes"]
+        if parsed["deferred_codes"] is not None:
+            block["deferred_codes"] = parsed["deferred_codes"]
+        if ledger_block:
+            ledger_status = ledger_block.get("status")
+            if ledger_block.get("query_error"):
+                degraded = True
+            elif ledger_status == "error":
+                degraded = True
+                add_gap(
+                    "MX 个股主力资金流：stock_fund_flow 台账 status=error"
+                    f"（error_kind={ledger_block.get('error_kind')}；"
+                    f"detail={ledger_block.get('detail')}）；采集失败/当日窄池不可用"
+                    "只披露、不阻断核心复盘（不补采、不直查 SQL；资金流只认当日、"
+                    "不沿用一致预期 pool_date 回退）"
+                )
+            elif ledger_status == "empty":
+                degraded = True
+                add_gap(
+                    "MX 个股主力资金流：stock_fund_flow 台账 status=empty"
+                    f"（no_trigger 触发子集为空/零请求；"
+                    f"detail={ledger_block.get('detail')}）；只披露、不阻断核心复盘"
+                )
+            elif ledger_status == "planned_absent":
+                degraded = True
+                add_gap(
+                    "MX 个股主力资金流：stock_fund_flow 台账 status=planned_absent"
+                    "（计划缺席，非故障）；只披露、不阻断核心复盘"
+                )
+        if (
+            parsed["partial_error"]
+            or parsed["missing_codes"]
+            or parsed["unexpected_entities"]
+        ):
+            degraded = True
+            add_gap(
+                "MX 个股主力资金流：partial_error 披露"
+                f"（{parsed['partial_error'] or '细节见台账 detail'}）；"
+                f"missing_codes={','.join(parsed['missing_codes']) or '无'}；"
+                f"unexpected_entities="
+                f"{','.join(parsed['unexpected_entities']) or '无'}；"
+                "已校验通过行照落、缺失/多塞只披露、不阻断核心复盘"
+            )
+        if parsed["pool_date"] and parsed["pool_date"] != day:
+            degraded = True
+            add_gap(
+                f"MX 个股主力资金流：pool_date={parsed['pool_date']}"
+                "（资金流只认当日 trade_date、不沿用一致预期 pool_date 回退）；"
+                "只披露、不阻断核心复盘"
+            )
+
+        payload = self.call(
+            "query_stock_fund_flow",
+            {"trade_date": day, "limit": MX_FLOW_LIMIT},
+        )
+        if payload.get("status") != "ok":
+            error = str(
+                payload.get("error") or payload.get("status") or "无错误信息"
+            )[:200]
+            block["status"] = "degraded"
+            block["error"] = error
+            add_gap(
+                "MX 个股主力资金流：query_stock_fund_flow 不可用"
+                f"（status={payload.get('status')}）：{error}；只披露、不阻断核心复盘"
+                "（不补采、不直查 SQL、不换源）"
+            )
+            return block
+
+        vocab = payload.get("reason_vocabulary")
+        if isinstance(vocab, list):
+            block["reason_vocabulary"] = [str(item) for item in vocab]
+        raw_rows = [
+            row
+            for row in (payload.get("rows") or [])
+            if isinstance(row, dict) and row.get("stock_code")
+        ]
+        if not raw_rows:
+            block["status"] = "degraded"
+            add_gap(
+                "MX 个股主力资金流：query_stock_fund_flow 空结果（count=0）；"
+                "无资金流行只披露、不阻断核心复盘（不补采、不伪造）"
+            )
+            return block
+        names = {
+            str(row.get("stock_code")): row.get("stock_name")
+            for row in (self.top_rows or [])
+            if isinstance(row, dict) and row.get("stock_code")
+        }
+        rows_out: list[dict] = []
+        ages: list[int] = []
+        stale_codes: set[str] = set()
+        stale_rows = 0
+        missing_age = 0
+        for row in raw_rows:
+            code = str(row.get("stock_code"))
+            fetched_at = row.get("fetched_at")
+            age = _mx_fetched_at_age_days(fetched_at, day)
+            if age is None:
+                missing_age += 1
+            else:
+                ages.append(age)
+            stale = age is None or age > MX_FLOW_FETCHED_AT_MAX_AGE_DAYS
+            if stale:
+                stale_rows += 1
+                stale_codes.add(code)
+            entry = {
+                "stock_code": code,
+                "stock_name": names.get(code),
+                "trade_date": row.get("trade_date"),
+                "main_net_inflow_wan": _as_float(
+                    row.get("main_net_inflow_wan")
+                ),
+                "super_large_net_inflow_wan": _as_float(
+                    row.get("super_large_net_inflow_wan")
+                ),
+                "as_of_ts": row.get("as_of_ts"),
+                "reason": row.get("reason"),
+                "fetched_at": fetched_at,
+                "fetched_at_age_days": age,
+                "stale": stale,
+            }
+            rows_out.append(entry)
+        block["rows"] = rows_out
+        block["sample_rows"] = len(rows_out)
+        block["sample_stocks"] = len(
+            {str(row.get("stock_code")) for row in rows_out}
+        )
+        block["fetched_at_age_days_max"] = max(ages) if ages else None
+        block["fetched_at_age_days_min"] = min(ages) if ages else None
+        block["fetched_at_stale"] = bool(stale_codes)
+        block["fetched_at_stale_codes"] = sorted(stale_codes)
+        if missing_age:
+            degraded = True
+            add_gap(
+                f"MX 个股主力资金流：{missing_age} 行 fetched_at 缺失或不可解析，"
+                "年龄留 null 并标旧数据披露（不阻断核心复盘）"
+            )
+        if stale_rows and ages and max(ages) > MX_FLOW_FETCHED_AT_MAX_AGE_DAYS:
+            degraded = True
+            add_gap(
+                f"MX 个股主力资金流：{stale_rows} 行 fetched_at 早于复盘日"
+                f"（年龄最老 {max(ages)} 天；旧数据只披露、不补采、不阻断核心复盘）"
+            )
+        block["status"] = "degraded" if degraded else "ok"
+        return block
+
     def _finalize_market_daily(self) -> None:
         """汇总主口径日线聚合块（ADR 0035 §2）并挂快照交叉披露。"""
         day = self.trade_date
@@ -3296,6 +3918,8 @@ class ReviewRunner:
             ("weekly_labels", self.step_weekly_labels),
             ("financials", self.step_financials),
             ("overseas_anchors", self.step_overseas_anchors),
+            ("mx_consensus", self.step_mx_consensus),
+            ("mx_flow", self.step_mx_flow),
         )
         status = "ok"
         try:
@@ -3420,6 +4044,9 @@ class ReviewRunner:
             "financials": self.financials,
             # 海外收盘锚点 4 锚点与非核心披露（#441，ADR 0038）；midday skipped
             "overseas_anchors": self.overseas_anchors,
+            # 妙想窄池增强槽位（#444，ADR 0037；非核心、非预测因子）；midday skipped
+            "mx_consensus": self.mx_consensus,
+            "mx_flow": self.mx_flow,
             # 三池（#291 L1–L7）：当日概览 + 当日板块分布（申万一级）+ 10 日回溯（不含当日）
             "zt_pool": self.pool_section,
             "lhb": {
@@ -3622,6 +4249,121 @@ def _ledger_summary(row: dict | None) -> dict | None:
     if detail:
         out["detail"] = str(detail)[:200]
     return out
+
+
+_MX_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+_MX_LEDGER_INT_KEYS = (
+    "ttl_days",
+    "budget",
+    "due",
+    "batches",
+    "pool_size",
+    "trigger_count",
+    "requests",
+    "rows",
+    "deferred_codes",
+    "unfinished_codes",
+)
+
+
+def _mx_parse_ledger_detail(detail: Any) -> dict:
+    """解析妙想两槽台账 detail（半结构化 `k=v; ...; partial_error: ...`）。
+
+    披露字段只从只读台账 detail 提取；缺失保持 None/空列表，不猜不补。
+    """
+    text = str(detail).strip() if detail is not None else ""
+    out: dict[str, Any] = {
+        "raw": text or None,
+        "pool_date": None,
+        "pool_fallback": None,
+        "ttl_days": None,
+        "budget": None,
+        "due": None,
+        "batches": None,
+        "pool_size": None,
+        "trigger_count": None,
+        "requests": None,
+        "rows": None,
+        "deferred_codes": None,
+        "unfinished_codes": None,
+        "ignored_codes": [],
+        "missing_codes": [],
+        "unexpected_entities": [],
+        "partial_error": None,
+        "no_due": False,
+        "no_trigger": False,
+        "pool_unavailable": "pool_unavailable" in text,
+        "config_error": "config_error" in text,
+        "quota_exhausted": "quota_exhausted" in text,
+    }
+
+    def _assign(key: str, value: str) -> None:
+        value = value.strip()
+        if key == "pool_date":
+            out["pool_date"] = value or None
+        elif key == "pool_fallback":
+            lowered = value.lower()
+            out["pool_fallback"] = (
+                True if lowered == "true" else (False if lowered == "false" else None)
+            )
+        elif key in _MX_LEDGER_INT_KEYS:
+            try:
+                out[key] = int(value)
+            except ValueError:
+                out[key] = None
+        elif key in ("ignored_codes", "missing_codes", "unexpected_entities"):
+            items = [item.strip() for item in value.split(",") if item.strip()]
+            out[key] = sorted(set(out[key]) | set(items))
+
+    def _parse_segment(segment: str) -> None:
+        if segment == "no_due":
+            out["no_due"] = True
+            return
+        if segment == "no_trigger":
+            out["no_trigger"] = True
+            return
+        if "=" not in segment:
+            return
+        key, value = segment.split("=", 1)
+        _assign(key.strip(), value)
+
+    tail: str | None = None
+    for marker in ("partial_error:", "partial_error="):
+        index = text.find(marker)
+        if index != -1:
+            tail = text[index + len(marker):].strip()
+            break
+    if tail is not None:
+        out["partial_error"] = tail or None
+    for segment in [part.strip() for part in text.split(";") if part.strip()]:
+        if segment.startswith("partial_error"):
+            continue
+        _parse_segment(segment)
+    if tail:
+        for segment in [part.strip() for part in tail.split(";") if part.strip()]:
+            _parse_segment(segment)
+    return out
+
+
+def _mx_fetched_at_age_days(fetched_at: Any, trade_date: str) -> int | None:
+    """fetched_at（UTC ISO）所在上海自然日与复盘日之差（天；>=0 早于复盘日）。"""
+    if not fetched_at:
+        return None
+    try:
+        day = parse_date(str(trade_date))
+    except (TypeError, ValueError):
+        return None
+    text = str(fetched_at).strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    local_day = moment.astimezone(_MX_SHANGHAI_TZ).date()
+    return (day - local_day).days
 
 
 _INDEX_DAILY_ROW_KEYS = ("trade_date", "close", "change_percent", "amplitude", "amount")
@@ -4820,6 +5562,221 @@ def _render_overseas_anchors(summary: dict) -> list[str]:
     return lines
 
 
+def _render_mx_consensus(summary: dict) -> list[str]:
+    block = summary.get("mx_consensus") or {}
+    lines = [
+        "## 附：机构一致预期（排雷 + 一致预期兑现门槛；非核心、非预测因子）",
+        "",
+    ]
+    lines.append(f"- 定位：{block.get('role') or MX_CONSENSUS_ROLE}")
+    lines.append(f"- 声明：{block.get('declaration') or MX_CONSENSUS_DECLARATION}")
+    lines.append(f"- 口径：{block.get('basis') or MX_CONSENSUS_BASIS}")
+    lines.append(f"- 来源：{block.get('source') or MX_SOURCE}")
+    if block.get("status") == "skipped":
+        lines.append(
+            f"- 状态：midday 午市跳过（{block.get('reason') or '仅 close 模式消费'}）；"
+            "非核心、不阻断核心复盘"
+        )
+        lines.append("")
+        return lines
+    ledger = block.get("ledger") or {}
+    if ledger.get("query_error"):
+        ledger_text = (
+            f"query_error status={ledger.get('status')} "
+            f"error={ledger.get('error')}（台账 detail 缺失只披露）"
+        )
+    else:
+        ledger_text = (
+            f"status={ledger.get('status')} source={ledger.get('source')} "
+            f"rows={ledger.get('rows')} error_kind={ledger.get('error_kind')}"
+            if ledger
+            else "无台账行（未采集/台账启用前）"
+        )
+    lines.append(f"- 采集台账（consensus_forecast）：{ledger_text}")
+    age_max = block.get("fetched_at_age_days_max")
+    age_min = block.get("fetched_at_age_days_min")
+    lines.append(
+        f"- 池日期 pool_date：{block.get('pool_date') or '—'}；"
+        f"回退 pool_fallback={block.get('pool_fallback')}；"
+        f"样本数：{block.get('sample_stocks', 0)} 只 / "
+        f"{block.get('sample_rows', 0)} 行；"
+        f"TTL={block.get('ttl_days', MX_CONSENSUS_TTL_DAYS)} 自然日"
+    )
+    deferred = block.get("deferred_codes")
+    lines.append(
+        f"- 顺延 deferred_codes：{deferred if deferred is not None else '—'}"
+        "（台账 detail 只记计数，逐码名单在 CLI 响应）"
+    )
+    lines.append(
+        f"- 披露：partial_error={block.get('partial_error') or '无'}；"
+        f"missing_codes={', '.join(block.get('missing_codes') or []) or '无'}；"
+        f"unexpected_entities="
+        f"{', '.join(block.get('unexpected_entities') or []) or '无'}"
+    )
+    lines.append(
+        f"- fetched_at 年龄：最老 {age_max if age_max is not None else '—'} 天 / "
+        f"最新 {age_min if age_min is not None else '—'} 天；"
+        f"TTL 过期={block.get('ttl_expired')}（过期行 "
+        f"{block.get('ttl_expired_row_count', 0)}，代码："
+        f"{', '.join(block.get('ttl_expired_codes') or []) or '无'}）；"
+        f"as_of_date：{', '.join(block.get('as_of_dates') or []) or '—'}"
+    )
+    if block.get("status") == "degraded":
+        detail = block.get("error") or (
+            "缺失/未采/partial_error/顺延/过期/旧数据（见 data_gaps）"
+        )
+        lines.append(
+            f"- 状态：降级（{detail}；只披露、不补采、不直查 SQL、不阻断核心复盘）"
+        )
+    else:
+        lines.append(
+            "- 状态：ok（非核心增强槽位、非预测因子；"
+            "不作独立买点、不进隔夜预测打分或选股排序）"
+        )
+    rows = block.get("rows") or []
+    if not rows:
+        lines.append("- 无一致预期行（缺失只披露、不伪造、不阻断核心复盘）")
+        lines.append("")
+        return lines
+    lines.append(
+        "| 代码 | 名称 | as_of_date | 预测年度 | 预测净利润(万元) | 同比%(原值) "
+        "| fetched_at | fetched_at 年龄(天) | TTL | query_version |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|---|")
+    for row in rows:
+        age = row.get("fetched_at_age_days")
+        ttl_text = (
+            "过期"
+            if row.get("ttl_expired")
+            else ("—" if age is None else "正常")
+        )
+        lines.append(
+            f"| {row.get('stock_code')} | {row.get('stock_name') or '—'} "
+            f"| {row.get('as_of_date') or '—'} "
+            f"| {row.get('target_fiscal_year') or '—'} "
+            f"| {_fmt(row.get('net_profit_forecast_wan'))} "
+            f"| {_fmt(row.get('yoy_pct'))} "
+            f"| {row.get('fetched_at') or '—'} "
+            f"| {age if age is not None else '—'} "
+            f"| {ttl_text} | {row.get('query_version') or '—'} |"
+        )
+    lines.append("")
+    lines.append(
+        "- 边界：一致预期只进「排雷 + 一致预期兑现门槛」（Q4 环比门槛、"
+        "低 PE 陷阱等按 Spec/研究边界表述），非预测因子、非核心增强槽位、"
+        "不作独立买点、不进隔夜预测打分或选股排序；历史 as-of 序列非 PIT、不回填。"
+    )
+    lines.append("")
+    return lines
+
+
+def _render_mx_flow(summary: dict) -> list[str]:
+    block = summary.get("mx_flow") or {}
+    lines = [
+        "## 附：个股主力资金流（辅助交叉证据；非核心、非预测因子）",
+        "",
+    ]
+    lines.append(f"- 定位：{block.get('role') or MX_FLOW_ROLE}")
+    lines.append(f"- 声明：{block.get('declaration') or MX_FLOW_DECLARATION}")
+    lines.append(f"- 口径：{block.get('basis') or MX_FLOW_BASIS}")
+    lines.append(f"- 来源：{block.get('source') or MX_SOURCE}")
+    if block.get("status") == "skipped":
+        lines.append(
+            f"- 状态：midday 午市跳过（{block.get('reason') or '仅 close 模式消费'}）；"
+            "非核心、不阻断核心复盘"
+        )
+        lines.append("")
+        return lines
+    ledger = block.get("ledger") or {}
+    if ledger.get("query_error"):
+        ledger_text = (
+            f"query_error status={ledger.get('status')} "
+            f"error={ledger.get('error')}（台账 detail 缺失只披露）"
+        )
+    else:
+        ledger_text = (
+            f"status={ledger.get('status')} source={ledger.get('source')} "
+            f"rows={ledger.get('rows')} error_kind={ledger.get('error_kind')}"
+            if ledger
+            else "无台账行（未采集/台账启用前）"
+        )
+    lines.append(f"- 采集台账（stock_fund_flow）：{ledger_text}")
+    lines.append(
+        f"- 池日期 pool_date：{block.get('pool_date') or '—'}；"
+        f"pool_size={block.get('pool_size') if block.get('pool_size') is not None else '—'}；"
+        f"trigger_count="
+        f"{block.get('trigger_count') if block.get('trigger_count') is not None else '—'}；"
+        f"样本数：{block.get('sample_stocks', 0)} 只 / "
+        f"{block.get('sample_rows', 0)} 行"
+    )
+    lines.append(
+        f"- TTL：{block.get('ttl_days') if block.get('ttl_days') is not None else '—'}"
+        f"（{block.get('ttl_note') or 'ADR 0037 未定义资金流 TTL'}）"
+    )
+    deferred = block.get("deferred_codes")
+    lines.append(
+        f"- 顺延 deferred_codes：{deferred if deferred is not None else '—'}"
+        f"（{block.get('deferred_note') or 'ADR 0037 资金流不截断、无每日顺延'}）"
+    )
+    lines.append(
+        f"- 披露：partial_error={block.get('partial_error') or '无'}；"
+        f"missing_codes={', '.join(block.get('missing_codes') or []) or '无'}；"
+        f"unexpected_entities="
+        f"{', '.join(block.get('unexpected_entities') or []) or '无'}"
+    )
+    age_max = block.get("fetched_at_age_days_max")
+    age_min = block.get("fetched_at_age_days_min")
+    lines.append(
+        f"- fetched_at 年龄：最老 {age_max if age_max is not None else '—'} 天 / "
+        f"最新 {age_min if age_min is not None else '—'} 天；"
+        f"旧数据={block.get('fetched_at_stale')}（代码："
+        f"{', '.join(block.get('fetched_at_stale_codes') or []) or '无'}）"
+    )
+    if block.get("status") == "degraded":
+        detail = block.get("error") or (
+            "缺失/未采/partial_error/旧数据（见 data_gaps）"
+        )
+        lines.append(
+            f"- 状态：降级（{detail}；只披露、不补采、不直查 SQL、不阻断核心复盘）"
+        )
+    else:
+        lines.append(
+            "- 状态：ok（非核心增强槽位、非预测因子；只作辅助交叉证据，"
+            "不作独立买点、不进隔夜预测打分或选股排序）"
+        )
+    rows = block.get("rows") or []
+    if not rows:
+        lines.append("- 无个股主力资金流行（缺失只披露、不伪造、不阻断核心复盘）")
+        lines.append("")
+        return lines
+    lines.append(
+        "| 代码 | 名称 | 交易日 | 主力净流入(万元) | 超大单净流入(万元) | reason "
+        "| as_of_ts | fetched_at | fetched_at 年龄(天) | 旧数据 |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|---|")
+    for row in rows:
+        age = row.get("fetched_at_age_days")
+        lines.append(
+            f"| {row.get('stock_code')} | {row.get('stock_name') or '—'} "
+            f"| {row.get('trade_date') or '—'} "
+            f"| {_fmt(row.get('main_net_inflow_wan'))} "
+            f"| {_fmt(row.get('super_large_net_inflow_wan'))} "
+            f"| {row.get('reason') or '—'} "
+            f"| {row.get('as_of_ts') or '—'} "
+            f"| {row.get('fetched_at') or '—'} "
+            f"| {age if age is not None else '—'} "
+            f"| {'是' if row.get('stale') else '否'} |"
+        )
+    lines.append("")
+    lines.append(
+        "- 边界：个股主力资金流只作辅助交叉证据，非预测因子、非核心增强槽位、"
+        "不作独立买点、不进隔夜预测打分或选股排序；不是板块/概念资金流；"
+        "只落当日截面、不开放历史回填/p4。"
+    )
+    lines.append("")
+    return lines
+
+
 def render_markdown(summary: dict) -> str:
     lines: list[str] = []
     day = summary["trade_date"]
@@ -5074,6 +6031,8 @@ def render_markdown(summary: dict) -> str:
     lines.extend(_render_weekly_labels(summary))
     lines.extend(_render_financials_section(summary))
     lines.extend(_render_overseas_anchors(summary))
+    lines.extend(_render_mx_consensus(summary))
+    lines.extend(_render_mx_flow(summary))
     lines.append("## 数据缺口")
     lines.append("")
     if summary["data_gaps"]:

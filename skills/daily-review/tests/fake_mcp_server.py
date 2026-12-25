@@ -22,6 +22,10 @@
   环境变量 FAKE_MCP_OVERSEAS_* → query_overseas_daily 场景（#441）：
   ERROR / EMPTY / STALE / HOLIDAY / EARLY_CLOSE / DAILY_K / MISSING_ANCHOR /
   EXTRA_NON_ANCHOR（默认 4 锚点最新已收盘 quote 行）。
+  环境变量 FAKE_MCP_MX_* → 妙想两槽只读消费场景（#444，形状对齐 query_consensus_forecast /
+  query_stock_fund_flow 与台账 section consensus_forecast / stock_fund_flow）：
+  CONSENSUS_{ERROR,EMPTY,NO_LEDGER,LEDGER_ERROR,PARTIAL,STALE,DEFERRED,POOL_FALLBACK}、
+  FLOW_{ERROR,EMPTY,NO_LEDGER,POOL_UNAVAILABLE,PARTIAL,STALE}、MX_LEDGER_ERROR（台账查询失败）。
   - query_snapshot：aggregate → 聚合载荷；order_by/limit → 成交额前 N 行；其余 → 小快照载荷；
   - query_index_daily：index_code → 以 end（缺省 20261014）为末日的 60 个工作日行；
   - query_board_data：market_indices / market_boards / zt_pool / strong_stocks /
@@ -105,6 +109,12 @@ FINANCIALS_ERROR_CODE = "600524"
 OVERSEAS_ANCHORS = ("SOX", "IXIC", "NVDA", "HXC")
 OVERSEAS_DEFAULT_LATEST = "20261217"
 OVERSEAS_EXTRA_NON_ANCHORS = ("SPX", "TSM")  # 仅 FAKE_MCP_OVERSEAS_EXTRA_NON_ANCHOR 注入
+# 妙想窄池槽位只读消费场景（#444 fake，形状对齐服务端 query_consensus_forecast /
+# query_stock_fund_flow 与 collection_log section consensus_forecast/stock_fund_flow）
+MX_DEFAULT_DAY = "20261217"
+MX_CONSENSUS_FETCHED_AT = "2026-12-17T12:10:00+00:00"
+MX_FLOW_FETCHED_AT = "2026-12-17T12:20:00+00:00"
+MX_FLOW_AS_OF_TS = "2026-12-17T07:30:00+00:00"  # 15:30 Asia/Shanghai
 
 BOARDS = (
     ("industry_l1", "480000", "银行"),
@@ -518,6 +528,99 @@ def _zt_window_ledger_rows() -> list[dict]:
     return rows
 
 
+def _mx_ledger_rows() -> list[dict]:
+    """妙想两槽台账行（#444 fake）：section consensus_forecast / stock_fund_flow。"""
+    rows: list[dict] = []
+    if not os.environ.get("FAKE_MCP_MX_CONSENSUS_NO_LEDGER"):
+        pool_date = (
+            "20261216"
+            if os.environ.get("FAKE_MCP_MX_CONSENSUS_POOL_FALLBACK")
+            else "20261217"
+        )
+        pool_fallback = (
+            "true" if os.environ.get("FAKE_MCP_MX_CONSENSUS_POOL_FALLBACK") else "false"
+        )
+        deferred = (
+            5
+            if os.environ.get("FAKE_MCP_MX_CONSENSUS_DEFERRED")
+            else 0
+        )
+        status, error_kind, written = "ok", None, 4
+        detail = (
+            f"pool_date={pool_date}; pool_fallback={pool_fallback}; "
+            f"ttl_days=14; budget=25; due={4 + deferred}; batches=1; "
+            f"requests=1; rows=4; deferred_codes={deferred}"
+        )
+        if os.environ.get("FAKE_MCP_MX_CONSENSUS_EMPTY"):
+            status, written = "empty", 0
+            detail = (
+                f"pool_date={pool_date}; pool_fallback={pool_fallback}; "
+                "ttl_days=14; budget=25; due=0; batches=0; requests=0; "
+                "rows=0; deferred_codes=0; no_due"
+            )
+        if os.environ.get("FAKE_MCP_MX_CONSENSUS_LEDGER_ERROR"):
+            status, error_kind, written = "error", "pool_unavailable", 0
+            detail = "pool_unavailable: stock_daily_qfq 无可用成交额行"
+        if os.environ.get("FAKE_MCP_MX_CONSENSUS_PARTIAL"):
+            status, written = "ok", 3
+            detail = (
+                f"pool_date={pool_date}; pool_fallback={pool_fallback}; "
+                "ttl_days=14; budget=25; due=4; batches=1; requests=1; "
+                "rows=3; deferred_codes=0; "
+                "partial_error: missing_codes=600502; "
+                "unexpected_entities=01398.HK"
+            )
+        rows.append(
+            {
+                "trade_date": MX_DEFAULT_DAY,
+                "section": "consensus_forecast",
+                "status": status,
+                "source": "mx-data",
+                "rows": written,
+                "error_kind": error_kind,
+                "detail": detail,
+            }
+        )
+    if not os.environ.get("FAKE_MCP_MX_FLOW_NO_LEDGER"):
+        status, error_kind, written = "ok", None, 2
+        detail = (
+            "pool_date=20261217; pool_size=75; trigger_count=2; "
+            "requests=1; rows=2"
+        )
+        if os.environ.get("FAKE_MCP_MX_FLOW_EMPTY"):
+            status, written = "empty", 0
+            detail = (
+                "pool_date=20261217; pool_size=75; trigger_count=0; "
+                "requests=0; rows=0; no_trigger"
+            )
+        if os.environ.get("FAKE_MCP_MX_FLOW_POOL_UNAVAILABLE"):
+            status, error_kind, written = "error", "pool_unavailable", 0
+            detail = (
+                "pool_unavailable: 当日 stock_daily_qfq 无行"
+                "（资金流只认当日，不回退）"
+            )
+        if os.environ.get("FAKE_MCP_MX_FLOW_PARTIAL"):
+            status, written = "ok", 1
+            detail = (
+                "pool_date=20261217; pool_size=75; trigger_count=2; "
+                "requests=1; rows=1; partial_error: missing_codes=600503; "
+                "unexpected_entities=01398.HK"
+            )
+        rows.append(
+            {
+                "trade_date": MX_DEFAULT_DAY,
+                "section": "stock_fund_flow",
+                "status": status,
+                "source": "mx-data",
+                "rows": written,
+                "error_kind": error_kind,
+                "detail": detail,
+            }
+        )
+    return rows
+
+
+
 def _ledger_rows() -> list[dict]:
     sections = [
         ("market_snapshot", "ok"),
@@ -548,7 +651,9 @@ def _ledger_rows() -> list[dict]:
             "detail": None,
         }
         for section, status in sections
-    ] + ([] if os.environ.get("FAKE_MCP_ZT_LEDGER_OFF") else _zt_window_ledger_rows())
+    ] + (
+        [] if os.environ.get("FAKE_MCP_ZT_LEDGER_OFF") else _zt_window_ledger_rows()
+    ) + _mx_ledger_rows()
 
 def _fridays_before(end: str, count: int) -> list[str]:
     try:
@@ -1208,6 +1313,149 @@ def _overseas_payload(args: dict) -> dict:
     }
 
 
+def _mx_consensus_rows() -> list[dict]:
+    """默认一致预期行（#444 fake，形状对齐 query_consensus_forecast）。"""
+    return [
+        {
+            "stock_code": "600500", "as_of_date": "20261216",
+            "target_fiscal_year": 2026, "net_profit_forecast_wan": 52000.0,
+            "yoy_pct": 12.5, "fetched_at": MX_CONSENSUS_FETCHED_AT,
+            "query_version": "mx-consensus-v1",
+        },
+        {
+            "stock_code": "600500", "as_of_date": "20261216",
+            "target_fiscal_year": 2027, "net_profit_forecast_wan": 60000.0,
+            "yoy_pct": 15.4, "fetched_at": MX_CONSENSUS_FETCHED_AT,
+            "query_version": "mx-consensus-v1",
+        },
+        {
+            "stock_code": "600501", "as_of_date": "20261216",
+            "target_fiscal_year": 2026, "net_profit_forecast_wan": 31000.0,
+            "yoy_pct": -8.2, "fetched_at": MX_CONSENSUS_FETCHED_AT,
+            "query_version": "mx-consensus-v1",
+        },
+        {
+            "stock_code": "600502", "as_of_date": "20261216",
+            "target_fiscal_year": 2026, "net_profit_forecast_wan": 18000.0,
+            "yoy_pct": None, "fetched_at": MX_CONSENSUS_FETCHED_AT,
+            "query_version": "mx-consensus-v1",
+        },
+    ]
+
+
+def _mx_consensus_payload(args: dict) -> dict:
+    if os.environ.get("FAKE_MCP_MX_CONSENSUS_ERROR"):
+        return {
+            "status": "error",
+            "tool": "query_consensus_forecast",
+            "params": args,
+            "error": "一致预期查询失败（测试注入）",
+            "error_kind": "query_failed",
+        }
+    rows = _mx_consensus_rows()
+    if (
+        os.environ.get("FAKE_MCP_MX_CONSENSUS_EMPTY")
+        or os.environ.get("FAKE_MCP_MX_CONSENSUS_NO_LEDGER")
+        or os.environ.get("FAKE_MCP_MX_CONSENSUS_LEDGER_ERROR")
+    ):
+        rows = []
+    elif os.environ.get("FAKE_MCP_MX_CONSENSUS_PARTIAL"):
+        rows = rows[:3]  # 缺 600502
+    if os.environ.get("FAKE_MCP_MX_CONSENSUS_STALE"):
+        for row in rows:
+            row["fetched_at"] = "2026-12-01T12:10:00+00:00"  # 距 20261217 16 上海自然日
+    return {
+        "status": "ok",
+        "tool": "query_consensus_forecast",
+        "params": {
+            "stock_code": args.get("stock_code"),
+            "as_of_date": args.get("as_of_date"),
+            "target_fiscal_year": args.get("target_fiscal_year"),
+            "limit": args.get("limit", 200),
+        },
+        "stock_code": None,
+        "as_of_date": None,
+        "target_fiscal_year": None,
+        "amount_unit": "万元",
+        "yoy_unit": "百分数值（不除以 100）",
+        "selection": (
+            "exact_as_of_date" if args.get("as_of_date") else "latest_as_of_per_stock"
+        ),
+        "note": (
+            "历史 as-of 序列仅上线后逐日积累，不是 PIT、不宣称历史回填；"
+            "一致预期与主力资金流均非预测因子/非核心槽位，缺失只披露不阻断收盘复盘就绪"
+        ),
+        "count": len(rows),
+        "rows": rows,
+    }
+
+
+def _mx_stock_fund_flow_rows() -> list[dict]:
+    """默认个股主力资金流行（#444 fake，形状对齐 query_stock_fund_flow）。"""
+    return [
+        {
+            "trade_date": MX_DEFAULT_DAY, "stock_code": "600500",
+            "main_net_inflow_wan": 1234.5678,
+            "super_large_net_inflow_wan": 500.25,
+            "as_of_ts": MX_FLOW_AS_OF_TS,
+            "reason": "new_in,vol_surge",
+            "fetched_at": MX_FLOW_FETCHED_AT,
+        },
+        {
+            "trade_date": MX_DEFAULT_DAY, "stock_code": "600503",
+            "main_net_inflow_wan": -800.0,
+            "super_large_net_inflow_wan": -350.5,
+            "as_of_ts": MX_FLOW_AS_OF_TS,
+            "reason": "loss_top5",
+            "fetched_at": MX_FLOW_FETCHED_AT,
+        },
+    ]
+
+
+def _mx_stock_fund_flow_payload(args: dict) -> dict:
+    if os.environ.get("FAKE_MCP_MX_FLOW_ERROR"):
+        return {
+            "status": "error",
+            "tool": "query_stock_fund_flow",
+            "params": args,
+            "error": "主力资金流查询失败（测试注入）",
+            "error_kind": "query_failed",
+        }
+    rows = _mx_stock_fund_flow_rows()
+    if (
+        os.environ.get("FAKE_MCP_MX_FLOW_EMPTY")
+        or os.environ.get("FAKE_MCP_MX_FLOW_NO_LEDGER")
+        or os.environ.get("FAKE_MCP_MX_FLOW_POOL_UNAVAILABLE")
+    ):
+        rows = []
+    elif os.environ.get("FAKE_MCP_MX_FLOW_PARTIAL"):
+        rows = rows[:1]  # 缺 600503
+    if os.environ.get("FAKE_MCP_MX_FLOW_STALE"):
+        for row in rows:
+            row["fetched_at"] = "2026-12-16T12:20:00+00:00"  # 距 20261217 1 天
+    return {
+        "status": "ok",
+        "tool": "query_stock_fund_flow",
+        "params": {
+            "trade_date": args.get("trade_date"),
+            "stock_code": args.get("stock_code"),
+            "limit": args.get("limit", 200),
+        },
+        "trade_date": args.get("trade_date") or MX_DEFAULT_DAY,
+        "stock_code": None,
+        "amount_unit": "万元",
+        "reason_vocabulary": [
+            "new_in", "new_in_streak", "vol_surge", "gain_top5", "loss_top5",
+        ],
+        "note": (
+            "历史 as-of 序列仅上线后逐日积累，不是 PIT、不宣称历史回填；"
+            "一致预期与主力资金流均非预测因子/非核心槽位，缺失只披露不阻断收盘复盘就绪"
+        ),
+        "count": len(rows),
+        "rows": rows,
+    }
+
+
 def _dispatch(tool: str, args: dict) -> dict:
     trade_date = args.get("trade_date")
     if tool == "query_snapshot":
@@ -1481,6 +1729,16 @@ def _dispatch(tool: str, args: dict) -> dict:
             "market_summary": _market_summary(stmt_date),
         }
     if tool == "query_collection_log":
+        if os.environ.get("FAKE_MCP_MX_LEDGER_ERROR") and args.get("section") in (
+            "consensus_forecast", "stock_fund_flow",
+        ):
+            return {
+                "status": "error",
+                "tool": tool,
+                "params": args,
+                "error": "台账查询失败（测试注入）",
+                "error_kind": "query_failed",
+            }
         rows = _ledger_rows()
         return {
             "status": "ok",
@@ -1507,6 +1765,10 @@ def _dispatch(tool: str, args: dict) -> dict:
         if not code:
             return {"status": "error", "tool": tool, "error": "stock_code 必填"}
         return _financials_payload(code, args)
+    if tool == "query_consensus_forecast":
+        return _mx_consensus_payload(args)
+    if tool == "query_stock_fund_flow":
+        return _mx_stock_fund_flow_payload(args)
     return {"status": "ok", "tool": tool, "params": args, "count": 0, "rows": []}
 
 

@@ -80,6 +80,8 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
         "weekly_labels",
         "financials",
         "overseas_anchors",
+        "mx_consensus",
+        "mx_flow",
     ]
     for step in summary["steps"]:
         assert step["elapsed_s"] >= 0
@@ -90,6 +92,9 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
     assert by_step["financials"]["requests"] == 75
     # #441：海外收盘锚点仅 1 次 query_overseas_daily（4 锚点），零外部请求
     assert by_step["overseas_anchors"]["requests"] == 1
+    # #444：妙想两槽各 1 次只读查询 + 1 次只读台账 detail，零外部请求
+    assert by_step["mx_consensus"]["requests"] == 2
+    assert by_step["mx_flow"]["requests"] == 2
     assert by_step["index_history"]["requests"] == 9
     assert by_step["market_indices"]["requests"] == 9
     assert by_step["top_daily"]["requests"] == 75
@@ -790,6 +795,8 @@ def test_runner_only_calls_read_only_mcp_query_tools(
         "query_weekly_qfq",
         "query_financials",
         "query_overseas_daily",
+        "query_consensus_forecast",
+        "query_stock_fund_flow",
     }
 
 
@@ -2402,3 +2409,603 @@ def test_overseas_anchors_midday_skipped_no_query(
     section = _overseas_section(render)
     assert "midday" in section and "跳过" in section
     assert summary["status"] == "ok"
+
+
+# ---------------------------------------------------------------- 妙想增强槽位（#444，ADR 0037）
+
+
+def _mx_section(render: str, marker: str) -> str:
+    assert marker in render
+    return render.split(marker, 1)[1].split("\n## ", 1)[0]
+
+
+def test_mx_consensus_normal_disclosure_and_non_core_boundary(
+    monkeypatch, capsys, tmp_path
+):
+    """正常：只读 MCP 取一致预期 + 台账 detail 披露；非核心、非预测因子、不进排序。"""
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "calls.jsonl"))
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["mx_consensus"]
+    assert block["status"] == "ok"
+    assert block["non_core"] is True
+    assert block["overnight_scoring"] is False
+    assert block["predictive_factor"] is False
+    assert block["independent_buy_point"] is False
+    assert "非核心" in block["role"] and "非预测因子" in block["role"]
+    assert "排雷" in block["role"] and "一致预期兑现门槛" in block["role"]
+    assert "不作独立买点" in block["role"]
+    assert "不进隔夜预测打分或选股排序" in block["role"]
+    assert "Q4 环比门槛" in block["declaration"]
+    assert "低 PE 陷阱" in block["declaration"]
+    assert "不阻断收盘复盘核心就绪" in block["declaration"]
+    assert "非 PIT" in block["declaration"] and "不回填" in block["declaration"]
+    # 来源：只读 MCP + 台账 detail，零外部/直查 SQL
+    assert "query_consensus_forecast" in block["source"]
+    assert "不得" not in block["source"]
+    assert "不直查 SQL" in block["source"]
+    # 台账 detail 披露字段
+    assert block["pool_date"] == "20261217"
+    assert block["pool_fallback"] is False
+    assert block["deferred_codes"] == 0
+    assert block["missing_codes"] == []
+    assert block["unexpected_entities"] == []
+    assert block["partial_error"] is None
+    assert block["ttl_days"] == 14
+    assert block["sample_stocks"] == 3
+    assert block["sample_rows"] == 4
+    assert block["as_of_dates"] == ["20261216"]
+    assert block["fetched_at_age_days_max"] == 0
+    assert block["ttl_expired"] is False
+    assert block["ttl_expired_codes"] == []
+    ledger = block["ledger"]
+    assert ledger["status"] == "ok" and ledger["source"] == "mx-data"
+    assert "pool_date=20261217" in ledger["detail"]
+    rows = block["rows"]
+    assert [row["stock_code"] for row in rows] == [
+        "600500", "600500", "600501", "600502",
+    ]
+    assert rows[0]["stock_name"] == "股票600500"
+    assert rows[0]["net_profit_forecast_wan"] == pytest.approx(52000.0)
+    assert rows[0]["yoy_pct"] == pytest.approx(12.5)
+    assert rows[2]["yoy_pct"] == pytest.approx(-8.2)
+    assert rows[3]["yoy_pct"] is None  # 上游 null 保持 null 不补零
+    assert rows[0]["fetched_at"] == "2026-12-17T12:10:00+00:00"
+    assert rows[0]["fetched_at_age_days"] == 0
+    assert rows[0]["ttl_expired"] is False
+    assert rows[0]["query_version"] == "mx-consensus-v1"
+    # 无缺口、不阻断核心复盘；非核心不进 top75 排序/打分字段
+    assert block["data_gaps"] == []
+    assert not any("MX 一致预期" in gap for gap in summary["data_gaps"])
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    assert not any(
+        any(
+            token in key.lower()
+            for token in ("mx", "consensus", "forecast")
+        )
+        for key in summary["top75"][0]
+    )
+    # 只读 MCP：1 次工具查询 + 1 次台账查询，零外部请求
+    calls = [
+        event for event in _call_log(tmp_path)
+        if event["event"] == "tools/call"
+    ]
+    consensus_calls = [
+        event for event in calls if event["tool"] == "query_consensus_forecast"
+    ]
+    assert len(consensus_calls) == 1
+    assert consensus_calls[0]["arguments"] == {
+        "limit": review_runner.MX_CONSENSUS_LIMIT
+    }
+    ledger_calls = [
+        event for event in calls
+        if event["tool"] == "query_collection_log"
+        and event["arguments"].get("section") == "consensus_forecast"
+    ]
+    assert len(ledger_calls) == 1
+    assert ledger_calls[0]["arguments"]["trade_date"] == TRADE_DATE
+    by_step = {step["step"]: step for step in summary["steps"]}
+    assert by_step["mx_consensus"]["requests"] == 2
+    assert by_step["mx_consensus"]["failures"] == []
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _mx_section(render, "## 附：机构一致预期")
+    assert "排雷 + 一致预期兑现门槛" in section
+    assert "非预测因子" in section and "非核心" in section
+    assert "不作独立买点" in section
+    assert "不进隔夜预测打分或选股排序" in section
+    assert "20261217" in section and "pool_date" in section
+    assert "样本数：3 只 / 4 行" in section
+    assert "TTL=14 自然日" in section
+    assert "deferred_codes：0" in section
+    assert "52000.00" in section and "-8.20" in section
+    assert "600500" in section and "股票600500" in section
+    for banned in ("作为预测因子", "作为独立买点", "买入信号", "推荐买入"):
+        assert banned not in render
+
+
+def test_mx_flow_normal_disclosure_and_auxiliary_role(
+    monkeypatch, capsys, tmp_path
+):
+    """正常：个股主力资金流只作辅助交叉证据，非核心、非预测因子、不进排序。"""
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "calls.jsonl"))
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["mx_flow"]
+    assert block["status"] == "ok"
+    assert block["non_core"] is True
+    assert block["overnight_scoring"] is False
+    assert block["predictive_factor"] is False
+    assert block["independent_buy_point"] is False
+    assert "非核心" in block["role"] and "非预测因子" in block["role"]
+    assert "辅助交叉证据" in block["role"]
+    assert "不作独立买点" in block["role"]
+    assert "不进隔夜预测打分或选股排序" in block["role"]
+    assert "辅助交叉证据" in block["declaration"]
+    assert "不阻断收盘复盘核心就绪" in block["declaration"]
+    assert "不是板块/概念资金流" in block["declaration"]
+    assert "query_stock_fund_flow" in block["source"]
+    assert block["pool_date"] == "20261217"
+    assert block["pool_size"] == 75
+    assert block["trigger_count"] == 2
+    assert block["deferred_codes"] is None
+    assert "无每日顺延" in block["deferred_note"]
+    assert block["ttl_days"] is None
+    assert "未定义" in block["ttl_note"]
+    assert block["missing_codes"] == []
+    assert block["unexpected_entities"] == []
+    assert block["partial_error"] is None
+    assert block["sample_stocks"] == 2
+    assert block["sample_rows"] == 2
+    assert block["fetched_at_age_days_max"] == 0
+    assert block["fetched_at_stale"] is False
+    assert block["fetched_at_stale_codes"] == []
+    rows = block["rows"]
+    assert [row["stock_code"] for row in rows] == ["600500", "600503"]
+    assert rows[0]["stock_name"] == "股票600500"
+    assert rows[0]["main_net_inflow_wan"] == pytest.approx(1234.5678)
+    assert rows[0]["super_large_net_inflow_wan"] == pytest.approx(500.25)
+    assert rows[0]["reason"] == "new_in,vol_surge"
+    assert rows[0]["as_of_ts"] == "2026-12-17T07:30:00+00:00"
+    assert rows[0]["fetched_at_age_days"] == 0
+    assert rows[0]["stale"] is False
+    assert rows[1]["main_net_inflow_wan"] == pytest.approx(-800.0)
+    assert block["data_gaps"] == []
+    assert not any("MX 个股主力资金流" in gap for gap in summary["data_gaps"])
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    assert not any(
+        any(token in key.lower() for token in ("mx", "flow"))
+        for key in summary["top75"][0]
+    )
+    calls = [
+        event for event in _call_log(tmp_path)
+        if event["event"] == "tools/call"
+    ]
+    flow_calls = [
+        event for event in calls if event["tool"] == "query_stock_fund_flow"
+    ]
+    assert len(flow_calls) == 1
+    assert flow_calls[0]["arguments"] == {
+        "trade_date": TRADE_DATE,
+        "limit": review_runner.MX_FLOW_LIMIT,
+    }
+    ledger_calls = [
+        event for event in calls
+        if event["tool"] == "query_collection_log"
+        and event["arguments"].get("section") == "stock_fund_flow"
+    ]
+    assert len(ledger_calls) == 1
+    assert ledger_calls[0]["arguments"]["trade_date"] == TRADE_DATE
+    by_step = {step["step"]: step for step in summary["steps"]}
+    assert by_step["mx_flow"]["requests"] == 2
+    assert by_step["mx_flow"]["failures"] == []
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _mx_section(render, "## 附：个股主力资金流")
+    assert "辅助交叉证据" in section
+    assert "非预测因子" in section and "非核心" in section
+    assert "不作独立买点" in section
+    assert "不进隔夜预测打分或选股排序" in section
+    assert "pool_date" in section and "20261217" in section
+    assert "样本数：2 只 / 2 行" in section
+    assert "deferred_codes：—" in section
+    assert "1234.57" in section and "-800.00" in section
+    assert "new_in,vol_surge" in section
+    assert "2026-12-17T07:30:00+00:00" in section
+    for banned in ("作为预测因子", "作为独立买点", "买入信号", "推荐买入"):
+        assert banned not in render
+
+
+@pytest.mark.parametrize(
+    "env_name,expect_ledger_gap,expect_last_gap",
+    [
+        ("FAKE_MCP_MX_CONSENSUS_EMPTY", "无待采", "空结果"),
+        ("FAKE_MCP_MX_CONSENSUS_NO_LEDGER", "未采集", "空结果"),
+        ("FAKE_MCP_MX_CONSENSUS_LEDGER_ERROR", "pool_unavailable", "空结果"),
+    ],
+)
+def test_mx_consensus_empty_and_missing_ledger_degrade_without_blocking(
+    monkeypatch, capsys, tmp_path, env_name, expect_ledger_gap, expect_last_gap
+):
+    """一致预期缺数/空/未采/台账 error：只记 data_gaps/披露，不阻断核心复盘。"""
+    monkeypatch.setenv(env_name, "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["mx_consensus"]
+    assert block["status"] == "degraded"
+    assert block["rows"] == []
+    assert block["sample_stocks"] == 0 and block["sample_rows"] == 0
+    assert block["ttl_expired"] is False
+    gaps = block["data_gaps"]
+    assert gaps
+    assert any(expect_ledger_gap in gap for gap in gaps)
+    assert any(expect_last_gap in gap and "不阻断核心复盘" in gap for gap in gaps)
+    if env_name == "FAKE_MCP_MX_CONSENSUS_EMPTY":
+        assert block["ledger"]["status"] == "empty"
+        assert block["pool_date"] == "20261217"
+        assert any("no_due" in gap for gap in gaps)
+    if env_name == "FAKE_MCP_MX_CONSENSUS_NO_LEDGER":
+        assert block["ledger"] is None
+    if env_name == "FAKE_MCP_MX_CONSENSUS_LEDGER_ERROR":
+        assert block["ledger"]["status"] == "error"
+        assert block["ledger"]["error_kind"] == "pool_unavailable"
+        assert any("status=error" in gap for gap in gaps)
+    # 不阻断核心复盘、不进 failures
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    assert summary["readiness"]["index_daily"]["verdict"] == "就绪"
+    assert summary["readiness"]["stock_daily"]["verdict"] == "就绪"
+    assert not any(
+        failure["tool"] in ("query_consensus_forecast", "query_collection_log")
+        for failure in summary["failures"]
+    )
+    assert any("MX 一致预期" in gap for gap in summary["data_gaps"])
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _mx_section(render, "## 附：机构一致预期")
+    assert "降级" in section and "不阻断核心复盘" in section
+    assert "无一致预期行" in section and "不伪造" in section
+    assert "非预测因子" in section
+    assert "不作独立买点" in section
+
+
+@pytest.mark.parametrize(
+    "env_name,expect_gap",
+    [
+        ("FAKE_MCP_MX_FLOW_EMPTY", "no_trigger"),
+        ("FAKE_MCP_MX_FLOW_NO_LEDGER", "未采集"),
+        ("FAKE_MCP_MX_FLOW_POOL_UNAVAILABLE", "pool_unavailable"),
+    ],
+)
+def test_mx_flow_empty_and_pool_unavailable_degrade_without_blocking(
+    monkeypatch, capsys, tmp_path, env_name, expect_gap
+):
+    """资金流空/无触发/未采/池不可用：只记 data_gaps/披露，不阻断核心复盘。"""
+    monkeypatch.setenv(env_name, "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["mx_flow"]
+    assert block["status"] == "degraded"
+    assert block["rows"] == []
+    assert block["sample_stocks"] == 0 and block["sample_rows"] == 0
+    gaps = block["data_gaps"]
+    assert any(expect_gap in gap for gap in gaps)
+    assert any("空结果" in gap and "不阻断核心复盘" in gap for gap in gaps)
+    if env_name == "FAKE_MCP_MX_FLOW_EMPTY":
+        assert block["ledger"]["status"] == "empty"
+        assert block["pool_date"] == "20261217"
+        assert block["pool_size"] == 75
+        assert block["trigger_count"] == 0
+    if env_name == "FAKE_MCP_MX_FLOW_NO_LEDGER":
+        assert block["ledger"] is None
+    if env_name == "FAKE_MCP_MX_FLOW_POOL_UNAVAILABLE":
+        assert block["ledger"]["status"] == "error"
+        assert block["ledger"]["error_kind"] == "pool_unavailable"
+        assert "不回退" in block["ledger"]["detail"]
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    assert summary["readiness"]["index_daily"]["verdict"] == "就绪"
+    assert summary["readiness"]["stock_daily"]["verdict"] == "就绪"
+    assert not any(
+        failure["tool"] in ("query_stock_fund_flow", "query_collection_log")
+        for failure in summary["failures"]
+    )
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _mx_section(render, "## 附：个股主力资金流")
+    assert "降级" in section and "不阻断核心复盘" in section
+    assert "无个股主力资金流行" in section and "不伪造" in section
+    assert "非预测因子" in section
+    assert "不作独立买点" in section
+
+
+def test_mx_consensus_partial_error_discloses_missing_and_unexpected(
+    monkeypatch, capsys, tmp_path
+):
+    """一致预期 partial_error：missing_codes/unexpected_entities 披露且不阻断核心。"""
+    monkeypatch.setenv("FAKE_MCP_MX_CONSENSUS_PARTIAL", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["mx_consensus"]
+    assert block["status"] == "degraded"
+    assert [row["stock_code"] for row in block["rows"]] == [
+        "600500", "600500", "600501",
+    ]
+    assert block["sample_stocks"] == 2 and block["sample_rows"] == 3
+    assert block["missing_codes"] == ["600502"]
+    assert block["unexpected_entities"] == ["01398.HK"]
+    assert block["partial_error"] is not None
+    assert "missing_codes=600502" in block["partial_error"]
+    assert "unexpected_entities=01398.HK" in block["partial_error"]
+    gaps = block["data_gaps"]
+    assert any(
+        "partial_error" in gap
+        and "missing_codes=600502" in gap
+        and "unexpected_entities=01398.HK" in gap
+        and "不阻断核心复盘" in gap
+        for gap in gaps
+    )
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    assert summary["readiness"]["index_daily"]["verdict"] == "就绪"
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _mx_section(render, "## 附：机构一致预期")
+    assert "降级" in section
+    assert "partial_error" in section and "missing_codes" in section
+    assert "600502" in section and "01398.HK" in section
+    assert "非核心" in section and "非预测因子" in section
+
+
+def test_mx_flow_partial_error_discloses_missing_and_unexpected(
+    monkeypatch, capsys, tmp_path
+):
+    """资金流 partial_error：missing_codes/unexpected_entities 披露且不阻断核心。"""
+    monkeypatch.setenv("FAKE_MCP_MX_FLOW_PARTIAL", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["mx_flow"]
+    assert block["status"] == "degraded"
+    assert [row["stock_code"] for row in block["rows"]] == ["600500"]
+    assert block["sample_stocks"] == 1 and block["sample_rows"] == 1
+    assert block["missing_codes"] == ["600503"]
+    assert block["unexpected_entities"] == ["01398.HK"]
+    assert "missing_codes=600503" in block["partial_error"]
+    assert "unexpected_entities=01398.HK" in block["partial_error"]
+    gaps = block["data_gaps"]
+    assert any(
+        "partial_error" in gap
+        and "missing_codes=600503" in gap
+        and "unexpected_entities=01398.HK" in gap
+        and "不阻断核心复盘" in gap
+        for gap in gaps
+    )
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _mx_section(render, "## 附：个股主力资金流")
+    assert "降级" in section
+    assert "partial_error" in section and "missing_codes" in section
+    assert "600503" in section and "01398.HK" in section
+    assert "非核心" in section and "非预测因子" in section
+
+
+def test_mx_consensus_deferred_codes_and_pool_date_fallback(
+    monkeypatch, capsys, tmp_path
+):
+    """顺延计数 deferred_codes 与 pool_date 回退披露（只披露、不阻断核心）。"""
+    monkeypatch.setenv("FAKE_MCP_MX_CONSENSUS_DEFERRED", "1")
+    monkeypatch.setenv("FAKE_MCP_MX_CONSENSUS_POOL_FALLBACK", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["mx_consensus"]
+    assert block["status"] == "degraded"
+    assert block["deferred_codes"] == 5
+    assert block["pool_date"] == "20261216"
+    assert block["pool_fallback"] is True
+    assert len(block["rows"]) == 4
+    gaps = block["data_gaps"]
+    assert any(
+        "deferred_codes=5" in gap and "顺延" in gap and "不阻断核心复盘" in gap
+        for gap in gaps
+    )
+    assert any(
+        "pool_date=20261216" in gap
+        and "pool_fallback" in gap
+        and "不阻断核心复盘" in gap
+        for gap in gaps
+    )
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _mx_section(render, "## 附：机构一致预期")
+    assert "pool_date：20261216" in section
+    assert "pool_fallback=True" in section
+    assert "deferred_codes：5" in section
+    assert "降级" in section
+
+
+def test_mx_consensus_ttl_expired_and_fetched_at_age_disclosure(
+    monkeypatch, capsys, tmp_path
+):
+    """TTL 过期/旧数据：fetched_at 年龄按复盘日保守披露，只记 data_gaps。"""
+    monkeypatch.setenv("FAKE_MCP_MX_CONSENSUS_STALE", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["mx_consensus"]
+    assert block["status"] == "degraded"
+    assert block["ttl_days"] == 14
+    assert block["fetched_at_age_days_max"] == 16
+    assert block["ttl_expired"] is True
+    assert block["ttl_expired_row_count"] == 4
+    assert block["ttl_expired_codes"] == ["600500", "600501", "600502"]
+    assert all(row["ttl_expired"] is True for row in block["rows"])
+    assert all(row["fetched_at_age_days"] == 16 for row in block["rows"])
+    gaps = block["data_gaps"]
+    assert any(
+        "TTL 14 自然日" in gap and "过期" in gap and "不阻断核心复盘" in gap
+        for gap in gaps
+    )
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _mx_section(render, "## 附：机构一致预期")
+    assert "TTL 过期=True" in section
+    assert "最老 16 天" in section
+    assert "过期" in section and "600500" in section
+    assert "降级" in section
+
+
+def test_mx_flow_stale_fetched_at_old_data_disclosure(
+    monkeypatch, capsys, tmp_path
+):
+    """资金流旧数据（fetched_at 早于复盘日）：披露年龄与旧数据标记、不阻断核心。"""
+    monkeypatch.setenv("FAKE_MCP_MX_FLOW_STALE", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["mx_flow"]
+    assert block["status"] == "degraded"
+    assert block["fetched_at_age_days_max"] == 1
+    assert block["fetched_at_stale"] is True
+    assert block["fetched_at_stale_codes"] == ["600500", "600503"]
+    assert all(row["stale"] is True for row in block["rows"])
+    assert all(row["fetched_at_age_days"] == 1 for row in block["rows"])
+    gaps = block["data_gaps"]
+    assert any(
+        "旧数据" in gap and "不阻断核心复盘" in gap for gap in gaps
+    )
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    section = _mx_section(render, "## 附：个股主力资金流")
+    assert "旧数据=True" in section
+    assert "最老 1 天" in section
+    assert "降级" in section
+
+
+def test_mx_sections_mcp_error_only_in_data_gaps_not_failures_without_blocking(
+    monkeypatch, capsys, tmp_path
+):
+    """MX 只读查询故障：只记 data_gaps/披露、不进 failures、不阻断核心复盘。"""
+    monkeypatch.setenv("FAKE_MCP_MX_CONSENSUS_ERROR", "1")
+    monkeypatch.setenv("FAKE_MCP_MX_FLOW_ERROR", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    consensus = summary["mx_consensus"]
+    flow = summary["mx_flow"]
+    for block, tool in (
+        (consensus, "query_consensus_forecast"),
+        (flow, "query_stock_fund_flow"),
+    ):
+        assert block["status"] == "degraded"
+        assert block["rows"] == []
+        assert "测试注入" in block["error"]
+        assert any(
+            tool in gap and "不可用" in gap and "不阻断核心复盘" in gap
+            for gap in block["data_gaps"]
+        )
+    assert not any(
+        failure["tool"] in ("query_consensus_forecast", "query_stock_fund_flow")
+        for failure in summary["failures"]
+    )
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    assert summary["weekly_labels"]["status"] == "ok"
+    assert summary["financials"]["status"] == "ok"
+    assert summary["readiness"]["index_daily"]["verdict"] == "就绪"
+    assert any(
+        "query_consensus_forecast" in gap and "不阻断核心复盘" in gap
+        for gap in summary["data_gaps"]
+    )
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    consensus_section = _mx_section(render, "## 附：机构一致预期")
+    flow_section = _mx_section(render, "## 附：个股主力资金流")
+    assert "降级" in consensus_section and "测试注入" in consensus_section
+    assert "降级" in flow_section and "测试注入" in flow_section
+    assert "不阻断核心复盘" in consensus_section
+    assert "不阻断核心复盘" in flow_section
+
+
+def test_mx_ledger_query_error_discloses_without_blocking(
+    monkeypatch, capsys, tmp_path
+):
+    """台账 detail 查询失败：披露缺失但行仍展示（来自只读工具）、不阻断核心。"""
+    monkeypatch.setenv("FAKE_MCP_MX_LEDGER_ERROR", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    for key, section_name in (
+        ("mx_consensus", "consensus_forecast"),
+        ("mx_flow", "stock_fund_flow"),
+    ):
+        block = summary[key]
+        assert block["status"] == "degraded"
+        assert len(block["rows"]) > 0
+        assert block["ledger"]["query_error"] is True
+        assert "测试注入" in block["ledger"]["error"]
+        assert any(
+            f"query_collection_log(section={section_name})" in gap
+            and "不阻断核心复盘" in gap
+            for gap in block["data_gaps"]
+        )
+    assert not any(
+        failure["tool"] == "query_collection_log"
+        for failure in summary["failures"]
+    )
+    assert summary["status"] == "ok"
+    assert summary["core_missing_permanent"] == []
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "降级" in _mx_section(render, "## 附：机构一致预期")
+    assert "降级" in _mx_section(render, "## 附：个股主力资金流")
+
+
+def test_mx_sections_midday_skipped_zero_queries(
+    monkeypatch, capsys, tmp_path
+):
+    """midday 午市跳过两槽：零只读查询、零台账查询、无缺口。"""
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "calls.jsonl"))
+    rc, _, out_dir = _run(capsys, tmp_path, "--mode", "midday")
+    assert rc == 0
+    summary = _summary(out_dir)
+    for key in ("mx_consensus", "mx_flow"):
+        block = summary[key]
+        assert block["status"] == "skipped"
+        assert "midday" in block["reason"]
+        assert block["rows"] == []
+        assert block["ledger"] is None
+        assert block["data_gaps"] == []
+        assert block["non_core"] is True
+        assert block["predictive_factor"] is False
+    calls = [
+        event for event in _call_log(tmp_path)
+        if event["event"] == "tools/call"
+    ]
+    assert not any(
+        event["tool"] in ("query_consensus_forecast", "query_stock_fund_flow")
+        for event in calls
+    )
+    assert not any(
+        event["tool"] == "query_collection_log"
+        and event["arguments"].get("section")
+        in ("consensus_forecast", "stock_fund_flow")
+        for event in calls
+    )
+    by_step = {step["step"]: step for step in summary["steps"]}
+    assert by_step["mx_consensus"]["requests"] == 0
+    assert by_step["mx_flow"]["requests"] == 0
+    assert not any(
+        "MX 一致预期" in gap or "MX 个股主力资金流" in gap
+        for gap in summary["data_gaps"]
+    )
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    for marker in ("## 附：机构一致预期", "## 附：个股主力资金流"):
+        section = _mx_section(render, marker)
+        assert "midday" in section and "跳过" in section
+        assert "非预测因子" in section
