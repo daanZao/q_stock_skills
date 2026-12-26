@@ -1,0 +1,45 @@
+{
+  "ch3_published_xlsx": {
+    "error": "URLError: <urlopen error [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1010)>",
+    "ok": false,
+    "started_at": "2026-12-26T21:03:38.248+08:00",
+    "url": "https://en.mingshiim.com/static/CH3_factors_daily_202610.xlsx"
+  },
+  "chinabond_yield_1y_segments": [
+    {
+      "elapsed_s": 52.503,
+      "end_date": "20101230",
+      "http_status": 200,
+      "parsed_dates_n": 249,
+      "sha256": "sha256:72a067b92af613aa47b4a48d15a234011bd7bf5fd0dccf91617d8cd447c6ae22",
+      "start_date": "20100101",
+      "started_at": "2026-12-26T20:59:57.470+08:00",
+      "table_header_rows": 1,
+      "url_params": {
+        "endDate": "2010-12-30",
+        "gjqx": "0",
+        "locale": "cn_ZH",
+        "qxId": "ycqx",
+        "startDate": "2010-01-01"
+      },
+      "y1y_max": 4.1106,
+      "y1y_median": 2.6397,
+      "y1y_min": 1.5,
+      "y1y_nonnull_n": 747
+    },
+    {
+      "end_date": "20130531",
+      "error": "TimeoutError: The read operation timed out",
+      "ok": false,
+      "start_date": "20120601",
+      "started_at": "2026-12-26T21:00:52.476+08:00",
+      "url_params": {
+        "endDate": "2013-05-31",
+        "gjqx": "0",
+        "locale": "cn_ZH",
+        "qxId": "ycqx",
+        "startDate": "2012-06-01"
+      }
+    }
+  ]
+}

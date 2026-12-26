@@ -1,0 +1,227 @@
+{
+  "balancesheet_duplicate_rows_lossless_dedup_check": {
+    "ts_bs_default_wide_000001.csv": {
+      "distinct_full_row_tuples_n": 48,
+      "multi_groups_all_byte_identical_rows_n": 25,
+      "multi_key_groups_n": 25,
+      "raw_rows": 73
+    },
+    "ts_bs_delisted_000018.csv": {
+      "distinct_full_row_tuples_n": 48,
+      "multi_groups_all_byte_identical_rows_n": 24,
+      "multi_key_groups_n": 24,
+      "raw_rows": 72
+    },
+    "ts_bs_report_type1_wide_600519.csv": {
+      "distinct_full_row_tuples_n": 52,
+      "multi_groups_all_byte_identical_rows_n": 27,
+      "multi_key_groups_n": 27,
+      "raw_rows": 79
+    }
+  },
+  "baostock_daily_vs_pg_stock_daily_qfq_readonly": {
+    "20150608": {
+      "amount_wan_rel_diff_max": 0.0,
+      "bs_isST1_n": 55,
+      "common_codes_with_bs": 2503,
+      "isst_boolean_agree_n": 2503,
+      "isst_boolean_agree_rate": 1.0,
+      "pg_is_st1_n": 42,
+      "pg_qfq_rows": 2503,
+      "volume_shares_exact_match_n": 2503
+    },
+    "20150707": {
+      "amount_wan_rel_diff_max": 0.0,
+      "bs_isST1_n": 55,
+      "common_codes_with_bs": 2549,
+      "isst_boolean_agree_n": 2549,
+      "isst_boolean_agree_rate": 1.0,
+      "pg_is_st1_n": 42,
+      "pg_qfq_rows": 2549,
+      "volume_shares_exact_match_n": 2549
+    },
+    "20170614": {
+      "amount_wan_rel_diff_max": 0.0,
+      "bs_isST1_n": 74,
+      "common_codes_with_bs": 3023,
+      "isst_boolean_agree_n": 3023,
+      "isst_boolean_agree_rate": 1.0,
+      "pg_is_st1_n": 50,
+      "pg_qfq_rows": 3023,
+      "volume_shares_exact_match_n": 3023
+    },
+    "20190107": {
+      "amount_wan_rel_diff_max": 0.0,
+      "bs_isST1_n": 85,
+      "common_codes_with_bs": 3336,
+      "isst_boolean_agree_n": 3336,
+      "isst_boolean_agree_rate": 1.0,
+      "pg_is_st1_n": 54,
+      "pg_qfq_rows": 3336,
+      "volume_shares_exact_match_n": 3336
+    },
+    "20211231": {
+      "amount_wan_rel_diff_max": 0.0,
+      "bs_isST1_n": 181,
+      "common_codes_with_bs": 4413,
+      "isst_boolean_agree_n": 4413,
+      "isst_boolean_agree_rate": 1.0,
+      "pg_is_st1_n": 103,
+      "pg_qfq_rows": 4413,
+      "volume_shares_exact_match_n": 4413
+    }
+  },
+  "daily_basic_20101222_vs_bs": {
+    "bs_nonsuspended_rows": 1930,
+    "close_exact_equal_n": 1930,
+    "code_set_diff_bs_nonsusp_minus_tushare": 0,
+    "code_set_diff_tushare_minus_bs_nonsusp": 0,
+    "rows": 1930,
+    "total_mv_null_or_nonpositive_n": 0
+  },
+  "delisted_600069_factor_platform_gap_evidence": {
+    "baostock_factor_row_divDate_and_fore": [
+      "2018-05-28",
+      1.0
+    ],
+    "baostock_query_adjust_factor_rows_20101201_to_20200827": 1,
+    "bs_preclose_over_prev_close_ratio": 0.7688243064729194,
+    "bs_raw_20180525_close": "7.5700",
+    "bs_raw_20180528_close": "5.7800",
+    "bs_raw_20180528_preclose": "5.8200",
+    "implication": "Event-only tables (both baostock query_adjust_factor and Tushare event extraction) omit the pre-first-event constant platform; step lookup with side='right'-1 yields None before first observed event. Daily factor values per trade_date avoid this gap.",
+    "tushare_adj_factor_before_after": [
+      4.9319,
+      6.4148
+    ],
+    "tushare_adj_factor_daily_history_rows": 2370,
+    "tushare_adj_factor_ratio_20180528_over_20180525": 1.3006751961718608,
+    "tushare_adj_factor_step_change_n": 1
+  },
+  "m_t_exdiv_jump_comparison_600036": {
+    "baostock_fore_after": 0.694906,
+    "baostock_fore_before": 0.672042,
+    "baostock_fore_jump_after_over_before": 1.0340216831686115,
+    "code": "sh.600036",
+    "ex_date": "2017-06-14",
+    "relative_diff_of_jump_ratios": 4.1809879680609896e-07,
+    "tushare_adj_factor_after": 4.6288,
+    "tushare_adj_factor_before": 4.4765,
+    "tushare_adj_factor_jump_after_over_before": 1.034022115492014
+  },
+  "source_raw_csv_sha256_examples": {
+    "CH3_factors_daily_202610.xlsx": "sha256:fc0f13669e35ae13e793c69bc6726c83416de5fa608f342291be39714d592dd6",
+    "bs_astock_daily_20150707.csv": "sha256:105eb5cafd570b93a537aa362dbebba5c4db4e60e07a5f40bca9b5475b397d1a",
+    "bs_stock_basic_all.csv": "sha256:f2677ab8ebca4fe2225231c522955b746068db0e584597ff71e3790bc570b8de",
+    "ts_daily_20190107.csv": "sha256:da6e72e483d4dc2bc6076e78deb9c8575670712397961d21b986db996c7720b3"
+  },
+  "ts_vs_bs_daily": {
+    "20150707": {
+      "amount_yuan_rel_diff_max": 4.511e-07,
+      "baostock_nonsuspended_rows": 2019,
+      "baostock_suspended_present_in_tushare_daily_n": 0,
+      "baostock_suspended_rows": 765,
+      "baostock_total_rows": 2784,
+      "bs_nonsusp_minus_tushare_non_bj_n": 0,
+      "close_exact_eq_n": 2019,
+      "common_hs_n": 2019,
+      "preclose_exact_eq_n": 2019,
+      "tushare_non_bj_hs_rows": 2019,
+      "tushare_non_bj_minus_bs_nonsusp_n": 0,
+      "tushare_suffix_counts": {
+        "BJ": 25,
+        "SH": 882,
+        "SZ": 1137
+      },
+      "volume_abs_diff_over_1_share_n": 63,
+      "volume_abs_diff_shares_max": 8.0
+    },
+    "20190107": {
+      "amount_yuan_rel_diff_max": 2.213e-07,
+      "baostock_nonsuspended_rows": 3555,
+      "baostock_suspended_present_in_tushare_daily_n": 0,
+      "baostock_suspended_rows": 15,
+      "baostock_total_rows": 3570,
+      "bs_nonsusp_minus_tushare_non_bj_n": 0,
+      "close_exact_eq_n": 3555,
+      "common_hs_n": 3555,
+      "preclose_exact_eq_n": 3555,
+      "tushare_non_bj_hs_rows": 3555,
+      "tushare_non_bj_minus_bs_nonsusp_n": 0,
+      "tushare_suffix_counts": {
+        "BJ": 25,
+        "SH": 1438,
+        "SZ": 2117
+      },
+      "volume_abs_diff_over_1_share_n": 7,
+      "volume_abs_diff_shares_max": 7.0
+    }
+  },
+  "tushare_adj_factor_20190107_vs_bs_nonsuspended": {
+    "baostock_nonsuspended_n": 3555,
+    "bs_nonsusp_minus_tushare_adj_n": 2,
+    "bs_nonsusp_missing_in_tushare_codes": [
+      "000043",
+      "300114"
+    ],
+    "tushare_adj_extra_sample_with_bs_tradestatus": [
+      [
+        "000029",
+        "0",
+        "0"
+      ],
+      [
+        "000987",
+        "0",
+        "0"
+      ],
+      [
+        "002323",
+        "0",
+        "0"
+      ],
+      [
+        "002680",
+        "0",
+        "0"
+      ],
+      [
+        "300028",
+        "0",
+        "0"
+      ],
+      [
+        "300080",
+        "0",
+        "0"
+      ],
+      [
+        "300481",
+        "0",
+        "0"
+      ],
+      [
+        "600030",
+        "0",
+        "0"
+      ],
+      [
+        "600145",
+        "0",
+        "0"
+      ],
+      [
+        "600485",
+        "0",
+        "0"
+      ],
+      [
+        "600732",
+        "0",
+        "0"
+      ]
+    ],
+    "tushare_adj_factor_rows": 3564,
+    "tushare_adj_minus_bs_nonsusp_n": 11
+  }
+}

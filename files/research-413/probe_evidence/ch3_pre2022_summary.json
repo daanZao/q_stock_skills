@@ -1,0 +1,40 @@
+{
+  "columns": [
+    "date",
+    "rf_dly",
+    "mktrf",
+    "SMB",
+    "VMG"
+  ],
+  "download_bytes": 170596,
+  "pre2022_date_max": "20211231",
+  "pre2022_date_min": "20000104",
+  "pre2022_rows_used": 5332,
+  "pre2022_stats": {
+    "SMB": {
+      "mean": 0.00031793,
+      "nonnull_n": 5332,
+      "std_pop": 0.00746619
+    },
+    "VMG": {
+      "mean": 0.00057333,
+      "nonnull_n": 5332,
+      "std_pop": 0.00678733
+    },
+    "mktrf": {
+      "mean": 0.00031673,
+      "nonnull_n": 5332,
+      "std_pop": 0.01594471
+    },
+    "rf_dly": {
+      "mean": 0.00010583,
+      "nonnull_n": 5332,
+      "std_pop": 2.344e-05
+    }
+  },
+  "rows_gte_20220104_dropped_before_any_stat": 1167,
+  "source_url": "https://en.mingshiim.com/static/CH3_factors_daily_202610.xlsx",
+  "unit_check": "mktrf std_pop ~0.0159 confirms decimal daily return units (not percent)",
+  "usage_boundary": "CH-3 value leg is VMG (EP-based) not classic HML; per #404 CH-3 only cross-checks corr(MKT,mktrf) and corr(SMB,SMB), never substitutes HML.",
+  "xlsx_sha256": "sha256:fc0f13669e35ae13e793c69bc6726c83416de5fa608f342291be39714d592dd6"
+}

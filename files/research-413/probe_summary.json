@@ -1,0 +1,1159 @@
+{
+  "cost_model_for_user_scaleup_decision": {
+    "baostock_raw_daily_R1_by_day_astock_daily": {
+      "caveat": "n=6 single-round evening sample; long-run upstream latency is NOT established (标待验证，不外推长期 TPS/稳定性). Executed in resumable hourly chunks outside 07:00–09:30 and 14:45–17:00 CST quiet windows.",
+      "logical_days_2800": 2800,
+      "per_day_elapsed_mean_s": 26.803,
+      "per_day_elapsed_median_s": 9.824,
+      "per_day_elapsed_samples_s": [
+        8.4428,
+        11.2056,
+        7.9289,
+        35.9024,
+        7.7481,
+        89.5916
+      ],
+      "protocol_actions_expected_base": 2810,
+      "protocol_actions_with_retry_overhead_scenario": [
+        2800,
+        4700
+      ],
+      "replaces_B2_per_stock_raw": "12,000–19,500 protocol action estimate from #410/#411 -> measured exact 100% active/delisted/suspended/isST coverage in one call per day",
+      "wall_clock_scenario_hours_for_2800_days": {
+        "at_mean_sample_pace_with_slow_retries": 20.85,
+        "at_median_sample_pace": 7.64
+      }
+    },
+    "inputs_verified_counts": {
+      "baostock_stock_basic_hs_a_distinct_codes_active_in_window": 4683,
+      "note_n_ts_codes_for_balancesheet": "balancesheet target ts_codes ~4,683–5,000 (union from daily_basic/stock_basic finalized at staging preflight; baostock stock_basic has 5,570 HS A overall incl post-2021 IPOs excluded by ipoDate<=2021-12-31)",
+      "trading_days_20100630_to_20211231": 2800,
+      "trading_days_20101222_to_20211231": 2683
+    },
+    "local_zero_upstream_already_ready": [
+      "index_daily 000905 open/close & trading calendar (20101222..20211231, <20220104 asserted): BENCH_CLOSE/BENCH_OPEN for A75/149/181/182",
+      "sw_industry_class level1 39-column matrix rule per #404 (local PG read-only; #411 verified all 341 official delisted codes present in SW dict)",
+      "local stock_daily_qfq non-PIT anchor panel (20120104..20211231 subset) for item 4 comparison & close_qfq/close_raw cross-check of m_t"
+    ],
+    "m_t_option_MA_tushare_adj_factor_daily": {
+      "alignment_with_400": "需用户确认 Tushare adj_factor 作为 #400 m_t 的实现等价源（#400 字面写的是 baostock foreAdjustFactor 列名）",
+      "per_call_elapsed_measured_s": 1.0404,
+      "precision": "4 decimal places on adj_factor; ex-div jump ratio matched baostock foreAdjustFactor to 4.18e-7 relative diff on 600036 sample; no platform gaps (daily direct value per stock)",
+      "requests": 2800,
+      "wall_clock_hours_at_0p5s_min_interval_and_measured_latency": 0.81
+    },
+    "m_t_option_MB_baostock_daily_factor_events_plus_platform_fill": {
+      "baostock_daily_factor_event_days": 2683,
+      "baostock_protocol_actions_base": 2683,
+      "daily_event_call_elapsed_samples_s": [
+        0.3738,
+        0.585,
+        0.2742
+      ],
+      "platform_gap_fill": "For dates before a stock first observed event in window, platform value filled via ratio to Tushare daily adj_factor (requires adj_factor staging too, or per-stock query_adjust_factor residual check)",
+      "wall_clock_minutes_estimate_for_events": 40.2
+    },
+    "tushare_FF3_staging": {
+      "balancesheet_measured_elapsed_s_samples": [
+        0.5261,
+        2.2885,
+        0.5678,
+        0.8063,
+        0.3255,
+        0.3355
+      ],
+      "balancesheet_requests_per_stock_est": "1 request for typical ~73–100 raw rows with recursive bisect on raw>=95 + exact full-row dedup (verified all multi-key duplicate groups byte-identical); expect avg 1.3–2.0 requests/stock after splits",
+      "balancesheet_target_codes_est": [
+        4683,
+        5000
+      ],
+      "balancesheet_total_requests_est": [
+        6500,
+        10000
+      ],
+      "daily_basic_measured_elapsed_s": 0.769,
+      "daily_basic_requests_2800_days": 2800,
+      "daily_basic_wall_clock_min_est": 35.9,
+      "scope_saving": "income/cashflow NOT needed for #413 item 2 if residualization uses #404 X_industry (39 dummies, explicitly in #413 inputs); full CNE5 X_style is NOT in #413 input list",
+      "tushare_total_requests_est_all_three": [
+        12100,
+        15600
+      ],
+      "tushare_total_wall_clock_formula_note": "Conservative scenario interval covering balancesheet splits 6.5k–12k total requests and ~0.6–1.1s effective per-request cycle (spacing 0.5s + socket latency 0.33–0.8s + parquet write). Excludes m_t if Tushare adj_factor (~2.8k requests / ~0.8–1.0h) added on top; combined Tushare wall-clock for FF3 + adj_factor m_t ~3.3–5.5h serial.",
+      "tushare_total_wall_clock_hours_serial_est": [
+        2.5,
+        4.5
+      ]
+    }
+  },
+  "evidence_files_count": 10,
+  "evidence_files_sha256": {
+    "baostock_probe_staging_manifest.json": "sha256:aff8ae3399db7f82aac1440d2e6aecebd0bb63e3392cce5ad689e600aa8253a2",
+    "c1_filter_and_bs_extra.json": "sha256:b44296cc3eb3d257382d3863f0c407de6aade2a4235b7c815fc4df10c1715ae7",
+    "ch3_pre2022_summary.json": "sha256:36077f137f0a407d9eec748d1e54087f3099bb45a2f950ddedc83bb34bab2d60",
+    "cross_source_checks.json": "sha256:1fc5fa41f75c6e3e9f874c6a996cd12609a3683f2b1413866ded0b0304142e3a",
+    "probe_adj_factor_600069_supplement.json": "sha256:a6e590071e46a8b47cdc4cffe79f96ae1f70fcd99c5c1a44e02188beb8a41a64",
+    "probe_baostock_results_run1.json": "sha256:94e5c0dd5cccd263e2bf8c23543f5ef2bb4293f09b1dd4da8ea9a1333072b2f8",
+    "probe_baostock_results_run2.json": "sha256:b443fbc492c1cf7807b26c39942f5433b1ec7c7245030f3bb711c0d53786cb76",
+    "probe_public_rf_ch3.json": "sha256:9f3ad55ac717dc7d6d3c7546f34f066fe76ae0f56e741ba35c1a128042b00430",
+    "probe_tushare_results.json": "sha256:64305cbd5d6e91a33641123df9046d666c115cc6ddfc74eae589bab65c686979",
+    "v6_benchmark_and_universe_preview.json": "sha256:5c74ef63a58bffb7c13c31d860dc528705ca0b52cffa10a0b175948c3f650eed"
+  },
+  "frozen_decision_json_sha256": "sha256:224ab6745702a149cd6285c896d821d32877994127b2852e979a62117ea44830",
+  "frozen_formula_set_hash": "sha256:9c7ff72b8d09c61914092e32750ae2f732138dbcc35fbf0cd5519a8b9eae9682",
+  "frozen_formula_version": "gtja191_v1",
+  "frozen_op_semantics_version": "ops_v1",
+  "holdout_policy": {
+    "holdout_rows_read_or_used_in_market_series": 0,
+    "holdout_start": "2022-01-04",
+    "pg_ddl_count": 0,
+    "pg_write_rows": 0
+  },
+  "issue": 413,
+  "key_probe_results": {
+    "alpha149_C1_and_min_valid_preview_local_pg_only": {
+      "bs_default_vs_limit1000_byte_identical": true,
+      "c1_first_date_cumulative_down_pairs_reaches": {
+        "108": "20111111",
+        "126": "20111220",
+        "95": "20110928"
+      },
+      "note": "000905 close < prev close from history_start=2010-12-22, PG index_daily read-only; C1 accumulates from history_start and never falls below min_valid once reached."
+    },
+    "astock_daily_6days": [
+      {
+        "adjustflag_counts": {
+          "3": 2032
+        },
+        "date": "20101222",
+        "distinct_codes": 2032,
+        "fields": [
+          "date",
+          "code",
+          "open",
+          "high",
+          "low",
+          "close",
+          "preclose",
+          "volume",
+          "amount",
+          "adjustflag",
+          "turn",
+          "tradestatus",
+          "pctChg",
+          "peTTM",
+          "pbMRQ",
+          "psTTM",
+          "pcfNcfTTM",
+          "isST"
+        ],
+        "hs_a_prefix_codes": 2032,
+        "isST_1_rows": 170,
+        "official_delisted_active_expected": 202,
+        "official_delisted_present_in_daily": 202,
+        "ok": true,
+        "probe_delisted_samples_present": {
+          "sh.600069": true,
+          "sz.000018": true,
+          "sz.000024": true
+        },
+        "rows": 2032,
+        "stock_basic_active_expected_count": 2032,
+        "stock_basic_active_missing_in_daily_count": 0,
+        "suspended_tradestatus0_rows": 102,
+        "vwap_amount_div_volume_containment_rate": 1.0,
+        "vwap_containment_denom": 1930
+      },
+      {
+        "adjustflag_counts": {
+          "3": 2736
+        },
+        "date": "20150608",
+        "distinct_codes": 2736,
+        "fields": [
+          "date",
+          "code",
+          "open",
+          "high",
+          "low",
+          "close",
+          "preclose",
+          "volume",
+          "amount",
+          "adjustflag",
+          "turn",
+          "tradestatus",
+          "pctChg",
+          "peTTM",
+          "pbMRQ",
+          "psTTM",
+          "pcfNcfTTM",
+          "isST"
+        ],
+        "hs_a_prefix_codes": 2736,
+        "isST_1_rows": 55,
+        "official_delisted_active_expected": 231,
+        "official_delisted_present_in_daily": 231,
+        "ok": true,
+        "probe_delisted_samples_present": {
+          "sh.600069": true,
+          "sz.000018": true,
+          "sz.000024": true
+        },
+        "rows": 2736,
+        "stock_basic_active_expected_count": 2736,
+        "stock_basic_active_missing_in_daily_count": 0,
+        "suspended_tradestatus0_rows": 435,
+        "vwap_amount_div_volume_containment_rate": 1.0,
+        "vwap_containment_denom": 2301
+      },
+      {
+        "adjustflag_counts": {
+          "3": 2784
+        },
+        "date": "20150707",
+        "distinct_codes": 2784,
+        "fields": [
+          "date",
+          "code",
+          "open",
+          "high",
+          "low",
+          "close",
+          "preclose",
+          "volume",
+          "amount",
+          "adjustflag",
+          "turn",
+          "tradestatus",
+          "pctChg",
+          "peTTM",
+          "pbMRQ",
+          "psTTM",
+          "pcfNcfTTM",
+          "isST"
+        ],
+        "hs_a_prefix_codes": 2784,
+        "isST_1_rows": 55,
+        "official_delisted_active_expected": 233,
+        "official_delisted_present_in_daily": 233,
+        "ok": true,
+        "probe_delisted_samples_present": {
+          "sh.600069": true,
+          "sz.000018": true,
+          "sz.000024": true
+        },
+        "rows": 2784,
+        "stock_basic_active_expected_count": 2784,
+        "stock_basic_active_missing_in_daily_count": 0,
+        "suspended_tradestatus0_rows": 765,
+        "vwap_amount_div_volume_containment_rate": 1.0,
+        "vwap_containment_denom": 2019
+      },
+      {
+        "adjustflag_counts": {
+          "3": 3261
+        },
+        "date": "20170614",
+        "distinct_codes": 3261,
+        "fields": [
+          "date",
+          "code",
+          "open",
+          "high",
+          "low",
+          "close",
+          "preclose",
+          "volume",
+          "amount",
+          "adjustflag",
+          "turn",
+          "tradestatus",
+          "pctChg",
+          "peTTM",
+          "pbMRQ",
+          "psTTM",
+          "pcfNcfTTM",
+          "isST"
+        ],
+        "hs_a_prefix_codes": 3261,
+        "isST_1_rows": 74,
+        "official_delisted_active_expected": 236,
+        "official_delisted_present_in_daily": 236,
+        "ok": true,
+        "probe_delisted_samples_present": {
+          "sh.600069": true,
+          "sz.000018": true,
+          "sz.000024": false
+        },
+        "rows": 3261,
+        "stock_basic_active_expected_count": 3261,
+        "stock_basic_active_missing_in_daily_count": 0,
+        "suspended_tradestatus0_rows": 265,
+        "vwap_amount_div_volume_containment_rate": 1.0,
+        "vwap_containment_denom": 2996
+      },
+      {
+        "adjustflag_counts": {
+          "3": 3570
+        },
+        "date": "20190107",
+        "distinct_codes": 3570,
+        "fields": [
+          "date",
+          "code",
+          "open",
+          "high",
+          "low",
+          "close",
+          "preclose",
+          "volume",
+          "amount",
+          "adjustflag",
+          "turn",
+          "tradestatus",
+          "pctChg",
+          "peTTM",
+          "pbMRQ",
+          "psTTM",
+          "pcfNcfTTM",
+          "isST"
+        ],
+        "hs_a_prefix_codes": 3570,
+        "isST_1_rows": 85,
+        "official_delisted_active_expected": 233,
+        "official_delisted_present_in_daily": 233,
+        "ok": true,
+        "probe_delisted_samples_present": {
+          "sh.600069": true,
+          "sz.000018": true,
+          "sz.000024": false
+        },
+        "rows": 3570,
+        "stock_basic_active_expected_count": 3570,
+        "stock_basic_active_missing_in_daily_count": 0,
+        "suspended_tradestatus0_rows": 15,
+        "vwap_amount_div_volume_containment_rate": 1.0,
+        "vwap_containment_denom": 3555
+      },
+      {
+        "adjustflag_counts": {
+          "3": 4604
+        },
+        "date": "20211231",
+        "distinct_codes": 4604,
+        "fields": [
+          "date",
+          "code",
+          "open",
+          "high",
+          "low",
+          "close",
+          "preclose",
+          "volume",
+          "amount",
+          "adjustflag",
+          "turn",
+          "tradestatus",
+          "pctChg",
+          "peTTM",
+          "pbMRQ",
+          "psTTM",
+          "pcfNcfTTM",
+          "isST"
+        ],
+        "hs_a_prefix_codes": 4604,
+        "isST_1_rows": 181,
+        "official_delisted_active_expected": 192,
+        "official_delisted_present_in_daily": 192,
+        "ok": true,
+        "probe_delisted_samples_present": {
+          "sh.600069": false,
+          "sz.000018": false,
+          "sz.000024": false
+        },
+        "rows": 4604,
+        "stock_basic_active_expected_count": 4604,
+        "stock_basic_active_missing_in_daily_count": 0,
+        "suspended_tradestatus0_rows": 12,
+        "vwap_amount_div_volume_containment_rate": 1.0,
+        "vwap_containment_denom": 4592
+      }
+    ],
+    "ch3_pre2022_summary": {
+      "columns": [
+        "date",
+        "rf_dly",
+        "mktrf",
+        "SMB",
+        "VMG"
+      ],
+      "download_bytes": 170596,
+      "pre2022_date_max": "20211231",
+      "pre2022_date_min": "20000104",
+      "pre2022_rows_used": 5332,
+      "pre2022_stats": {
+        "SMB": {
+          "mean": 0.00031793,
+          "nonnull_n": 5332,
+          "std_pop": 0.00746619
+        },
+        "VMG": {
+          "mean": 0.00057333,
+          "nonnull_n": 5332,
+          "std_pop": 0.00678733
+        },
+        "mktrf": {
+          "mean": 0.00031673,
+          "nonnull_n": 5332,
+          "std_pop": 0.01594471
+        },
+        "rf_dly": {
+          "mean": 0.00010583,
+          "nonnull_n": 5332,
+          "std_pop": 2.344e-05
+        }
+      },
+      "rows_gte_20220104_dropped_before_any_stat": 1167,
+      "source_url": "https://en.mingshiim.com/static/CH3_factors_daily_202610.xlsx",
+      "unit_check": "mktrf std_pop ~0.0159 confirms decimal daily return units (not percent)",
+      "usage_boundary": "CH-3 value leg is VMG (EP-based) not classic HML; per #404 CH-3 only cross-checks corr(MKT,mktrf) and corr(SMB,SMB), never substitutes HML.",
+      "xlsx_sha256": "sha256:fc0f13669e35ae13e793c69bc6726c83416de5fa608f342291be39714d592dd6"
+    },
+    "cross_source_checks": {
+      "balancesheet_duplicate_rows_lossless_dedup_check": {
+        "ts_bs_default_wide_000001.csv": {
+          "distinct_full_row_tuples_n": 48,
+          "multi_groups_all_byte_identical_rows_n": 25,
+          "multi_key_groups_n": 25,
+          "raw_rows": 73
+        },
+        "ts_bs_delisted_000018.csv": {
+          "distinct_full_row_tuples_n": 48,
+          "multi_groups_all_byte_identical_rows_n": 24,
+          "multi_key_groups_n": 24,
+          "raw_rows": 72
+        },
+        "ts_bs_report_type1_wide_600519.csv": {
+          "distinct_full_row_tuples_n": 52,
+          "multi_groups_all_byte_identical_rows_n": 27,
+          "multi_key_groups_n": 27,
+          "raw_rows": 79
+        }
+      },
+      "baostock_daily_vs_pg_stock_daily_qfq_readonly": {
+        "20150608": {
+          "amount_wan_rel_diff_max": 0.0,
+          "bs_isST1_n": 55,
+          "common_codes_with_bs": 2503,
+          "isst_boolean_agree_n": 2503,
+          "isst_boolean_agree_rate": 1.0,
+          "pg_is_st1_n": 42,
+          "pg_qfq_rows": 2503,
+          "volume_shares_exact_match_n": 2503
+        },
+        "20150707": {
+          "amount_wan_rel_diff_max": 0.0,
+          "bs_isST1_n": 55,
+          "common_codes_with_bs": 2549,
+          "isst_boolean_agree_n": 2549,
+          "isst_boolean_agree_rate": 1.0,
+          "pg_is_st1_n": 42,
+          "pg_qfq_rows": 2549,
+          "volume_shares_exact_match_n": 2549
+        },
+        "20170614": {
+          "amount_wan_rel_diff_max": 0.0,
+          "bs_isST1_n": 74,
+          "common_codes_with_bs": 3023,
+          "isst_boolean_agree_n": 3023,
+          "isst_boolean_agree_rate": 1.0,
+          "pg_is_st1_n": 50,
+          "pg_qfq_rows": 3023,
+          "volume_shares_exact_match_n": 3023
+        },
+        "20190107": {
+          "amount_wan_rel_diff_max": 0.0,
+          "bs_isST1_n": 85,
+          "common_codes_with_bs": 3336,
+          "isst_boolean_agree_n": 3336,
+          "isst_boolean_agree_rate": 1.0,
+          "pg_is_st1_n": 54,
+          "pg_qfq_rows": 3336,
+          "volume_shares_exact_match_n": 3336
+        },
+        "20211231": {
+          "amount_wan_rel_diff_max": 0.0,
+          "bs_isST1_n": 181,
+          "common_codes_with_bs": 4413,
+          "isst_boolean_agree_n": 4413,
+          "isst_boolean_agree_rate": 1.0,
+          "pg_is_st1_n": 103,
+          "pg_qfq_rows": 4413,
+          "volume_shares_exact_match_n": 4413
+        }
+      },
+      "daily_basic_20101222_vs_bs": {
+        "bs_nonsuspended_rows": 1930,
+        "close_exact_equal_n": 1930,
+        "code_set_diff_bs_nonsusp_minus_tushare": 0,
+        "code_set_diff_tushare_minus_bs_nonsusp": 0,
+        "rows": 1930,
+        "total_mv_null_or_nonpositive_n": 0
+      },
+      "delisted_600069_factor_platform_gap_evidence": {
+        "baostock_factor_row_divDate_and_fore": [
+          "2018-05-28",
+          1.0
+        ],
+        "baostock_query_adjust_factor_rows_20101201_to_20200827": 1,
+        "bs_preclose_over_prev_close_ratio": 0.7688243064729194,
+        "bs_raw_20180525_close": "7.5700",
+        "bs_raw_20180528_close": "5.7800",
+        "bs_raw_20180528_preclose": "5.8200",
+        "implication": "Event-only tables (both baostock query_adjust_factor and Tushare event extraction) omit the pre-first-event constant platform; step lookup with side='right'-1 yields None before first observed event. Daily factor values per trade_date avoid this gap.",
+        "tushare_adj_factor_before_after": [
+          4.9319,
+          6.4148
+        ],
+        "tushare_adj_factor_daily_history_rows": 2370,
+        "tushare_adj_factor_ratio_20180528_over_20180525": 1.3006751961718608,
+        "tushare_adj_factor_step_change_n": 1
+      },
+      "m_t_exdiv_jump_comparison_600036": {
+        "baostock_fore_after": 0.694906,
+        "baostock_fore_before": 0.672042,
+        "baostock_fore_jump_after_over_before": 1.0340216831686115,
+        "code": "sh.600036",
+        "ex_date": "2017-06-14",
+        "relative_diff_of_jump_ratios": 4.1809879680609896e-07,
+        "tushare_adj_factor_after": 4.6288,
+        "tushare_adj_factor_before": 4.4765,
+        "tushare_adj_factor_jump_after_over_before": 1.034022115492014
+      },
+      "source_raw_csv_sha256_examples": {
+        "CH3_factors_daily_202610.xlsx": "sha256:fc0f13669e35ae13e793c69bc6726c83416de5fa608f342291be39714d592dd6",
+        "bs_astock_daily_20150707.csv": "sha256:105eb5cafd570b93a537aa362dbebba5c4db4e60e07a5f40bca9b5475b397d1a",
+        "bs_stock_basic_all.csv": "sha256:f2677ab8ebca4fe2225231c522955b746068db0e584597ff71e3790bc570b8de",
+        "ts_daily_20190107.csv": "sha256:da6e72e483d4dc2bc6076e78deb9c8575670712397961d21b986db996c7720b3"
+      },
+      "ts_vs_bs_daily": {
+        "20150707": {
+          "amount_yuan_rel_diff_max": 4.511e-07,
+          "baostock_nonsuspended_rows": 2019,
+          "baostock_suspended_present_in_tushare_daily_n": 0,
+          "baostock_suspended_rows": 765,
+          "baostock_total_rows": 2784,
+          "bs_nonsusp_minus_tushare_non_bj_n": 0,
+          "close_exact_eq_n": 2019,
+          "common_hs_n": 2019,
+          "preclose_exact_eq_n": 2019,
+          "tushare_non_bj_hs_rows": 2019,
+          "tushare_non_bj_minus_bs_nonsusp_n": 0,
+          "tushare_suffix_counts": {
+            "BJ": 25,
+            "SH": 882,
+            "SZ": 1137
+          },
+          "volume_abs_diff_over_1_share_n": 63,
+          "volume_abs_diff_shares_max": 8.0
+        },
+        "20190107": {
+          "amount_yuan_rel_diff_max": 2.213e-07,
+          "baostock_nonsuspended_rows": 3555,
+          "baostock_suspended_present_in_tushare_daily_n": 0,
+          "baostock_suspended_rows": 15,
+          "baostock_total_rows": 3570,
+          "bs_nonsusp_minus_tushare_non_bj_n": 0,
+          "close_exact_eq_n": 3555,
+          "common_hs_n": 3555,
+          "preclose_exact_eq_n": 3555,
+          "tushare_non_bj_hs_rows": 3555,
+          "tushare_non_bj_minus_bs_nonsusp_n": 0,
+          "tushare_suffix_counts": {
+            "BJ": 25,
+            "SH": 1438,
+            "SZ": 2117
+          },
+          "volume_abs_diff_over_1_share_n": 7,
+          "volume_abs_diff_shares_max": 7.0
+        }
+      },
+      "tushare_adj_factor_20190107_vs_bs_nonsuspended": {
+        "baostock_nonsuspended_n": 3555,
+        "bs_nonsusp_minus_tushare_adj_n": 2,
+        "bs_nonsusp_missing_in_tushare_codes": [
+          "000043",
+          "300114"
+        ],
+        "tushare_adj_extra_sample_with_bs_tradestatus": [
+          [
+            "000029",
+            "0",
+            "0"
+          ],
+          [
+            "000987",
+            "0",
+            "0"
+          ],
+          [
+            "002323",
+            "0",
+            "0"
+          ],
+          [
+            "002680",
+            "0",
+            "0"
+          ],
+          [
+            "300028",
+            "0",
+            "0"
+          ],
+          [
+            "300080",
+            "0",
+            "0"
+          ],
+          [
+            "300481",
+            "0",
+            "0"
+          ],
+          [
+            "600030",
+            "0",
+            "0"
+          ],
+          [
+            "600145",
+            "0",
+            "0"
+          ],
+          [
+            "600485",
+            "0",
+            "0"
+          ],
+          [
+            "600732",
+            "0",
+            "0"
+          ]
+        ],
+        "tushare_adj_factor_rows": 3564,
+        "tushare_adj_minus_bs_nonsusp_n": 11
+      }
+    },
+    "daily_adjust_factor_3days": [
+      {
+        "date": "20170614",
+        "distinct_codes": 51,
+        "dividOperateDate_max": "2017-06-14",
+        "dividOperateDate_min": "2017-06-14",
+        "fields": [
+          "code",
+          "dividOperateDate",
+          "foreAdjustFactor",
+          "backAdjustFactor",
+          "adjustFacto"
+        ],
+        "foreAdjustFactor_nonempty_rows": 51,
+        "ok": true,
+        "rows": 51,
+        "rows_dividOperateDate_eq_query_date": 51,
+        "sh600036_exact_match_ref415": true,
+        "sh600036_ref415_query_adjust_factor_fore": "0.694906",
+        "sh600036_row": {
+          "adjustFacto": "3.990331",
+          "backAdjustFactor": "3.990331",
+          "code": "sh.600036",
+          "dividOperateDate": "2017-06-14",
+          "foreAdjustFactor": "0.694906"
+        }
+      },
+      {
+        "date": "20180712",
+        "distinct_codes": 51,
+        "dividOperateDate_max": "2018-07-12",
+        "dividOperateDate_min": "2018-07-12",
+        "fields": [
+          "code",
+          "dividOperateDate",
+          "foreAdjustFactor",
+          "backAdjustFactor",
+          "adjustFacto"
+        ],
+        "foreAdjustFactor_nonempty_rows": 51,
+        "ok": true,
+        "rows": 51,
+        "rows_dividOperateDate_eq_query_date": 51,
+        "sh600036_exact_match_ref415": true,
+        "sh600036_ref415_query_adjust_factor_fore": "0.717566",
+        "sh600036_row": {
+          "adjustFacto": "4.120450",
+          "backAdjustFactor": "4.120450",
+          "code": "sh.600036",
+          "dividOperateDate": "2018-07-12",
+          "foreAdjustFactor": "0.717566"
+        }
+      },
+      {
+        "date": "20190107",
+        "distinct_codes": 1,
+        "dividOperateDate_max": "2019-01-07",
+        "dividOperateDate_min": "2019-01-07",
+        "fields": [
+          "code",
+          "dividOperateDate",
+          "foreAdjustFactor",
+          "backAdjustFactor",
+          "adjustFacto"
+        ],
+        "foreAdjustFactor_nonempty_rows": 1,
+        "ok": true,
+        "rows": 1,
+        "rows_dividOperateDate_eq_query_date": 1,
+        "sh600036_exact_match_ref415": null,
+        "sh600036_ref415_query_adjust_factor_fore": null,
+        "sh600036_row": null
+      }
+    ],
+    "delisted_per_stock_3samples": [
+      {
+        "factor": {
+          "first_div_date": "2013-06-24",
+          "foreAdjustFactor_max": 1.0,
+          "foreAdjustFactor_min": 0.257693,
+          "last_div_date": "2019-07-19",
+          "ok": true,
+          "pages": 1,
+          "rows": 6
+        },
+        "raw14": {
+          "bs_code": "sz.000018",
+          "end": "20200106",
+          "first_date": "2010-12-01",
+          "isST_1_rows": 931,
+          "isST_nonempty_rows": 2215,
+          "last_date": "2020-01-06",
+          "last_trade_ref": "2020-01-06",
+          "name": "神城A退",
+          "ok": true,
+          "pages": 2,
+          "preclose_nonempty_rows": 2215,
+          "rows": 2215,
+          "start": "20101201",
+          "tradestatus0_rows": 134
+        }
+      },
+      {
+        "factor": {
+          "first_div_date": "2018-05-28",
+          "foreAdjustFactor_max": 1.0,
+          "foreAdjustFactor_min": 1.0,
+          "last_div_date": "2018-05-28",
+          "ok": true,
+          "pages": 1,
+          "rows": 1
+        },
+        "raw14": {
+          "bs_code": "sh.600069",
+          "end": "20200827",
+          "first_date": "2010-12-01",
+          "isST_1_rows": 299,
+          "isST_nonempty_rows": 2371,
+          "last_date": "2020-08-27",
+          "last_trade_ref": "2020-08-27",
+          "name": "退市银鸽",
+          "ok": true,
+          "pages": 2,
+          "preclose_nonempty_rows": 2371,
+          "rows": 2371,
+          "start": "20101201",
+          "tradestatus0_rows": 154
+        }
+      },
+      {
+        "factor": {
+          "first_div_date": "2011-06-03",
+          "foreAdjustFactor_max": 1.0,
+          "foreAdjustFactor_min": 0.629875,
+          "last_div_date": "2015-05-22",
+          "ok": true,
+          "pages": 1,
+          "rows": 5
+        },
+        "raw14": {
+          "bs_code": "sz.000024",
+          "end": "20151229",
+          "first_date": "2010-12-01",
+          "isST_1_rows": 0,
+          "isST_nonempty_rows": 1235,
+          "last_date": "2015-12-29",
+          "last_trade_ref": "2015-12-29",
+          "name": "招商地产",
+          "ok": true,
+          "pages": 1,
+          "preclose_nonempty_rows": 1235,
+          "rows": 1235,
+          "start": "20101201",
+          "tradestatus0_rows": 176
+        }
+      }
+    ],
+    "stock_basic": {
+      "hs_a_delisted_with_ipo_out": 345,
+      "hs_a_share_count": 5570,
+      "hs_a_status_counts": {
+        "0": 345,
+        "1": 5225
+      },
+      "official_delisted_crosscheck": {
+        "found_in_baostock_a_basic": 341,
+        "missing_codes_sample": [],
+        "official_341_count": 341,
+        "outdate_equals_official_delist_date_n": 318
+      },
+      "total_rows": 9088,
+      "type_counts": {
+        "1": 5570,
+        "2": 596,
+        "4": 1153,
+        "5": 1769
+      }
+    },
+    "tushare_probe_summaries": {
+      "adj_factor_20190107": {
+        "adj_factor_nonnull_n": 3564,
+        "csv_file": "ts_adj_factor_20190107.csv",
+        "distinct_codes": 3564,
+        "fields": [
+          "ts_code",
+          "trade_date",
+          "adj_factor"
+        ],
+        "has_000018_SZ": true,
+        "rows": 3564,
+        "trade_date_max": "20190107",
+        "trade_date_min": "20190107"
+      },
+      "adj_factor_600036_exdiv": {
+        "adj_factor_nonnull_n": 6,
+        "csv_file": "ts_adj_factor_600036_exdiv.csv",
+        "distinct_codes": 1,
+        "fields": [
+          "ts_code",
+          "trade_date",
+          "adj_factor"
+        ],
+        "has_000018_SZ": false,
+        "rows": 6,
+        "trade_date_max": "20170616",
+        "trade_date_min": "20170609"
+      },
+      "bs_default_wide_000001": {
+        "csv_file": "ts_bs_default_wide_000001.csv",
+        "end_date_max": "20210930",
+        "end_date_min": "20091231",
+        "f_ann_date_max": "20211021",
+        "f_ann_date_min": "20100312",
+        "fields": [
+          "ts_code",
+          "end_date",
+          "ann_date",
+          "f_ann_date",
+          "report_type",
+          "comp_type",
+          "total_ncl",
+          "total_liab",
+          "total_assets",
+          "total_hldr_eqy_exc_min_int",
+          "oth_eqt_tools",
+          "total_share"
+        ],
+        "report_type_counts": {
+          "1": 73
+        },
+        "rows": 73
+      },
+      "bs_delisted_000018": {
+        "csv_file": "ts_bs_delisted_000018.csv",
+        "end_date_max": "20200930",
+        "end_date_min": "20081231",
+        "f_ann_date_max": "20201031",
+        "f_ann_date_min": "20090423",
+        "fields": [
+          "ts_code",
+          "end_date",
+          "ann_date",
+          "f_ann_date",
+          "report_type",
+          "comp_type",
+          "total_ncl",
+          "total_liab",
+          "total_assets",
+          "total_hldr_eqy_exc_min_int",
+          "oth_eqt_tools",
+          "total_share"
+        ],
+        "report_type_counts": {
+          "1": 72
+        },
+        "rows": 72
+      },
+      "bs_limit1000_000001": {
+        "csv_file": "ts_bs_limit1000_000001.csv",
+        "end_date_max": "20210930",
+        "end_date_min": "20091231",
+        "f_ann_date_max": "20211021",
+        "f_ann_date_min": "20100312",
+        "fields": [
+          "ts_code",
+          "end_date",
+          "ann_date",
+          "f_ann_date",
+          "report_type",
+          "comp_type",
+          "total_ncl",
+          "total_liab",
+          "total_assets",
+          "total_hldr_eqy_exc_min_int",
+          "oth_eqt_tools",
+          "total_share"
+        ],
+        "new_vs_default_key_n": 0,
+        "overlap_with_default_key_n": 48,
+        "report_type_counts": {
+          "1": 73
+        },
+        "rows": 73
+      },
+      "bs_offset100_000001": {
+        "csv_file": "ts_bs_offset100_000001.csv",
+        "fields": [
+          "ts_code",
+          "end_date",
+          "ann_date",
+          "f_ann_date",
+          "report_type",
+          "comp_type",
+          "total_ncl",
+          "total_liab",
+          "total_assets",
+          "total_hldr_eqy_exc_min_int",
+          "oth_eqt_tools",
+          "total_share"
+        ],
+        "new_vs_default_key_n": 0,
+        "overlap_with_default_key_n": 0,
+        "rows": 0
+      },
+      "bs_period_param_600519": {
+        "csv_file": "ts_bs_period_param_600519.csv",
+        "end_date_max": "20091231",
+        "end_date_min": "20091231",
+        "f_ann_date_max": "20100402",
+        "f_ann_date_min": "20100402",
+        "fields": [
+          "ts_code",
+          "end_date",
+          "ann_date",
+          "f_ann_date",
+          "report_type",
+          "comp_type",
+          "total_ncl",
+          "total_liab",
+          "total_assets",
+          "total_hldr_eqy_exc_min_int",
+          "oth_eqt_tools",
+          "total_share"
+        ],
+        "report_type_counts": {
+          "1": 2
+        },
+        "rows": 2
+      },
+      "bs_report_type1_wide_600519": {
+        "csv_file": "ts_bs_report_type1_wide_600519.csv",
+        "end_date_max": "20210930",
+        "end_date_min": "20081231",
+        "f_ann_date_max": "20211023",
+        "f_ann_date_min": "20090325",
+        "fields": [
+          "ts_code",
+          "end_date",
+          "ann_date",
+          "f_ann_date",
+          "report_type",
+          "comp_type",
+          "total_ncl",
+          "total_liab",
+          "total_assets",
+          "total_hldr_eqy_exc_min_int",
+          "oth_eqt_tools",
+          "total_share"
+        ],
+        "report_type_counts": {
+          "1": 79
+        },
+        "rows": 79
+      },
+      "daily_20150707": {
+        "csv_file": "ts_daily_20150707.csv",
+        "distinct_codes": 2044,
+        "fields": [
+          "ts_code",
+          "trade_date",
+          "open",
+          "high",
+          "low",
+          "close",
+          "pre_close",
+          "pct_chg",
+          "vol",
+          "amount"
+        ],
+        "has_000018_SZ": true,
+        "rows": 2044,
+        "trade_date_max": "20150707",
+        "trade_date_min": "20150707",
+        "tushare_vwap_containment_rate": 1.0
+      },
+      "daily_20190107": {
+        "csv_file": "ts_daily_20190107.csv",
+        "distinct_codes": 3580,
+        "fields": [
+          "ts_code",
+          "trade_date",
+          "open",
+          "high",
+          "low",
+          "close",
+          "pre_close",
+          "pct_chg",
+          "vol",
+          "amount"
+        ],
+        "has_000018_SZ": true,
+        "rows": 3580,
+        "trade_date_max": "20190107",
+        "trade_date_min": "20190107",
+        "tushare_vwap_containment_rate": 1.0
+      },
+      "daily_basic_20101222": {
+        "csv_file": "ts_daily_basic_20101222.csv",
+        "distinct_codes": 1930,
+        "fields": [
+          "ts_code",
+          "trade_date",
+          "close",
+          "total_mv",
+          "total_share"
+        ],
+        "rows": 1930,
+        "trade_date_max": "20101222",
+        "trade_date_min": "20101222"
+      },
+      "delisted_stock_basic": {
+        "csv_file": "ts_delisted_stock_basic.csv",
+        "fields": [
+          "ts_code",
+          "symbol",
+          "name",
+          "market",
+          "list_status",
+          "list_date",
+          "delist_date"
+        ],
+        "rows": 347
+      }
+    },
+    "v6_benchmark_000905_preview_local_pg_only": {
+      "benchmark_000905_down_day_stats": [
+        {
+          "binomial_formula_prob_at_empirical_p_minvalid126": 0.1173,
+          "binomial_prob_at_p_minvalid108": 0.861279,
+          "down_run_max": 8,
+          "down_run_mean": 1.853,
+          "down_runs_count": 667,
+          "independent_geometric_expected_mean_run_len_1_over_1_minus_p": 1.854,
+          "label": "stage_start_20101222_to_20211231",
+          "lag1_down_indicator_autocorr": -0.00022,
+          "lag1_ret_autocorr": 0.06395,
+          "n_ret_days": 2683,
+          "p_down": 0.460678,
+          "p_up_nonnegative": 0.539322,
+          "rolling252_slot_prob_pairs_ge126_empirical": 0.244655
+        },
+        {
+          "binomial_formula_prob_at_empirical_p_minvalid126": 0.033864,
+          "binomial_prob_at_p_minvalid108": 0.673832,
+          "down_run_max": 7,
+          "down_run_mean": 1.824,
+          "down_runs_count": 312,
+          "independent_geometric_expected_mean_run_len_1_over_1_minus_p": 1.788,
+          "label": "dev_repro_20120104_20170428",
+          "lag1_down_indicator_autocorr": 0.02033,
+          "lag1_ret_autocorr": 0.08894,
+          "n_ret_days": 1291,
+          "p_down": 0.440744,
+          "p_up_nonnegative": 0.559256,
+          "rolling252_slot_prob_pairs_ge126_empirical": 0.068269
+        },
+        {
+          "binomial_formula_prob_at_empirical_p_minvalid126": 0.180452,
+          "binomial_prob_at_p_minvalid108": 0.913097,
+          "down_run_max": 7,
+          "down_run_mean": 1.789,
+          "down_runs_count": 299,
+          "independent_geometric_expected_mean_run_len_1_over_1_minus_p": 1.884,
+          "label": "selection_20170502_20211231",
+          "lag1_down_indicator_autocorr": -0.05391,
+          "lag1_ret_autocorr": -0.00076,
+          "n_ret_days": 1140,
+          "p_down": 0.469298,
+          "p_up_nonnegative": 0.530702,
+          "rolling252_slot_prob_pairs_ge126_empirical": 0.305962
+        }
+      ],
+      "hs_a_distinct_codes_active_in_staging_window": 4683,
+      "max_return_date_used": "20211231"
+    }
+  },
+  "parent_map": 394,
+  "scale_up_executed": false,
+  "schema_version": 1,
+  "selfcheck": {
+    "result": "ALL OFFLINE SELFCHECKS PASSED",
+    "script": "files/research-413/selfcheck_staging.py",
+    "tests_count": 4
+  },
+  "stage": "controlled_small_probes_before_scale_up",
+  "ticket_closed": false,
+  "upstream_budget_usage_actual": {
+    "baostock_day_budget_total_after_probes": 41,
+    "baostock_day_budget_total_before_probes": 12,
+    "baostock_lease_runs": 2,
+    "baostock_leases_released_verified": true,
+    "baostock_probe_cap_agreed": 200,
+    "baostock_probe_total_protocol_actions": 29,
+    "baostock_run1_protocol_actions": 7,
+    "baostock_run2_protocol_actions": 22,
+    "public_non_quota_requests": {
+      "ch3_xlsx": "2 attempts: 1st failed client-side pyenv SSL CERTIFICATE_VERIFY_FAILED; 2nd via system curl HTTP200 170,596 bytes",
+      "chinabond_yield_initial": "2 GET: seg1 HTTP200 52.5s (249 treasury curve dates 2010); seg2 timed out at 45s",
+      "chinabond_yield_retry": "1 GET allowed retry for seg2 (timeout 90s) aborted when outer shell 200s budget expired; no partial file written, no leftover process; not retried again",
+      "tushare_official_doc_pages_html": "2 GET (doc_id=27 and doc_id=28 public HTML documentation, no API quota)"
+    },
+    "tushare_api_cap_agreed": 25,
+    "tushare_api_http_requests_breakdown": {
+      "probe_script_12_calls_all_code0": 12,
+      "supplement_adj_factor_600069_call_code0": 1
+    },
+    "tushare_api_http_requests_used": 13,
+    "tushare_min_start_interval_s": 0.5001
+  }
+}

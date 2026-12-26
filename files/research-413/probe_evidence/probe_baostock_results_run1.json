@@ -1,0 +1,99 @@
+{
+  "action_observer_events": 7,
+  "baostock_protocol_actions_used": 7,
+  "budget_post": {
+    "date": "2026-12-26",
+    "exhausted": false,
+    "login": 2,
+    "logout": 2,
+    "page": 4,
+    "query": 11,
+    "stop_at": 50000,
+    "total": 19,
+    "warn_at": 45000,
+    "warning": false
+  },
+  "budget_pre_total": 12,
+  "elapsed_s": 44.865,
+  "fatal_notes": [],
+  "finished_at": "2026-12-26T20:56:03.760+08:00",
+  "lease_post_leased": false,
+  "lease_post_lock_present": false,
+  "max_actions_cap": 200,
+  "ok": false,
+  "query_count_logged": 1,
+  "query_log": [
+    {
+      "budget_total_after": 18,
+      "budget_total_before": 12,
+      "elapsed_s": 44.7816,
+      "ended_at": "2026-12-26T20:56:03.678+08:00",
+      "fields": [
+        "code",
+        "code_name",
+        "ipoDate",
+        "outDate",
+        "type",
+        "status"
+      ],
+      "name": "stock_basic_all",
+      "ok": true,
+      "pages": 5,
+      "rows": 9088,
+      "shard": {
+        "completed_at": "2026-12-26T20:56:03.689+08:00",
+        "fields": [
+          "code",
+          "code_name",
+          "ipoDate",
+          "outDate",
+          "type",
+          "status"
+        ],
+        "file": "bs_stock_basic_all.csv",
+        "format": "csv",
+        "max_date": null,
+        "min_date": null,
+        "rows": 9088,
+        "sha256": "sha256:f2677ab8ebca4fe2225231c522955b746068db0e584597ff71e3790bc570b8de"
+      },
+      "started_at": "2026-12-26T20:55:18.897+08:00"
+    }
+  ],
+  "release_error": null,
+  "release_info": {
+    "budget": {
+      "date": "2026-12-26",
+      "exhausted": false,
+      "login": 2,
+      "logout": 2,
+      "page": 4,
+      "query": 11,
+      "stop_at": 50000,
+      "total": 19,
+      "warn_at": 45000,
+      "warning": false
+    },
+    "forced": false,
+    "lock": {
+      "acquired_at": "2026-12-26T20:55:18+08:00",
+      "age_seconds": 45,
+      "command": "research-413 controlled small-lease probe (1 lease)",
+      "entry": "cli",
+      "instance_id": "2a96d95c50bd379f955755712ccfb831",
+      "owner": "research-413-probe",
+      "pid": 8896,
+      "reason": "#413 user-authorized controlled small lease <=200 protocol actions",
+      "token_hash": "8f826009d7ae7f14f572d3a6f6961a6ceecae042e86f8bff8798322b34c70cb6"
+    },
+    "note": "当前实例的 baostock 租约已释放",
+    "released": true,
+    "token_removed": true
+  },
+  "reset_error": null,
+  "results": {
+    "unhandled_error": "AttributeError: 'list' object has no attribute 'get'"
+  },
+  "started_at": "2026-12-26T20:55:18.897+08:00",
+  "stop_reason": "exception: AttributeError"
+}

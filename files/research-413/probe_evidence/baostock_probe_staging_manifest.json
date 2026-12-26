@@ -1,0 +1,410 @@
+{
+  "artifact_name": "research413_baostock_controlled_probe",
+  "created_at": "2026-12-26T20:55:18.896+08:00",
+  "holdout_excluded": true,
+  "schema_version": 1,
+  "shards": {
+    "bs_a_share_basic_filtered": {
+      "completed_at": "2026-12-26T20:56:33.622+08:00",
+      "fields": [
+        "code",
+        "code_name",
+        "ipoDate",
+        "outDate",
+        "type",
+        "status"
+      ],
+      "file": "bs_a_share_basic_filtered.csv",
+      "format": "csv",
+      "max_date": null,
+      "min_date": null,
+      "rows": 5570,
+      "sha256": "sha256:be6baa28d8b401a5885024ce0560ecf063ad3bd7a2bbf61050e3901fee775de5"
+    },
+    "bs_astock_daily_20101222": {
+      "completed_at": "2026-12-26T20:56:42.080+08:00",
+      "fields": [
+        "date",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "preclose",
+        "volume",
+        "amount",
+        "adjustflag",
+        "turn",
+        "tradestatus",
+        "pctChg",
+        "peTTM",
+        "pbMRQ",
+        "psTTM",
+        "pcfNcfTTM",
+        "isST"
+      ],
+      "file": "bs_astock_daily_20101222.csv",
+      "format": "csv",
+      "max_date": "20101222",
+      "min_date": "20101222",
+      "rows": 2032,
+      "sha256": "sha256:85430d54556e4beeabe505a58330907201a7785916213add23a980d84bb3319a"
+    },
+    "bs_astock_daily_20150608": {
+      "completed_at": "2026-12-26T20:56:53.304+08:00",
+      "fields": [
+        "date",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "preclose",
+        "volume",
+        "amount",
+        "adjustflag",
+        "turn",
+        "tradestatus",
+        "pctChg",
+        "peTTM",
+        "pbMRQ",
+        "psTTM",
+        "pcfNcfTTM",
+        "isST"
+      ],
+      "file": "bs_astock_daily_20150608.csv",
+      "format": "csv",
+      "max_date": "20150608",
+      "min_date": "20150608",
+      "rows": 2736,
+      "sha256": "sha256:d18e66b4aaa05fc414701507c257d699a311e97324451ed0170b88acaa670ea1"
+    },
+    "bs_astock_daily_20150707": {
+      "completed_at": "2026-12-26T20:57:01.254+08:00",
+      "fields": [
+        "date",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "preclose",
+        "volume",
+        "amount",
+        "adjustflag",
+        "turn",
+        "tradestatus",
+        "pctChg",
+        "peTTM",
+        "pbMRQ",
+        "psTTM",
+        "pcfNcfTTM",
+        "isST"
+      ],
+      "file": "bs_astock_daily_20150707.csv",
+      "format": "csv",
+      "max_date": "20150707",
+      "min_date": "20150707",
+      "rows": 2784,
+      "sha256": "sha256:105eb5cafd570b93a537aa362dbebba5c4db4e60e07a5f40bca9b5475b397d1a"
+    },
+    "bs_astock_daily_20170614": {
+      "completed_at": "2026-12-26T20:57:37.179+08:00",
+      "fields": [
+        "date",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "preclose",
+        "volume",
+        "amount",
+        "adjustflag",
+        "turn",
+        "tradestatus",
+        "pctChg",
+        "peTTM",
+        "pbMRQ",
+        "psTTM",
+        "pcfNcfTTM",
+        "isST"
+      ],
+      "file": "bs_astock_daily_20170614.csv",
+      "format": "csv",
+      "max_date": "20170614",
+      "min_date": "20170614",
+      "rows": 3261,
+      "sha256": "sha256:8df2e3d2fcc2f69033df5165e400463b8e571e02eda41541af8baebc1841cc3b"
+    },
+    "bs_astock_daily_20190107": {
+      "completed_at": "2026-12-26T20:57:44.951+08:00",
+      "fields": [
+        "date",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "preclose",
+        "volume",
+        "amount",
+        "adjustflag",
+        "turn",
+        "tradestatus",
+        "pctChg",
+        "peTTM",
+        "pbMRQ",
+        "psTTM",
+        "pcfNcfTTM",
+        "isST"
+      ],
+      "file": "bs_astock_daily_20190107.csv",
+      "format": "csv",
+      "max_date": "20190107",
+      "min_date": "20190107",
+      "rows": 3570,
+      "sha256": "sha256:4abbcdf8a3bf91e11d960a62b0f03b8dbe5b9550d2b16cff50b5272941193a15"
+    },
+    "bs_astock_daily_20211231": {
+      "completed_at": "2026-12-26T20:59:14.570+08:00",
+      "fields": [
+        "date",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "preclose",
+        "volume",
+        "amount",
+        "adjustflag",
+        "turn",
+        "tradestatus",
+        "pctChg",
+        "peTTM",
+        "pbMRQ",
+        "psTTM",
+        "pcfNcfTTM",
+        "isST"
+      ],
+      "file": "bs_astock_daily_20211231.csv",
+      "format": "csv",
+      "max_date": "20211231",
+      "min_date": "20211231",
+      "rows": 4604,
+      "sha256": "sha256:adaf2b9a3fd17d638e12fada6b0c1daca3b4ba24aeb145f92b31c2afd3b73217"
+    },
+    "bs_daily_adj_20170614": {
+      "completed_at": "2026-12-26T20:59:14.954+08:00",
+      "fields": [
+        "code",
+        "dividOperateDate",
+        "foreAdjustFactor",
+        "backAdjustFactor",
+        "adjustFacto"
+      ],
+      "file": "bs_daily_adj_20170614.csv",
+      "format": "csv",
+      "max_date": "20170614",
+      "min_date": "20170614",
+      "rows": 51,
+      "sha256": "sha256:1b179235bc4f87fb566d6a1f021e5c509e1d0ba5ca2dc98e2c1f200e13b8dd4b"
+    },
+    "bs_daily_adj_20180712": {
+      "completed_at": "2026-12-26T20:59:15.544+08:00",
+      "fields": [
+        "code",
+        "dividOperateDate",
+        "foreAdjustFactor",
+        "backAdjustFactor",
+        "adjustFacto"
+      ],
+      "file": "bs_daily_adj_20180712.csv",
+      "format": "csv",
+      "max_date": "20180712",
+      "min_date": "20180712",
+      "rows": 51,
+      "sha256": "sha256:11f69bfe92d9a915e5fb2270f1f63ad76193e4b8773eb4ab34578842db557e96"
+    },
+    "bs_daily_adj_20190107": {
+      "completed_at": "2026-12-26T20:59:15.823+08:00",
+      "fields": [
+        "code",
+        "dividOperateDate",
+        "foreAdjustFactor",
+        "backAdjustFactor",
+        "adjustFacto"
+      ],
+      "file": "bs_daily_adj_20190107.csv",
+      "format": "csv",
+      "max_date": "20190107",
+      "min_date": "20190107",
+      "rows": 1,
+      "sha256": "sha256:4d26033b2bf50838af46283ff5d39f3f0a58fc5c7025c9fe6cf5c48404172cc6"
+    },
+    "bs_delisted_factor_sh_600069": {
+      "completed_at": "2026-12-26T20:59:35.467+08:00",
+      "fields": [
+        "code",
+        "dividOperateDate",
+        "foreAdjustFactor",
+        "backAdjustFactor",
+        "adjustFactor"
+      ],
+      "file": "bs_delisted_factor_sh_600069.csv",
+      "format": "csv",
+      "max_date": "20180528",
+      "min_date": "20180528",
+      "rows": 1,
+      "sha256": "sha256:4352e82560e685dd249f0121f45ff2cadb49adaa4f098065708f01cb9b864bba"
+    },
+    "bs_delisted_factor_sz_000018": {
+      "completed_at": "2026-12-26T20:59:27.189+08:00",
+      "fields": [
+        "code",
+        "dividOperateDate",
+        "foreAdjustFactor",
+        "backAdjustFactor",
+        "adjustFactor"
+      ],
+      "file": "bs_delisted_factor_sz_000018.csv",
+      "format": "csv",
+      "max_date": "20190719",
+      "min_date": "20130624",
+      "rows": 6,
+      "sha256": "sha256:a9f987569f2dc76cf1df764aa7de1f38a93dc2af32942ee861219690fdc1c6ca"
+    },
+    "bs_delisted_factor_sz_000024": {
+      "completed_at": "2026-12-26T20:59:38.192+08:00",
+      "fields": [
+        "code",
+        "dividOperateDate",
+        "foreAdjustFactor",
+        "backAdjustFactor",
+        "adjustFactor"
+      ],
+      "file": "bs_delisted_factor_sz_000024.csv",
+      "format": "csv",
+      "max_date": "20150522",
+      "min_date": "20110603",
+      "rows": 5,
+      "sha256": "sha256:2db2af60903a9ee434df20f3f27318f25f25b0b6d57ea15e8f2d95bfafc23b4e"
+    },
+    "bs_delisted_raw14_sh_600069": {
+      "completed_at": "2026-12-26T20:59:35.436+08:00",
+      "fields": [
+        "date",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "preclose",
+        "volume",
+        "amount",
+        "adjustflag",
+        "turn",
+        "tradestatus",
+        "pctChg",
+        "isST"
+      ],
+      "file": "bs_delisted_raw14_sh_600069.csv",
+      "format": "csv",
+      "max_date": "20200827",
+      "min_date": "20101201",
+      "rows": 2371,
+      "sha256": "sha256:d9c7a3be1549a86f412de975e129c0c82b54dc70d2f37bdef7e9a1d32779363b"
+    },
+    "bs_delisted_raw14_sz_000018": {
+      "completed_at": "2026-12-26T20:59:27.125+08:00",
+      "fields": [
+        "date",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "preclose",
+        "volume",
+        "amount",
+        "adjustflag",
+        "turn",
+        "tradestatus",
+        "pctChg",
+        "isST"
+      ],
+      "file": "bs_delisted_raw14_sz_000018.csv",
+      "format": "csv",
+      "max_date": "20200106",
+      "min_date": "20101201",
+      "rows": 2215,
+      "sha256": "sha256:a5c24f8b027f95f62f2782c3c73d6c534f6ca40402f039e94552683189487288"
+    },
+    "bs_delisted_raw14_sz_000024": {
+      "completed_at": "2026-12-26T20:59:38.147+08:00",
+      "fields": [
+        "date",
+        "code",
+        "open",
+        "high",
+        "low",
+        "close",
+        "preclose",
+        "volume",
+        "amount",
+        "adjustflag",
+        "turn",
+        "tradestatus",
+        "pctChg",
+        "isST"
+      ],
+      "file": "bs_delisted_raw14_sz_000024.csv",
+      "format": "csv",
+      "max_date": "20151229",
+      "min_date": "20101201",
+      "rows": 1235,
+      "sha256": "sha256:f93c1299ad727a6f1b0d965f62cec5fca92c3fba6b6da49a62d0a7783e79bb6e"
+    },
+    "bs_stock_basic_all": {
+      "completed_at": "2026-12-26T20:56:03.689+08:00",
+      "fields": [
+        "code",
+        "code_name",
+        "ipoDate",
+        "outDate",
+        "type",
+        "status"
+      ],
+      "file": "bs_stock_basic_all.csv",
+      "format": "csv",
+      "max_date": null,
+      "min_date": null,
+      "rows": 9088,
+      "sha256": "sha256:f2677ab8ebca4fe2225231c522955b746068db0e584597ff71e3790bc570b8de"
+    }
+  },
+  "source_params": {
+    "adj_dates": [
+      "20170614",
+      "20180712",
+      "20190107"
+    ],
+    "daily_dates": [
+      "20101222",
+      "20150608",
+      "20150707",
+      "20170614",
+      "20190107",
+      "20211231"
+    ],
+    "delisted_codes": [
+      "000018",
+      "600069",
+      "000024"
+    ],
+    "raw14_fields": "date,code,open,high,low,close,preclose,volume,amount,adjustflag,turn,tradestatus,pctChg,isST"
+  },
+  "window_end": "20211231",
+  "window_start": "20101201"
+}

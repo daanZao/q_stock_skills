@@ -1,0 +1,9 @@
+{
+  "bs_default_vs_limit1000_byte_identical": true,
+  "c1_first_date_cumulative_down_pairs_reaches": {
+    "95": "20110928",
+    "108": "20111111",
+    "126": "20111220"
+  },
+  "note": "000905 close < prev close from history_start=2010-12-22, PG index_daily read-only; C1 accumulates from history_start and never falls below min_valid once reached."
+}

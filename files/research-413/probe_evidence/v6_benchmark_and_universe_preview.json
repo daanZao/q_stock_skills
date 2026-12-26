@@ -1,0 +1,51 @@
+{
+  "benchmark_000905_down_day_stats": [
+    {
+      "label": "stage_start_20101222_to_20211231",
+      "n_ret_days": 2683,
+      "p_down": 0.460678,
+      "p_up_nonnegative": 0.539322,
+      "lag1_ret_autocorr": 0.06395,
+      "lag1_down_indicator_autocorr": -0.00022,
+      "down_runs_count": 667,
+      "down_run_max": 8,
+      "down_run_mean": 1.853,
+      "independent_geometric_expected_mean_run_len_1_over_1_minus_p": 1.854,
+      "rolling252_slot_prob_pairs_ge126_empirical": 0.244655,
+      "binomial_formula_prob_at_empirical_p_minvalid126": 0.1173,
+      "binomial_prob_at_p_minvalid108": 0.861279
+    },
+    {
+      "label": "dev_repro_20120104_20170428",
+      "n_ret_days": 1291,
+      "p_down": 0.440744,
+      "p_up_nonnegative": 0.559256,
+      "lag1_ret_autocorr": 0.08894,
+      "lag1_down_indicator_autocorr": 0.02033,
+      "down_runs_count": 312,
+      "down_run_max": 7,
+      "down_run_mean": 1.824,
+      "independent_geometric_expected_mean_run_len_1_over_1_minus_p": 1.788,
+      "rolling252_slot_prob_pairs_ge126_empirical": 0.068269,
+      "binomial_formula_prob_at_empirical_p_minvalid126": 0.033864,
+      "binomial_prob_at_p_minvalid108": 0.673832
+    },
+    {
+      "label": "selection_20170502_20211231",
+      "n_ret_days": 1140,
+      "p_down": 0.469298,
+      "p_up_nonnegative": 0.530702,
+      "lag1_ret_autocorr": -0.00076,
+      "lag1_down_indicator_autocorr": -0.05391,
+      "down_runs_count": 299,
+      "down_run_max": 7,
+      "down_run_mean": 1.789,
+      "independent_geometric_expected_mean_run_len_1_over_1_minus_p": 1.884,
+      "rolling252_slot_prob_pairs_ge126_empirical": 0.305962,
+      "binomial_formula_prob_at_empirical_p_minvalid126": 0.180452,
+      "binomial_prob_at_p_minvalid108": 0.913097
+    }
+  ],
+  "hs_a_distinct_codes_active_in_staging_window": 4683,
+  "max_return_date_used": "20211231"
+}

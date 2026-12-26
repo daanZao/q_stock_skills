@@ -1,0 +1,466 @@
+{
+  "elapsed_s": 12.064,
+  "http_requests_used": 12,
+  "max_requests_cap": 25,
+  "min_interval_s_target": 0.5,
+  "min_start_interval_actual_s": 0.5001,
+  "request_log": [
+    {
+      "api_name": "stock_basic",
+      "csv_file": "ts_delisted_stock_basic.csv",
+      "elapsed_s": 0.9411,
+      "finished_at": "2026-12-26T20:59:46.346+08:00",
+      "http_status": 200,
+      "label": "delisted_stock_basic",
+      "msg": "",
+      "params": {
+        "list_status": "D"
+      },
+      "rows": 347,
+      "start_interval_s": null,
+      "started_at": "2026-12-26T20:59:45.405+08:00",
+      "tushare_code": 0
+    },
+    {
+      "api_name": "daily",
+      "csv_file": "ts_daily_20150707.csv",
+      "elapsed_s": 2.1136,
+      "finished_at": "2026-12-26T20:59:48.462+08:00",
+      "http_status": 200,
+      "label": "daily_20150707",
+      "msg": "",
+      "params": {
+        "trade_date": "20150707"
+      },
+      "rows": 2044,
+      "start_interval_s": 0.9428,
+      "started_at": "2026-12-26T20:59:46.348+08:00",
+      "tushare_code": 0
+    },
+    {
+      "api_name": "daily",
+      "csv_file": "ts_daily_20190107.csv",
+      "elapsed_s": 1.1239,
+      "finished_at": "2026-12-26T20:59:49.601+08:00",
+      "http_status": 200,
+      "label": "daily_20190107",
+      "msg": "",
+      "params": {
+        "trade_date": "20190107"
+      },
+      "rows": 3580,
+      "start_interval_s": 2.129,
+      "started_at": "2026-12-26T20:59:48.477+08:00",
+      "tushare_code": 0
+    },
+    {
+      "api_name": "adj_factor",
+      "csv_file": "ts_adj_factor_20190107.csv",
+      "elapsed_s": 1.0404,
+      "finished_at": "2026-12-26T20:59:50.665+08:00",
+      "http_status": 200,
+      "label": "adj_factor_20190107",
+      "msg": "",
+      "params": {
+        "trade_date": "20190107"
+      },
+      "rows": 3564,
+      "start_interval_s": 1.1472,
+      "started_at": "2026-12-26T20:59:49.624+08:00",
+      "tushare_code": 0
+    },
+    {
+      "api_name": "adj_factor",
+      "csv_file": "ts_adj_factor_600036_exdiv.csv",
+      "elapsed_s": 0.8123,
+      "finished_at": "2026-12-26T20:59:51.487+08:00",
+      "http_status": 200,
+      "label": "adj_factor_600036_exdiv",
+      "msg": "",
+      "params": {
+        "end_date": "20170616",
+        "start_date": "20170609",
+        "ts_code": "600036.SH"
+      },
+      "rows": 6,
+      "start_interval_s": 1.05,
+      "started_at": "2026-12-26T20:59:50.675+08:00",
+      "tushare_code": 0
+    },
+    {
+      "api_name": "balancesheet",
+      "csv_file": "ts_bs_default_wide_000001.csv",
+      "elapsed_s": 0.5261,
+      "finished_at": "2026-12-26T20:59:52.014+08:00",
+      "http_status": 200,
+      "label": "bs_default_wide_000001",
+      "msg": "",
+      "params": {
+        "end_date": "20211231",
+        "start_date": "20100101",
+        "ts_code": "000001.SZ"
+      },
+      "rows": 73,
+      "start_interval_s": 0.8137,
+      "started_at": "2026-12-26T20:59:51.488+08:00",
+      "tushare_code": 0
+    },
+    {
+      "api_name": "balancesheet",
+      "csv_file": "ts_bs_limit1000_000001.csv",
+      "elapsed_s": 2.2885,
+      "finished_at": "2026-12-26T20:59:54.305+08:00",
+      "http_status": 200,
+      "label": "bs_limit1000_000001",
+      "msg": "",
+      "params": {
+        "end_date": "20211231",
+        "limit": 1000,
+        "offset": 0,
+        "start_date": "20100101",
+        "ts_code": "000001.SZ"
+      },
+      "rows": 73,
+      "start_interval_s": 0.5279,
+      "started_at": "2026-12-26T20:59:52.016+08:00",
+      "tushare_code": 0
+    },
+    {
+      "api_name": "balancesheet",
+      "csv_file": "ts_bs_offset100_000001.csv",
+      "elapsed_s": 0.5678,
+      "finished_at": "2026-12-26T20:59:54.875+08:00",
+      "http_status": 200,
+      "label": "bs_offset100_000001",
+      "msg": "",
+      "params": {
+        "end_date": "20211231",
+        "limit": 100,
+        "offset": 100,
+        "start_date": "20100101",
+        "ts_code": "000001.SZ"
+      },
+      "rows": 0,
+      "start_interval_s": 2.2909,
+      "started_at": "2026-12-26T20:59:54.307+08:00",
+      "tushare_code": 0
+    },
+    {
+      "api_name": "balancesheet",
+      "csv_file": "ts_bs_period_param_600519.csv",
+      "elapsed_s": 0.8063,
+      "finished_at": "2026-12-26T20:59:55.684+08:00",
+      "http_status": 200,
+      "label": "bs_period_param_600519",
+      "msg": "",
+      "params": {
+        "period": "20091231",
+        "ts_code": "600519.SH"
+      },
+      "rows": 2,
+      "start_interval_s": 0.5701,
+      "started_at": "2026-12-26T20:59:54.877+08:00",
+      "tushare_code": 0
+    },
+    {
+      "api_name": "balancesheet",
+      "csv_file": "ts_bs_report_type1_wide_600519.csv",
+      "elapsed_s": 0.3255,
+      "finished_at": "2026-12-26T20:59:56.010+08:00",
+      "http_status": 200,
+      "label": "bs_report_type1_wide_600519",
+      "msg": "",
+      "params": {
+        "end_date": "20211231",
+        "report_type": "1",
+        "start_date": "20090101",
+        "ts_code": "600519.SH"
+      },
+      "rows": 79,
+      "start_interval_s": 0.8072,
+      "started_at": "2026-12-26T20:59:55.685+08:00",
+      "tushare_code": 0
+    },
+    {
+      "api_name": "balancesheet",
+      "csv_file": "ts_bs_delisted_000018.csv",
+      "elapsed_s": 0.3355,
+      "finished_at": "2026-12-26T20:59:56.528+08:00",
+      "http_status": 200,
+      "label": "bs_delisted_000018",
+      "msg": "",
+      "params": {
+        "end_date": "20201231",
+        "start_date": "20090101",
+        "ts_code": "000018.SZ"
+      },
+      "rows": 72,
+      "start_interval_s": 0.5079,
+      "started_at": "2026-12-26T20:59:56.193+08:00",
+      "tushare_code": 0
+    },
+    {
+      "api_name": "daily_basic",
+      "csv_file": "ts_daily_basic_20101222.csv",
+      "elapsed_s": 0.769,
+      "finished_at": "2026-12-26T20:59:57.462+08:00",
+      "http_status": 200,
+      "label": "daily_basic_20101222",
+      "msg": "",
+      "params": {
+        "trade_date": "20101222"
+      },
+      "rows": 1930,
+      "start_interval_s": 0.5001,
+      "started_at": "2026-12-26T20:59:56.693+08:00",
+      "tushare_code": 0
+    }
+  ],
+  "stop_reason": null,
+  "summaries": {
+    "adj_factor_20190107": {
+      "adj_factor_nonnull_n": 3564,
+      "csv_file": "ts_adj_factor_20190107.csv",
+      "distinct_codes": 3564,
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "adj_factor"
+      ],
+      "has_000018_SZ": true,
+      "rows": 3564,
+      "trade_date_max": "20190107",
+      "trade_date_min": "20190107"
+    },
+    "adj_factor_600036_exdiv": {
+      "adj_factor_nonnull_n": 6,
+      "csv_file": "ts_adj_factor_600036_exdiv.csv",
+      "distinct_codes": 1,
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "adj_factor"
+      ],
+      "has_000018_SZ": false,
+      "rows": 6,
+      "trade_date_max": "20170616",
+      "trade_date_min": "20170609"
+    },
+    "bs_default_wide_000001": {
+      "csv_file": "ts_bs_default_wide_000001.csv",
+      "end_date_max": "20210930",
+      "end_date_min": "20091231",
+      "f_ann_date_max": "20211021",
+      "f_ann_date_min": "20100312",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "f_ann_date",
+        "report_type",
+        "comp_type",
+        "total_ncl",
+        "total_liab",
+        "total_assets",
+        "total_hldr_eqy_exc_min_int",
+        "oth_eqt_tools",
+        "total_share"
+      ],
+      "report_type_counts": {
+        "1": 73
+      },
+      "rows": 73
+    },
+    "bs_delisted_000018": {
+      "csv_file": "ts_bs_delisted_000018.csv",
+      "end_date_max": "20200930",
+      "end_date_min": "20081231",
+      "f_ann_date_max": "20201031",
+      "f_ann_date_min": "20090423",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "f_ann_date",
+        "report_type",
+        "comp_type",
+        "total_ncl",
+        "total_liab",
+        "total_assets",
+        "total_hldr_eqy_exc_min_int",
+        "oth_eqt_tools",
+        "total_share"
+      ],
+      "report_type_counts": {
+        "1": 72
+      },
+      "rows": 72
+    },
+    "bs_limit1000_000001": {
+      "csv_file": "ts_bs_limit1000_000001.csv",
+      "end_date_max": "20210930",
+      "end_date_min": "20091231",
+      "f_ann_date_max": "20211021",
+      "f_ann_date_min": "20100312",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "f_ann_date",
+        "report_type",
+        "comp_type",
+        "total_ncl",
+        "total_liab",
+        "total_assets",
+        "total_hldr_eqy_exc_min_int",
+        "oth_eqt_tools",
+        "total_share"
+      ],
+      "new_vs_default_key_n": 0,
+      "overlap_with_default_key_n": 48,
+      "report_type_counts": {
+        "1": 73
+      },
+      "rows": 73
+    },
+    "bs_offset100_000001": {
+      "csv_file": "ts_bs_offset100_000001.csv",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "f_ann_date",
+        "report_type",
+        "comp_type",
+        "total_ncl",
+        "total_liab",
+        "total_assets",
+        "total_hldr_eqy_exc_min_int",
+        "oth_eqt_tools",
+        "total_share"
+      ],
+      "new_vs_default_key_n": 0,
+      "overlap_with_default_key_n": 0,
+      "rows": 0
+    },
+    "bs_period_param_600519": {
+      "csv_file": "ts_bs_period_param_600519.csv",
+      "end_date_max": "20091231",
+      "end_date_min": "20091231",
+      "f_ann_date_max": "20100402",
+      "f_ann_date_min": "20100402",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "f_ann_date",
+        "report_type",
+        "comp_type",
+        "total_ncl",
+        "total_liab",
+        "total_assets",
+        "total_hldr_eqy_exc_min_int",
+        "oth_eqt_tools",
+        "total_share"
+      ],
+      "report_type_counts": {
+        "1": 2
+      },
+      "rows": 2
+    },
+    "bs_report_type1_wide_600519": {
+      "csv_file": "ts_bs_report_type1_wide_600519.csv",
+      "end_date_max": "20210930",
+      "end_date_min": "20081231",
+      "f_ann_date_max": "20211023",
+      "f_ann_date_min": "20090325",
+      "fields": [
+        "ts_code",
+        "end_date",
+        "ann_date",
+        "f_ann_date",
+        "report_type",
+        "comp_type",
+        "total_ncl",
+        "total_liab",
+        "total_assets",
+        "total_hldr_eqy_exc_min_int",
+        "oth_eqt_tools",
+        "total_share"
+      ],
+      "report_type_counts": {
+        "1": 79
+      },
+      "rows": 79
+    },
+    "daily_20150707": {
+      "csv_file": "ts_daily_20150707.csv",
+      "distinct_codes": 2044,
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "pre_close",
+        "pct_chg",
+        "vol",
+        "amount"
+      ],
+      "has_000018_SZ": true,
+      "rows": 2044,
+      "trade_date_max": "20150707",
+      "trade_date_min": "20150707",
+      "tushare_vwap_containment_rate": 1.0
+    },
+    "daily_20190107": {
+      "csv_file": "ts_daily_20190107.csv",
+      "distinct_codes": 3580,
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "open",
+        "high",
+        "low",
+        "close",
+        "pre_close",
+        "pct_chg",
+        "vol",
+        "amount"
+      ],
+      "has_000018_SZ": true,
+      "rows": 3580,
+      "trade_date_max": "20190107",
+      "trade_date_min": "20190107",
+      "tushare_vwap_containment_rate": 1.0
+    },
+    "daily_basic_20101222": {
+      "csv_file": "ts_daily_basic_20101222.csv",
+      "distinct_codes": 1930,
+      "fields": [
+        "ts_code",
+        "trade_date",
+        "close",
+        "total_mv",
+        "total_share"
+      ],
+      "rows": 1930,
+      "trade_date_max": "20101222",
+      "trade_date_min": "20101222"
+    },
+    "delisted_stock_basic": {
+      "csv_file": "ts_delisted_stock_basic.csv",
+      "fields": [
+        "ts_code",
+        "symbol",
+        "name",
+        "market",
+        "list_status",
+        "list_date",
+        "delist_date"
+      ],
+      "rows": 347
+    }
+  }
+}
