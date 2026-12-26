@@ -1456,8 +1456,151 @@ def _mx_stock_fund_flow_payload(args: dict) -> dict:
     }
 
 
+MINUTE60_SUFFIXES = ("103000000", "113000000", "140000000", "150000000")
+
+
+def _minute60_day_rows(day: str, base: float = 100.0) -> list[dict]:
+    out = []
+    ohlc = (
+        (base, base + 1, base - 0.5, base + 0.5),
+        (base + 0.5, base + 1.5, base, base + 1.0),
+        (base + 1.0, base + 2.0, base + 0.5, base + 1.5),
+        (base + 1.5, base + 2.5, base + 1.0, base + 2.0),
+    )
+    for i, (suffix, (o, h, low, c)) in enumerate(zip(MINUTE60_SUFFIXES, ohlc)):
+        out.append({
+            "trade_date": day,
+            "bar_time": day + suffix,
+            "open": o, "high": h, "low": low, "close": c,
+            "volume": 1000 * (i + 1), "amount": 1000.0 * (i + 1),
+        })
+    return out
+
+
+def _minute60_index_payload(tool: str, args: dict) -> dict:
+    code = str(args.get("index_code") or "")
+    day = str(args.get("end") or args.get("trade_date") or "20261217")
+    if os.environ.get("FAKE_MCP_MINUTE60_INDEX_ERROR_CODE") == code:
+        return {"status": "error", "tool": tool, "error": "fake index 60m error",
+                "error_kind": "fetch_failed"}
+    rows = _minute60_day_rows(day, base=3000.0 + int(code) % 100)
+    for row in rows:
+        row["index_code"] = code
+        row["source"] = "fake"
+    day_info = {
+        "trade_date": day, "bar_count": 4, "expected_bars": 4,
+        "bar_times": ["10:30", "11:30", "14:00", "15:00"],
+        "missing_bar_times": [], "complete_bars": True, "issues": [],
+        "amount_missing": False, "ready": True, "source": ["fake"],
+    }
+    readiness = {
+        "scope": "index", "ready": True, "applicable": True, "in_window": True,
+        "target_trade_date": args.get("trade_date"), "target_days": [day],
+        "expected_bars_per_day": 4,
+        "standard_bar_times": ["10:30", "11:30", "14:00", "15:00"],
+        "days": {day: day_info}, "missing_days": [], "incomplete_days": {},
+        "amount_missing_days": [],
+    }
+    return {
+        "status": "ok", "tool": tool, "index_code": code, "count": len(rows),
+        "rows": rows, "readiness": readiness, "metadata": readiness,
+    }
+
+
+def _minute60_stock_payload(tool: str, args: dict) -> dict:
+    if args.get("aggregate") == "market":
+        day = str(args.get("trade_date") or "20261217")
+        not_ready = bool(os.environ.get("FAKE_MCP_MINUTE60_MARKET_NOT_READY"))
+        data_gaps = (
+            ["minute60_day_missing", "minute60_layer_not_ready"]
+            if not_ready else []
+        )
+        readiness = {
+            "scope": "market", "trade_date": day,
+            "ready": not not_ready, "applicable": True, "in_window": True,
+            "threshold": 0.95, "threshold_note": "工程阈值、待验证",
+            "universe_symbols": 75, "eligible_symbols": 75,
+            "covered_symbols": 0 if not_ready else 75,
+            "missing_symbols": 75 if not_ready else 0,
+            "suspended_exempt": 1, "pending_symbols": 0,
+            "pending_reasons": [], "coverage_ratio": 0.0 if not_ready else 1.0,
+            "data_gaps": data_gaps,
+        }
+        base = {
+            "mean": 0.005, "median": 0.004, "sample_count": 75,
+            "positive_ratio": 0.6,
+        }
+        tail = {
+            "mean": 0.25, "median": 0.24, "sample_count": 75,
+            "mean_ratio_vs_20d": 1.04, "above_20d_ratio": 0.55,
+            "vs_20d_sample_count": 75,
+        }
+        clv = {
+            "mean": 0.6, "median": 0.62, "sample_count": 75,
+            "low_clv_ratio": 0.1, "null_count": 0,
+        }
+        return {
+            "status": "ok", "tool": tool, "mode": "aggregate",
+            "aggregate": "market", "trade_date": day,
+            "rows_returned": False, "count": 0 if not_ready else 75,
+            "readiness": readiness, "metadata": readiness,
+            "data_gaps": data_gaps,
+            "metrics": {
+                "first_hour_return": base, "return_1030_1130": base,
+                "return_1130_1400": base, "return_1400_1500": base,
+                "tail_volume_ratio": tail, "close_clv": clv,
+            },
+            "metric_basis": {"note": "fake 60m 指标"},
+        }
+    code = str(args.get("stock_code") or "")
+    day = str(args.get("end") or args.get("trade_date") or "20261217")
+    if os.environ.get("FAKE_MCP_MINUTE60_TOP_MISSING_CODE") == code:
+        readiness = {
+            "scope": "stock", "ready": False, "stock_code": code,
+            "target_trade_date": args.get("trade_date"), "target_days": [day],
+            "days": {day: {
+                "trade_date": day, "bar_count": 0, "expected_bars": 4,
+                "bar_times": [], "missing_bar_times": [], "complete_bars": False,
+                "issues": ["day_missing"], "ready": False,
+            }},
+            "missing_days": [day], "incomplete_days": [],
+            "suspended_no_row_days": [], "adjustment_pending": False,
+        }
+        return {
+            "status": "ok", "tool": tool, "mode": "rows",
+            "stock_code": code, "count": 0, "rows": [],
+            "readiness": readiness, "metadata": readiness,
+        }
+    rows = _minute60_day_rows(day)
+    for row in rows:
+        row["stock_code"] = code
+        row["source"] = "fake"
+        row["adjustment_status"] = None
+    day_info = {
+        "trade_date": day, "bar_count": 4, "expected_bars": 4,
+        "bar_times": ["10:30", "11:30", "14:00", "15:00"],
+        "missing_bar_times": [], "complete_bars": True,
+        "issues": [], "suspended_exempt": False, "ready": True,
+    }
+    readiness = {
+        "scope": "stock", "ready": True, "stock_code": code,
+        "target_trade_date": args.get("trade_date"), "target_days": [day],
+        "days": {day: day_info}, "missing_days": [], "incomplete_days": {},
+        "suspended_no_row_days": [], "adjustment_pending": False,
+    }
+    return {
+        "status": "ok", "tool": tool, "mode": "rows", "stock_code": code,
+        "count": len(rows), "rows": rows, "readiness": readiness,
+        "metadata": readiness,
+    }
+
+
 def _dispatch(tool: str, args: dict) -> dict:
     trade_date = args.get("trade_date")
+    if tool == "query_index_minute60":
+        return _minute60_index_payload(tool, args)
+    if tool == "query_minute60_qfq":
+        return _minute60_stock_payload(tool, args)
     if tool == "query_snapshot":
         if args.get("aggregate"):
             return {

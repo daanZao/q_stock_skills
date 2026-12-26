@@ -35,6 +35,7 @@ RESTORE_TABLE_KEYS: dict[str, tuple[tuple[str, ...], str]] = {
     "hot_pool": (("snap_date", "list_type", "stock_code"), "business_key"),
     "income_statement": (("thscode", "report_period", "report_type"), "business_key"),
     "index_daily": (("index_code", "trade_date"), "business_key"),
+    "index_minute60": (("index_code", "trade_date", "bar_time"), "business_key"),
     "ipo_calendar": (("market", "thscode", "subscription_date"), "business_key"),
     "lhb_basic": (("trade_date", "stock_code", "lhb_reason"), "business_key"),
     "lhb_stock_detail": (("id",), "primary_key"),

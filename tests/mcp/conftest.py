@@ -1,6 +1,6 @@
 """MCP 套件夹具（#243）：`pg_test` 只注入 `MCP_PG_DSN`，全套件在 MCP DSN 作用域内。
 
-MCP 的 16 个 DB 工具只在 `MCP_PG_DSN` 作用域内解析 DSN 且不回退 `PG_DSN`（#239），
+MCP 的 18 个 DB 工具只在 `MCP_PG_DSN` 作用域内解析 DSN 且不回退 `PG_DSN`（#239），
 所以 MCP 套件不注入 `PG_DSN`：需要「`PG_DSN` 可达但 MCP 仍拒用」的用例自己显式设置
 `PG_DSN`。测试文件不 import `qstock_cli`（跨入口用例只放 `tests/integration`）。
 """

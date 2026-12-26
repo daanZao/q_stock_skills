@@ -67,7 +67,7 @@ def _seed_qfq(conn, code="600519", day="20240103"):
 
 
 def _seed_frequency_tables(conn, code="600519"):
-    """#367：三张多频率表各 1 行，纳入 39 表备份/恢复保真往返验证。"""
+    """#367：三张多频率表各 1 行，纳入 40 表备份/恢复保真往返验证。"""
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO stock_minute60_raw (stock_code, trade_date, bar_time,"
@@ -90,7 +90,7 @@ def _seed_frequency_tables(conn, code="600519"):
 
 
 def _seed_mx_tables(conn, code="300308"):
-    """#442：妙想两表各 1 行，纳入 39 表备份/恢复保真往返验证。"""
+    """#442：妙想两表各 1 行，纳入 40 表备份/恢复保真往返验证。"""
     with conn.cursor() as cur:
         cur.execute(
             "INSERT INTO consensus_forecast (stock_code, as_of_date,"
@@ -126,7 +126,7 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
         "job": "restore-backup",
         "report_dir": str(report_dir),
         "source_database": TEST_DB,
-        "tables": 39,
+        "tables": 40,
         "upstream_requests": 0,
     }
     dump = report_dir / "backup.dump"
@@ -141,7 +141,7 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
     assert manifest["sample_size"] == 20
     assert manifest["upstream_requests"] == 0
     assert manifest["backup"]["sha256"] == hashlib.sha256(dump.read_bytes()).hexdigest()
-    assert len(manifest["tables"]) == 39
+    assert len(manifest["tables"]) == 40
     conn = psycopg2.connect(pg_test)
     assert set(manifest["tables"]) == set(list_tables(conn))
     conn.close()
@@ -149,7 +149,7 @@ def test_restore_backup_captures_schema_samples_and_valid_dump(pg_test, tmp_path
     assert qfq["key_columns"] == ["stock_code", "trade_date"]
     assert qfq["rows"] == 1
     for table in ("stock_minute60_raw", "stock_minute60_qfq", "stock_weekly_qfq",
-                  "consensus_forecast", "stock_fund_flow"):
+                  "consensus_forecast", "stock_fund_flow", "index_minute60"):
         assert table in manifest["tables"]
     assert manifest["tables"]["stock_minute60_qfq"]["key_columns"] == [
         "stock_code", "trade_date", "bar_time",
@@ -264,10 +264,10 @@ def test_restore_verify_restores_schema_and_sample_hashes(
         (report_dir / "backup-manifest.json").read_bytes()
     ).hexdigest()
     assert report["schema_check"]["status"] == "ok"
-    assert report["schema_check"]["tables"] == 39
+    assert report["schema_check"]["tables"] == 40
     assert report["schema_check"]["mismatches"] == []
     assert report["sample_check"]["status"] == "ok"
-    assert report["sample_check"]["tables"] == 39
+    assert report["sample_check"]["tables"] == 40
     assert report["sample_check"]["sampled_rows"] == 6
     assert report["sample_check"]["mismatches"] == []
     for table in ("stock_minute60_raw", "stock_minute60_qfq", "stock_weekly_qfq",

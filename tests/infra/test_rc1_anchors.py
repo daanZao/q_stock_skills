@@ -16,6 +16,7 @@ EXPECTED_KEYS = {
     "hot_pool": ["snap_date", "list_type", "stock_code"],
     "income_statement": ["thscode", "report_period", "report_type"],
     "index_daily": ["index_code", "trade_date"],
+    "index_minute60": ["index_code", "trade_date", "bar_time"],
     "ipo_calendar": ["market", "thscode", "subscription_date"],
     "lhb_basic": ["trade_date", "stock_code", "lhb_reason"],
     "lhb_stock_detail": ["id"],

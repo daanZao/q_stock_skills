@@ -40,6 +40,8 @@ READ_ONLY_TABLES = (
     "stock_fund_flow",
     "qfq_backfill_commit",
     "index_daily",
+    "index_minute60",
+    "stock_minute60_qfq",
     "market_snapshot",
     "market_indices",
     "market_boards",
@@ -1231,6 +1233,8 @@ EXPECTED_MCP_TOOLS = {
     "query_stock_fund_flow",
     "query_sw_board_daily",
     "query_index_daily",
+    "query_index_minute60",
+    "query_minute60_qfq",
     "query_snapshot",
     "query_board_data",
     "query_collection_log",
@@ -1289,7 +1293,7 @@ def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
         client.handshake()
         tools = client._request("tools/list", {})["tools"]
         tool_names = [tool["name"] for tool in tools]
-        assert len(tool_names) == 19
+        assert len(tool_names) == 21
         assert set(tool_names) == EXPECTED_MCP_TOOLS
 
         def call(tool: str, params: dict) -> dict:
@@ -1321,6 +1325,21 @@ def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
         assert sw_board["status"] == "ok" and sw_board["count"] == 0
         index_daily = call("query_index_daily", {"index_code": "000001", "limit": 10})
         assert index_daily["status"] == "ok" and index_daily["count"] == 0
+        index_minute60 = call(
+            "query_index_minute60",
+            {"index_code": "000001", "trade_date": "20261218"},
+        )
+        assert index_minute60["status"] == "ok" and index_minute60["count"] == 0
+        minute60_rows = call(
+            "query_minute60_qfq",
+            {"stock_code": "600519", "trade_date": "20261218"},
+        )
+        assert minute60_rows["status"] == "ok" and minute60_rows["count"] == 0
+        minute60_market = call(
+            "query_minute60_qfq", {"aggregate": "market", "trade_date": "20261218"}
+        )
+        assert minute60_market["status"] == "ok"
+        assert minute60_market["rows_returned"] is False
         snapshot = call("query_snapshot", {"limit": 1})
         assert snapshot["status"] == "ok" and snapshot["count"] == 0
         board = call("query_board_data", {"table": "market_indices"})
@@ -1384,7 +1403,7 @@ def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
         assert lock_status["action"] == "status"
         assert lock_status["leased"] is False
 
-    assert len(set(called)) == 19
+    assert len(set(called)) == 21
     assert set(called) == set(tool_names)
 
 

@@ -28,7 +28,7 @@
 
 市场数据与 schema 的生产写方是 `qstock-scheduler`；MCP 消费库内数据。资讯与业务产物是指定的 MCP 写例外，职责决策见 ADR 0022。
 
-当前边界（2026-12-20）：MCP 恰好 14 个工具（#294 票 A 新增 `query_amount_rank`），已退出 #237 时点保留的四个市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）；市场数据与派生只经 `qstock-scheduler` CLI 写入，CLI 共 36 个命令，含 `sw-dict --file PATH`（与 `--url` 互斥，固定 `sw`）、`sw-meta` 导入命令、热榜快照 `hotpool`、qfq 事件旁证 `qfq-event-witness`（#314，只读）、三大报表落库 `financials-store`（#331，手册 [docs/financial-statements-cli.md](docs/financial-statements-cli.md)）与个股公告列表 `stock-notice`（#329，手册 [docs/stock-notice-cli.md](docs/stock-notice-cli.md)）、旧源 `zt_pool` 修复 `zt-pool-repair`（#435，手册 [docs/zt-pool-repair-cli.md](docs/zt-pool-repair-cli.md)）。`mx_search`/`save_conclusion` 保留为指定写例外。外部契约快照见 [docs/contracts/qstock-external-contract.json](docs/contracts/qstock-external-contract.json)，生成/校验脚本为 `scripts/qstock_external_contract.py`（capture/verify），黑盒测试为 `tests/integration/test_external_contract.py`。
+当前边界（2026-12-26）：MCP 恰好 21 个工具（含 #446 新增只读 `query_index_minute60`/`query_minute60_qfq`），已退出四个市场写工具；市场数据与派生只经 `qstock-scheduler` CLI 写入，CLI 共 39 个命令（`index --frequency 60` 是既有命令参数，不新增顶层命令）。当前现役表 40 张（#445 新增 `index_minute60`），MCP 只读白名单 34 张；外部契约快照见 [docs/contracts/qstock-external-contract.json](docs/contracts/qstock-external-contract.json)，生成/校验脚本为 `scripts/qstock_external_contract.py`（capture/verify），黑盒测试为 `tests/integration/test_external_contract.py`。
 
 ### Agent skill
 
@@ -71,7 +71,7 @@ python3 -m venv .venv
 
 > 这是 stdio MCP server，由 client 自动拉起，**不需要手动启动常驻服务**。GUI client 不一定继承 shell 环境变量，因此 `MCP_PG_DSN` 应写进配置的 `env`。
 >
-> 当前契约（2026-12-16 #239）：MCP 的 11 个 DB 工具只读 `MCP_PG_DSN`，缺失时返回统一配置错误且不回退到 `PG_DSN`；`mx_search` 在调用 MX 上游前先预检该配置。CLI 与核心默认使用 `PG_DSN`；stdio MCP 启动本身不依赖 PostgreSQL 可达。受限角色授权 SQL、回滚与操作手册见 [docs/mcp-pg-role.md](docs/mcp-pg-role.md)；生产角色授权未执行。
+> 当前契约（2026-12-26）：MCP 的 18 个 DB 工具只读 `MCP_PG_DSN`，缺失时返回统一配置错误且不回退到 `PG_DSN`；`mx_search` 在调用 MX 上游前先预检该配置。CLI 与核心默认使用 `PG_DSN`；stdio MCP 启动本身不依赖 PostgreSQL 可达。受限角色授权 SQL、回滚与操作手册见 [docs/mcp-pg-role.md](docs/mcp-pg-role.md)；只读白名单 34 张（含 `index_minute60`/`stock_minute60_qfq`）；生产角色授权未执行。
 
 <details>
 <summary>可选环境变量</summary>
@@ -184,7 +184,7 @@ psql -d <数据库名> -v ON_ERROR_STOP=1 -f scripts/qstock_schema.sql
 
 单套件执行：`.venv/bin/pytest tests/cli`（其余套件同理，可分别收集与执行）。
 
-外部契约锚点由 `scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json` 与 `tests/integration/test_external_contract.py` 校验（MCP 14 工具名/`inputSchema`、CLI 34 命令集）。自动化测试使用 fake 适配器与 PostgreSQL 测试库；PG 不可达时自动跳过，真实网络抓取不进入自动化测试。真实 live 仅执行门禁指南定义的隔离抽样，不要求真实全市场流程。RC1 以 CLI + MCP 的完整行为、权限、构建和安装验收为核心；现有 skill 测试是补充集成证据，SEPA 与 limit-up-analysis 不在 #240 新增独立测试套件。
+外部契约锚点由 `scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json` 与 `tests/integration/test_external_contract.py` 校验（当前 MCP 21 工具名/`inputSchema`、CLI 39 命令集）。自动化测试使用 fake 适配器与 PostgreSQL 测试库；PG 不可达时自动跳过，真实网络抓取不进入自动化测试。真实 live 仅执行门禁指南定义的隔离抽样，不要求真实全市场流程。RC1 以 CLI + MCP 的完整行为、权限、构建和安装验收为核心；现有 skill 测试是补充集成证据，SEPA 与 limit-up-analysis 不在 #240 新增独立测试套件。
 
 ## 文档导航
 

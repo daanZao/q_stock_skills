@@ -62,6 +62,15 @@ def _stub_mx_sections(monkeypatch):
     monkeypatch.setattr(tools_mx_flow, "fetch_stock_fund_flow", flow)
 
 
+class _EmptyIndexMinute60Adapter:
+    """#445：close 默认新增 index_minute60 非核心段；测试注入空适配器保持零网络。"""
+
+    name = "fake"
+
+    def fetch_index_minute60(self, index_code, start, end):
+        return []
+
+
 def _init(pg_test):
     conn = psycopg2.connect(pg_test)
     ensure_schema(conn)
@@ -85,6 +94,7 @@ def _run(capsys, argv, adapters=None):
             ],
             "index_adapters": [FakeInitAdapter("fake_index", index_rows=[])],
             "stock_daily_adapter": FakeStockDailyAdapter(),
+            "index_minute60_adapters": [_EmptyIndexMinute60Adapter()],
         }
     rc = scheduler.main(argv, adapters=adapters, **kwargs)
     out = json.loads(capsys.readouterr().out)
@@ -150,13 +160,13 @@ class TestCloseHappyPath:
         assert set(out["sections"]) == {
             "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
             "strong_stocks", "lhb", "snapshot", "index_daily", "stock_daily",
-            "mx_consensus", "mx_flow"}
+            "index_minute60", "mx_consensus", "mx_flow"}
         # ADR 0029 §2 内部顺序：仅 stock_daily 提前；zt_pool 仍先于 strong_stocks；
         # #442 的 mx 两非核心段排在 stock_daily 之后（CLOSE_SECTIONS 末尾）。
         assert list(out["sections"]) == [
             "stock_daily", "indices", "boards", "zt_pool", "auction_snapshot",
             "auction_opportunity", "strong_stocks", "lhb", "snapshot", "index_daily",
-            "mx_consensus", "mx_flow",
+            "index_minute60", "mx_consensus", "mx_flow",
         ]
         assert out["failed_sections"] == []
         assert all(s["status"] == "ok" for s in out["sections"].values())

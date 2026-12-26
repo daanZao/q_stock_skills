@@ -249,6 +249,19 @@ CREATE SEQUENCE public.index_daily_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.index_daily_id_seq OWNED BY public.index_daily.id;
+CREATE TABLE public.index_minute60 (
+    index_code text NOT NULL,
+    trade_date text NOT NULL,
+    bar_time text NOT NULL,
+    open double precision,
+    high double precision,
+    low double precision,
+    close double precision,
+    volume bigint,
+    amount double precision,
+    source text NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
 CREATE TABLE public.ipo_calendar (
     id bigint NOT NULL,
     market text NOT NULL,
@@ -851,6 +864,8 @@ ALTER TABLE ONLY public.index_daily
     ADD CONSTRAINT index_daily_code_date_key UNIQUE (index_code, trade_date);
 ALTER TABLE ONLY public.index_daily
     ADD CONSTRAINT index_daily_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.index_minute60
+    ADD CONSTRAINT index_minute60_pkey PRIMARY KEY (index_code, trade_date, bar_time);
 ALTER TABLE ONLY public.ipo_calendar
     ADD CONSTRAINT ipo_calendar_key UNIQUE (market, thscode, subscription_date);
 ALTER TABLE ONLY public.ipo_calendar
@@ -959,6 +974,7 @@ CREATE INDEX idx_income_statement_code ON public.income_statement USING btree (t
 CREATE INDEX idx_income_statement_period ON public.income_statement USING btree (report_period);
 CREATE INDEX idx_index_daily_code ON public.index_daily USING btree (index_code);
 CREATE INDEX idx_index_daily_date ON public.index_daily USING btree (trade_date);
+CREATE INDEX idx_index_minute60_date ON public.index_minute60 USING btree (trade_date);
 CREATE INDEX idx_ipo_calendar_listing_date ON public.ipo_calendar USING btree (listing_date);
 CREATE INDEX idx_ipo_calendar_subscription_date ON public.ipo_calendar USING btree (subscription_date);
 CREATE INDEX idx_ipo_calendar_ticker ON public.ipo_calendar USING btree (ticker);

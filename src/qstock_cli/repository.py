@@ -441,6 +441,61 @@ def upsert_index_daily(conn, index_code: str, rows: list[dict], source: str) -> 
     return len(values)
 
 
+_INDEX_MINUTE60_COLS = (
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "amount",
+)
+_UPSERT_INDEX_MINUTE60_SQL = """
+INSERT INTO index_minute60
+    (index_code, trade_date, bar_time, {cols}, source, updated_at)
+VALUES %s
+ON CONFLICT (index_code, trade_date, bar_time) DO UPDATE SET
+    {updates},
+    source = EXCLUDED.source,
+    updated_at = CURRENT_TIMESTAMP
+""".format(
+    cols=", ".join(_INDEX_MINUTE60_COLS),
+    updates=", ".join(f"{c} = EXCLUDED.{c}" for c in _INDEX_MINUTE60_COLS),
+)
+
+
+def upsert_index_minute60(
+    conn, index_code: str, rows: list[dict], source: str
+) -> int:
+    """按 (index_code, trade_date, bar_time) 幂等 upsert 指数 60m，返回写入行数。
+
+    `source` 由调用方按实际源显式传入（`sina`/`tencent`，ADR 0039）；
+    `amount` 可为 None（Tencent 无 amount 时显式 NULL）。不在此处做校验/提交外事务。
+    """
+    values = [
+        [
+            index_code,
+            row["trade_date"],
+            row["bar_time"],
+            *(row.get(field) for field in _INDEX_MINUTE60_COLS),
+            source,
+        ]
+        for row in rows
+    ]
+    if not values:
+        return 0
+    with conn.cursor() as cur:
+        execute_values(
+            cur,
+            _UPSERT_INDEX_MINUTE60_SQL,
+            values,
+            template="("
+            + ", ".join(["%s"] * (len(_INDEX_MINUTE60_COLS) + 4))
+            + ", CURRENT_TIMESTAMP)",
+        )
+    conn.commit()
+    return len(values)
+
+
 # ---------------------------------------------------------------- 盘面快照（issue #5）
 
 # section → [(表名, 日期列, 业务键(除日期列), 数据列)]；表结构见 sql/003-007。

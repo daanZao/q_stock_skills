@@ -16,6 +16,8 @@ DECLARE
         'stock_daily_qfq',
         'stock_weekly_qfq',
         'overseas_daily',
+        'stock_minute60_qfq',
+        'index_minute60',
         'qfq_backfill_commit',
         'index_daily',
         'market_snapshot',
@@ -249,7 +251,7 @@ END $$;
 REVOKE ALL PRIVILEGES ON SCHEMA public FROM qstock_mcp;
 GRANT USAGE ON SCHEMA public TO qstock_mcp;
 
--- 显式白名单：32 张只读表仅 SELECT（#328 起含 auction_snapshot；#341 起含 auction_opportunity；#434 起含 stock_weekly_qfq；#440 起含 overseas_daily；#442/T8 起含 consensus_forecast、stock_fund_flow）。
+-- 显式白名单：34 张只读表仅 SELECT（#328 起含 auction_snapshot；#341 起含 auction_opportunity；#434 起含 stock_weekly_qfq；#440 起含 overseas_daily；#442/T8 起含 consensus_forecast、stock_fund_flow；#446/T12 起含 stock_minute60_qfq、index_minute60）。
 GRANT SELECT ON TABLE
     public.auction_snapshot,
     public.auction_opportunity,
@@ -282,7 +284,9 @@ GRANT SELECT ON TABLE
     public.stock_notice_cursor,
     public.stock_notice_pool,
     public.consensus_forecast,
-    public.stock_fund_flow
+    public.stock_fund_flow,
+    public.stock_minute60_qfq,
+    public.index_minute60
 TO qstock_mcp;
 
 -- 仅 news_items/conclusions 允许 SELECT/INSERT/UPDATE；不授予 DELETE/TRUNCATE/REFERENCES/TRIGGER。
@@ -337,6 +341,7 @@ BEGIN
         SELECT t, 'SELECT'::text
         FROM unnest(ARRAY[
             'stock_daily_qfq', 'stock_weekly_qfq', 'overseas_daily', 'qfq_backfill_commit', 'index_daily',
+            'stock_minute60_qfq', 'index_minute60',
             'market_snapshot', 'market_indices', 'market_boards',
             'sw_board_valuation', 'zt_pool', 'hot_pool', 'ipo_calendar', 'strong_stocks',
             'lhb_basic', 'income_statement', 'balance_sheet', 'cash_flow_statement',
@@ -423,6 +428,7 @@ BEGIN
         SELECT t, 'SELECT'::text
         FROM unnest(ARRAY[
             'stock_daily_qfq', 'stock_weekly_qfq', 'overseas_daily', 'qfq_backfill_commit', 'index_daily',
+            'stock_minute60_qfq', 'index_minute60',
             'market_snapshot', 'market_indices', 'market_boards',
             'sw_board_valuation', 'zt_pool', 'hot_pool', 'ipo_calendar', 'strong_stocks',
             'lhb_basic', 'income_statement', 'balance_sheet', 'cash_flow_statement',

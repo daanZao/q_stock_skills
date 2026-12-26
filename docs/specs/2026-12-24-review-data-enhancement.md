@@ -395,3 +395,25 @@ Spec issue：[#431](https://github.com/daanZao/q_stock_skills/issues/431)；状�
   - 新源契约：`source`（建议 `sina`）、`day`→`trade_date`+`bar_time` 映射（保留 17 位或改格式）、价格 3 位小数 vs `index_daily` 2 位容差（≤0.005/舍入一致）、`volume`=股、`amount`=元÷10000→万元、`datalen=1970` 滚动窗口的每日增量持久化、20:30 前可用性与限流/熔断参数；
   - 完成以上并写入 ADR/Spec 修订后，再按序恢复 T11（`index_minute60` DDL/适配器/`index --frequency 60`/close 非核心段/coverage）、T12（两个 60m MCP 工具）、T13（runner 60m 三层消费）、T14（总校；目标计数按最终决策重算）。
   - **探针请求计数（已执行）**：B1=1、B2=8、P1=1+1（重试）=2、P2a=1、P2b=1、399001 源核对=3、腾讯 T=2（另 2 次 DNS 失败本地尝试，0 上游 HTTP）；合计 **18 次真实只读 HTTP**（不含文档/源码页面抓取；所有上游请求串行、相邻 ≥3s、无密钥、无生产写入）。
+
+## 17. 2026-12-26 决策：先推进实现、核实后置（ADR 0039）
+
+- 用户 2026-12-26 指示「可以开干，因为再也没有其他数据源了，那个核实的任务后置」：不再等待腾讯全量/窗口/20:30/东财探针全部完成，按现有已取证源启动 T11–T14；未完成核实项继续标「待验证」，不写成已验证结论。
+- 新 ADR：`docs/adr/0039-index-minute60-source-contract.md`（Accepted，承接/局部替换 ADR 0036 §2）：
+  - 启用源链为 **Sina → Tencent**；Eastmoney 末选暂不实现/不发请求（探针后置）。
+  - 单指数单次抓取按链选择源；Sina 失败/空/写前校验不通过时显式回退 Tencent，响应/台账/`source` 列留痕，不静默换源，同 bar 不跨源拼接。
+  - Tencent 无 amount：允许 `source='tencent'` 行 `amount=NULL`，披露 `amount_missing`，仅校验 volume/OHLC；Sina 仍需 amount 对拍。
+  - `bar_time` 统一规范为 17 位 `YYYYMMDDHHMMSSsss`（映射补零毫秒，非上游原串逐字）；`trade_date` 取前 8 位；窗口 `20260101` 起；4 根标准时刻无停牌豁免。
+  - 价格容差 `|Δ|≤0.005`（Sina 3 位 vs 日线 2 位）；volume 股、amount 万元；volume 容差相对 0.1%+绝对 1 手（100 股），amount 容差相对 0.1%+绝对 1 万元（工程阈值，待验证）。
+  - 请求纪律：串行，Sina 相邻 ≥3s / Tencent ≥3.5s（探针条件，长期限流待验证），连续 3 个连接级失败熔断停轮；校验/参数错误零重试。
+  - T11–T14 按本决策恢复；`20260101` 至今生产补全另立生产执行票，不在本 Spec 执行生产写入。
+- **仍未验证 / 后置**：腾讯 9 指数全量与完整窗口/640 上限/分页、20:30 当日可得性、后续 20:30 定时探针结果、Eastmoney 备用源、全市场 ≥95% 与 0.1%+1 手容差、个股 60m 全市场回填 #390 / 每日增量。
+
+## 18. 2026-12-26 T11–T14 实施进展（代码落盘，生产未执行）
+
+- **T11（#445）**：新增 `src/qstock_cli/sql/037_index_minute60.sql`（第 40 张现役表，`bar_time` 17 位、`amount` 可空、`source ∈ sina/tencent`）与 `qstock_core/domain/index_minute60.py` 纯校验；适配器 `SinaIndexMinute60Adapter`（≥3.0s）与 `TencentIndexMinute60Adapter`（≥3.5s，`amount=NULL`）；`fetch_index_minute60` 串行 Sina→Tencent 显式回退、`index_daily` 写前对拍、连续 3 个连接级失败熔断、台账/响应/行 source 留痕；`index --frequency d|60`（既有命令参数）、`close` 非核心 section `index_minute60`、`coverage --sections index_minute60`；schema/锚点/恢复键 39→40。**未写生产库**。
+- **T12（#446）**：新增只读 MCP `query_index_minute60`、`query_minute60_qfq`（`qstock_core/read_model/minute60.py`；行模式 + `aggregate="market"` 服务端聚合不返回全市场原始行；`MCP_PG_DSN`、零上游/租约/DDL）；`scripts/mcp_pg_role.sql` 只读白名单 32→34（`stock_minute60_qfq`/`index_minute60`）、`required_tables` 37→39；外部契约快照 MCP 19→21 / CLI 仍 39；`docs/mcp-pg-role.md`、数据库字典与知识图谱同步。
+- **T13（#447）**：`review_runner.py` 新增 `minute60` 步骤（指数 9 + 全市场聚合 1 + 窄池 75 只 = 85 只读 MCP 请求；`midday` 零查询）；三层独立就绪/降级、固定四标签、`summary.json.minute60` + `render.md`「## 60 分钟线」；六项描述性指标（CLV 取日线、20 日尾盘量比用均值之比）；窄池核心池未满不出明细；`SKILL.md` 补 60m 复盘窗口/红线/四标签。
+- **T14（#448）**：跨文档/契约/工件总校：现役表 40、MCP 21 工具、CLI 39 命令、只读白名单 34（`required_tables` 39）；`scripts/qstock_schema.sql`、RC1 锚点（40 表 / 360 抽样）、`RESTORE_TABLE_KEYS`（40）、`docs/contracts/qstock-external-contract.json`、`README/CONTEXT/知识图谱/数据库字典/操作手册`同步。
+- **验证记录（本工作树）**：外部契约 `verify ok`；`tests/adapters` 589 passed；`tests/mcp` 167 passed；`tests/core` 161 passed/23 skipped；`tests/integration/test_mcp_pg_role.py` + `test_restore_acceptance.py` 27 passed；`tests/cli/test_scheduler.py` 54 passed、`test_mx_close_sections.py` + `test_close_post_close_collection.py` + `test_index_minute60.py` 26 passed、`test_init_database.py` 通过；`tests/infra/test_rc1_anchors.py` / `test_test_suites.py` / `test_core_import_boundaries.py` 通过；`skills/daily-review/tests` 142 passed + 唯一失败项（旧工具集合断言）已修复并重跑通过。历史遗留失败：`tests/infra/test_adr_baseline.py` 5 个旧 ADR 标题、`tests/cli/test_schema_script.py` `overseas_daily` 旧约束名漂移（与本票无关，仍现）。
+- **未执行/后置**：未执行生产采集、回填、备份恢复或任何 `qstock_prod` 写入；腾讯 9 指数全量/完整窗口与 20:30 当日可得性、后续 20:30 探针、Eastmoney 末选探针、限流/TPS、全市场 ≥95% 与容差验证、个股 60m 全市场回填 #390 / 每日增量仍按 §17 后置，保持「待验证」。

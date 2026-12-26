@@ -8573,6 +8573,133 @@
           }
         ]
       }
+    },
+    "index_minute60": {
+      "key_columns": [
+        "index_code",
+        "trade_date",
+        "bar_time"
+      ],
+      "key_kind": "business_key",
+      "rows": 0,
+      "samples": [],
+      "schema": {
+        "columns": [
+          {
+            "name": "index_code",
+            "type": "text",
+            "not_null": true,
+            "default": null,
+            "identity": ""
+          },
+          {
+            "name": "trade_date",
+            "type": "text",
+            "not_null": true,
+            "default": null,
+            "identity": ""
+          },
+          {
+            "name": "bar_time",
+            "type": "text",
+            "not_null": true,
+            "default": null,
+            "identity": ""
+          },
+          {
+            "name": "open",
+            "type": "double precision",
+            "not_null": false,
+            "default": null,
+            "identity": ""
+          },
+          {
+            "name": "high",
+            "type": "double precision",
+            "not_null": false,
+            "default": null,
+            "identity": ""
+          },
+          {
+            "name": "low",
+            "type": "double precision",
+            "not_null": false,
+            "default": null,
+            "identity": ""
+          },
+          {
+            "name": "close",
+            "type": "double precision",
+            "not_null": false,
+            "default": null,
+            "identity": ""
+          },
+          {
+            "name": "volume",
+            "type": "bigint",
+            "not_null": false,
+            "default": null,
+            "identity": ""
+          },
+          {
+            "name": "amount",
+            "type": "double precision",
+            "not_null": false,
+            "default": null,
+            "identity": ""
+          },
+          {
+            "name": "source",
+            "type": "text",
+            "not_null": true,
+            "default": null,
+            "identity": ""
+          },
+          {
+            "name": "updated_at",
+            "type": "timestamp with time zone",
+            "not_null": true,
+            "default": "CURRENT_TIMESTAMP",
+            "identity": ""
+          }
+        ],
+        "constraints": [
+          {
+            "name": "index_minute60_bar_time_not_null",
+            "definition": "NOT NULL bar_time"
+          },
+          {
+            "name": "index_minute60_index_code_not_null",
+            "definition": "NOT NULL index_code"
+          },
+          {
+            "name": "index_minute60_pkey",
+            "definition": "PRIMARY KEY (index_code, trade_date, bar_time)"
+          },
+          {
+            "name": "index_minute60_source_not_null",
+            "definition": "NOT NULL source"
+          },
+          {
+            "name": "index_minute60_trade_date_not_null",
+            "definition": "NOT NULL trade_date"
+          },
+          {
+            "name": "index_minute60_updated_at_not_null",
+            "definition": "NOT NULL updated_at"
+          }
+        ],
+        "indexes": [
+          {
+            "name": "idx_index_minute60_date",
+            "definition": "CREATE INDEX idx_index_minute60_date ON public.index_minute60 USING btree (trade_date)"
+          },
+          {
+            "name": "index_minute60_pkey",
+            "definition": "CREATE UNIQUE INDEX index_minute60_pkey ON public.index_minute60 USING btree (index_code, trade_date, bar_time)"
+          }
+        ]
+      }
     }
   },
   "upstream_requests": 0

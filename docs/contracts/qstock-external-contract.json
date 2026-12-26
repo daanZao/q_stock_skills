@@ -51,7 +51,7 @@
   ],
   "issue": 238,
   "mcp": {
-    "tool_count": 19,
+    "tool_count": 21,
     "tools": [
       {
         "inputSchema": {
@@ -456,6 +456,124 @@
           "type": "object"
         },
         "name": "query_index_daily"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "end": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "index_code": {
+              "type": "string"
+            },
+            "limit": {
+              "default": 200,
+              "type": "integer"
+            },
+            "start": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "trade_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "index_code"
+          ],
+          "type": "object"
+        },
+        "name": "query_index_minute60"
+      },
+      {
+        "inputSchema": {
+          "properties": {
+            "aggregate": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "end": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "limit": {
+              "default": 200,
+              "type": "integer"
+            },
+            "start": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "stock_code": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "trade_date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            }
+          },
+          "type": "object"
+        },
+        "name": "query_minute60_qfq"
       },
       {
         "inputSchema": {

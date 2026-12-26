@@ -29,6 +29,10 @@ from qstock_core.read_model.financials import query_financials as _read_financia
 from qstock_core.read_model.board import query_board_data as _read_board_data
 from qstock_core.read_model.daily import query_daily_qfq as _read_daily_qfq
 from qstock_core.read_model.indices import query_index_daily as _read_index_daily
+from qstock_core.read_model.minute60 import (
+    query_index_minute60 as _read_index_minute60,
+    query_minute60_qfq as _read_minute60_qfq,
+)
 from qstock_core.read_model.mx_slots import (
     query_consensus_forecast as _read_consensus_forecast,
     query_stock_fund_flow as _read_stock_fund_flow,
@@ -360,6 +364,95 @@ def query_index_daily(
         },
         lambda: _read_index_daily(
             index_code, start=start, end=end, limit=limit
+        ),
+    )
+
+
+@mcp.tool()
+def query_index_minute60(
+    index_code: str,
+    trade_date: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int = 200,
+) -> dict:
+    """指数 60 分钟线只读查询（纯读 index_minute60；不触发上游/不占 baostock 租约）。
+
+    9 大指数白名单 index_code（000001/399001/399006/000300/000016/000905/000688/
+    000852/000680）；trade_date 可选单日（yyyymmdd/yyyy-mm-dd），start/end 可选闭区间；
+    limit 缺省 200、上限 1000，按 trade_date/bar_time 升序返回最近 limit 根。
+    行含 index_code/trade_date/bar_time（规范 17 位 YYYYMMDDHHMMSSsss，bar 收盘时刻）/
+    open/high/low/close/volume（股）/amount（万元；Tencent 回退行可为 null）/source。
+    响应含 readiness（与 metadata 同内容）：ready/applicable/in_window/window_start
+    （20260101 起，窗口外 applicable=false）、target_days、逐日 bar_count/expected_bars=4/
+    bar_times/missing_bar_times/issues、missing_days/incomplete_days/amount_missing_days。
+    指数每交易日恒 4 根标准时刻 10:30/11:30/14:00/15:00（无停牌豁免）；
+    Tencent 回退行 amount=null 显式披露；空结果 count:0 非错误。
+    只读：数据库连接只经 MCP_PG_DSN（缺失返回统一配置错误），不写库、不执行
+    ensure_schema/DDL、不触发上游采集。60m 指标仅描述性/探索性，不作预测或买点。
+    """
+    return _run_db_tool(
+        "query_index_minute60",
+        {
+            "index_code": index_code,
+            "trade_date": trade_date,
+            "start": start,
+            "end": end,
+            "limit": limit,
+        },
+        lambda: _read_index_minute60(
+            index_code,
+            trade_date=trade_date,
+            start=start,
+            end=end,
+            limit=limit,
+        ),
+    )
+
+
+@mcp.tool()
+def query_minute60_qfq(
+    stock_code: str | None = None,
+    aggregate: str | None = None,
+    trade_date: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int = 200,
+) -> dict:
+    """个股 60 分钟前复权线只读查询（纯读 stock_minute60_qfq；不触发上游/租约）。
+
+    两种互斥模式须二选一：
+    - 逐股行模式：传 stock_code（6 位 A 股代码），可选 trade_date/start/end，limit 缺省
+      200/上限 1000；返回 stock_minute60_qfq 行（价格为 10 位小数字符串，amount 万元）
+      与 readiness/metadata（逐日 bar 数/期望 4 根/缺时刻/缺日、pending 标记、
+      suspended_no_row_days 停牌豁免）。有 bar 交易日须恰 4 根标准时刻且 Σ4 volume
+      对日线 qfq 在 0.1%+1 手容差内；存在 adjustment_status pending 不判就绪。
+    - `aggregate="market"` 服务端全市场聚合模式（不传 stock_code）：按 trade_date
+      （缺省库内最新）对全市场 stock_minute60_qfq（剔北交所）计算覆盖/就绪与六项指标
+      聚合口径（first_hour_return / return_1030_1130 / return_1130_1400 /
+      return_1400_1500 / tail_volume_ratio 含对比自身前 20 日均值 / close_clv 取自
+      日线），**不返回全市场分钟原始行**；核心门槛 95% 为工程阈值、待验证。
+      60m 指标为描述性/探索性（口径未验证），不得用于预测次日涨跌或排序/买点。
+    只读：数据库连接只经 MCP_PG_DSN（缺失返回统一配置错误），不写库、不执行 DDL、
+    不触发上游采集；空结果 count:0 非错误。
+    """
+    return _run_db_tool(
+        "query_minute60_qfq",
+        {
+            "stock_code": stock_code,
+            "aggregate": aggregate,
+            "trade_date": trade_date,
+            "start": start,
+            "end": end,
+            "limit": limit,
+        },
+        lambda: _read_minute60_qfq(
+            stock_code,
+            aggregate=aggregate,
+            trade_date=trade_date,
+            start=start,
+            end=end,
+            limit=limit,
         ),
     )
 

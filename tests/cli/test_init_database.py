@@ -52,6 +52,7 @@ EXPECTED_TABLES = {
     "stock_notice_cursor",
     "stock_notice_pool",
     "index_daily",
+    "index_minute60",
     "sw_industry_class",
     "sw_industry_meta",
     "sw_board_valuation",

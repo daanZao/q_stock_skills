@@ -82,6 +82,7 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
         "overseas_anchors",
         "mx_consensus",
         "mx_flow",
+        "minute60",
     ]
     for step in summary["steps"]:
         assert step["elapsed_s"] >= 0
@@ -95,6 +96,8 @@ def test_batch_run_single_session_with_step_timings(monkeypatch, capsys, tmp_pat
     # #444：妙想两槽各 1 次只读查询 + 1 次只读台账 detail，零外部请求
     assert by_step["mx_consensus"]["requests"] == 2
     assert by_step["mx_flow"]["requests"] == 2
+    # #447：指数层 9 + 全市场聚合 1 + 窄池逐股 75 = 85 次只读 MCP 请求
+    assert by_step["minute60"]["requests"] == 85
     assert by_step["index_history"]["requests"] == 9
     assert by_step["market_indices"]["requests"] == 9
     assert by_step["top_daily"]["requests"] == 75
@@ -797,6 +800,8 @@ def test_runner_only_calls_read_only_mcp_query_tools(
         "query_overseas_daily",
         "query_consensus_forecast",
         "query_stock_fund_flow",
+        "query_index_minute60",
+        "query_minute60_qfq",
     }
 
 
@@ -3009,3 +3014,176 @@ def test_mx_sections_midday_skipped_zero_queries(
         section = _mx_section(render, marker)
         assert "midday" in section and "跳过" in section
         assert "非预测因子" in section
+
+
+def _minute60_section(render: str) -> str:
+    return render.split("## 60 分钟线", 1)[1].split("## 数据缺口", 1)[0]
+
+
+def test_minute60_close_three_layers_ready_and_render(
+    monkeypatch, capsys, tmp_path
+):
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "calls.jsonl"))
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["minute60"]
+    assert block["status"] == "ok"
+    assert block["ready"] is True
+    assert block["scope"] == "index+market+top75"
+    assert block["gap_tags"] == []
+    layers = block["layers"]
+    assert layers["index"]["ready"] is True
+    assert layers["index"]["covered_symbols"] == 9
+    assert layers["market"]["ready"] is True
+    assert layers["market"]["covered_symbols"] == 75
+    assert layers["top75"]["ready"] is True
+    assert layers["top75"]["covered_symbols"] == 75
+    assert len(layers["top75"]["detail"]) == 75
+    assert layers["index"]["data_gaps"] == []
+    assert layers["market"]["data_gaps"] == []
+    assert layers["top75"]["data_gaps"] == []
+    assert not any(
+        gap.startswith("minute60_") for gap in summary["data_gaps"]
+    )
+    # 只读 MCP：9 次指数 + 1 次全市场聚合 + 75 次窄池个股
+    calls = [
+        event for event in _call_log(tmp_path)
+        if event["event"] == "tools/call"
+    ]
+    assert sum(1 for e in calls if e["tool"] == "query_index_minute60") == 9
+    assert sum(1 for e in calls if e["tool"] == "query_minute60_qfq") == 76
+    assert not any(
+        e["tool"] in ("fetch_index_minute60",) for e in calls
+    )
+    render = _minute60_section(
+        (out_dir / "render.md").read_text(encoding="utf-8")
+    )
+    assert "探索性/描述性" in render
+    assert "指数层" in render
+    assert "全市场个股聚合层" in render
+    assert "窄池逐股明细层" in render
+    assert "下影线=承接已被证伪" in render
+
+
+def test_minute60_index_layer_degrades_without_bleeding(
+    monkeypatch, capsys, tmp_path
+):
+    monkeypatch.setenv("FAKE_MCP_MINUTE60_INDEX_ERROR_CODE", "000001")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["minute60"]
+    assert block["status"] == "degraded"
+    assert block["ready"] is False
+    index_layer = block["layers"]["index"]
+    market_layer = block["layers"]["market"]
+    top_layer = block["layers"]["top75"]
+    assert index_layer["ready"] is False
+    assert index_layer["missing_codes"] == ["000001"]
+    assert index_layer["data_gaps"] == [
+        "minute60_incomplete", "minute60_layer_not_ready",
+    ]
+    assert market_layer["ready"] is True
+    assert market_layer["data_gaps"] == []
+    assert top_layer["ready"] is True
+    assert top_layer["data_gaps"] == []
+    assert "minute60_incomplete" in blocksummary(block)
+
+
+def blocksummary(block: dict) -> list[str]:
+    return list(block.get("gap_tags") or [])
+
+
+def test_minute60_market_layer_degrades_independently(
+    monkeypatch, capsys, tmp_path
+):
+    monkeypatch.setenv("FAKE_MCP_MINUTE60_MARKET_NOT_READY", "1")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["minute60"]
+    assert block["status"] == "degraded"
+    assert block["layers"]["index"]["ready"] is True
+    assert block["layers"]["index"]["data_gaps"] == []
+    market = block["layers"]["market"]
+    assert market["ready"] is False
+    assert market["data_gaps"] == [
+        "minute60_day_missing", "minute60_layer_not_ready",
+    ]
+    assert block["layers"]["top75"]["ready"] is True
+    assert block["layers"]["top75"]["data_gaps"] == []
+    render = _minute60_section(
+        (out_dir / "render.md").read_text(encoding="utf-8")
+    )
+    assert "整层降级" in render
+
+
+def test_minute60_top_layer_not_ready_withholds_detail(
+    monkeypatch, capsys, tmp_path
+):
+    monkeypatch.setenv("FAKE_MCP_MINUTE60_TOP_MISSING_CODE", "600500")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+    block = summary["minute60"]
+    assert block["status"] == "degraded"
+    top_layer = block["layers"]["top75"]
+    assert top_layer["ready"] is False
+    assert top_layer["missing_codes"] == ["600500"]
+    assert top_layer["covered_symbols"] == 74
+    assert top_layer["detail"] == []
+    assert top_layer["data_gaps"] == [
+        "minute60_day_missing", "minute60_layer_not_ready",
+    ]
+    assert block["layers"]["index"]["ready"] is True
+    assert block["layers"]["market"]["ready"] is True
+    render = _minute60_section(
+        (out_dir / "render.md").read_text(encoding="utf-8")
+    )
+    assert "不出逐股明细" in render
+
+
+def test_minute60_before_window_not_applicable_and_midday_skipped(
+    monkeypatch, capsys, tmp_path
+):
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "early.jsonl"))
+    rc, _, out_dir = _run(capsys, tmp_path, trade_date="20251231")
+    assert rc == 0
+    early = _summary(out_dir)["minute60"]
+    assert early["status"] == "not_applicable"
+    assert early["gap_tags"] == [
+        "minute60_not_backfilled", "minute60_layer_not_ready",
+    ]
+    early_calls = [
+        event for event in _call_log(tmp_path)
+        if event["event"] == "tools/call"
+    ]
+    assert not any(
+        e["tool"] in ("query_index_minute60", "query_minute60_qfq")
+        for e in early_calls
+    )
+
+    monkeypatch.setenv("FAKE_MCP_CALL_LOG", str(tmp_path / "midday.jsonl"))
+    rc, _, out_dir = _run(capsys, tmp_path, "--mode", "midday")
+    assert rc == 0
+    summary = _summary(out_dir)
+    midday = summary["minute60"]
+    assert midday["status"] == "skipped"
+    assert midday["ready"] is False
+    assert midday["data_gaps"] == []
+    assert "midday" in midday["reason"]
+    by_step = {step["step"]: step for step in summary["steps"]}
+    assert by_step["minute60"]["requests"] == 0
+    midday_calls = [
+        event for event in _call_log(tmp_path)
+        if event["event"] == "tools/call"
+    ]
+    assert not any(
+        e["tool"] in ("query_index_minute60", "query_minute60_qfq")
+        for e in midday_calls
+    )
+    render = _minute60_section(
+        (out_dir / "render.md").read_text(encoding="utf-8")
+    )
+    assert "midday" in render and "跳过" in render

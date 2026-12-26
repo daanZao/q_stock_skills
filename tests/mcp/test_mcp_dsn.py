@@ -1,4 +1,4 @@
-"""MCP 运行时双 DSN（#239）：MCP 16 个 DB 工具只读 MCP_PG_DSN、不回退 PG_DSN。
+"""MCP 运行时双 DSN（#239）：MCP 18 个 DB 工具只读 MCP_PG_DSN、不回退 PG_DSN。
 核心缺省 `PG_DSN` 的语义归 `tests/core/test_dsn_env.py`（MCP 套件整套在
 `MCP_PG_DSN` 作用域内运行，观察不到"缺省"本身，#243）。
 """
@@ -133,6 +133,29 @@ DB_TOOL_CASES = [
             "subject_code": None,
             "trade_date": None,
             "conclusion_type": None,
+        },
+    ),
+    (
+        "query_index_minute60",
+        lambda: server.query_index_minute60("000001"),
+        {
+            "index_code": "000001",
+            "trade_date": None,
+            "start": None,
+            "end": None,
+            "limit": 200,
+        },
+    ),
+    (
+        "query_minute60_qfq",
+        lambda: server.query_minute60_qfq("600519"),
+        {
+            "stock_code": "600519",
+            "aggregate": None,
+            "trade_date": None,
+            "start": None,
+            "end": None,
+            "limit": 200,
         },
     ),
 ]

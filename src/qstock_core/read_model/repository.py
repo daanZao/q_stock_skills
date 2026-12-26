@@ -556,6 +556,109 @@ def select_index_daily(
     rows.reverse()
     return rows
 
+
+_INDEX_MINUTE60_QUERY_COLS = (
+    "index_code", "trade_date", "bar_time", "open", "high", "low", "close",
+    "volume", "amount", "source",
+)
+
+
+def select_index_minute60(
+    conn,
+    index_code: str,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """按指数代码 + 日期区间查询 index_minute60，升序返回最近 limit 根。
+
+    行键为 `bar_time` 规范 17 位；limit 先倒序限量再翻转回升序；内部列不返回。
+    `amount` 可为 NULL（Tencent 无 amount，ADR 0039）。
+    """
+    where = ["index_code = %s"]
+    args: list[str | int] = [index_code]
+    if start is not None:
+        where.append("trade_date >= %s")
+        args.append(start)
+    if end is not None:
+        where.append("trade_date <= %s")
+        args.append(end)
+    sql = (
+        f"SELECT {', '.join(_INDEX_MINUTE60_QUERY_COLS)} FROM index_minute60"
+        f" WHERE {' AND '.join(where)}"
+        " ORDER BY trade_date DESC, bar_time DESC"
+    )
+    if limit is not None:
+        sql += " LIMIT %s"
+        args.append(limit)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        rows = [
+            dict(zip(_INDEX_MINUTE60_QUERY_COLS, row)) for row in cur.fetchall()
+        ]
+    rows.reverse()
+    return rows
+
+
+def select_index_minute60_days(
+    conn,
+    index_code: str,
+    start: str | None = None,
+    end: str | None = None,
+) -> dict[str, list[dict]]:
+    """按交易日分组返回 index_minute60 行（用于就绪元数据/校验；升序）。"""
+    rows = select_index_minute60(conn, index_code, start, end)
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(str(row["trade_date"]), []).append(row)
+    return grouped
+
+_STOCK_MINUTE60_QFQ_QUERY_COLS = (
+    "stock_code", "trade_date", "bar_time", "open", "high", "low", "close",
+    "preclose", "volume", "amount", "adjustflag", "turnover_rate",
+    "change_percent", "tradestatus", "is_st", "source", "value_origin",
+    "qfq_anchor_date", "adjustment_status",
+)
+_STOCK_MINUTE60_QFQ_PRICE_FIELDS = ("open", "high", "low", "close", "preclose")
+
+
+def select_stock_minute60_qfq_rows(
+    conn,
+    stock_code: str,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """逐股查询 stock_minute60_qfq，升序返回最近 limit 行（价格 10 位串）。"""
+    where = ["stock_code = %s"]
+    args: list[str | int] = [stock_code]
+    if start is not None:
+        where.append("trade_date >= %s")
+        args.append(start)
+    if end is not None:
+        where.append("trade_date <= %s")
+        args.append(end)
+    sql = (
+        f"SELECT {', '.join(_STOCK_MINUTE60_QFQ_QUERY_COLS)} FROM stock_minute60_qfq"
+        f" WHERE {' AND '.join(where)}"
+        " ORDER BY trade_date DESC, bar_time DESC"
+    )
+    if limit is not None:
+        sql += " LIMIT %s"
+        args.append(limit)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        raw_rows = cur.fetchall()
+    rows = []
+    for values in raw_rows:
+        row = dict(zip(_STOCK_MINUTE60_QFQ_QUERY_COLS, values))
+        for field in _STOCK_MINUTE60_QFQ_PRICE_FIELDS:
+            row[field] = format(row[field], "f") if row[field] is not None else None
+        rows.append(row)
+    rows.reverse()
+    return rows
+
+
 def select_lhb_statistic(conn, trade_date: str) -> list[dict]:
     """读某日 statistic 自算快照（`lhb --check` 对拍的库内侧；纯读）。"""
     cols = ("trade_date",) + LHB_STATISTIC_FIELDS

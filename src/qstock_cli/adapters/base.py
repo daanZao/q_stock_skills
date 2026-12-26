@@ -144,6 +144,21 @@ class IndexDailyAdapter(Protocol):
     ) -> list[dict]: ...
 
 
+class IndexMinute60Adapter(Protocol):
+    """指数 60 分钟线（Spec #431 T11，ADR 0039）协议。
+
+    返回行键：trade_date（yyyymmdd）、bar_time（规范 17 位）、open/high/low/close、
+    volume（股）、amount（万元；Tencent 为 None）。区间无数据返回 []，不是错误；
+    上游/解析失败抛 FetchError。适配器不写库、不静默换源。
+    """
+
+    name: str
+
+    def fetch_index_minute60(
+        self, index_code: str, start: str, end: str
+    ) -> list[dict]: ...
+
+
 class AStockDailyAdapter(Protocol):
     """全市场单日 A 股日线一把抓（issue #83 次晨批）协议：trade_date 为 yyyymmdd。
 

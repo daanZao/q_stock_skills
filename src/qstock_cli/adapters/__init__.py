@@ -14,6 +14,7 @@ from .base import (
     DailyAdapter,
     DataAdapter,
     IndexDailyAdapter,
+    IndexMinute60Adapter,
     IndexSpotAdapter,
     LhbAdapter,
     ListAdapter,
@@ -30,6 +31,7 @@ __all__ = [
     "DailyAdapter",
     "DataAdapter",
     "IndexDailyAdapter",
+    "IndexMinute60Adapter",
     "IndexSpotAdapter",
     "LhbAdapter",
     "ListAdapter",
@@ -44,6 +46,7 @@ __all__ = [
     "default_qfq_event_adapters",
     "default_snapshot_adapters",
     "default_index_daily_adapters",
+    "default_index_minute60_adapters",
     "default_index_spot_adapters",
     "default_lhb_adapters",
     "default_boards_adapters",
@@ -142,6 +145,20 @@ def default_index_daily_adapters() -> list[IndexDailyAdapter]:
     from .tencent_adapter import TencentAdapter
 
     return [TencentAdapter(), BaostockAdapter()]
+
+
+def default_index_minute60_adapters() -> list[IndexMinute60Adapter]:
+    """指数 60 分钟线源链（Spec #431 T11，ADR 0039）：新浪主源 → 腾讯次选。
+
+    新浪 `stock_zh_a_hist_min_sina(period=60, adjust="")` 覆盖 9 指数与
+    20260101 起窗口，8/9 量额与 index_daily 对拍通过（399001 量额异常）。
+    腾讯 `mkline m60` 仅在 Sina 失败/空/校验不通过时显式回退；无 amount
+    字段，回退行 `amount=NULL`（ADR 0039）；东财末选待探针，未启用。
+    """
+    from .sina_adapter import SinaIndexMinute60Adapter
+    from .tencent_adapter import TencentIndexMinute60Adapter
+
+    return [SinaIndexMinute60Adapter(), TencentIndexMinute60Adapter()]
 
 
 def default_lhb_adapters() -> list[LhbAdapter]:

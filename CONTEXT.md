@@ -7,7 +7,7 @@
 ### 项目定位
 
 **MCP 数据服务**:
-本项目的核心交付物：一个 MCP server，作为旧 B/S 分析系统 Server 端的替代品，直接向 AI agent 提供市场数据查询、透传、资讯与分析结论持久化能力。市场数据与存量库 schema 迁移的生产写方统一为 CLI；空库 schema 初始化由独立 SQL 快照承担，MCP 不执行市场数据写入或 DDL；资讯与业务产物是指定的可写例外。2026-12-16 #238 起当前 MCP 恰好为 ADR 0022 的 17 工具（#294 票 A 新增 `query_amount_rank` 全市场按日成交额排行；#434 新增 `query_financials`/`query_weekly_qfq`；#440 新增只读 `query_overseas_daily`；市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传）；四个旧市场写工具（`import_board_classification`、`import_sw_industry_meta`、`fetch_market_snapshot`、`fetch_board_snapshot`）已退出 MCP 工具面，核心逻辑保留供 CLI 调用。
+本项目的核心交付物：一个 MCP server，作为旧 B/S 分析系统 Server 端的替代品，直接向 AI agent 提供市场数据查询、透传、资讯与分析结论持久化能力。市场数据与存量库 schema 迁移的生产写方统一为 CLI；空库 schema 初始化由独立 SQL 快照承担，MCP 不执行市场数据写入或 DDL；资讯与业务产物是指定的可写例外。当前 MCP 恰好为 21 工具（#294 新增 `query_amount_rank`；#434 新增 `query_financials`/`query_weekly_qfq`；#440 新增 `query_overseas_daily`；#443 新增 `query_consensus_forecast`/`query_stock_fund_flow`；#446 新增 `query_index_minute60`/`query_minute60_qfq`；市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传）；四个旧市场写工具已退出 MCP 工具面，核心逻辑保留供 CLI 调用；18 个 DB 工具只读 `MCP_PG_DSN`，只读白名单 34 张表。
 _Avoid_: 后端、B/S 服务
 
 **CLI 写库 / MCP 消费**:
@@ -170,7 +170,7 @@ _Avoid_: 停牌零值行（指代 60 分钟原始事实）、把停牌日恒当 
 _Avoid_: 把 bar_time 截断或改写成 HH:MM、用 bar 开始时刻、把 trade_date 取上游 date 列
 
 **指数 60 分钟线**:
-`index_minute60`：`MAJOR_INDICES` 9 大指数的 60 分钟不复权事实，业务键 `(index_code, trade_date, bar_time)`，`bar_time` 与个股 60m 同形（17 位 bar 收盘时刻，`10:30/11:30/14:00/15:00`）。**单表、无 raw/qfq 之分**——指数不应用个股前复权模型（见数据库字典 `index_daily` 段），因此没有 `adjustment_status`/`qfq_anchor_date`/事件重锚/日线比值门禁；**指数无停牌**，每交易日应恒 4 根标准收盘时刻，「停牌日 0 行豁免」只适用于个股 60m。窗口 `20260101` 起；采集入口 `index --frequency 60`，每日增量挂 `close` 非核心 section（20:30 批内）。决策见 ADR 0036（#425）。
+`index_minute60`：`MAJOR_INDICES` 9 大指数的 60 分钟不复权事实，业务键 `(index_code, trade_date, bar_time)`，`bar_time` 规范 17 位 bar 收盘时刻（`103000000/113000000/140000000/150000000`），`trade_date` 取前 8 位。**单表、无 raw/qfq 之分**——指数不应用个股前复权模型，无 `adjustment_status`/`qfq_anchor_date`/事件重锚/日线比值门禁；**指数无停牌**，每交易日恒 4 根标准收盘时刻。窗口 `20260101` 起；采集入口 `index --frequency 60`，每日增量挂 `close` 非核心 section（20:30 批内，20:30 前缺为正常披露）；上游契约 **Sina 主源 → Tencent 次选**（逐指数显式回退，Tencent 无 amount 时 `amount=NULL` 并披露 `amount_missing`；Eastmoney 末选未验证/未启用；不跨源拼 bar），请求串行 ≥3.0s/≥3.5s、无重试、连续 3 个连接级失败熔断。决策见 ADR 0036/ADR 0039（#425/#445）。
 _Avoid_: 给指数 60m 套 qfq/复权口径、把个股停牌豁免用到指数 60m、把 `index_minute60` 叫 `index_minute60_qfq`、把腾讯只读探针的指数 60m 表当库内事实
 
 **60m 就绪台账**:

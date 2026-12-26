@@ -154,7 +154,7 @@ log = logging.getLogger(__name__)
 ALL_SECTIONS = (
     "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
     "strong_stocks", "lhb", "snapshot", "index_daily", "stock_daily",
-    "mx_consensus", "mx_flow",
+    "index_minute60", "mx_consensus", "mx_flow",
 )
 # 缺省 section 集（sections=None）：保持既有盘面七段；ADR 0029 的 snapshot /
 # index_daily / stock_daily 只在显式列出时抓取（CLI `close` 的 CLOSE_SECTIONS 含齐）。
@@ -175,7 +175,7 @@ CORE_SECTIONS = ("indices", "boards", "zt_pool", "strong_stocks")
 # 的 boards/indices 历史补采）。
 REALTIME_SECTIONS = (
     "indices", "boards", "auction_snapshot", "auction_opportunity",
-    "snapshot", "index_daily", "stock_daily",
+    "snapshot", "index_daily", "stock_daily", "index_minute60",
     "mx_consensus", "mx_flow",
 )
 # ADR 0031 仅豁免 close 的 boards/indices 历史补采；竞价两段与 ADR 0029 新增
@@ -1684,6 +1684,68 @@ def _close_index_daily_section(conn, effective, index_adapters):
     return entry
 
 
+
+
+def _close_index_minute60_section(effective: str, index_minute60_adapters) -> dict:
+    """close 的 index_minute60 非核心面（Spec #431 T11 / ADR 0039）。
+
+    复用 `fetch_index_minute60`（Sina→Tencent），逐指数写台账；本段失败只影响
+    自身，不进 CORE_SECTIONS / 默认七段。20:30 前当日未齐时各指数为空，
+    返回 ok + rows=0 + empty_kind（不伪造、不轮询、不等待）。
+    """
+    from .tools_index import fetch_index_minute60
+
+    try:
+        result = fetch_index_minute60(
+            start=effective, end=effective,
+            adapters=index_minute60_adapters,
+        )
+    except Exception as exc:  # noqa: BLE001 - 非核心段独立成败
+        return {
+            "rows": 0,
+            "status": "error",
+            "error_kind": "fetch_failed",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+    indices = list(result.get("indices") or [])
+    errors = [item for item in indices if item.get("status") == "error"]
+    rows = sum(int(item.get("rows") or 0) for item in indices if item.get("status") == "ok")
+    sources = sorted({str(item["source"]) for item in indices if item.get("source")})
+    entry: dict = {
+        "rows": rows,
+        "status": "error" if errors else "ok",
+        "indices": [
+            {
+                key: item.get(key)
+                for key in (
+                    "index_code", "status", "rows", "source",
+                    "fallback", "fallback_from", "amount_missing",
+                    "error_kind", "error",
+                )
+                if key in item
+            }
+            for item in indices
+        ],
+        "requests": result.get("requests", 0),
+    }
+    if sources:
+        entry["source"] = ",".join(sources)
+    if errors:
+        entry["error_kind"] = next(
+            (item.get("error_kind") for item in errors if item.get("error_kind")),
+            "fetch_failed",
+        )
+        entry["error"] = "index_minute60 抓取失败: " + ", ".join(
+            str(item.get("index_code") or "?") for item in errors
+        )
+        entry["failed_indices"] = [item.get("index_code") for item in errors]
+    elif rows == 0:
+        entry["empty_kind"] = "no_data_for_date"
+        entry["detail"] = "index_minute60 当日无行（20:30 前常为未齐；不伪造/不等待）"
+    if result.get("aborted"):
+        entry["aborted"] = True
+        entry["abort_reason"] = result.get("abort_reason")
+    return entry
 def _close_stock_daily_section(conn, effective, started, stock_daily_adapter):
     """close 的 stock_daily 面（ADR 0029 / #356）：当日 raw + qfq 增量，复用 morning 核心。"""
     from qstock_core.runtime.baostock_errors import BaostockError
@@ -1861,6 +1923,7 @@ def fetch_board_snapshot(
     close_eod: bool = False,
     snapshot_adapters: Sequence | None = None,
     index_adapters: Sequence | None = None,
+    index_minute60_adapters: Sequence | None = None,
     stock_daily_adapter=None,
 ) -> dict:
     """抓取盘面快照并落库：各 section 独立 fallback 重试、独立成败报告。
@@ -2005,6 +2068,11 @@ def fetch_board_snapshot(
             if name == "index_daily":
                 results[name] = _close_index_daily_section(
                     conn, effective, index_adapters
+                )
+                continue
+            if name == "index_minute60":
+                results[name] = _close_index_minute60_section(
+                    effective, index_minute60_adapters
                 )
                 continue
             if name == "stock_daily":

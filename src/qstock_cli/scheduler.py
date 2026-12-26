@@ -249,7 +249,7 @@ from .tools_snapshot import fetch_market_snapshot
 CLOSE_SECTIONS = (
     "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
     "strong_stocks", "lhb", "snapshot", "index_daily", "stock_daily",
-    "mx_consensus", "mx_flow",
+    "index_minute60", "mx_consensus", "mx_flow",
 )
 
 cli_output = CliOutput()
@@ -306,6 +306,7 @@ def cmd_close(date_arg: str | None,
               fallback: str | None = None,
               snapshot_adapters: Sequence | None = None,
               index_adapters: Sequence | None = None,
+              index_minute60_adapters: Sequence | None = None,
               stock_daily_adapter=None) -> int:
     """收盘后批：ADR 0029 当日全量数据（盘面七段 + snapshot / index_daily / stock_daily）。任一 section 失败 exit 1。
 
@@ -323,6 +324,7 @@ def cmd_close(date_arg: str | None,
         adapters=adapters, lhb_adapters=lhb_adapters, fallback=fallback,
         close_eod=True, snapshot_adapters=snapshot_adapters,
         index_adapters=index_adapters,
+        index_minute60_adapters=index_minute60_adapters,
         stock_daily_adapter=stock_daily_adapter)
     failed = result.get("failed_sections")
     if failed is None:
@@ -1065,12 +1067,14 @@ def cmd_index(
     trading_days: int | None = None,
     index_adapters: Sequence | None = None,
     fallback: str | None = None,
+    frequency: str = "d",
+    index_minute60_adapters: Sequence | None = None,
 ) -> int:
-    """指数日线固定入口（issue #117）：抓取落库 / 覆盖核验。
+    """指数固定入口（issue #117 / Spec #431 T11）：日线抓取、核验与 60m 抓取。
 
-    `--fallback fuyao`＝显式灾备开关（ADR 0026 §5，默认关闭、不进自动链）：
-    主源链（腾讯→baostock）全败且目标区间在近 5 个自然年滚动窗口内时才降级；
-    --verify 为纯读核验，与 --fallback 无关（不触发任何抓取）。
+    `frequency=d`（缺省）：腾讯→baostock 日线链 + `--fallback fuyao`（ADR 0026 §5）；
+    `frequency=60`：Sina→Tencent 60m 链（ADR 0039），不新增顶层命令、不复权；
+    `--verify` 为日线纯读核验（60m 用 `coverage --sections index_minute60`）。
     """
     tool = "index"
     rng, err = _daily_range(date_arg, start_arg, end_arg, trading_days)
@@ -1079,6 +1083,33 @@ def cmd_index(
         return 1
     assert rng is not None
     start, end = rng
+    if frequency not in ("d", "60"):
+        _emit({"status": "error", "job": tool, "error": f"未知 frequency: {frequency}（可选 d/60）"})
+        return 1
+    if frequency == "60":
+        if verify:
+            _emit({
+                "status": "error", "job": tool,
+                "error": "index --frequency 60 不支持 --verify；请用 coverage --sections index_minute60",
+            })
+            return 1
+        if fallback:
+            _emit({
+                "status": "error", "job": tool,
+                "error": "--fallback fuyao 仅适用于 frequency d；60m 源链为 Sina→Tencent（ADR 0039）",
+            })
+            return 1
+        from .tools_index import fetch_index_minute60
+
+        result = fetch_index_minute60(
+            codes=codes_arg, start=start, end=end,
+            adapters=index_minute60_adapters,
+        )
+        _emit({
+            "job": tool, "mode": "fetch", "frequency": "60",
+            "trading_days": trading_days, **result,
+        })
+        return 0 if result.get("status") == "ok" else 1
     if verify:
         from .tools_index import verify_index_coverage
 
@@ -1780,6 +1811,7 @@ def main(argv: list[str] | None = None,
          list_adapters: Sequence | None = None,
          qfq_adapters: Sequence | None = None,
          stock_daily_adapter=None,
+         index_minute60_adapters: Sequence | None = None,
          overseas_adapter=None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     context = LeaseContext.create(
@@ -1802,6 +1834,7 @@ def main(argv: list[str] | None = None,
                     list_adapters=list_adapters,
                     qfq_adapters=qfq_adapters,
                     stock_daily_adapter=stock_daily_adapter,
+                    index_minute60_adapters=index_minute60_adapters,
                     overseas_adapter=overseas_adapter,
                 )
             finally:
@@ -1842,6 +1875,7 @@ def _main(argv: list[str] | None = None,
           list_adapters: Sequence | None = None,
           qfq_adapters: Sequence | None = None,
           stock_daily_adapter=None,
+          index_minute60_adapters: Sequence | None = None,
           overseas_adapter=None) -> int:
     ap = argparse.ArgumentParser(
         prog="qstock-scheduler",
@@ -1851,15 +1885,16 @@ def _main(argv: list[str] | None = None,
         "init", help="首次安装与轻量初始化：schema、股票清单、快照和主要指数日线")
     p_close = sub.add_parser(
         "close",
-        help="收盘后批：盘面七 section + snapshot / index_daily / stock_daily"
-             "（ADR 0029）全量当日数据采集并落台账",
+        help="收盘后批：盘面七 section + snapshot / index_daily / stock_daily / index_minute60"
+             "（ADR 0029 / ADR 0039）全量当日数据采集并落台账",
     )
     p_close.add_argument("--date", default=None,
                          help="交易日 yyyymmdd，缺省当日")
     p_close.add_argument(
         "--sections", default=None,
         help="只抓指定段（逗号分隔）：indices,boards,zt_pool,strong_stocks,lhb,"
-             "auction_snapshot,auction_opportunity,snapshot,index_daily,stock_daily；"
+             "auction_snapshot,auction_opportunity,snapshot,index_daily,stock_daily,"
+             "index_minute60,mx_consensus,mx_flow；"
              "缺省 CLOSE_SECTIONS 全部")
     p_close.add_argument(
         "--fallback", choices=("fuyao",), default=None,
@@ -2072,7 +2107,7 @@ def _main(argv: list[str] | None = None,
                             help="只对拍前 N 只（按代码序，冒烟用；抓取模式忽略）")
     p_index = sub.add_parser(
         "index",
-        help="指数日线：腾讯→baostock 抓取落库（回填/T+0）/ --verify 覆盖核验")
+        help="指数：日线抓取/核验（腾讯→baostock）或 --frequency 60（Sina→Tencent，ADR 0039）")
     p_index.add_argument("--codes", default=None,
                          help="逗号分隔指数代码，缺省 9 大指数白名单")
     p_index.add_argument("--date", default=None,
@@ -2085,6 +2120,9 @@ def _main(argv: list[str] | None = None,
                          help="最近 N 个交易日；可用 --end 指定截止日")
     p_index.add_argument("--verify", action="store_true",
                          help="覆盖核验：对照交易日历列缺口，不写库")
+    p_index.add_argument(
+        "--frequency", choices=("d", "60"), default="d",
+        help="频率：d=指数日线（缺省），60=指数 60 分钟线（ADR 0039；不复权）")
     p_index.add_argument(
         "--fallback", choices=("fuyao",), default=None,
         help="显式灾备开关（ADR 0026 §5，默认关闭、不进自动链）：主源链腾讯→baostock "
@@ -2106,7 +2144,7 @@ def _main(argv: list[str] | None = None,
         "--sections", default=None,
         help="只核指定段（逗号分隔）：stock_daily,index_daily,market_boards,lhb,"
              "zt_pool,strong_stocks,sw_board_valuation；多频率可选子段（#367，"
-             "需显式指定）：stock_minute60,stock_weekly；缺省既有七段（issue #274）",
+             "需显式指定）：stock_minute60,stock_weekly,index_minute60；缺省既有七段（issue #274）",
     )
     p_lhb = sub.add_parser(
         "lhb", help="龙虎榜：沪深北交易所官方源抓取落库 / 历史回溯 / 新浪对拍")
@@ -2339,6 +2377,7 @@ def _main(argv: list[str] | None = None,
                 sections_arg=args.sections, fallback=args.fallback,
                 snapshot_adapters=snapshot_adapters,
                 index_adapters=index_adapters,
+                index_minute60_adapters=index_minute60_adapters,
                 stock_daily_adapter=stock_daily_adapter,
             )
         if args.command == "morning":
@@ -2471,6 +2510,8 @@ def _main(argv: list[str] | None = None,
                 trading_days=args.trading_days,
                 index_adapters=index_adapters,
                 fallback=args.fallback,
+                frequency=args.frequency,
+                index_minute60_adapters=index_minute60_adapters,
             )
         if args.command == "qfq-event-witness":
             return cmd_qfq_event_witness(

@@ -149,6 +149,23 @@ _LEDGER_PARTIAL_ERROR_MARKER = "partial_error="
 DEFAULT_STEP_TIMEOUT_S = 60.0
 DEFAULT_TOTAL_TIMEOUT_S = 900.0
 
+# 60 分钟线三层消费（Spec #431 T13 / ADR 0036 / ADR 0039）
+MINUTE60_WINDOW_START = "20260101"
+MINUTE60_GAP_TAGS = (
+    "minute60_not_backfilled",
+    "minute60_day_missing",
+    "minute60_incomplete",
+    "minute60_layer_not_ready",
+)
+MINUTE60_BAR_SUFFIXES = ("103000000", "113000000", "140000000", "150000000")
+MINUTE60_PRIOR_TRADING_DAYS = 20
+MINUTE60_NOTE = (
+    "60m 全部数字为描述性/探索性（口径未验证），仅作时段结构描述；"
+    "不得用尾盘/单根 60m 预测次日涨跌，不作买点或选股排序；"
+    "收盘 CLV 取自日线、不由 60m 反推；下影线=承接已被证伪；"
+    "未就绪层按层降级并回落日线 CLV，不跨层冒充"
+)
+
 # 收盘复盘核心输入 3 槽（ADR 0035 / #433 修订 ADR 0034）：`market_boards` /
 # `zt_pool` / `index_daily`；`market_snapshot` 已移出核心，缺失只记 data_gaps、
 # 不触发核心补采/中止，存在时仅作口径交叉披露。顺序即就绪台账展示顺序与「永久缺失」
@@ -569,6 +586,8 @@ class ReviewRunner:
         # + 只读 query_collection_log；非核心、非预测因子）
         self.mx_consensus: dict = {}
         self.mx_flow: dict = {}
+        # #443：60 分钟线三层消费（指数 / 全市场个股聚合 / 窄池逐股明细，独立就绪）
+        self.minute60: dict = {}
         self.index_rows: dict[str, list[dict]] = {}
         self.index_names: dict[str, str] = {}
         self.market_indices: dict[str, dict] = {}
@@ -1586,6 +1605,288 @@ class ReviewRunner:
                 counts.items(), key=lambda item: (-item[1], item[0])
             )
         ]
+
+    def step_minute60(self) -> None:
+        """60 分钟线三层消费（Spec #431 T13；只读 MCP，零外部取数）。
+
+        三层独立就绪/降级：指数层（9 指数）、全市场个股聚合层、窄池逐股明细层
+        （成交额前 75，核心池 100% 才出明细）。未就绪只记固定四标签 data_gaps，
+        正文照抄台账；midday 午市不取 60m。
+        """
+        if self.mode != "close":
+            self.minute60 = {
+                "status": "skipped",
+                "scope": "index+market+top75",
+                "ready": False,
+                "covered_symbols": 0,
+                "missing_symbols": 0,
+                "suspended_exempt": 0,
+                "gap_tags": [],
+                "data_gaps": [],
+                "reason": "midday 午市不做 60m 消费（ADR 0036；零 MCP 请求）",
+                "layers": {},
+                "note": MINUTE60_NOTE,
+            }
+            return
+        target = self.trade_date
+        if target < MINUTE60_WINDOW_START:
+            tags = ["minute60_not_backfilled", "minute60_layer_not_ready"]
+            for tag in tags:
+                self.gap(tag)
+            self.minute60 = {
+                "status": "not_applicable",
+                "scope": "index+market+top75",
+                "ready": False,
+                "covered_symbols": 0,
+                "missing_symbols": 0,
+                "suspended_exempt": 0,
+                "gap_tags": tags,
+                "data_gaps": tags,
+                "layers": {},
+                "note": f"目标日 {target} 早于 60m 窗口下界 {MINUTE60_WINDOW_START}；" + MINUTE60_NOTE,
+            }
+            return
+
+        prior_days = self._lookback_trading_days(target, MINUTE60_PRIOR_TRADING_DAYS)
+        start = prior_days[0] if prior_days else target
+
+        def _ordered_tags(tags: set[str]) -> list[str]:
+            return [tag for tag in MINUTE60_GAP_TAGS if tag in tags]
+
+        # ① 指数层：9 大指数，独立就绪
+        index_details: list[dict] = []
+        index_metrics: dict[str, dict] = {}
+        index_missing: list[str] = []
+        index_sources: dict[str, list[str]] = {}
+        index_gaps: set[str] = set()
+        for code in MAJOR_INDICES:
+            payload = self.call(
+                "query_index_minute60",
+                {"index_code": code, "start": start, "end": target, "limit": 1000},
+            )
+            ready = False
+            day_info: dict = {}
+            source: list[str] = []
+            amount_missing = False
+            metrics = None
+            if payload.get("status") == "ok":
+                readiness = payload.get("readiness") or {}
+                day_info = (readiness.get("days") or {}).get(target) or {}
+                ready = bool(day_info.get("ready"))
+                raw_source = day_info.get("source")
+                if isinstance(raw_source, list):
+                    source = sorted(str(item) for item in raw_source if item)
+                elif raw_source:
+                    source = [str(raw_source)]
+                amount_missing = bool(day_info.get("amount_missing"))
+                rows_by_day = _minute60_rows_by_day(payload.get("rows") or [])
+                daily_row = _index_daily_row(self.index_rows.get(code), target)
+                metrics = _minute60_metrics(
+                    rows_by_day, target, daily_row, prior_days
+                )
+                if metrics is not None and ready:
+                    index_metrics[code] = metrics
+                if not ready:
+                    if int(day_info.get("bar_count") or 0) == 0:
+                        index_gaps.add("minute60_day_missing")
+                    else:
+                        index_gaps.add("minute60_incomplete")
+            else:
+                index_gaps.add("minute60_incomplete")
+            if ready:
+                index_sources[code] = source
+            else:
+                index_missing.append(code)
+            index_details.append({
+                "index_code": code,
+                "ready": ready,
+                "source": source,
+                "amount_missing": amount_missing,
+                "metrics": metrics,
+                "bar_count": int(day_info.get("bar_count") or 0),
+                "missing_bar_times": day_info.get("missing_bar_times") or [],
+                "issues": day_info.get("issues") or [],
+            })
+        index_covered = len(MAJOR_INDICES) - len(index_missing)
+        index_ready = index_covered == len(MAJOR_INDICES)
+        if not index_ready:
+            index_gaps.add("minute60_layer_not_ready")
+        index_layer = {
+            "scope": "index",
+            "ready": index_ready,
+            "covered_symbols": index_covered,
+            "missing_symbols": len(index_missing),
+            "missing_codes": index_missing,
+            "suspended_exempt": 0,
+            "indices": index_details,
+            "metrics": index_metrics,
+            "sources": index_sources,
+            "data_gaps": _ordered_tags(index_gaps),
+        }
+
+        # ② 全市场个股聚合层：服务端聚合，不拉全市场分钟行
+        market_payload = self.call(
+            "query_minute60_qfq",
+            {"aggregate": "market", "trade_date": target},
+        )
+        market_gaps: set[str] = set()
+        if market_payload.get("status") == "ok":
+            market_readiness = market_payload.get("readiness") or {}
+            market_ready = bool(market_readiness.get("ready"))
+            market_covered = int(market_readiness.get("covered_symbols") or 0)
+            market_missing = int(market_readiness.get("missing_symbols") or 0)
+            market_suspended = int(market_readiness.get("suspended_exempt") or 0)
+            market_metrics = market_payload.get("metrics") or {}
+            for tag in market_payload.get("data_gaps") or []:
+                if tag in MINUTE60_GAP_TAGS:
+                    market_gaps.add(tag)
+            if not market_ready:
+                market_gaps.add("minute60_layer_not_ready")
+            market_layer = {
+                "scope": "market",
+                "ready": market_ready,
+                "covered_symbols": market_covered,
+                "missing_symbols": market_missing,
+                "suspended_exempt": market_suspended,
+                "coverage_ratio": market_readiness.get("coverage_ratio"),
+                "threshold": market_readiness.get("threshold"),
+                "threshold_note": market_readiness.get("threshold_note"),
+                "pending_symbols": market_readiness.get("pending_symbols", 0),
+                "pending_reasons": market_readiness.get("pending_reasons", []),
+                "metrics": market_metrics,
+                "metric_basis": market_payload.get("metric_basis") or {},
+                "data_gaps": _ordered_tags(market_gaps),
+            }
+        else:
+            market_ready = False
+            market_covered = 0
+            market_missing = 0
+            market_suspended = 0
+            market_gaps.update(
+                {"minute60_incomplete", "minute60_layer_not_ready"}
+            )
+            market_layer = {
+                "scope": "market",
+                "ready": False,
+                "covered_symbols": 0,
+                "missing_symbols": 0,
+                "suspended_exempt": 0,
+                "metrics": {},
+                "data_gaps": _ordered_tags(market_gaps),
+            }
+
+        # ③ 窄池逐股明细层（成交额前 75，核心池 100% 才出明细）
+        top_codes = [
+            str(row.get("stock_code"))
+            for row in self.top_rows
+            if row.get("stock_code")
+        ]
+        top_rows: list[dict] = []
+        top_missing: list[str] = []
+        top_suspended = 0
+        top_gaps: set[str] = set()
+        for code in top_codes:
+            payload = self.call(
+                "query_minute60_qfq",
+                {"stock_code": code, "start": start, "end": target, "limit": 1000},
+            )
+            ready = False
+            day_info: dict = {}
+            metrics = None
+            source: list[str] = []
+            amount_missing = False
+            suspended_exempt = False
+            if payload.get("status") == "ok":
+                readiness = payload.get("readiness") or {}
+                day_info = (readiness.get("days") or {}).get(target) or {}
+                ready = bool(day_info.get("ready"))
+                suspended_exempt = bool(day_info.get("suspended_exempt"))
+                if suspended_exempt:
+                    top_suspended += 1
+                    ready = True
+                rows_by_day = _minute60_rows_by_day(payload.get("rows") or [])
+                target_bars = rows_by_day.get(target) or []
+                source = sorted({
+                    str(row.get("source"))
+                    for row in target_bars
+                    if row.get("source")
+                })
+                amount_missing = bool(target_bars) and all(
+                    row.get("amount") is None for row in target_bars
+                )
+                daily_rows = self.daily.get(code) or []
+                daily_row = next(
+                    (r for r in daily_rows if str(r.get("trade_date")) == target),
+                    None,
+                )
+                if not suspended_exempt:
+                    metrics = _minute60_metrics(
+                        rows_by_day, target, daily_row, prior_days
+                    )
+                if not ready:
+                    if int(day_info.get("bar_count") or 0) == 0:
+                        top_gaps.add("minute60_day_missing")
+                    else:
+                        top_gaps.add("minute60_incomplete")
+            else:
+                top_gaps.add("minute60_incomplete")
+            if ready:
+                top_rows.append({
+                    "stock_code": code,
+                    "ready": True,
+                    "suspended_exempt": suspended_exempt,
+                    "source": source,
+                    "amount_missing": amount_missing,
+                    "metrics": metrics,
+                })
+            else:
+                top_missing.append(code)
+        top_expected = TOP_N
+        top_ready = bool(
+            top_codes
+            and len(top_codes) >= top_expected
+            and len(top_rows) == len(top_codes)
+        )
+        if not top_ready:
+            top_gaps.add("minute60_layer_not_ready")
+            if not top_codes:
+                top_gaps.add("minute60_not_backfilled")
+        top_layer = {
+            "scope": "top75",
+            "ready": top_ready,
+            "covered_symbols": len(top_rows),
+            "missing_symbols": len(top_missing),
+            "missing_codes": top_missing,
+            "suspended_exempt": top_suspended,
+            "core_pool_expected": top_expected,
+            "core_pool_complete": bool(top_codes and len(top_codes) >= top_expected),
+            "detail": top_rows if top_ready else [],
+            "data_gaps": _ordered_tags(top_gaps),
+        }
+
+        gaps = index_gaps | market_gaps | top_gaps
+        all_ready = index_ready and market_ready and top_ready
+        gap_tags = _ordered_tags(gaps)
+        for tag in gap_tags:
+            self.gap(tag)
+        covered_total = index_covered + market_covered + len(top_rows)
+        missing_total = len(index_missing) + market_missing + len(top_missing)
+        self.minute60 = {
+            "status": "ok" if all_ready else "degraded",
+            "scope": "index+market+top75",
+            "ready": all_ready,
+            "covered_symbols": covered_total,
+            "missing_symbols": missing_total,
+            "suspended_exempt": market_suspended + top_suspended,
+            "gap_tags": gap_tags,
+            "data_gaps": gap_tags,
+            "layers": {
+                "index": index_layer,
+                "market": market_layer,
+                "top75": top_layer,
+            },
+            "note": MINUTE60_NOTE,
+        }
 
     def step_indicators(self) -> None:
         self._index_metrics()
@@ -3920,6 +4221,7 @@ class ReviewRunner:
             ("overseas_anchors", self.step_overseas_anchors),
             ("mx_consensus", self.step_mx_consensus),
             ("mx_flow", self.step_mx_flow),
+            ("minute60", self.step_minute60),
         )
         status = "ok"
         try:
@@ -4047,6 +4349,8 @@ class ReviewRunner:
             # 妙想窄池增强槽位（#444，ADR 0037；非核心、非预测因子）；midday skipped
             "mx_consensus": self.mx_consensus,
             "mx_flow": self.mx_flow,
+            # 60 分钟线三层消费（Spec #431 T13 / ADR 0036 / ADR 0039；midday skipped）
+            "minute60": self.minute60,
             # 三池（#291 L1–L7）：当日概览 + 当日板块分布（申万一级）+ 10 日回溯（不含当日）
             "zt_pool": self.pool_section,
             "lhb": {
@@ -6033,6 +6337,7 @@ def render_markdown(summary: dict) -> str:
     lines.extend(_render_overseas_anchors(summary))
     lines.extend(_render_mx_consensus(summary))
     lines.extend(_render_mx_flow(summary))
+    lines.extend(_render_minute60(summary))
     lines.append("## 数据缺口")
     lines.append("")
     if summary["data_gaps"]:
@@ -6263,6 +6568,246 @@ def _as_float(value: Any) -> float | None:
         return float(str(value))
     except ValueError:
         return None
+
+def _minute60_rows_by_day(rows: list[dict]) -> dict[str, list[dict]]:
+    by_day: dict[str, list[dict]] = {}
+    for row in rows:
+        day = str(row.get("trade_date") or "")
+        if day:
+            by_day.setdefault(day, []).append(row)
+    return by_day
+
+
+def _minute60_valid_bars(by_day: dict[str, list[dict]], day: str) -> list[dict] | None:
+    bars = sorted(
+        by_day.get(day) or [], key=lambda row: str(row.get("bar_time") or "")
+    )
+    if len(bars) != 4:
+        return None
+    suffixes = []
+    for bar in bars:
+        bar_time = str(bar.get("bar_time") or "")
+        if len(bar_time) != 17 or not bar_time.isdigit():
+            return None
+        if bar_time[:8] != day:
+            return None
+        suffixes.append(bar_time[8:])
+    if set(suffixes) != set(MINUTE60_BAR_SUFFIXES):
+        return None
+    for bar in bars:
+        for field in ("open", "high", "low", "close"):
+            if _as_float(bar.get(field)) is None:
+                return None
+    return bars
+
+
+def _minute60_tail_ratio(bars: list[dict] | None) -> float | None:
+    if bars is None:
+        return None
+    volumes = [_as_float(bar.get("volume")) for bar in bars]
+    if any(v is None for v in volumes):
+        return None
+    total = sum(v for v in volumes if v is not None)
+    if total <= 0:
+        return None
+    return volumes[-1] / total
+
+
+def _minute60_metrics(
+    by_day: dict[str, list[dict]],
+    target: str,
+    daily_row: dict | None,
+    prior_days: list[str],
+) -> dict | None:
+    bars = _minute60_valid_bars(by_day, target)
+    if bars is None:
+        return None
+    opens = [_as_float(bar.get("open")) for bar in bars]
+    closes = [_as_float(bar.get("close")) for bar in bars]
+    if any(v is None for v in opens + closes) or opens[0] <= 0:
+        return None
+    tail_ratio = _minute60_tail_ratio(bars)
+    clv, clv_label = (None, None)
+    if daily_row is not None:
+        clv, clv_label = _clv_values(
+            daily_row.get("close"),
+            daily_row.get("high"),
+            daily_row.get("low"),
+        )
+    tail_mean = None
+    tail_vs_20d = None
+    if len(prior_days) >= MINUTE60_PRIOR_TRADING_DAYS:
+        prior_ratios = []
+        for day in prior_days[-MINUTE60_PRIOR_TRADING_DAYS:]:
+            ratio = _minute60_tail_ratio(_minute60_valid_bars(by_day, day))
+            if ratio is None:
+                prior_ratios = []
+                break
+            prior_ratios.append(ratio)
+        if len(prior_ratios) == MINUTE60_PRIOR_TRADING_DAYS:
+            tail_mean = statistics.mean(prior_ratios)
+            if tail_ratio is not None and tail_mean > 0:
+                tail_vs_20d = tail_ratio / tail_mean
+
+    def _ret(num, den):
+        if num is None or den is None or den == 0:
+            return None
+        return round(num / den - 1.0, 8)
+
+    return {
+        "first_hour_return": _ret(closes[0], opens[0]),
+        "return_1030_1130": _ret(closes[1], closes[0]),
+        "return_1130_1400": _ret(closes[2], closes[1]),
+        "return_1400_1500": _ret(closes[3], closes[2]),
+        "tail_volume_ratio": round(tail_ratio, 8) if tail_ratio is not None else None,
+        "tail_volume_ratio_20d_mean": (
+            round(tail_mean, 8) if tail_mean is not None else None
+        ),
+        "tail_volume_ratio_vs_20d": (
+            round(tail_vs_20d, 8) if tail_vs_20d is not None else None
+        ),
+        "close_clv": clv,
+        "close_clv_label": clv_label,
+    }
+
+
+def _minute60_pct(value: Any) -> str:
+    number = _as_float(value)
+    if number is None:
+        return "—"
+    return _fmt_signed(number * 100.0, 2) + "%"
+
+
+def _minute60_ratio(value: Any) -> str:
+    number = _as_float(value)
+    if number is None:
+        return "—"
+    return f"{number:.2f}x"
+
+
+def _render_minute60(summary: dict) -> list[str]:
+    block = summary.get("minute60") or {}
+    lines = ["## 60 分钟线（探索性/描述性，不进选股排序）", ""]
+    if summary.get("mode") != "close" or block.get("status") == "skipped":
+        lines.append(
+            f"- 状态：midday 午市跳过（{block.get('reason') or '仅 close 模式消费'}）"
+        )
+        lines.append("")
+        return lines
+    if not block:
+        lines.append("- 状态：未产出 60m 台账")
+        lines.append("")
+        return lines
+    lines.append(
+        f"- 台账：status={block.get('status')} scope={block.get('scope')} "
+        f"ready={block.get('ready')} covered_symbols={block.get('covered_symbols')} "
+        f"missing_symbols={block.get('missing_symbols')} "
+        f"suspended_exempt={block.get('suspended_exempt')} "
+        f"gap_tags={','.join(block.get('gap_tags') or []) or '无'}"
+    )
+    lines.append(
+        "- 口径：60m 数字仅描述性/探索性（口径未验证）；未就绪层按层降级并回落日线 CLV；"
+        "不得用尾盘/单根 60m 预测次日涨跌，不作买点；收盘 CLV 取自日线、不由 60m 反推；"
+        "下影线=承接已被证伪。"
+    )
+    layers = block.get("layers") or {}
+    index_layer = layers.get("index") or {}
+    if index_layer:
+        lines.append("")
+        lines.append(
+            f"### 指数层（ready={index_layer.get('ready')}，"
+            f"covered={index_layer.get('covered_symbols')}/9）"
+        )
+        if not index_layer.get("ready"):
+            lines.append(
+                "- 未就绪：本层降级；指数段沿用日线 CLV，不以未就绪 60m 补齐或冒充。"
+            )
+        rows = index_layer.get("indices") or []
+        if rows:
+            lines.append(
+                "| 指数 | 就绪 | 首小时 | 10:30–11:30 | 11:30–14:00 | 14:00–15:00 "
+                "| 尾盘量占比 | 20日量比 | CLV |"
+            )
+            lines.append("|---|---|---|---|---|---|---|---|---|")
+            for item in rows:
+                metrics = item.get("metrics") or {}
+                lines.append(
+                    f"| {_index_name_map(summary).get(item.get('index_code'), item.get('index_code'))} "
+                    f"| {'是' if item.get('ready') else '否'} "
+                    f"| {_minute60_pct(metrics.get('first_hour_return'))} "
+                    f"| {_minute60_pct(metrics.get('return_1030_1130'))} "
+                    f"| {_minute60_pct(metrics.get('return_1130_1400'))} "
+                    f"| {_minute60_pct(metrics.get('return_1400_1500'))} "
+                    f"| {_minute60_pct(metrics.get('tail_volume_ratio'))} "
+                    f"| {_minute60_ratio(metrics.get('tail_volume_ratio_vs_20d'))} "
+                    f"| {_fmt(metrics.get('close_clv'), 4)} |"
+                )
+    market_layer = layers.get("market") or {}
+    if market_layer:
+        lines.append("")
+        lines.append(
+            f"### 全市场个股聚合层（ready={market_layer.get('ready')}，"
+            f"covered={market_layer.get('covered_symbols')} "
+            f"missing={market_layer.get('missing_symbols')} "
+            f"suspended_exempt={market_layer.get('suspended_exempt')} "
+            f"coverage={_fmt(market_layer.get('coverage_ratio'), 4)}）"
+        )
+        if not market_layer.get("ready"):
+            lines.append("- 未就绪：整层降级，不用覆盖子集出「全市场」数字。")
+        metrics = market_layer.get("metrics") or {}
+        if metrics:
+            first = metrics.get("first_hour_return") or {}
+            lines.append(
+                f"- 首小时涨跌均值 {_minute60_pct(first.get('mean'))}"
+                f"（样本 {first.get('sample_count', 0)}）；"
+                f"10:30–11:30 均值 {_minute60_pct((metrics.get('return_1030_1130') or {}).get('mean'))}；"
+                f"11:30–14:00 均值 {_minute60_pct((metrics.get('return_1130_1400') or {}).get('mean'))}；"
+                f"14:00–15:00 均值 {_minute60_pct((metrics.get('return_1400_1500') or {}).get('mean'))}"
+            )
+            tail = metrics.get("tail_volume_ratio") or {}
+            clv = metrics.get("close_clv") or {}
+            lines.append(
+                f"- 尾盘量占比均值 {_minute60_pct(tail.get('mean'))}"
+                f"（20日量比 {_minute60_ratio(tail.get('mean_ratio_vs_20d'))}，"
+                f"样本 {tail.get('vs_20d_sample_count', 0)}）；"
+                f"收盘 CLV 均值 {_fmt(clv.get('mean'), 4)}"
+                f"（一字/缺失 {clv.get('null_count', 0)}）"
+            )
+    top_layer = layers.get("top75") or {}
+    if top_layer:
+        lines.append("")
+        lines.append(
+            f"### 窄池逐股明细层（ready={top_layer.get('ready')}，"
+            f"covered={top_layer.get('covered_symbols')}/"
+            f"{top_layer.get('core_pool_expected')}，"
+            f"missing={top_layer.get('missing_symbols')}）"
+        )
+        if not top_layer.get("ready"):
+            lines.append("- 未就绪：核心池未达 100%，不出逐股明细（不截断/不冒充）。")
+        detail = top_layer.get("detail") or [] if top_layer.get("ready") else []
+        if detail:
+            lines.append(
+                "| 代码 | 首小时 | 10:30–11:30 | 11:30–14:00 | 14:00–15:00 "
+                "| 尾盘量占比 | 20日量比 | CLV |"
+            )
+            lines.append("|---|---|---|---|---|---|---|---|")
+            for row in detail[:20]:
+                metrics = row.get("metrics") or {}
+                lines.append(
+                    f"| {row.get('stock_code')} "
+                    f"| {_minute60_pct(metrics.get('first_hour_return'))} "
+                    f"| {_minute60_pct(metrics.get('return_1030_1130'))} "
+                    f"| {_minute60_pct(metrics.get('return_1130_1400'))} "
+                    f"| {_minute60_pct(metrics.get('return_1400_1500'))} "
+                    f"| {_minute60_pct(metrics.get('tail_volume_ratio'))} "
+                    f"| {_minute60_ratio(metrics.get('tail_volume_ratio_vs_20d'))} "
+                    f"| {_fmt(metrics.get('close_clv'), 4)} |"
+                )
+            if len(detail) > 20:
+                lines.append(f"- 明细共 {len(detail)} 只；正文前 20 只，完整见 summary.json")
+    lines.append("")
+    return lines
+
 
 def _clv_values(
     close: Any, high: Any, low: Any

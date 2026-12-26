@@ -37,6 +37,8 @@ import logging
 import urllib.error
 import urllib.parse
 import urllib.request
+from decimal import Decimal
+import time
 from time import sleep
 
 from qstock_core.utils.dates import add_days
@@ -44,6 +46,7 @@ from qstock_core.domain.codes import to_market_code
 from ._daily_common import adjust_param, derive_change_fields
 from ._num import _int, _num, _wan
 from qstock_core.domain.errors import FetchError
+from qstock_core.domain.index_minute60 import normalize_sina_bar_time
 from qstock_core.runtime.upstream import import_akshare
 
 log = logging.getLogger(__name__)
@@ -368,3 +371,119 @@ class SinaSnapshotAdapter:
             sleep(SINA_PAGE_PAUSE_S)
             records.extend(fetch_sina_spot_page(page))
         return {"trade_date": None, "rows": parse_sina_spot_rows(records)}
+
+
+# ---------------------------------------------------------------- 指数 60 分钟线（Spec #431 T11）
+
+# 2026-12-26 单轮探针 B1/B2：AKShare 1.20.94 stock_zh_a_hist_min_sina 9/9 指数
+# 单次返回 1970 根覆盖 20260101 起窗口，串行相邻 ≥3 秒全部 HTTP 200；长期限流/TPS
+# 未验证（待验证）。该端点与 akshare 封装同一路径：CN_MarketDataService.getKLineData。
+SINA_INDEX_MINUTE60_URL = (
+    "https://quotes.sina.cn/cn/api/jsonp_v2.php/=/CN_MarketDataService.getKLineData"
+)
+SINA_INDEX_MINUTE60_DATALEN = "1970"
+SINA_INDEX_MINUTE60_MIN_INTERVAL_S = 3.0
+SINA_INDEX_MINUTE60_TIMEOUT_S = 20
+
+
+def _sina_minute60_decimal(value, field: str) -> Decimal:
+    try:
+        return Decimal(str(value).strip())
+    except Exception as exc:  # noqa: BLE001 - 上游字段异常统一收敛为 FetchError
+        raise FetchError(f"新浪指数 60m {field} 非法数值: {value!r}") from exc
+
+
+def parse_sina_index_minute60_text(text: str) -> list[dict]:
+    """解析新浪 CN_MarketDataService.getKLineData JSONP 响应（纯函数，供 fixture 测试）。"""
+    try:
+        body = text.split("=(", 1)[1].rsplit(");", 1)[0]
+        payload = json.loads(body)
+    except (IndexError, json.JSONDecodeError) as exc:
+        raise FetchError(f"新浪指数 60m 返回非法 JSONP: {exc}") from exc
+    if not isinstance(payload, list):
+        raise FetchError("新浪指数 60m 返回非数组")
+    rows: list[dict] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            continue
+        bar_time = normalize_sina_bar_time(item.get("day"))
+        if bar_time is None:
+            raise FetchError(f"新浪指数 60m day 非法: {item.get('day')!r}")
+        trade_date = bar_time[:8]
+        volume_dec = _sina_minute60_decimal(item.get("volume"), "volume")
+        if volume_dec != volume_dec.to_integral_value() or volume_dec < 0:
+            raise FetchError(f"新浪指数 60m volume 非整数股: {item.get('volume')!r}")
+        amount_dec = _sina_minute60_decimal(item.get("amount"), "amount")
+        if amount_dec < 0:
+            raise FetchError(f"新浪指数 60m amount 为负: {item.get('amount')!r}")
+        rows.append(
+            {
+                "trade_date": trade_date,
+                "bar_time": bar_time,
+                "open": float(_sina_minute60_decimal(item.get("open"), "open")),
+                "high": float(_sina_minute60_decimal(item.get("high"), "high")),
+                "low": float(_sina_minute60_decimal(item.get("low"), "low")),
+                "close": float(_sina_minute60_decimal(item.get("close"), "close")),
+                "volume": int(volume_dec),
+                "amount": float(amount_dec / Decimal(10000)),  # 元 → 万元（ADR 0006）
+            }
+        )
+    return rows
+
+
+class SinaIndexMinute60Adapter:
+    """指数 60 分钟线主源（Spec #431 T11，ADR 0039）：新浪裸接口直连。
+
+    请求节奏：串行、相邻同实例请求 ≥3.0s（2026-12-26 单轮 9 指数探针条件；
+    长期限流/TPS 待验证）；一次调用只发 1 次 HTTP，无重试。返回行统一为规范
+    17 位 bar_time、volume 股、amount 万元；空列表表示区间无数据（非错误）。
+    """
+
+    name = "sina"
+
+    def __init__(
+        self,
+        *,
+        min_interval_s: float = SINA_INDEX_MINUTE60_MIN_INTERVAL_S,
+        timeout_s: float = SINA_INDEX_MINUTE60_TIMEOUT_S,
+    ) -> None:
+        self.min_interval_s = float(min_interval_s)
+        self.timeout_s = float(timeout_s)
+        self._last_request_at: float | None = None
+
+    def _pace(self) -> None:
+        if self._last_request_at is not None and self.min_interval_s > 0:
+            wait = self.min_interval_s - (time.monotonic() - self._last_request_at)
+            if wait > 0:
+                sleep(wait)
+        self._last_request_at = time.monotonic()
+
+    def fetch_index_minute60(
+        self, index_code: str, start: str, end: str
+    ) -> list[dict]:
+        sina_code = to_sina_index_code(index_code)
+        params = urllib.parse.urlencode(
+            {
+                "symbol": sina_code,
+                "scale": "60",
+                "ma": "no",
+                "datalen": SINA_INDEX_MINUTE60_DATALEN,
+            }
+        )
+        headers = {
+            "User-Agent": "Mozilla/5.0",
+            "Referer": "https://finance.sina.com.cn/",
+        }
+        req = urllib.request.Request(
+            f"{SINA_INDEX_MINUTE60_URL}?{params}", headers=headers
+        )
+        self._pace()
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                text = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            raise FetchError(f"新浪指数 60m HTTP 错误：status={exc.code}") from exc
+        except Exception as exc:  # noqa: BLE001 - 连接级异常由 fetch_failure_kind 分类
+            raise FetchError(f"新浪指数 60m 传输错误：{exc}") from exc
+        rows = parse_sina_index_minute60_text(text)
+        return [row for row in rows if start <= row["trade_date"] <= end]
