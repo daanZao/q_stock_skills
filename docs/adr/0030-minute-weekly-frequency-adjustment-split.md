@@ -86,3 +86,14 @@ ADR 0021 的两条隐含前提在两种新频率上分别失效：
 ## 补记（2026-12-24，#425 决策 / ADR 0036）
 
 本文三条边界被 ADR 0036 局部修订：①「指数/ETF 分钟线不做」→ **9 大指数 60 分钟线纳入库内事实**（单表 `index_minute60`，不复权、无 qfq/pending/锚、无停牌豁免；入口 `index --frequency 60`；ETF 分钟线仍不做）；②「新频率不接 `morning`/`close` 自动批」→ **指数 60m 每日增量挂 `close` 非核心 section**（20:30 批内 +9 逻辑查询，失败只记缺口不进核心中止线），个股 60m 仍不接自动批；③「不开放 MCP 读面（#352）」→ 再开两个只读工具 `query_index_minute60` / `query_minute60_qfq`（工具数 17 → 19）。个股 60m 与周线的既有口径、窗口、判据不变；指数 60m 的 baostock 可得性/字段仍为待验证项，转实施前先做最小探针。
+
+
+## 补记（2026-12-26，#451 决策：60 分钟 qfq 与日线一致改为上游 adjustflag=2 初始化）
+
+用户 2026-12-26 拍板：**60 分钟 qfq 与日线保持同一处理逻辑**，推翻并替换 §2 的两条决定——「拒绝上游 `adjustflag=2` 初始化」（改为采纳）与「初始化以日线 `qfq.close / raw.close` 比值本地乘算」（废弃），以及 §2 的依赖边界（日线 pending/混合隔离整票阻断、逐日缺日线 raw 跳过）。
+
+- **新口径**：`stock_minute60_qfq` 初始化 = 上游 `frequency="60"`、`adjustflag="2"` 的完整单票响应整窗写入（`value_origin='upstream_qfq'`、`adjustflag=2`、`qfq_anchor_date` = 窗口内最后交易日、`adjustment_status=NULL`、`source` 继承请求来源）；前向事件仍按 §2 的 `f_T = fore_prev/fore_cur` 只缩放 `trade_date < T` 的 bar（`value_origin='local_reanchor'`）、共用 `stock_qfq_event`、水位只看本表 `qfq_anchor_date`。`stock_minute60_raw`（`adjustflag="3"`）与 qfq 载荷在**同一事务**内两窗口替换并分别回读业务哈希校验；`qfq_backfill_commit` 台账仍绑定 raw 业务哈希。
+- **推翻原因（一手证据，2026-12-26）**：日线一致性的实现分叉（日线 qfq 初始化来自上游 `adjustflag=2`，60 分钟却本地求比值）导致 60 分钟 qfq 依赖 `stock_daily_raw`（生产冻结边界 20261207）只能覆盖 20261207–20261225，且 58 只混合隔离票与 `688121` 被连带阻断，与 §4「60 分钟线只读 baostock、与日线周线互不依赖」自相矛盾。写代码前只读探针（2 票 `000617`/`600519` × 15 交易日 `20261207–20261225`，`frequency="60"`）：`adjustflag="2"` 支持且与 `adjustflag="3"` 同构（1 页/票、60 行/票、返回 `adjustflag` 列=2）；15:00 bar close 与 `stock_daily_qfq.close` 精确相等（`000617` 20261207 `6.0898362`；`600519` 20261207 `1506.92680872`）；即「不复权 × 日线因子」水平，无系统性偏差。探针样本边界见 issue #451 评论；单轮小样本不外推长期全市场。
+- **代价**：每票两次逻辑查询（raw + qfq），全市场约 10,452 个动作（≈21% 日额度，实测 raw 部分 5,226 票 1h52m）；`Value_origin` CHECK 增 `'upstream_qfq'`（迁移 `034_minute60_qfq_upstream_origin.sql`）；`_daily_ratio`/`derive_minute60_qfq_rows` 等本地派生路径删除；`qfq-catchup --frequency 60` resume 不再本地补派生（上游口径无本地替代来源，缺失需新建 `qfq-refresh --frequency 60` 重抓）；`coverage` note 更新。
+- **保留/不变**：§1 窗口（60 分钟 `20260101` 起）、§3 周线（全本地自算）、§4 入口/`--frequency`/生产开关/断点续传/不接 morning/close 自动批、§2 事件重锚语义与 `stock_qfq_event` 共用均不变；`stock_qfq_event` 与日线价格的任何状态不被分钟链路改写。
+- 仍待验证（不阻塞、禁止写成结论）：上游分钟 qfq 与本地事件重锚长期是否始终与日线 qfq 同水平；全市场 60m qfq 覆盖与差异统计（#373 后续轧差）。

@@ -156,6 +156,7 @@ def test_minute60_catchup_fatal_error_stops_round(
     # 致命错误后剩余的票不得再触达上游
     assert adapter.calls == [
         ("600519", "20240104", "20240104"),
+        ("600519", "20240104", "20240104"),
         ("000001", "20240104", "20240104"),
     ]
     failure = [f for f in result["failures"] if f["stock_code"] == "000001"]
@@ -238,7 +239,7 @@ def test_minute60_catchup_success_resets_connection_failure_counter(
     assert result["stopped"] is None, result
     assert result["committed"] == 2
     assert result["requests"] == 6
-    assert len(adapter.calls) == 6
+    assert len(adapter.calls) == 8
     assert len(result["failures"]) == 4
 
 
@@ -277,15 +278,13 @@ def test_minute60_catchup_run_lock_conflict_and_release(pg_test, tmp_path, monke
         probe.close()
 
 
-# --------------------------------------- F1 resume：本地自愈被阻断的 qfq 派生
+# --------------------------------------- F1 resume：已提交票零上游跳过（#451 上游 qfq）
 
 
-def test_minute60_resume_heals_blocked_derivation_zero_upstream(
-    pg_test, tmp_path, monkeypatch
-):
+def test_minute60_resume_skips_committed_zero_upstream(pg_test, tmp_path, monkeypatch):
     code = "600519"
     baseline, backup = _prepare(pg_test, tmp_path, [code])
-    # 日内 20240104 日线 pending：raw 可提交，qfq 派生被门禁阻断
+    # #451：日线 pending 不再阻断分钟 qfq（上游 adjustflag=2 初始化）
     _exec(
         pg_test,
         "UPDATE stock_daily_qfq SET adjustment_status='factor_unverified'"
@@ -304,17 +303,13 @@ def test_minute60_resume_heals_blocked_derivation_zero_upstream(
         pg_test, "SELECT count(*) FROM stock_minute60_raw WHERE stock_code=%s", (code,)
     ) == [(4,)]
     assert _fetch(
-        pg_test, "SELECT count(*) FROM stock_minute60_qfq WHERE stock_code=%s", (code,)
-    ) == [(0,)]
-    assert first["blocked"]
-
-    # 日线 pending 清除后 resume：0 上游请求，本地补齐 qfq
-    _exec(
         pg_test,
-        "UPDATE stock_daily_qfq SET adjustment_status=NULL"
-        " WHERE stock_code=%s AND trade_date='20240104'",
+        "SELECT count(*), count(*) FILTER (WHERE value_origin='upstream_qfq')"
+        " FROM stock_minute60_qfq WHERE stock_code=%s",
         (code,),
-    )
+    ) == [(4, 4)]
+
+    # resume：已 committed 的票 0 上游请求跳过
     no_call = NoCallAdapter()
     resumed = _run(
         pg_test, tmp_path, baseline, backup, no_call, monkeypatch,
@@ -324,12 +319,10 @@ def test_minute60_resume_heals_blocked_derivation_zero_upstream(
     assert resumed["skipped_committed"] == 1
     assert resumed["requests"] == 0
     assert no_call.calls == []
-    assert resumed["local_derived_rows"] == 4
-    assert resumed["resumed_local_derivations"] == [
-        {"stock_code": code, "status": "derived", "derived_rows": 4}
-    ]
-    rows = _fetch(
+    # 日线状态原样保留（分钟线链路不改日线）
+    assert _fetch(
         pg_test,
-        "SELECT count(*) FROM stock_minute60_qfq WHERE stock_code=%s", (code,)
-    )
-    assert rows == [(4,)]
+        "SELECT adjustment_status FROM stock_daily_qfq"
+        " WHERE stock_code=%s AND trade_date='20240104'",
+        (code,),
+    ) == [("factor_unverified",)]

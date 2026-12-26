@@ -567,7 +567,7 @@ CREATE TABLE public.stock_minute60_qfq (
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT stock_minute60_qfq_adjustflag CHECK ((adjustflag = ANY (ARRAY[2, 3]))),
     CONSTRAINT stock_minute60_qfq_adjustment_status CHECK (((adjustment_status IS NULL) OR (adjustment_status = ANY (ARRAY['factor_unverified'::text, 'reanchor_pending'::text])))),
-    CONSTRAINT stock_minute60_qfq_value_origin CHECK ((value_origin = ANY (ARRAY['raw_identity'::text, 'local_reanchor'::text])))
+    CONSTRAINT stock_minute60_qfq_value_origin CHECK ((value_origin = ANY (ARRAY['upstream_qfq'::text, 'raw_identity'::text, 'local_reanchor'::text])))
 );
 CREATE TABLE public.stock_minute60_raw (
     stock_code text NOT NULL,

@@ -158,6 +158,67 @@ def replace_minute60_raw_rows(
     return len(values)
 
 
+def replace_minute60_qfq_rows(
+    cur,
+    stock_code: str,
+    start: str,
+    end: str,
+    rows: list[dict],
+    source: str,
+    *,
+    value_origin: str = "upstream_qfq",
+    anchor: str | None = None,
+) -> int:
+    """在调用方事务内替换单票 [start,end] 60 分钟 qfq 读模型行；不提交。
+
+    #451 口径：60 分钟 qfq 与日线同构，由上游 frequency=60、adjustflag=2 的完整
+    响应初始化（value_origin='upstream_qfq'、adjustflag=2、qfq_anchor_date=anchor、
+    adjustment_status=NULL）；之后前向事件由 minute60_qfq.sync_minute60_events
+    本地重锚（local_reanchor）。窗口整窗删除后重插，旧口径派生行随之替换。
+    """
+    values = [
+        [
+            stock_code,
+            row["trade_date"],
+            str(row["bar_time"]),
+            row.get("open"),
+            row.get("high"),
+            row.get("low"),
+            row.get("close"),
+            row.get("preclose"),
+            row.get("volume"),
+            row.get("amount"),
+            int(row.get("adjustflag", 2)),
+            row.get("turnover_rate"),
+            row.get("change_percent"),
+            row.get("tradestatus"),
+            row.get("is_st", row.get("isST")),
+            source,
+            value_origin,
+            anchor,
+            row.get("adjustment_status"),
+        ]
+        for row in rows
+    ]
+    cur.execute(
+        "DELETE FROM stock_minute60_qfq"
+        " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s",
+        (stock_code, start, end),
+    )
+    if not values:
+        return 0
+    execute_values(
+        cur,
+        "INSERT INTO stock_minute60_qfq ("
+        "stock_code, trade_date, bar_time, open, high, low, close, preclose,"
+        " volume, amount, adjustflag, turnover_rate, change_percent,"
+        " tradestatus, is_st, source, value_origin, qfq_anchor_date,"
+        " adjustment_status) VALUES %s",
+        values,
+    )
+    return len(values)
+
+
 class QfqBackfillAfterProcessedEvent(ValueError):
     pass
 
