@@ -1,0 +1,106 @@
+{
+  "issue": 415,
+  "purpose": "Input SHA256 manifest for offline --from-cache verification. Raw baostock/PG CSVs live in scratch staging (not committed to git); if scratch staging is cleaned, re-running fetch requires a NEW user-authorized baostock lease (fetch_baostock.py).",
+  "staging_dir": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415",
+  "formula_set_hash": "sha256:9c7ff72b8d09c61914092e32750ae2f732138dbcc35fbf0cd5519a8b9eae9682",
+  "decision_commit": "1e8eb25af7d09321bed2c12060ca9bcab53fad3e",
+  "engine_commit": "d9d216a5e91dcac64840610935a28ad9f56017ef",
+  "lease_receipt_note": "lease_receipt.json contains protocol action counts, budget before/after and final released status.",
+  "pg_extract_sql": {
+    "pg_qfq_sample5_from2013": "COPY (SELECT stock_code, trade_date, open, high, low, close, preclose, volume, amount, tradestatus, is_st, qfq_anchor_date FROM stock_daily_qfq WHERE stock_code IN ('600519','600036','000001','000002','600276') AND trade_date BETWEEN '20130101' AND '20181231' ORDER BY stock_code, trade_date) TO STDOUT WITH CSV HEADER",
+    "pg_qfq_sample5_eval_window": "same columns for trade_date BETWEEN '20141201' AND '20181231'",
+    "pg_fullmarket_containment_by_day": "COPY (WITH v AS (SELECT trade_date, stock_code, low, high, volume, amount, tradestatus, CASE WHEN volume > 0 AND tradestatus = 1 THEN amount * 10000.0 / volume END AS vwap_raw FROM stock_daily_qfq WHERE trade_date BETWEEN '20141201' AND '20181231') SELECT trade_date, count(*) FILTER (WHERE vwap_raw IS NOT NULL) AS n_valid_vwap, count(*) FILTER (WHERE vwap_raw IS NOT NULL AND vwap_raw >= low AND vwap_raw <= high) AS n_in_qfq_range, count(*) FILTER (WHERE vwap_raw IS NOT NULL AND stock_code LIKE '6%') AS n_sh, count(*) FILTER (WHERE vwap_raw IS NOT NULL AND vwap_raw >= low AND vwap_raw <= high AND stock_code LIKE '6%') AS n_sh_in FROM v GROUP BY trade_date ORDER BY trade_date) TO STDOUT WITH CSV HEADER (all with psql -v default_transaction_read_only=on and SET statement_timeout)"
+  },
+  "files": {
+    "decision_json": {
+      "sha256": "sha256:224ab6745702a149cd6285c896d821d32877994127b2852e979a62117ea44830",
+      "bytes": 285927,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/wt-415/files/research-415/alpha191_errata_decision.json"
+    },
+    "lease_receipt": {
+      "sha256": "sha256:32f6a64e8bcf50604eed933fd4bc0da295bad25922e00b5d2826873a99a85106",
+      "bytes": 18653,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/lease_receipt.json"
+    },
+    "pg_qfq_sample5_from2013": {
+      "sha256": "sha256:9c74cfa9ec19f843ff5b7bb1e687e12586c14e7d956d3f5b1e08a630eff1e68a",
+      "bytes": 857208,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/pg_qfq_sample5_from2013.csv"
+    },
+    "pg_fullmarket_containment_by_day": {
+      "sha256": "sha256:3d944834f92de2230b2550a4a4c5cb37ab08c6756b21cab08c986da59a03b2ad",
+      "bytes": 26493,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/pg_fullmarket_vwap_raw_containment_by_day.csv"
+    },
+    "pg_qfq_sample5_eval_window": {
+      "sha256": "sha256:1cadd762e7175889a149c073f4fb9d78eefd8b40fdaf74dad14e572a4904dd31",
+      "bytes": 592080,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/pg_qfq_sample5.csv"
+    },
+    "engine/__init__.py": {
+      "sha256": "sha256:14e96b70654b6b54ba85d8a71f79a6de3442648e7ad0406252db754f2972ca66",
+      "bytes": 200,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/wt-415/files/research-415/engine/__init__.py"
+    },
+    "engine/dsl_parser.py": {
+      "sha256": "sha256:1232928abfae43d6e3484bc3d17534fc56a59ce428abf22291fe6a5b73c07afc",
+      "bytes": 9558,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/wt-415/files/research-415/engine/dsl_parser.py"
+    },
+    "engine/engine.py": {
+      "sha256": "sha256:8a1f8663289e50ebc35816943e15b2d8a6f1ca9599d1251ef282710e54e11496",
+      "bytes": 23270,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/wt-415/files/research-415/engine/engine.py"
+    },
+    "factor_600519": {
+      "sha256": "sha256:45f67a15aeb3831f825feb369cac5b746c7a8fff2104e97d5abe2ffd8ac03cf8",
+      "bytes": 413,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/baostock_factor_sh_600519.csv"
+    },
+    "raw_daily_600519": {
+      "sha256": "sha256:feeb776a9ebfadb754c9242784100a033c3e2a81c0e9b672238e2c72011b6524",
+      "bytes": 83561,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/baostock_raw_daily_sh_600519.csv"
+    },
+    "factor_600036": {
+      "sha256": "sha256:712d291b1e72cc241653a29ff9fcb7d214abd86f7a8db6e611d9d02dc6068b78",
+      "bytes": 462,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/baostock_factor_sh_600036.csv"
+    },
+    "raw_daily_600036": {
+      "sha256": "sha256:ac12fd82d96c0def0240b6e75067988cc70208c6b87f3d2f6bb169d493112067",
+      "bytes": 80564,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/baostock_raw_daily_sh_600036.csv"
+    },
+    "factor_000001": {
+      "sha256": "sha256:c397250cfaefd02407676ab8d1d8369f84d56883bef0864a5451108d2613e0a6",
+      "bytes": 433,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/baostock_factor_sz_000001.csv"
+    },
+    "raw_daily_000001": {
+      "sha256": "sha256:cef61857984cd8641f36c0d072a762c4ee76e50a698307619283cb1f5e8ac541",
+      "bytes": 79328,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/baostock_raw_daily_sz_000001.csv"
+    },
+    "factor_000002": {
+      "sha256": "sha256:8d344a155f388548676c3fa155f31aa12a2847d83c11ebb7ea2bc9eb50af4378",
+      "bytes": 431,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/baostock_factor_sz_000002.csv"
+    },
+    "raw_daily_000002": {
+      "sha256": "sha256:9e5d8ea584023686e079a707c8a7aeee8e55922e42b1eba58a2eabdb051629a9",
+      "bytes": 78765,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/baostock_raw_daily_sz_000002.csv"
+    },
+    "factor_600276": {
+      "sha256": "sha256:2313f0b783d9b24f2e554ad2e1d7d8b18d8bb3fd20fa1a57c57970e93fed8b22",
+      "bytes": 425,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/baostock_factor_sh_600276.csv"
+    },
+    "raw_daily_600276": {
+      "sha256": "sha256:0fdc8d204161262264db7585a83cd669212d0dfe900ad27caf8bd4e737d18864",
+      "bytes": 79542,
+      "staging_or_repo_path": "/Users/noasasme/.pi-desktop/scratch/41ad31b4-f32c-49c4-8914-36d9c2eb87d5/staging-415/baostock_raw_daily_sh_600276.csv"
+    }
+  }
+}
