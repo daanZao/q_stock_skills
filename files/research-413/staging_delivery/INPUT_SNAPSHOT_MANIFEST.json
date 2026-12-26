@@ -1,0 +1,99 @@
+{
+  "artifact_name": "research413_input_snapshot_tushare_rf_localpg_partial_pending_baostock_raw",
+  "audit_summary_ref": "/Users/noasasme/.pi-desktop/scratch/7b19f8bb-3a39-4729-9f83-c058762e8bcf/staging-413-full/staging_full_audit.json",
+  "constituents": {
+    "ch3_pre2022_csv_sha256": "sha256:1dd62447216955851f46f8cef239ed43f40bc9142aecba477ad53b3244191fa7",
+    "industry_matrix_spec": "X_industry_39cols_sw_level1_per_404",
+    "m_t_choice": "M_A_tushare_adj_factor_daily",
+    "rf_merged_parquet_sha256": "09579415816afb0f64e1e073fd4731780ea9fcc524544f75399164ab1cd0d3df",
+    "stock_basic_snapshot_parquet_sha256": "sha256:ee86037340b63e99768aea67cba4b6f0835e9d5516647e741663094bf912c0f7",
+    "submanifest_sha256s": {
+      "local_pg": "sha256:cd1396915d223e01cae823c5c2675c4d1b299689aea45c46170143800fd8b816",
+      "rf_chinabond_1y": "sha256:7c829dbd3361b52699cf29ca6445d3dd886dd9dd6dfe36914acab35e2925a1ae",
+      "tushare_adj_factor": "sha256:45a64a22288e4a345db7685d44cdc51e50ae414ced6c5ce27658e648fa44d21a",
+      "tushare_balancesheet": "sha256:1dee81d62e41178f6b14e55f8436311d492285fdcc761d82041be873d65e4635",
+      "tushare_daily_basic": "sha256:919d045968710246a5a528020f9419d6c7376945ab20c0c7e7d55015c846780d"
+    }
+  },
+  "created_at": "2026-12-26T23:40:30.013273",
+  "extra_files": {
+    "ch3_pre2022_csv": {
+      "path": "/Users/noasasme/.pi-desktop/scratch/7b19f8bb-3a39-4729-9f83-c058762e8bcf/staging-413-full/ch3_reference/ch3_factors_pre2022_only.csv",
+      "rows": 5332,
+      "sha256": "sha256:1dd62447216955851f46f8cef239ed43f40bc9142aecba477ad53b3244191fa7",
+      "source_xlsx_sha256": "sha256:fc0f13669e35ae13e793c69bc6726c83416de5fa608f342291be39714d592dd6",
+      "source_xlsx_url": "https://en.mingshiim.com/static/CH3_factors_daily_202610.xlsx"
+    },
+    "rf_merged_parquet": {
+      "path": "/Users/noasasme/.pi-desktop/scratch/7b19f8bb-3a39-4729-9f83-c058762e8bcf/staging-413-full/rf_chinabond_1y/rf_china_1y_20100101_20211230_merged.parquet",
+      "sha256": "sha256:09579415816afb0f64e1e073fd4731780ea9fcc524544f75399164ab1cd0d3df"
+    },
+    "stock_basic_snapshot_parquet": {
+      "path": "/Users/noasasme/.pi-desktop/scratch/7b19f8bb-3a39-4729-9f83-c058762e8bcf/staging-413-full/stock_basic_ref/bs_stock_basic_all_snapshot.parquet",
+      "rows": 9088,
+      "sha256": "sha256:ee86037340b63e99768aea67cba4b6f0835e9d5516647e741663094bf912c0f7"
+    }
+  },
+  "holdout_guard": {
+    "holdout_start": "2022-01-04",
+    "max_balancesheet_f_ann_date": "20210630",
+    "max_market_trade_date": "20211231",
+    "pg_business_write_rows": 0
+  },
+  "input_data_version": "sha256:0f6f66249fec2b0088eafdee8c216b3af9a40661b95165e13d42ff6f89a545a2",
+  "schema_version": 1,
+  "scope_status": "PARTIAL_FOR_FULL_191: Tushare adj_factor/daily_basic/balancesheet + ChinaBond RF + local PG ref + CH-3 ref are COMPLETE and frozen; baostock raw daily (OHLC/preclose/isST/tradestatus) NOT yet staged (awaiting user timing approval).",
+  "stores": {
+    "local_pg": {
+      "artifact_name": "research413_local_pg_nonholdout_ref",
+      "manifest_path": "/Users/noasasme/.pi-desktop/scratch/7b19f8bb-3a39-4729-9f83-c058762e8bcf/staging-413-full/local_pg/manifest.json",
+      "manifest_sha256": "sha256:cd1396915d223e01cae823c5c2675c4d1b299689aea45c46170143800fd8b816",
+      "shards_n": 2,
+      "total_rows": 23608
+    },
+    "rf_chinabond_1y": {
+      "artifact_name": "research413_chinabond_1y_treasury_rf",
+      "manifest_path": "/Users/noasasme/.pi-desktop/scratch/7b19f8bb-3a39-4729-9f83-c058762e8bcf/staging-413-full/rf_chinabond_1y/manifest.json",
+      "manifest_sha256": "sha256:7c829dbd3361b52699cf29ca6445d3dd886dd9dd6dfe36914acab35e2925a1ae",
+      "shards_n": 13,
+      "total_rows": 2989
+    },
+    "tushare_adj_factor": {
+      "artifact_name": "research413_tushare_adj_factor_20100630_20211231",
+      "manifest_path": "/Users/noasasme/.pi-desktop/scratch/7b19f8bb-3a39-4729-9f83-c058762e8bcf/staging-413-full/tushare_adj_factor/manifest.json",
+      "manifest_sha256": "sha256:45a64a22288e4a345db7685d44cdc51e50ae414ced6c5ce27658e648fa44d21a",
+      "shards_n": 2800,
+      "total_rows": 8492953
+    },
+    "tushare_balancesheet": {
+      "artifact_name": "research413_tushare_balancesheet_ann20100101_20210630",
+      "manifest_path": "/Users/noasasme/.pi-desktop/scratch/7b19f8bb-3a39-4729-9f83-c058762e8bcf/staging-413-full/tushare_balancesheet/manifest.json",
+      "manifest_sha256": "sha256:1dee81d62e41178f6b14e55f8436311d492285fdcc761d82041be873d65e4635",
+      "shards_n": 4752,
+      "total_rows": 156265
+    },
+    "tushare_daily_basic": {
+      "artifact_name": "research413_tushare_daily_basic_20100630_20211231",
+      "manifest_path": "/Users/noasasme/.pi-desktop/scratch/7b19f8bb-3a39-4729-9f83-c058762e8bcf/staging-413-full/tushare_daily_basic/manifest.json",
+      "manifest_sha256": "sha256:919d045968710246a5a528020f9419d6c7376945ab20c0c7e7d55015c846780d",
+      "shards_n": 2800,
+      "total_rows": 8114836
+    }
+  },
+  "upstream_request_ledger_this_stage": {
+    "baostock_login_or_query_in_this_tushare_rf_stage": 0,
+    "chinabond_final_missing_segments": 0,
+    "chinabond_http_get_attempts_total_in_rf_staging": 15,
+    "chinabond_note": "2020 annual segment failed twice at 90s hard timeout (2 GETs); bisected into 2 half-year segments which both succeeded on first attempt (2 GETs). Original failed annual attempt list recorded in manifest rf_failed_segments for audit; downstream RF builder reads merged parquet or all segment files dedup by date.",
+    "tushare_api_http_requests_pre_client_probe": 13,
+    "tushare_api_http_requests_session_total": 10541,
+    "tushare_api_http_requests_tracked_in_TushareHttpClient_state_file_today": 10528,
+    "tushare_breakdown_note": "State file counts all HTTP attempts by TushareHttpClient in this stage (daily_basic incl 1 transport retry, adj_factor smoke 3 + full 2800, balancesheet initial 4752 incl any internal transport retries + resume 172). Plus 13 pre-client probe POSTs (12 batch + 1 supplement 600069 adj_factor)."
+  },
+  "user_decisions": {
+    "baostock_bulk": "Deferred by user at this stage (not executed)",
+    "m_t_source": "M_A: Tushare adj_factor daily by trade_date as #400 m_t implementation-equivalent source",
+    "residual_matrix_for_item2": "X_industry 39 columns per #404 (no Tushare income/cashflow)",
+    "tushare_rate_limit": "User-provided official sheet 200 req/min (https://docs.qq.com/sheet/DT0FIYUxYakJ5c1FF?tab=BB08J2); configured min_interval_s=0.35 (~171/min)"
+  }
+}

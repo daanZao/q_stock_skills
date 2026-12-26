@@ -1,0 +1,43 @@
+{
+  "rf": {
+    "merged_unique_dates_n": 2989,
+    "date_min": "20100104",
+    "date_max": "20211230",
+    "shard_files_used": [
+      "rf_20100101_20101230.parquet",
+      "rf_20110101_20111230.parquet",
+      "rf_20120101_20121230.parquet",
+      "rf_20130101_20131230.parquet",
+      "rf_20140101_20141230.parquet",
+      "rf_20150101_20151230.parquet",
+      "rf_20160101_20161230.parquet",
+      "rf_20170101_20171230.parquet",
+      "rf_20180101_20181230.parquet",
+      "rf_20190101_20191230.parquet",
+      "rf_20200101_20200630.parquet",
+      "rf_20200701_20201230.parquet",
+      "rf_20210101_20211230.parquet"
+    ],
+    "ff3_target_days_20100701_to_20211231": 2799,
+    "rf_directly_available_days_prior_to_t_n": 2799,
+    "rf_missing_direct_days_n": 0,
+    "rf_missing_direct_sample": [],
+    "y1y_pct_min_max": [
+      1.1177,
+      4.2503
+    ],
+    "merged_parquet_sha256": "09579415816afb0f64e1e073fd4731780ea9fcc524544f75399164ab1cd0d3df"
+  },
+  "tushare_daily_basic": {
+    "parquet_files": 2800,
+    "total_rows": 8114836,
+    "min_rows_per_day": 1341,
+    "max_rows_per_day": 4670
+  },
+  "tushare_adj_factor": {
+    "parquet_files": 2800,
+    "total_rows": 8492953,
+    "min_rows_per_day": 1836,
+    "max_rows_per_day": 4683
+  }
+}

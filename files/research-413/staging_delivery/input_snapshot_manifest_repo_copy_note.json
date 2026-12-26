@@ -1,0 +1,4 @@
+{
+  "input_snapshot_manifest_sha256": "sha256:66179a4ad71ca6d3721defa749a346f88ef7140dfa0bbf2360d504d85fb9f5ba",
+  "note": "INPUT_SNAPSHOT_MANIFEST.json stores absolute local staging paths from run machine; content hashes and input_data_version are machine-independent. Its SHA256 below is the exact file hash."
+}

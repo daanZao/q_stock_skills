@@ -1,0 +1,218 @@
+{
+  "tushare_daily_basic": {
+    "shards_in_manifest": 2800,
+    "sha256_verified_shards": 2800,
+    "mismatched_shards": [],
+    "total_rows": 8114836,
+    "min_date_in_shards": "20100630",
+    "max_date_in_shards": "20211231",
+    "remaining_stock_failures_n": 0,
+    "stock_failures_sample": []
+  },
+  "tushare_adj_factor": {
+    "shards_in_manifest": 2800,
+    "sha256_verified_shards": 2800,
+    "mismatched_shards": [],
+    "total_rows": 8492953,
+    "min_date_in_shards": "20100630",
+    "max_date_in_shards": "20211231",
+    "remaining_stock_failures_n": 0,
+    "stock_failures_sample": []
+  },
+  "tushare_balancesheet": {
+    "shards_in_manifest": 4752,
+    "sha256_verified_shards": 4752,
+    "mismatched_shards": [],
+    "total_rows": 156265,
+    "min_date_in_shards": "20100104",
+    "max_date_in_shards": "20210630",
+    "remaining_stock_failures_n": 0,
+    "stock_failures_sample": []
+  },
+  "balancesheet_fetch_stats": {
+    "leaf_max_raw_response_rows": 90,
+    "total_bisect_splits": 0,
+    "total_requests_counted_in_shard_stats": 4752,
+    "rows_filtered_outside_f_ann_date_window": 695,
+    "distinct_codes_with_shards": 4715
+  },
+  "ff3_formation_year_coverage_pre_isST_filter": {
+    "2010": {
+      "F_y": "20100630",
+      "target_fy_period": "20091231",
+      "daily_basic_hs_a_rows_on_Fy": 1769,
+      "total_mv_positive_n": 1769,
+      "be_common_visible_and_nonnull_n": 1699,
+      "be_common_visible_rate": 0.96043,
+      "be_common_positive_n": 1664
+    },
+    "2011": {
+      "F_y": "20110630",
+      "target_fy_period": "20101231",
+      "daily_basic_hs_a_rows_on_Fy": 2071,
+      "total_mv_positive_n": 2071,
+      "be_common_visible_and_nonnull_n": 1996,
+      "be_common_visible_rate": 0.963786,
+      "be_common_positive_n": 1969
+    },
+    "2012": {
+      "F_y": "20120629",
+      "target_fy_period": "20111231",
+      "daily_basic_hs_a_rows_on_Fy": 2302,
+      "total_mv_positive_n": 2302,
+      "be_common_visible_and_nonnull_n": 2237,
+      "be_common_visible_rate": 0.971764,
+      "be_common_positive_n": 2217
+    },
+    "2013": {
+      "F_y": "20130628",
+      "target_fy_period": "20121231",
+      "daily_basic_hs_a_rows_on_Fy": 2371,
+      "total_mv_positive_n": 2371,
+      "be_common_visible_and_nonnull_n": 2279,
+      "be_common_visible_rate": 0.961198,
+      "be_common_positive_n": 2266
+    },
+    "2014": {
+      "F_y": "20140630",
+      "target_fy_period": "20131231",
+      "daily_basic_hs_a_rows_on_Fy": 2301,
+      "total_mv_positive_n": 2301,
+      "be_common_visible_and_nonnull_n": 2210,
+      "be_common_visible_rate": 0.960452,
+      "be_common_positive_n": 2210
+    },
+    "2015": {
+      "F_y": "20150630",
+      "target_fy_period": "20141231",
+      "daily_basic_hs_a_rows_on_Fy": 2337,
+      "total_mv_positive_n": 2337,
+      "be_common_visible_and_nonnull_n": 2282,
+      "be_common_visible_rate": 0.976466,
+      "be_common_positive_n": 2276
+    },
+    "2016": {
+      "F_y": "20160630",
+      "target_fy_period": "20151231",
+      "daily_basic_hs_a_rows_on_Fy": 2585,
+      "total_mv_positive_n": 2585,
+      "be_common_visible_and_nonnull_n": 2513,
+      "be_common_visible_rate": 0.972147,
+      "be_common_positive_n": 2507
+    },
+    "2017": {
+      "F_y": "20170630",
+      "target_fy_period": "20161231",
+      "daily_basic_hs_a_rows_on_Fy": 3022,
+      "total_mv_positive_n": 3022,
+      "be_common_visible_and_nonnull_n": 2927,
+      "be_common_visible_rate": 0.968564,
+      "be_common_positive_n": 2922
+    },
+    "2018": {
+      "F_y": "20180629",
+      "target_fy_period": "20171231",
+      "daily_basic_hs_a_rows_on_Fy": 3325,
+      "total_mv_positive_n": 3325,
+      "be_common_visible_and_nonnull_n": 3220,
+      "be_common_visible_rate": 0.968421,
+      "be_common_positive_n": 3210
+    },
+    "2019": {
+      "F_y": "20190628",
+      "target_fy_period": "20181231",
+      "daily_basic_hs_a_rows_on_Fy": 3614,
+      "total_mv_positive_n": 3614,
+      "be_common_visible_and_nonnull_n": 3500,
+      "be_common_visible_rate": 0.968456,
+      "be_common_positive_n": 3483
+    },
+    "2020": {
+      "F_y": "20200630",
+      "target_fy_period": "20191231",
+      "daily_basic_hs_a_rows_on_Fy": 3836,
+      "total_mv_positive_n": 3836,
+      "be_common_visible_and_nonnull_n": 3714,
+      "be_common_visible_rate": 0.968196,
+      "be_common_positive_n": 3689
+    },
+    "2021": {
+      "F_y": "20210630",
+      "target_fy_period": "20201231",
+      "daily_basic_hs_a_rows_on_Fy": 4359,
+      "total_mv_positive_n": 4359,
+      "be_common_visible_and_nonnull_n": 4257,
+      "be_common_visible_rate": 0.9766,
+      "be_common_positive_n": 4229
+    }
+  },
+  "m_t_M_A_consistency_vs_pg_qfq_rho_constancy": {
+    "formula": "rho = close_qfq_pg / (close_raw_daily_basic * adj_factor_tushare); constant rho per stock means Tushare adj_factor reproduces local qfq ratios across dates",
+    "sample_dates_verified_trading_days": [
+      "20120921",
+      "20131129",
+      "20150123",
+      "20160323",
+      "20170518",
+      "20180712",
+      "20190905",
+      "20201109"
+    ],
+    "per_stock": {
+      "600519": {
+        "n_dates": 8,
+        "mean_ratio_rho": 0.11369068,
+        "rel_std": 5.19e-06,
+        "max_rel_dev_from_mean": 7.92e-06
+      },
+      "600036": {
+        "n_dates": 8,
+        "mean_ratio_rho": 0.15012709,
+        "rel_std": 5.66e-06,
+        "max_rel_dev_from_mean": 8.64e-06
+      },
+      "000001": {
+        "n_dates": 8,
+        "mean_ratio_rho": 0.00703877,
+        "rel_std": 5.13e-06,
+        "max_rel_dev_from_mean": 1.173e-05
+      },
+      "000002": {
+        "n_dates": 7,
+        "mean_ratio_rho": 0.00550346,
+        "rel_std": 3.5e-07,
+        "max_rel_dev_from_mean": 5.5e-07
+      },
+      "600276": {
+        "n_dates": 8,
+        "mean_ratio_rho": 0.01527264,
+        "rel_std": 2.18e-06,
+        "max_rel_dev_from_mean": 4.82e-06
+      },
+      "601318": {
+        "n_dates": 8,
+        "mean_ratio_rho": 0.30345144,
+        "rel_std": 1.55e-05,
+        "max_rel_dev_from_mean": 3.079e-05
+      },
+      "000858": {
+        "n_dates": 8,
+        "mean_ratio_rho": 0.04724075,
+        "rel_std": 1.26e-06,
+        "max_rel_dev_from_mean": 2.04e-06
+      },
+      "600030": {
+        "n_dates": 8,
+        "mean_ratio_rho": 0.14826054,
+        "rel_std": 7.55e-06,
+        "max_rel_dev_from_mean": 1.01e-05
+      },
+      "002594": {
+        "n_dates": 8,
+        "mean_ratio_rho": 0.31621338,
+        "rel_std": 1.793e-05,
+        "max_rel_dev_from_mean": 2.383e-05
+      }
+    }
+  }
+}
