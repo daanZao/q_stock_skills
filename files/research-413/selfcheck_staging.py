@@ -100,9 +100,25 @@ def test_tushare_holdout_param_blocked() -> None:
         pass
 
 
+
+
+def test_balancesheet_drops_post_2022_restated_rows_without_raising() -> None:
+    class RestateClient:
+        def call(self, api_name, params, fields):
+            return [
+                {"ts_code": "Y", "end_date": "20201231", "ann_date": "20210330", "f_ann_date": "20210330", "report_type": "1", "v": "1"},
+                # Restated row: server matched by ann_date in window, f_ann_date in Holdout era
+                {"ts_code": "Y", "end_date": "20201231", "ann_date": "20210430", "f_ann_date": "20220426", "report_type": "1", "v": "2"},
+            ]
+    rows, stats = fetch_balancesheet_untruncated(RestateClient(), "Y", "20100101", "20210630", fields_str="ts_code,end_date,ann_date,f_ann_date,report_type,v", split_threshold=95)
+    assert len(rows) == 1 and rows[0]["v"] == "1", rows
+    assert stats["out_of_window_filtered"] == 1 and stats["dedup_rows"] == 1, stats
+
+
 if __name__ == "__main__":
     test_balancesheet_bisect_and_dedup()
     test_factor_step_lookup_and_anchor_gap()
     test_staging_store_parquet_resume_and_holdout()
     test_tushare_holdout_param_blocked()
+    test_balancesheet_drops_post_2022_restated_rows_without_raising()
     print("ALL OFFLINE SELFCHECKS PASSED")

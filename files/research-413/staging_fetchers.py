@@ -113,14 +113,16 @@ def fetch_balancesheet_untruncated(
         stats["leaves"] += 1
         stats["leaf_max_raw"] = max(stats["leaf_max_raw"], raw_n)
         for r in rows:
-            fa = str(r.get("f_ann_date") or r.get("ann_date") or "").strip()
-            if not fa:
+            fa_raw = str(r.get("f_ann_date") or r.get("ann_date") or "").strip()
+            fa_d = "".join(ch for ch in fa_raw if ch.isdigit())[:8]
+            # First drop rows outside [sd, ed] WITHOUT asserting them: Tushare start/end_date
+            # can filter on ann_date and return restated rows whose f_ann_date (>=2022) is
+            # outside the window. Those are PIT-ineligible anyway and never retained.
+            if len(fa_d) != 8 or not (sd <= fa_d <= ed):
                 stats["out_of_window_filtered"] += 1
                 continue
-            fa_d = assert_non_holdout_ymd(fa, "balancesheet.f_ann_date")
-            if not (sd <= fa_d <= ed):
-                stats["out_of_window_filtered"] += 1
-                continue
+            # Inside [sd, ed] (both < Holdout start) -> guaranteed non-Holdout; keep & assert.
+            fa_d = assert_non_holdout_ymd(fa_d, "balancesheet.f_ann_date")
             collected.append(r)
 
     visit(start_ymd, end_ymd, 0)

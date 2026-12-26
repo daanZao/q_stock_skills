@@ -251,6 +251,8 @@ def main() -> int:
                     date_columns=("f_ann_date",),
                 )
                 store.manifest["shards"][key]["fetch_stats"] = stats
+                if "stock_failures" in store.manifest and code in store.manifest["stock_failures"]:
+                    del store.manifest["stock_failures"][code]
                 store._save()
                 completed += 1
             except (TushareRateOrDailyLimit, TushareConfigError) as exc:
