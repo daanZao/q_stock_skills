@@ -303,6 +303,7 @@ def run_baostock_daily_shards(
     max_runtime_s: float = 3600.0,
     max_protocol_actions: int = 8000,
     quiet_window_guard: bool = True,
+    hard_stop_epoch: float | None = None,
 ) -> dict[str, Any]:
     import sys
 
@@ -352,6 +353,9 @@ def run_baostock_daily_shards(
                 if time.monotonic() - t0 >= max_runtime_s:
                     stop_reason = "runtime_cap_reached"
                     break
+                if hard_stop_epoch is not None and time.time() >= hard_stop_epoch:
+                    stop_reason = "hard_stop_epoch_reached"
+                    break
                 if used_actions >= max_protocol_actions - 20:
                     stop_reason = "run_protocol_action_cap_reached"
                     break
@@ -366,6 +370,9 @@ def run_baostock_daily_shards(
                         raise ValueError(f"unknown kind {kind}")
                     rows_dict = [dict(zip(res.fields, r)) for r in res.rows]
                     store.put_parquet_shard(key, f"{kind}/{d}.parquet", rows_dict, columns=list(res.fields), date_columns=date_cols)
+                    if "day_failures" in store.manifest and d in store.manifest["day_failures"]:
+                        del store.manifest["day_failures"][d]
+                        store._save()
                     completed += 1
                     breaker.response()
                 except (BaostockBlacklisted, BaostockLoginLimit):
@@ -410,6 +417,7 @@ def run_baostock_daily_shards(
         "protocol_actions_this_run": int(budget.snapshot()["total"]) - start_actions,
         "elapsed_s": round(time.monotonic() - t0, 2),
         "stop_reason": stop_reason,
+        "hard_stop_epoch": hard_stop_epoch,
         "lease_released": not post_status.get("lock_present") and release_err is None,
         "release_error": release_err,
         "finished_at": now_iso(),
