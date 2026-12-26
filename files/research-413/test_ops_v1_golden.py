@@ -88,6 +88,9 @@ def t_rank_tsrank_scales():
     et = OpsEvaluator({"B": b}, np.ones_like(b, dtype=bool), np.ones_like(b))
     vt, _ = et.eval_factor("TSRANK(B,3)")
     assert np.allclose(vt[2], 2.0 / 3.0) and np.all(np.isnan(vt[:2]))
+    eti = OpsEvaluator({"B": b}, np.ones_like(b, dtype=bool), np.ones_like(b), rank_scale="int_1_N")
+    vti, _ = eti.eval_factor("TSRANK(B,3)")
+    np.testing.assert_allclose(vti, vt)
 
 
 def t_sma_wma_hlday_corr_std():

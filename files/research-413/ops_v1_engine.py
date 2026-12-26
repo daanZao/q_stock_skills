@@ -454,7 +454,7 @@ class OpsEvaluator:
                 lt += np.where(ok & (dk < a), 1.0, 0.0)
                 eq += np.where(ok & (dk == a), 1.0, 0.0)
             r = lt + (eq + 1.0) / 2.0
-            val = r / n if self.rank_scale == "percentile_0_1" else r
+            val = r / n  # TSRANK fixed n; #396 int vs pct scales cross-sectional RANK only
             return self._mask_full(val, a, n)
         raise RuntimeError(name)
 
