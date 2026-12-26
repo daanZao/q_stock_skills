@@ -208,6 +208,7 @@ def run_scenario(panel, styles_z: np.ndarray, alpha_pred: np.ndarray, mcap_circ:
     n_main_lp_solves = 0
     n_infeasible_base = 0       # primary LP at base delta infeasible (or manual base LP infeasible)
     n_unresolved_hold = 0       # ultimately held previous positions without rebalancing
+    n_signal_unavailable_hold_prev = 0
     n_relax_applied_rebalances = 0
     cause_counts: dict[str, int] = {}
 
@@ -254,8 +255,8 @@ def run_scenario(panel, styles_z: np.ndarray, alpha_pred: np.ndarray, mcap_circ:
 
             var_cols = np.flatnonzero(pool_mask).astype(np.int64)
             nv = len(var_cols)
-            if nv < 50:
-                raise RuntimeError(f"LP variable pool too small ({nv}) on {panel.dates[d]}")
+            # No artificial minimum pool guard: extreme limit-up/limit-down days (e.g. 2015-07 crash)
+            # can shrink pools to a handful of names -> let LP solve or fail infeasible and record metrics.
 
             # Variable bounds capability flags on var_cols
             if sim == "tradable_sim":
@@ -325,7 +326,16 @@ def run_scenario(panel, styles_z: np.ndarray, alpha_pred: np.ndarray, mcap_circ:
             relaxations_this_reb: list[dict] = []
             infeas_diag = None
 
-            if arm == "relax":
+            signal_available = bool(np.isfinite(alpha_row).any())
+            if not signal_available:
+                fallback_hold = True
+                status_label = "signal_unavailable_hold_prev"
+                n_signal_unavailable_hold_prev += 1
+                w_vec = None
+            elif nv == 0:
+                fallback_hold = True
+                status_label = "empty_lp_pool_hold_prev"
+            elif arm == "relax":
                 stages = [(delta_ind, delta_style, 0), (delta_ind, 0.5, 1), (0.15, 0.5, 2)]
                 for d_i, d_s, stage_idx in stages:
                     r = solve_lp(prob, lam_opt, d_i, d_s)
@@ -476,11 +486,16 @@ def run_scenario(panel, styles_z: np.ndarray, alpha_pred: np.ndarray, mcap_circ:
                 "signal_date": panel.dates[t_sig],
                 "scenario_id": scenario["scenario_id"],
                 "status_label": status_label,
+                "signal_available": bool(signal_available),
                 "is_optimal_normal": status_label == "optimal",
                 "fallback_hold_prev": bool(fallback_hold or w_vec is None),
                 "turnover_oneway": float(to_oneway),
                 "turnover_twoleg_sum": float(to_twoleg),
                 "fee_frac_of_vpre": float(fee_frac),
+                "n_lp_var_pool": int(nv),
+                "n_limit_up_open": int(marks["limit_up"].sum()),
+                "n_limit_dn_open": int(marks["limit_dn"].sum()),
+                "n_suspended_open": int(marks["suspended"].sum()),
                 "n_nonzero_holdings_post": int((w_target_full > 1e-4).sum()),
                 "n_raw_positive_positions_post": int((w_target_full > 1e-12).sum()),
                 "n_alpha_zero_filled_in_lp": n_alpha_zero_fill,
@@ -569,6 +584,11 @@ def run_scenario(panel, styles_z: np.ndarray, alpha_pred: np.ndarray, mcap_circ:
         "window_start_date": panel.dates[sample_start_idx],
         "window_end_date": panel.dates[sample_end_idx],
         "n_rebalances": n_reb,
+        "min_lp_var_pool_size": min((r["n_lp_var_pool"] for r in reb_records), default=0),
+        "n_rebalances_lp_pool_lt50": int(sum(1 for r in reb_records if r["n_lp_var_pool"] < 50)),
+        "max_limit_up_open_count_on_reb": max((r["n_limit_up_open"] for r in reb_records), default=0),
+        "max_limit_dn_open_count_on_reb": max((r["n_limit_dn_open"] for r in reb_records), default=0),
+        "mean_limit_up_open_count_on_reb": float(np.mean([r["n_limit_up_open"] for r in reb_records])) if reb_records else None,
         "first_rebalance_exec_date": reb_records[0]["trade_date"] if reb_records else None,
         "nav_end": float(nav_arr[-1]),
         "bench_000905_nav_end": float(bench_arr[-1]),
@@ -601,6 +621,8 @@ def run_scenario(panel, styles_z: np.ndarray, alpha_pred: np.ndarray, mcap_circ:
         "infeasible_base_rate": float(n_infeasible_base / n_reb) if n_reb else None,
         "n_fallback_hold_prev": n_unresolved_hold,
         "fallback_hold_prev_rate": float(n_unresolved_hold / n_reb) if n_reb else None,
+        "n_signal_unavailable_hold_prev": n_signal_unavailable_hold_prev,
+        "signal_available_rebalance_count": n_reb - n_signal_unavailable_hold_prev,
         "n_rebalances_with_relaxation": n_relax_applied_rebalances,
         "infeasible_cause_counts": cause_counts,
         "band_violation_bounds_or_manual_targets": {

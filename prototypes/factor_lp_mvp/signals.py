@@ -81,7 +81,9 @@ def _zscore_cols(u: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return out, good
 
 
-def compute_alpha_signals(panel, styles_z: np.ndarray, t_start_signal: int, t_end_signal: int) -> dict:
+def compute_alpha_signals(panel, styles_z: np.ndarray, t_start_signal: int, t_end_signal: int,
+                          min_exposure_cross_section_n: int = MIN_CROSS_SECTION_N,
+                          min_signal_cross_section_n: int = MIN_CROSS_SECTION_N) -> dict:
     """Compute Step1 residuals, daily joint f, and E(eps) for signal days t in [t_start_signal, t_end_signal]."""
     T, N = panel.T, panel.N
     ordered, subset_meta = select_alpha_subset(panel)
@@ -117,7 +119,7 @@ def compute_alpha_signals(panel, styles_z: np.ndarray, t_start_signal: int, t_en
         common &= np.all(np.isfinite(fmat), axis=1)
         common &= np.isfinite(r_open2[s])
         n_s = int(common.sum())
-        if n_s < MIN_CROSS_SECTION_N:
+        if n_s < min_exposure_cross_section_n:
             f_by_s[s] = None
             skip_reasons["insufficient_cross_section"] = skip_reasons.get("insufficient_cross_section", 0) + 1
             continue
@@ -157,7 +159,7 @@ def compute_alpha_signals(panel, styles_z: np.ndarray, t_start_signal: int, t_en
         for s in range(s_ext_lo, s_lo):
             common = panel.univ[s] & style_ok_all[s] & np.all(np.isfinite(raw_all[s]), axis=1) & np.isfinite(r_open2[s])
             n_s = int(common.sum())
-            if n_s < MIN_CROSS_SECTION_N:
+            if n_s < min_exposure_cross_section_n:
                 f_by_s[s] = None
                 skip_reasons["insufficient_cross_section"] = skip_reasons.get("insufficient_cross_section", 0) + 1
                 continue
@@ -192,7 +194,7 @@ def compute_alpha_signals(panel, styles_z: np.ndarray, t_start_signal: int, t_en
 
         common_c = panel.univ[t0] & style_ok_all[t0] & np.all(np.isfinite(raw_all[t0]), axis=1)
         n_c = int(common_c.sum())
-        if n_c < MIN_CROSS_SECTION_N:
+        if n_c < min_signal_cross_section_n:
             warmup_info[panel.dates[t0]] = {**info, "warmup_status": "insufficient_signal_cross_section", "n_cross_section": n_c}
             if t0 >= t_start_signal:
                 warmup_incomplete_count += 1
@@ -225,7 +227,7 @@ def compute_alpha_signals(panel, styles_z: np.ndarray, t_start_signal: int, t_en
         a = alpha_pred[t0]
         r = r_open2[t0]
         m = np.isfinite(a) & np.isfinite(r) & style_ok_all[t0]
-        if m.sum() >= MIN_CROSS_SECTION_N:
+        if m.sum() >= min_signal_cross_section_n:
             cols = np.flatnonzero(m)
             Zm = np.column_stack([panel.industry_onehot(t0, cols), styles_z[t0][cols]])
             rv_vec = r[cols]
@@ -257,6 +259,11 @@ def compute_alpha_signals(panel, styles_z: np.ndarray, t_start_signal: int, t_en
         "alpha_pred": alpha_pred,
         "raw_factor_values": raw_all,
         "factor_ids": factor_ids,
+        "cross_section_thresholds": {
+            "min_exposure_cross_section_n": min_exposure_cross_section_n,
+            "min_signal_cross_section_n": min_signal_cross_section_n,
+            "is_formal_250_gate": (min_exposure_cross_section_n == MIN_CROSS_SECTION_N and min_signal_cross_section_n == MIN_CROSS_SECTION_N),
+        },
         "subset_meta": subset_meta,
         "signal_diag": signal_diag,
         "first_predictable_signal_date": panel.dates[first_predictable_t] if first_predictable_t is not None else None,

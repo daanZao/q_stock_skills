@@ -30,7 +30,7 @@ FORBIDDEN_IMPORTS = {
 
 
 def check_static_imports() -> dict:
-    our_files = ["panel.py", "styles_proxy.py", "signals.py", "lp_model.py", "engine_lp.py", "selfcheck_lp.py", "run_prototype.py"]
+    our_files = ["panel.py", "styles_proxy.py", "signals.py", "lp_model.py", "engine_lp.py", "selfcheck_lp.py", "run_prototype.py", "run_2015_recheck.py"]
     checked = []
     for fn in our_files:
         p = PKG_DIR / fn
