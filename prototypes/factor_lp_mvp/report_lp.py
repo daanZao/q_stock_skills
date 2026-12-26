@@ -470,16 +470,19 @@ def build_reports(ctx: dict) -> tuple[str, str]:
 
     # HTML body
     css = """
-body{font-family:system-ui,-apple-system,'PingFang SC',sans-serif;margin:24px auto;max-width:1240px;color:#1f2937;line-height:1.55}
+body{font-family:system-ui,-apple-system,'PingFang SC',sans-serif;margin:16px auto;max-width:1240px;padding:0 12px;box-sizing:border-box;color:#1f2937;line-height:1.55;overflow-wrap:break-word}h1{overflow-wrap:anywhere}
 h1{font-size:22px;margin-bottom:6px}h2{font-size:18px;margin-top:28px;border-left:4px solid #2563eb;padding-left:8px}h3{font-size:15px;margin-top:20px}
 .warn{background:#fff7ed;border:2px solid #ea580c;border-radius:8px;padding:14px 18px;margin:16px 0}
 .warn h2{border:none;padding:0;margin-top:0;color:#c2410c;font-size:17px}
 .warn li{margin:6px 0;font-size:13.5px}
-.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:16px 0}
 .card{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px}
 .card .k{font-size:12px;color:#64748b}.card .v{font-size:24px;font-weight:700;margin:4px 0;color:#0f172a}.card .s{font-size:12px;color:#475569}
 .tblwrap{overflow-x:auto;margin:10px 0}
+.tblwrap{max-width:100%}
 table{border-collapse:collapse;width:100%;font-size:12px}
+svg{max-width:100%;height:auto}
+code{overflow-wrap:anywhere}
 th,td{border:1px solid #e5e7eb;padding:5px 7px;text-align:right;white-space:nowrap}
 th{background:#f1f5f9;font-weight:600;position:sticky;top:0}
 th:first-child,td:first-child{text-align:left}
