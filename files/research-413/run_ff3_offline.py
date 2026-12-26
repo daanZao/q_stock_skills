@@ -49,7 +49,7 @@ def load_be_lookup(bs_root: Path, dates_min: str = "20091231", dates_max: str = 
             if r["total_hldr_eqy_exc_min_int"] is not None:
                 pe = float(r["oth_eqt_tools"]) if r["oth_eqt_tools"] is not None else 0.0
                 be = (float(r["total_hldr_eqy_exc_min_int"]) - pe) / 10000.0
-            out.setdefault(f"{ed}|{ts}", []).append((fa, be))
+            out.setdefault(f"{ed}|{ts.split(chr(46))[0]}", []).append((fa, be))  # key by bare 6-digit code to match build_ff3 codes
     # Deterministic sort per key by (f_ann_date, be) for tie stability
     for k in out:
         out[k].sort(key=lambda x: (x[0], x[1] if x[1] is not None else 0.0))

@@ -301,6 +301,7 @@ def run_analysis(
     decision_json_path: Path,
     out_dir: Path,
     smoke: bool = False,
+    allow_partial_test_panel: bool = False,
 ) -> dict[str, Any]:
     t_start = time.monotonic()
     d_json = json.loads(Path(decision_json_path).read_text(encoding="utf-8"))
@@ -312,6 +313,9 @@ def run_analysis(
         raise RuntimeError("FF3 CH-3 correlation gate not approved; refusing formal Alpha30 / report191 analysis per #404")
 
     z = np.load(str(npz_path), allow_pickle=False)
+    _pmeta = json.loads(str(z["panel_meta_json"].item()))
+    if _pmeta.get("partial_test_mode") and not (allow_partial_test_panel or smoke):
+        raise RuntimeError("refusing partial test panel in formal run mode")
     dates_all = [str(x) for x in z["dates"]]
     codes6 = [str(x) for x in z["codes6"]]
     for d in dates_all:
@@ -761,6 +765,7 @@ def run_analysis(
         }
 
     metrics = {
+        "partial_test_mode": bool(_pmeta.get("partial_test_mode")),
         "schema_version": 1,
         "issue": 413,
         "created_at": now_iso(),
@@ -848,11 +853,13 @@ def main() -> int:
     ap.add_argument("--pg-qfq-parquet", required=True)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--allow-partial-test-panel", action="store_true")
     args = ap.parse_args()
     globals()["_PG_QFQ_PARQUET_PATH"] = args.pg_qfq_parquet
     metrics = run_analysis(
         npz_path=Path(args.npz), ff3_parquet_path=Path(args.ff3_parquet), ff3_manifest_path=Path(args.ff3_manifest),
         decision_json_path=Path(args.decision_json), out_dir=Path(args.out_dir), smoke=args.smoke,
+        allow_partial_test_panel=args.allow_partial_test_panel,
     )
     print(json.dumps({"ok": True, "runtime_s": metrics["runtime_seconds"], "factor_count": metrics["factor_count"], "sv_pres": metrics["group2_rank_scale"]["sv_pres_159_invariance_summary"]}, ensure_ascii=False))
     return 0

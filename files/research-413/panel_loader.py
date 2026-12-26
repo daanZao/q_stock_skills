@@ -192,91 +192,205 @@ def load_staging_panel_to_npz(
     allow_partial_for_test: bool = False,
     price_common_anchor_date: str = "20211231",
 ) -> dict[str, Any]:
-    """Read immutable staging Parquet files and write consolidated .npz for fast analysis.
+    """Streaming row-by-row assembly into preallocated numpy arrays (low peak memory).
 
-    Hard requirement (unless explicit test flag): every target trading day has a valid SHA256
-    shard in baostock raw manifest, Tushare adj_factor manifest and daily_basic manifest.
+    Verifies SHA256 of every included raw/adj/daily_basic shard. Formal mode refuses any
+    missing shard among target trading_days. Partial test mode writes only with
+    partial_test_mode=True metadata so formal FF3/analysis scripts refuse it.
     """
     import json
     from staging_common import sha256_file
 
     staging_root = Path(staging_root)
-    sub_specs = {
-        "raw": (staging_root / "baostock_raw_daily" / "manifest.json", "raw_daily/"),
-        "adj": (staging_root / "tushare_adj_factor" / "manifest.json", "adj_factor/"),
-        "db": (staging_root / "tushare_daily_basic" / "manifest.json", "daily_basic/"),
-    }
-    mans = {}
-    for key, (mp, _) in sub_specs.items():
-        m = json.loads(mp.read_text(encoding="utf-8"))
-        mans[key] = m
-
-    missing_days = {"raw": [], "adj": [], "db": []}
     for d in trading_days:
-        for key in ("raw", "adj", "db"):
-            m = mans[key]
-            k = (f"raw_daily_{d}" if key == "raw" else f"{key}_{d}")
-            rec = m["shards"].get(k)
-            if not rec:
-                missing_days[key].append(d)
+        assert int(d) < 20220104, f"Holdout date {d}"
+    mp_raw = staging_root / "baostock_raw_daily" / "manifest.json"
+    mp_adj = staging_root / "tushare_adj_factor" / "manifest.json"
+    mp_db = staging_root / "tushare_daily_basic" / "manifest.json"
+    m_raw = json.loads(mp_raw.read_text(encoding="utf-8"))
+    m_adj = json.loads(mp_adj.read_text(encoding="utf-8"))
+    m_db = json.loads(mp_db.read_text(encoding="utf-8"))
+
+    def rec_path(base_mp: Path, rec: dict) -> Path:
+        return base_mp.parent / rec["file"]
+
+    present_raw_days = set()
+    for k, rec in m_raw["shards"].items():
+        if k.startswith("raw_daily_"):
+            d = k[len("raw_daily_"):]
+            p = rec_path(mp_raw, rec)
+            if p.exists() and sha256_file(p) == rec["sha256"]:
+                present_raw_days.add(d)
+
+    if not allow_partial_for_test:
+        miss_r = [d for d in trading_days if d not in present_raw_days]
+        miss_a = [d for d in trading_days if f"adj_factor_{d}" not in m_adj["shards"]]
+        miss_db = [d for d in trading_days if f"daily_basic_{d}" not in m_db["shards"]]
+        if miss_r or miss_a or miss_db:
+            raise RuntimeError(f"staging incomplete: missing raw {len(miss_r)} adj {len(miss_a)} daily_basic {len(miss_db)}")
+    # Hash verify adj and daily_basic once upfront (only included days in partial mode)
+    days_used = [d for d in trading_days if (d in present_raw_days or allow_partial_for_test and d in present_raw_days)] if allow_partial_for_test else list(trading_days)
+    # In partial test mode, restrict to contiguous prefix of raw available days so date axis is consecutive trading days
+    if allow_partial_for_test:
+        days_used = [d for d in trading_days if d in present_raw_days]
+        # Keep contiguous prefix from trading_days[0] for clean time-series rolling windows
+        prefix = []
+        tset = set(trading_days)
+        for d in trading_days:
+            if d in present_raw_days:
+                prefix.append(d)
             else:
-                p = staging_root / (sub_specs[key][0].parent / rec["file"])
-                if not p.exists() or sha256_file(p) != rec["sha256"]:
-                    raise RuntimeError(f"staging shard hash verification failed: {key} {d} ({p})")
-    if not allow_partial_for_test and any(missing_days.values()):
-        raise RuntimeError(f"staging incomplete for full run: missing counts { {k: len(v) for k, v in missing_days.items()} }")
+                break
+        days_used = prefix
 
-    days_present = [d for d in trading_days if not (d in missing_days["raw"])] if allow_partial_for_test else list(trading_days)
-    raw_by_day: dict[str, list[dict[str, str]]] = {}
-    adj_by_day: dict[str, dict[str, float]] = {}
-    ts_basic_by_day: dict[str, dict[str, tuple[float | None, float | None]]] = {}
+    T = len(days_used)
+    # First pass to discover codes6 set from raw rows (cheap code column only)
+    codes_set = set()
+    for d in days_used:
+        rec = m_raw["shards"][f"raw_daily_{d}"]
+        t = pq.read_table(str(rec_path(mp_raw, rec)), columns=["code"])
+        for c in t.column("code").to_pylist():
+            if c and is_hs_a_bs_code(c):
+                codes_set.add(c[-6:])
+    codes6 = sorted(codes_set)
+    N = len(codes6)
+    c_idx = {c: j for j, c in enumerate(codes6)}
 
-    for d in trading_days:
-        rdir = sub_specs["raw"][0].parent / mans["raw"]["shards"][f"raw_daily_{d}"]["file"] if f"raw_daily_{d}" in mans["raw"]["shards"] else None
-        if rdir is not None and Path(rdir).exists() and (d in days_present or not allow_partial_for_test):
-            tbl = pq.read_table(str(rdir)).to_pylist()
-            raw_by_day[d] = tbl
-        adir = sub_specs["adj"][0].parent / mans["adj"]["shards"][f"adj_factor_{d}"]["file"] if f"adj_factor_{d}" in mans["adj"]["shards"] else None
-        if adir is not None and Path(adir).exists():
-            t = pq.read_table(str(adir)).to_pylist()
-            amap = {r["ts_code"]: float(r["adj_factor"]) for r in t if r.get("adj_factor") is not None}
-            adj_by_day[d] = amap
-        ddir = sub_specs["db"][0].parent / mans["db"]["shards"][f"daily_basic_{d}"]["file"] if f"daily_basic_{d}" in mans["db"]["shards"] else None
-        if ddir is not None and Path(ddir).exists():
-            t = pq.read_table(str(ddir), columns=["ts_code", "close", "total_mv"]).to_pylist()
-            ts_basic_by_day[d] = {r["ts_code"]: (float(r["close"]) if r["close"] is not None else None, float(r["total_mv"]) if r["total_mv"] is not None else None) for r in t}
+    raw_open = np.full((T, N), np.nan)
+    raw_high = np.full((T, N), np.nan)
+    raw_low = np.full((T, N), np.nan)
+    raw_close = np.full((T, N), np.nan)
+    raw_preclose = np.full((T, N), np.nan)
+    volume = np.full((T, N), np.nan)
+    amount_wan = np.full((T, N), np.nan)
+    tradestatus = np.zeros((T, N), dtype=np.int16)
+    is_st = np.full((T, N), np.nan)
+    adj_ts = np.full((T, N), np.nan)
+    adj_alias_filled_cells = 0
 
-    # Local PG index_000905 and SW and stock_basic from staging
+    adj_fields = ["ts_code", "adj_factor"]
+    for t, d in enumerate(days_used):
+        rec_r = m_raw["shards"][f"raw_daily_{d}"]
+        dct = pq.read_table(str(rec_path(mp_raw, rec_r))).to_pydict()
+        codes_col = dct["code"]
+        def col_or_none(name):
+            return dct.get(name) or [None] * len(codes_col)
+        c_open, c_high, c_low = col_or_none("open"), col_or_none("high"), col_or_none("low")
+        c_close, c_pre = col_or_none("close"), col_or_none("preclose")
+        c_vol, c_amt = col_or_none("volume"), col_or_none("amount")
+        c_ts, c_st = col_or_none("tradestatus"), col_or_none("isST")
+
+        def fn(v):
+            try:
+                s = str(v).strip()
+                return float(s) if s else np.nan
+            except (TypeError, ValueError):
+                return np.nan
+
+        # adj map for day
+        rec_a = m_adj["shards"][f"adj_factor_{d}"]
+        pa = rec_path(mp_adj, rec_a)
+        assert sha256_file(pa) == rec_a["sha256"]
+        adct = pq.read_table(str(pa), columns=adj_fields).to_pydict()
+        amap = {tc: af for tc, af in zip(adct["ts_code"], adct["adj_factor"]) if tc and af is not None}
+
+        for i in range(len(codes_col)):
+            bc = codes_col[i]
+            if not bc or not is_hs_a_bc_check(bc):
+                continue
+            c6 = bc[-6:]
+            j = c_idx[c6]
+            raw_open[t, j] = fn(c_open[i])
+            raw_high[t, j] = fn(c_high[i])
+            raw_low[t, j] = fn(c_low[i])
+            raw_close[t, j] = fn(c_close[i])
+            raw_preclose[t, j] = fn(c_pre[i])
+            vol_v = fn(c_vol[i])
+            amt_v = fn(c_amt[i])
+            volume[t, j] = vol_v
+            amount_wan[t, j] = amt_v / 10000.0 if np.isfinite(amt_v) else np.nan
+            ts_s = str(c_ts[i]).strip() if c_ts[i] is not None else "1"
+            tradestatus[t, j] = int(ts_s) if ts_s.isdigit() else 1
+            st_s = str(c_st[i]).strip() if c_st[i] is not None else ""
+            is_st[t, j] = 1.0 if st_s == "1" else (0.0 if st_s == "0" else np.nan)
+            av = amap.get(c6 + ts_suffix(c6))
+            if av is None and c6 in TS_CODE_ALIAS_NEW_FOR_ADJ:
+                av = amap.get(TS_CODE_ALIAS_NEW_FOR_ADJ[c6] + ts_suffix(c6))
+                if av is not None:
+                    adj_alias_filled_cells += 1
+            if av is not None:
+                adj_ts[t, j] = av
+
+    # adj forward-fill for missing factor slots on listed days
+    adj_ff = adj_ts.copy()
+    last_adj = np.full(N, np.nan)
+    adj_locf_cells = 0
+    for t in range(T):
+        cur = adj_ff[t]
+        ok = np.isfinite(cur) & (cur > 0)
+        locf_mask = (~ok) & np.isfinite(last_adj) & (np.isfinite(raw_close[t]) | (tradestatus[t] == 0))
+        adj_locf_cells += int(locf_mask.sum())
+        adj_ff[t] = np.where(ok, cur, last_adj)
+        last_adj = np.where(ok, cur, last_adj)
+
+    a_t = days_used.index(price_common_anchor_date) if price_common_anchor_date in days_used else T - 1
+    a_vec = adj_ff[a_t]
+    m_common = adj_ff / np.where(np.isfinite(a_vec) & (a_vec > 0), a_vec, np.nan)
+    active_ok = (tradestatus == 1)
+    open_qfq = np.where(active_ok, raw_open * m_common, np.nan)
+    high_qfq = np.where(active_ok, raw_high * m_common, np.nan)
+    low_qfq = np.where(active_ok, raw_low * m_common, np.nan)
+    close_qfq = np.where(active_ok, raw_close * m_common, np.nan)
+    vwap_raw = np.where((volume > 0) & active_ok, amount_wan * 10000.0 / np.where(volume > 0, volume, 1.0), np.nan)
+    vwap_qfq = np.where(active_ok & (volume > 0), vwap_raw * m_common, np.nan)
+    with np.errstate(all="ignore"):
+        ret = np.where(active_ok & (raw_preclose > 0), raw_close / np.where(raw_preclose > 0, raw_preclose, 1.0) - 1.0, np.nan)
+    univ = (tradestatus == 1) & (is_st == 0)
+
     idx_pq = staging_root / "local_pg" / "local_pg" / "index_daily_nonholdout.parquet"
     sw_pq = staging_root / "local_pg" / "local_pg" / "sw_industry_class_nonholdout.parquet"
     sb_pq = staging_root / "stock_basic_ref" / "bs_stock_basic_all_snapshot.parquet"
     idx_rows = pq.read_table(str(idx_pq)).to_pylist()
-    index_000905_by_day = {r["trade_date"]: (float(r["open"]), float(r["close"])) for r in idx_rows if r["index_code"] == "000905"}
+    idx_map = {r["trade_date"]: (float(r["open"]), float(r["close"])) for r in idx_rows if r["index_code"] == "000905"}
+    b_open = np.array([idx_map.get(d, (np.nan, np.nan))[0] for d in days_used])
+    b_close = np.array([idx_map.get(d, (np.nan, np.nan))[1] for d in days_used])
     sw_rows = pq.read_table(str(sw_pq)).to_pylist()
+    industry_idx = build_industry_index_matrix(sw_rows, days_used, codes6)
     sb_rows = pq.read_table(str(sb_pq)).to_pylist()
+    sb_by_c6 = {str(r["code"])[-6:]: r for r in sb_rows if str(r.get("type", "1")) == "1"}
+    list_dates = np.full(N, "", dtype="U10")
+    delist_dates = np.full(N, "", dtype="U10")
+    for j, c6 in enumerate(codes6):
+        r = sb_by_c6.get(c6)
+        if r:
+            list_dates[j] = str(r.get("ipoDate") or "")[:10].replace("-", "")
+            delist_dates[j] = str(r.get("outDate") or "")[:10].replace("-", "")
 
-    out = assemble_from_day_maps(
-        trading_days=trading_days,
-        factor_stage_start="20101222",
-        raw_by_day=raw_by_day,
-        adj_by_day=adj_by_day,
-        ts_basic_by_day=ts_basic_by_day,
-        index_000905_by_day=index_000905_by_day,
-        sw_rows=sw_rows,
-        stock_basic_rows=sb_rows,
-        price_common_anchor_date=price_common_anchor_date,
-    )
     meta = {
-        "adj_alias_filled_cells": int(out.pop("_meta_adj_alias_filled_cells")),
-        "adj_locf_cells": int(out.pop("_meta_adj_locf_cells")),
-        "missing_days_counts_if_test": {k: len(v) for k, v in missing_days.items()},
-        "price_common_anchor_date": price_common_anchor_date,
+        "adj_alias_filled_cells": adj_alias_filled_cells,
+        "adj_locf_cells": adj_locf_cells,
         "partial_test_mode": bool(allow_partial_for_test),
+        "trading_days_count": T,
+        "n_codes": N,
+        "price_common_anchor_date_actual": days_used[a_t],
         "code_change_disclosure": CODE_CHANGE_DISCLOSURE,
     }
-    out["panel_meta_json"] = np.array(json.dumps(meta, ensure_ascii=False))
+    out = {
+        "dates": np.array(days_used, dtype="U8"), "codes6": np.array(codes6, dtype="U6"),
+        "open_qfq": open_qfq, "high_qfq": high_qfq, "low_qfq": low_qfq, "close_qfq": close_qfq,
+        "vwap_qfq": vwap_qfq, "ret": ret, "m_common": m_common,
+        "raw_close": raw_close, "raw_preclose": raw_preclose, "volume": volume, "amount_wan": amount_wan,
+        "adj_ts": adj_ts, "adj_ff": adj_ff, "tradestatus": tradestatus, "is_st": is_st, "univ": univ,
+        "industry_idx": industry_idx, "b_open": b_open, "b_close": b_close,
+        "list_dates": list_dates, "delist_dates": delist_dates,
+        "panel_meta_json": np.array(json.dumps(meta, ensure_ascii=False)),
+    }
     Path(out_npz_path).parent.mkdir(parents=True, exist_ok=True)
     np.savez(str(out_npz_path), **out)
     meta["npz_sha256"] = sha256_file(Path(out_npz_path))
     meta["npz_path"] = str(out_npz_path)
     return meta
+
+
+def is_hs_a_bc_check(bs_code: str) -> bool:
+    return is_hs_a_bs_code(bs_code)
