@@ -1,0 +1,380 @@
+{
+  "started_at": "2026-12-26T09:20:19+08:00",
+  "cap": 4,
+  "interval_s": 3.0,
+  "sina_index_daily": {
+    "rows": 8701,
+    "columns": [
+      "date",
+      "open",
+      "high",
+      "low",
+      "close",
+      "volume"
+    ],
+    "tail_rows": [
+      {
+        "date": "2026-12-18",
+        "open": 10909.466,
+        "high": 10917.909,
+        "low": 10692.828,
+        "close": 10722.548,
+        "volume": 52137751434
+      },
+      {
+        "date": "2026-12-21",
+        "open": 10740.123,
+        "high": 10880.44,
+        "low": 10740.123,
+        "close": 10833.033,
+        "volume": 54101259215
+      },
+      {
+        "date": "2026-12-22",
+        "open": 10810.584,
+        "high": 10871.723,
+        "low": 10620.225,
+        "close": 10621.371,
+        "volume": 53973846413
+      },
+      {
+        "date": "2026-12-23",
+        "open": 10608.556,
+        "high": 10637.393,
+        "low": 10415.487,
+        "close": 10437.285,
+        "volume": 52280097229
+      },
+      {
+        "date": "2026-12-24",
+        "open": 10480.316,
+        "high": 10556.885,
+        "low": 10439.16,
+        "close": 10478.057,
+        "volume": 47544457294
+      },
+      {
+        "date": "2026-12-25",
+        "open": 10447.405,
+        "high": 10519.891,
+        "low": 10310.053,
+        "close": 10310.053,
+        "volume": 51667766130
+      }
+    ],
+    "target_rows": [
+      {
+        "date": "2026-12-24",
+        "open": 10480.316,
+        "high": 10556.885,
+        "low": 10439.16,
+        "close": 10478.057,
+        "volume": 47544457294
+      },
+      {
+        "date": "2026-12-25",
+        "open": 10447.405,
+        "high": 10519.891,
+        "low": 10310.053,
+        "close": 10310.053,
+        "volume": 51667766130
+      }
+    ]
+  },
+  "em_index_daily": {
+    "rows": 9,
+    "columns": [
+      "date",
+      "open",
+      "close",
+      "high",
+      "low",
+      "volume",
+      "amount"
+    ],
+    "target_rows": [
+      {
+        "date": "2026-12-24",
+        "open": 10480.32,
+        "close": 10478.06,
+        "high": 10556.88,
+        "low": 10439.16,
+        "volume": 475444573,
+        "amount": 657901134930.57
+      },
+      {
+        "date": "2026-12-25",
+        "open": 10447.41,
+        "close": 10310.05,
+        "high": 10519.89,
+        "low": 10310.05,
+        "volume": 516677661,
+        "amount": 670110906949.97
+      }
+    ],
+    "tail_rows": [
+      {
+        "date": "2026-12-18",
+        "open": 10909.47,
+        "close": 10722.55,
+        "high": 10917.91,
+        "low": 10692.83,
+        "volume": 521377514,
+        "amount": 726216304894.86
+      },
+      {
+        "date": "2026-12-21",
+        "open": 10740.12,
+        "close": 10833.03,
+        "high": 10880.44,
+        "low": 10740.12,
+        "volume": 541012592,
+        "amount": 743466137038.47
+      },
+      {
+        "date": "2026-12-22",
+        "open": 10810.58,
+        "close": 10621.37,
+        "high": 10871.72,
+        "low": 10620.22,
+        "volume": 539738464,
+        "amount": 789826335060.79
+      },
+      {
+        "date": "2026-12-23",
+        "open": 10608.56,
+        "close": 10437.29,
+        "high": 10637.39,
+        "low": 10415.49,
+        "volume": 522800972,
+        "amount": 719487473853.83
+      },
+      {
+        "date": "2026-12-24",
+        "open": 10480.32,
+        "close": 10478.06,
+        "high": 10556.88,
+        "low": 10439.16,
+        "volume": 475444573,
+        "amount": 657901134930.57
+      },
+      {
+        "date": "2026-12-25",
+        "open": 10447.41,
+        "close": 10310.05,
+        "high": 10519.89,
+        "low": 10310.05,
+        "volume": 516677661,
+        "amount": 670110906949.97
+      }
+    ]
+  },
+  "tx_index_daily": {
+    "rows": 9,
+    "columns": [
+      "date",
+      "open",
+      "close",
+      "high",
+      "low",
+      "volume",
+      "turnover",
+      "amount"
+    ],
+    "target_rows": [
+      {
+        "date": "2026-12-24",
+        "open": 10480.32,
+        "close": 10478.06,
+        "high": 10556.88,
+        "low": 10439.16,
+        "volume": 47544457300.0,
+        "turnover": 0.0192,
+        "amount": 657901134900.0
+      },
+      {
+        "date": "2026-12-25",
+        "open": 10447.41,
+        "close": 10310.05,
+        "high": 10519.89,
+        "low": 10310.05,
+        "volume": 51667766100.0,
+        "turnover": 0.0209,
+        "amount": 670110907000.0
+      }
+    ],
+    "tail_rows": [
+      {
+        "date": "2026-12-18",
+        "open": 10909.47,
+        "close": 10722.55,
+        "high": 10917.91,
+        "low": 10692.83,
+        "volume": 52137751400.0,
+        "turnover": 0.021099999999999997,
+        "amount": 726216304900.0
+      },
+      {
+        "date": "2026-12-21",
+        "open": 10740.12,
+        "close": 10833.03,
+        "high": 10880.44,
+        "low": 10740.12,
+        "volume": 54101259200.0,
+        "turnover": 0.0219,
+        "amount": 743466137000.0
+      },
+      {
+        "date": "2026-12-22",
+        "open": 10810.58,
+        "close": 10621.37,
+        "high": 10871.72,
+        "low": 10620.22,
+        "volume": 53973846400.0,
+        "turnover": 0.0218,
+        "amount": 789826335100.0
+      },
+      {
+        "date": "2026-12-23",
+        "open": 10608.56,
+        "close": 10437.29,
+        "high": 10637.39,
+        "low": 10415.49,
+        "volume": 52280097200.0,
+        "turnover": 0.021099999999999997,
+        "amount": 719487473900.0
+      },
+      {
+        "date": "2026-12-24",
+        "open": 10480.32,
+        "close": 10478.06,
+        "high": 10556.88,
+        "low": 10439.16,
+        "volume": 47544457300.0,
+        "turnover": 0.0192,
+        "amount": 657901134900.0
+      },
+      {
+        "date": "2026-12-25",
+        "open": 10447.41,
+        "close": 10310.05,
+        "high": 10519.89,
+        "low": 10310.05,
+        "volume": 51667766100.0,
+        "turnover": 0.0209,
+        "amount": 670110907000.0
+      }
+    ]
+  },
+  "qstock_index_daily_399001": [
+    {
+      "index_code": "399001",
+      "trade_date": "20261215",
+      "open": 10690.6,
+      "high": 10816.48,
+      "low": 10637.37,
+      "close": 10771.87,
+      "volume": 50493070900,
+      "amount": 70203932.38,
+      "source": "tencent"
+    },
+    {
+      "index_code": "399001",
+      "trade_date": "20261224",
+      "open": 10480.32,
+      "high": 10556.88,
+      "low": 10439.16,
+      "close": 10478.06,
+      "volume": 47544457300,
+      "amount": 65790113.49,
+      "source": "tencent"
+    },
+    {
+      "index_code": "399001",
+      "trade_date": "20261225",
+      "open": 10447.41,
+      "high": 10519.89,
+      "low": 10310.05,
+      "close": 10310.05,
+      "volume": 51667766100,
+      "amount": 67011090.7,
+      "source": "tencent"
+    }
+  ],
+  "qstock_market_indices_399001_latest3": [
+    {
+      "trade_date": "20261225",
+      "latest_price": 10310.05,
+      "volume": 51667766100,
+      "amount": 67011092.0,
+      "open": 10447.41,
+      "high": 10519.89,
+      "low": 10310.05,
+      "pre_close": 10478.06,
+      "created_at": "2026-12-26 07:12:51.398769"
+    },
+    {
+      "trade_date": "20261224",
+      "latest_price": 10478.06,
+      "volume": 47544457300,
+      "amount": 65790112.0,
+      "open": 10480.32,
+      "high": 10556.88,
+      "low": 10439.16,
+      "pre_close": 10437.29,
+      "created_at": "2026-12-24 23:38:28.458343"
+    },
+    {
+      "trade_date": "20261223",
+      "latest_price": 10437.29,
+      "volume": 52280097200,
+      "amount": 71948744.0,
+      "open": 10608.56,
+      "high": 10637.39,
+      "low": 10415.49,
+      "pre_close": 10621.37,
+      "created_at": "2026-12-23 23:15:23.383752"
+    }
+  ],
+  "finished_at": "2026-12-26T09:20:26+08:00",
+  "calls": [
+    {
+      "url": "https://finance.sina.com.cn/realstock/company/sz399001/hisdata/klc_kl.js",
+      "params": {
+        "d": "2020_2_4"
+      },
+      "status_code": 200,
+      "bytes": 156037,
+      "elapsed_s": 0.086
+    },
+    {
+      "url": "https://push2his.eastmoney.com/api/qt/stock/kline/get",
+      "params": {
+        "secid": "0.399001",
+        "fields1": "f1,f2,f3,f4,f5",
+        "fields2": "f51,f52,f53,f54,f55,f56,f57,f58",
+        "klt": "101",
+        "fqt": "0",
+        "beg": "20261215",
+        "end": "20261225"
+      },
+      "status_code": 200,
+      "bytes": 886,
+      "elapsed_s": 0.079
+    },
+    {
+      "url": "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get",
+      "params": {
+        "_var": "kline_dayqfq",
+        "param": "sz399001,day,2026-01-01,2027-12-31,640,qfq",
+        "r": "0.8205512681390605"
+      },
+      "status_code": 200,
+      "bytes": 73615,
+      "elapsed_s": 0.216
+    }
+  ],
+  "http_call_count": 3,
+  "failures": 0,
+  "aborted": false
+}
