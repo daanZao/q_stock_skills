@@ -41,9 +41,9 @@ PG_DSN=postgresql://localhost/qstock_prod \
 
 - 必须且只能二选一：`--all`（沪深 A 股 Universe）或 `--codes A,B`（**仅 `qstock_test*`**，与 `--limit N` 同限测试库）。
 - `--frequency w` 不支持回填：返回结构化 `unsupported`（周线不建 raw 事实表、不做历史回填）；周线刷新见 §2.4/§2.5。
-- 每票拉 `frequency="60"`、`adjustflag="3"` 的 raw 完整响应，校验 fields（10 列 `date,time,code,open,high,low,close,volume,amount,adjustflag`）、`adjustflag=3`、窗口、`(trade_date, bar_time)` 唯一、分页完整性与**有 bar 交易日 4 根标准收盘时刻**（停牌日上游存在 0 行或返回 bar 双形态，0 行由日线 `tradestatus=0` 确认、不判缺行并单列披露；#372 实测）后，在**单事务**内替换 `stock_minute60_raw` 窗口行、同事务派生 `stock_minute60_qfq`、写 `qfq_backfill_commit(frequency='60')` 并回读业务哈希/行数校验。
+- 每票抓两份 `frequency=\"60\"` 完整响应：`adjustflag=\"3\"`（不复权 raw → `stock_minute60_raw`）与 `adjustflag=\"2\"`（上游前复权 qfq → `stock_minute60_qfq`，`value_origin='upstream_qfq'`，**#451 与日线同构**）；各自校验 fields（10 列 `date,time,code,open,high,low,close,volume,amount,adjustflag`）、期望 `adjustflag`（3 / 2）、窗口、`(trade_date, bar_time)` 唯一、分页完整性与**有 bar 交易日 4 根标准收盘时刻**（停牌日上游存在 0 行或返回 bar 双形态，0 行由日线 `tradestatus=0` 确认、不判缺行并单列披露；#372 实测）后，在**单事务**内替换 `stock_minute60_raw` 与 `stock_minute60_qfq` 两个窗口行、写 `qfq_backfill_commit(frequency='60')`（台账绑定 raw 业务哈希）并回读两表业务哈希/行数校验。
 - 生产必须带 `--backup-dir` 与 `--max-runtime-seconds`；`--codes`/`--limit` 仅测试库。`--resume` 只能配 `--report-dir`。
-- 工件：报告目录（缺省 `files/qfq-backfill_60_<start>_<end>`）含 `manifest.json`、`preflight.json`、`requests.jsonl`、`progress.jsonl`、`summary.json`、`failures.csv`、`stock_hashes.csv`、`stocks/<code>/{state,validation,commit}.json` 与 `response.json.gz`、`actions.jsonl`。`--backup-dir` 以 schema 2 逻辑备份写 `qfq_backup_<run_id>__60.json.gz`（`stock_minute60_raw` + `stock_minute60_qfq` 两表）+ `backup.json`（`frequency=60`）。
+- 工件：报告目录（缺省 `files/qfq-backfill_60_<start>_<end>`）含 `manifest.json`、`preflight.json`、`requests.jsonl`、`progress.jsonl`、`summary.json`、`failures.csv`、`stock_hashes.csv`、`stocks/<code>/{state,validation,validation_qfq,commit}.json` 与 `response.json.gz`（raw）+ `response_qfq.json.gz`（上游 qfq，`#451`）、`actions.jsonl`。`--backup-dir` 以 schema 2 逻辑备份写 `qfq_backup_<run_id>__60.json.gz`（`stock_minute60_raw` + `stock_minute60_qfq` 两表）+ `backup.json`（`frequency=60`）。
 
 ### 2.2 60 分钟线：单票刷新（`qfq-refresh --frequency 60`）
 
@@ -57,7 +57,7 @@ PG_DSN=postgresql://localhost/qstock_prod \
 .venv/bin/qstock-scheduler qfq-refresh --resume --report-dir files/qfq-minute60-refresh-600519
 ```
 
-- 复用回填骨架（manifest/preflight/租约与节流/暂存/`--resume` 矩阵），提交 `stock_minute60_raw` 后在同一事务以 `replace_window=True` 先删窗口内既有 `stock_minute60_qfq` 行再按当前日线比值整窗重建，并清除分钟线本地 pending；**不触碰日线表**。
+- 复用回填骨架（manifest/preflight/租约与节流/暂存/`--resume` 矩阵），同一事务整窗替换 `stock_minute60_raw`（上游 `adjustflag=3`）与 `stock_minute60_qfq`（上游 `adjustflag=2`，`value_origin='upstream_qfq'`，锚=窗口内最后交易日）；**不触碰日线表**。
 - 新建必须 `--code` + `--reason`；`--start` 缺省/`20120101` 会归一为 60 分钟窗口默认起点 `20260101`；生产起点白名单同 §2.1。
 - `--backup-dir` 走 schema 2 备份（含 raw+qfq 两表）；备份失败在首次写入前停止。
 
@@ -78,9 +78,9 @@ PG_DSN=postgresql://localhost/qstock_prod \
 ```
 
 - 起点 = 恢复基线 `baseline_date` 次日，终点 = `--end`；与 `d` 共用 `qfq-catchup` 必填参数（`--end`/`--report-dir`/`--backup`/`--restore-baseline`；`--max-runtime-seconds` 缺省 7200）。
-- 逐票拉 60 分钟 raw 响应并校验，单事务完成 `replace_minute60_raw_rows` + `derive_minute60_qfq_rows` + `insert_qfq_commit(frequency='60')` + 台账；**不触碰日线 raw/qfq/事件表**。运行 manifest 落 `minute60-catchup-manifest.json`，summary 同时写 `summary.json` 与 `minute60-catchup-summary.json`。
-- `--resume` 对已提交票 **0 上游请求**：先核 `qfq_backfill_commit(run_id, code, frequency='60')` 存在则跳过抓取；仅当 `stock_minute60_qfq` 缺失（raw 有行而 qfq 无行）或存在 `adjustment_status` 时做**本地补派生**（`derive_minute60_qfq_rows`，0 请求），补派生结果记 `resumed_local_derivations`/`local_derived_rows`。
-- 生产必须 `QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true`；全局运行锁（同目标库只允许一个 qfq 运行）与每票 `qfq_stock:{code}` 咨询锁。周线、日线的恢复基线仍只证明日线（见 §8），分钟线依赖日线比值。
+- 逐票拉两份 60 分钟响应（raw `adjustflag=\"3\"` + qfq `adjustflag=\"2\"`）并校验，单事务完成 `replace_minute60_raw_rows` + `replace_minute60_qfq_rows`（`value_origin='upstream_qfq'`）+ `insert_qfq_commit(frequency='60')` + 台账；**不触碰日线 raw/qfq/事件表**。运行 manifest 落 `minute60-catchup-manifest.json`，summary 同时写 `summary.json` 与 `minute60-catchup-summary.json`。
+- `--resume` 对已提交票 **0 上游请求**：先核 `qfq_backfill_commit(run_id, code, frequency='60')` 存在则跳过；#451 起 60 分钟 qfq 为上游口径、**无本地补派生**，缺失/异常需新建 `qfq-refresh --frequency 60` 重抓（resume 不自动重抓）。
+- 生产必须 `QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true`；全局运行锁（同目标库只允许一个 qfq 运行）与每票 `qfq_stock:{code}` 咨询锁。恢复基线仍只证明日线（见 §8）；60 分钟 qfq 初始化不再依赖日线价格表（#451；仅停牌日 `tradestatus` 核验读 `stock_daily_qfq`）。
 
 ### 2.4 周线：单票刷新（干净票/混合票自动分流）
 
@@ -202,12 +202,12 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 
 - 原始事实 `stock_minute60_raw`：`adjustflag=3`（不复权），业务键 `(stock_code, trade_date, bar_time)`；`bar_time` = 上游 17 位 `time` 原串（bar 收盘时刻 `10:30/11:30/14:00/15:00`，每日 4 根），`trade_date` 由前 8 位派生落列；volume 已是股、amount 元÷10000→万元。无来源列 `preclose/turnover_rate/change_percent/tradestatus/is_st` 列存在恒 NULL（能力降级，不臆造）。
 - 停牌日：上游存在**双形态**——**0 行**（#372 `300245` `20260428`、`600187` `20260430`，日线 `tradestatus=0`；上游 60 分钟无行）或**返回 bar**（如 #346 P8 4 根全 0 行 OHLC=0、volume=0、amount=0、另见 0.5 价零量 bar）。返回的 bar 原样落库、不过滤、不臆造；0 行则无行、不补造。完整性判据=有 bar 交易日 4 根标准收盘时刻 + 响应/分页完整性 + 逐票提交台账；0 行停牌日经日线 `tradestatus=0` 确认后不计缺口并单列 `suspended_no_row_days`。注意这与日线 `query_daily_qfq` 的查询层「停牌占位行」不是同一概念（后者是查询层补行、本条说的是上游原始返回有无行）。
-- `stock_minute60_qfq`（本地自算，不消费上游分钟 `adjustflag=2`）：
-  - 初始化：同一 `trade_date` 的 `stock_daily_qfq.close / stock_daily_raw.close` 比值作为该交易日全部 4 根 bar 的统一乘数（除权在开盘生效、日内同尺度），OHLC 各自 `round(price × ratio, 10)`；`value_origin='raw_identity'`；`adjustflag=2`；`source` 逐行继承 raw.source；`preclose` 恒 NULL；`volume/amount` 原样。
-  - 前向事件：共用 `stock_qfq_event`（`ON CONFLICT (stock_code, ex_date) DO NOTHING` 保留日线既有因子行，不修改日线）；`f_T = fore_prev / fore_cur`，只缩放 `trade_date < T` 的 bar，`value_origin='local_reanchor'`。**水位只看 `stock_minute60_qfq.qfq_anchor_date`**（初始化继承日线 `max(qfq_anchor_date)`，仅当 `ex_date` 大于自身水位才作用并单调推进），绝不以共享事件行存在为判据。
-  - 依赖门禁（硬）：同票日线任意 `adjustment_status` pending 或 `adjustflag=3` 混合隔离 → **整票**不派生、不写（返回 `blocked` + `pending_rows`/`mixed_trade_date` 披露）；逐日缺日线 qfq 或日线 raw/close 缺失或非正 → 该日跳过并记 `skipped_dates`。
-  - 事件重锚失败：在分钟线表整票标 `adjustment_status='reanchor_pending'` 并停止该票后续事件处理（重试全部成功后清除）；不写日线。`qfq-refresh --frequency 60` 的 `replace_window=True` 清窗口后重建并清本地 pending。
-  - 诚实边界：本地自算不声称与上游未来分钟前复权恒等（可能有尾差）；事件抽样对账对 60 返回 `not_applicable`（无独立第二来源基准）。
+- `stock_minute60_qfq`（#451 与日线同构：上游 `adjustflag=2` 初始化 + 事件重锚）：
+  - 初始化：上游 `frequency="60"`、`adjustflag="2"` 的完整单票响应整窗写入；`value_origin='upstream_qfq'`、`adjustflag=2`、`qfq_anchor_date` = 窗口内最后一个交易日、`adjustment_status=NULL`、`source` 继承请求来源（当前 `baostock`）；`preclose` 恒 NULL；`volume/amount` 原样。2026-12-26 只读探针（2 票 × 15 日）：15:00 bar close 与 `stock_daily_qfq.close` 精确一致，与「不复权 × 日线因子」同水平。
+  - 前向事件：共用 `stock_qfq_event`（`ON CONFLICT (stock_code, ex_date) DO NOTHING` 保留日线既有因子行，不修改日线）；`f_T = fore_prev / fore_cur`，只缩放 `trade_date < T` 的 bar，`value_origin='local_reanchor'`。**水位只看 `stock_minute60_qfq.qfq_anchor_date`**，绝不以共享事件行存在为判据。
+  - 依赖边界：只依赖 `stock_minute60_raw` 与 `stock_qfq_event`，**不读写日线价格表**；日线 pending/混合隔离不再阻断分钟 qfq（#451 解除 58 只混合票与 `688121` 的连带阻断）。
+  - 事件重锚失败：在分钟线表整票标 `adjustment_status='reanchor_pending'` 并停止该票后续事件处理（重试全部成功后清除）；不写日线。
+  - 诚实边界：初始化值为抓取时点上游前复权（与日线同一前复权语义；新事件由本地重锚跟随）；事件抽样对账对 60 仍返回 `not_applicable`（60 固定抽样日 `20150105` 不在窗口、无独立第二来源基准）。
 
 ### 5.2 周线（`stock_weekly_qfq`，不建 raw 表）
 
@@ -235,7 +235,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 - **致命错误停轮**：`BaostockLocked`/`BaostockBlacklisted`/`BaostockLoginLimit` 立即致命停轮；`BaostockBudgetExhausted`（45k 警告/50k 停止）停轮；其余 `BaostockError`/`FetchError` 单票失败隔离。
 - **连续连接失败熔断**：连续 3 个逻辑查询以连接类错误失败即停止本轮（`upstream_unreachable`）；收到上游响应重置计数，业务校验失败不计；人工 resume 后重新计数，不自动后台重试。
 - **日预算**：本地自然日 45,000 警告 / 50,000 停止（login/logout/query/page 计数）；大回填不得与 `morning`/`close`/`daily`/因子批并发。
-- **排期两个独立执行项**：周线全市场首次构建先（分钟级、**0 上游动作 0 租约**，需先备好日线 qfq 与 `stock_weekly_qfq` 建表），60 分钟线后（约 5,228 个动作、单票 1 页 ≈ 10.5% 日额度，外推 ~9h，仅预检估算，不代表全市场 TPS/工期已有验证）。60 分钟大回填不得与 `morning`/`close`/`daily`/因子批并发；60 分钟本身不接 morning/close 自动批；周线非核心本地同步挂在日线 qfq 增量之后，纯 SQL 不占租约。
+- **排期两个独立执行项**：周线全市场首次构建先（分钟级、**0 上游动作 0 租约**，需先备好日线 qfq 与 `stock_weekly_qfq` 建表），60 分钟线后（#451 起每票 raw + 上游 qfq 共 **约 10,452 个动作**、单票各 1 页 ≈ 21% 日额度，仅预检估算，不代表全市场 TPS/工期已有验证；2026-12-26 单轮实测 raw 全市场 5,226 票约 1h52m）。60 分钟大回填不得与 `morning`/`close`/`daily`/因子批并发；60 分钟本身不接 morning/close 自动批；周线非核心本地同步挂在日线 qfq 增量之后，纯 SQL 不占租约。
 
 ## 7. 备份、恢复与生产重置
 
@@ -251,7 +251,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 | 工件 | 60 分钟线 | 周线 | 要点 |
 | --- | --- | --- | --- |
 | 覆盖核验 `tools_coverage.py` | 扩（可选子段 `stock_minute60`） | 扩（可选子段 `stock_weekly`） | 默认七段不变；显式 `coverage --sections`；判据分别=有 bar 交易日 4 根标准收盘时刻（确认停牌日 0 行不计缺口、单列 `suspended_no_row_days`，有 bar 仍校验）/每自然周 1 行；窗口早于下界 `applicable=false`；pending/混合披露 |
-| 事件抽样对账 `qfq_reconcile.py` | `not_applicable` | `not_applicable` | `frequency="d"` 默认不变；60/w 零 DB 零上游，写 `status="not_applicable"` 同形工件 `qfq-reconcile_<event_date>/<code>.f60.json` / `.fw.json`（含 `reason`）；理由=60 固定抽样日 `20150105` 不在窗口且本地自算无第二来源，周线全本地自算由日线聚合派生、无独立第二来源；非法 frequency → `invalid_args` |
+| 事件抽样对账 `qfq_reconcile.py` | `not_applicable` | `not_applicable` | `frequency=\"d\"` 默认不变；60/w 零 DB 零上游，写 `status=\"not_applicable\"` 同形工件 `qfq-reconcile_<event_date>/<code>.f60.json` / `.fw.json`（含 `reason`）；理由=60 固定抽样日 `20150105` 不在窗口（窗口 `20260101` 起）且无独立第二来源基准（#451 起初始化来自上游但仍无第二来源对账基准），周线全本地自算由日线聚合派生、无独立第二来源；非法 frequency → `invalid_args` |
 | 恢复基线 / 备份 / 重置 | 部分扩 + `not_supported` | 部分扩 + `not_supported` | 基线只覆盖日线（`frequency_scope="d"`、`frequency_not_supported`）；`RESTORE_TABLE_KEYS` 35 表含三新表随 `restore-backup` 全库往返；逻辑备份 schema 2（见 §7）；重置 SQL 见 §7 |
 | 冻结直接交付 `direct_delivery.py` | `not_included` | `not_included` | 冻结族仍 `{qfq, sw, zt_pool, reference}`，不为新频率扩 `direct-export`/`direct-restore`；`NOT_INCLUDED_FREQUENCIES` 与 `frequency_delivery_scope()` 披露理由；本期交付形态 = 固定 CLI + 全库 `restore-backup` |
 | 生产周线批量入口 | 复用 `qfq-backfill --frequency 60` | `qfq-refresh --frequency w --all-market` | 见 §2.5；`--max-runtime-seconds` 强制；不新增顶层子命令 |
@@ -266,8 +266,8 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 | --- | --- |
 | 目标库 | `current_database()`、`db_identity`；确认是 `qstock_prod` 且已停写所有并发写入方（`morning`/`close`/`daily`/`qfq-catchup`/其他回填因子批）；确认无其他 qfq 运行（全局锁） |
 | 生产开关 | 显式 `QSTOCK_QFQ_WRITE_ENABLE_PRODUCTION=true`（未设 → `production_disabled` 零写入退出） |
-| 当前水位与行数 | 60 分钟：`SELECT count(*), min(trade_date), max(trade_date) FROM stock_minute60_raw`（及 `stock_minute60_qfq`）；周线：`stock_weekly_qfq` 与 `stock_daily_qfq` 当前最大日期/行数、混合隔离票数、pending 票数；日线当前最大日期须覆盖 60 分钟目标日（分钟 qfq 依赖日线比值） |
-| 预计断点命中与上游请求数 | 用 `--report-dir` 的 `preflight.json`（`qfq_max_date`、`checkpoints`、`request_estimate.logical_queries`/`pages_estimate`）或新建运行的 resume 矩阵估算；60 分钟全市场约 5,228 逻辑查询（单票 1 页，外推仅估算，不外推 TPS）；周线全部本地自算 0 上游（混合隔离票不请求上游） |
+| 当前水位与行数 | 60 分钟：`SELECT count(*), min(trade_date), max(trade_date) FROM stock_minute60_raw`（及 `stock_minute60_qfq`）；周线：`stock_weekly_qfq` 与 `stock_daily_qfq` 当前最大日期/行数、混合隔离票数、pending 票数（60 分钟 qfq 不依赖日线水位，#451） |
+| 预计断点命中与上游请求数 | 用 `--report-dir` 的 `preflight.json`（`qfq_max_date`、`checkpoints`、`request_estimate.logical_queries`/`pages_estimate`）或新建运行的 resume 矩阵估算；60 分钟全市场约 **10,452 逻辑查询**（每票 raw + qfq 各 1 次、单票各 1 页，外推仅估算，不外推 TPS）；周线全部本地自算 0 上游（混合隔离票不请求上游） |
 | 写入表 | 60 分钟：`stock_minute60_raw`、`stock_minute60_qfq`、`qfq_backfill_commit`、`collection_log`（与 `preflight.json` 的 `write_tables` 四表清单一致；预检 `qfq_max_date` 读 `stock_minute60_raw` 最大日期作为回填水位）；周线批量：`stock_weekly_qfq`、`collection_log`（不写提交台账） |
 | 耗时上限 | 生产必填 `--max-runtime-seconds`（60 回填/刷新强制；catchup 缺省 7200；周线批量虽无缺省但执行应显式给上限），并记录到期点与 `--resume` 计划 |
 | 备份与恢复验证 | 写前用 `restore-backup --report-dir <dir>` 做全库 `pg_dump` 快照（覆盖 36 表含三新表），并在空隔离库 `restore-verify` 通过（三级检查 `status=ok`）——不得以「命令退出 0」代替恢复保真；60 回填/刷新另按 `--backup-dir` 生成 schema 2 逻辑备份（raw+qfq），并可用 `qfq-restore --dry-run` 校验；周线单票 `--backup-dir` 生成单票 schema 2 备份 |
@@ -281,7 +281,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
    - 混合隔离票不生成周线（不执行 `--include-upstream-weekly`，该开关会报 `upstream_weekly_disabled` 退出码 2）；如需覆盖须先按 ADR 0021 在日线侧洗纯混合行，再重跑本周线本地命令。日常运行 `morning`（及 #356 落地后的 `close`）在日线 qfq 增量与事件重锚后自动做本地周线增量同步。
    - 覆盖核验：`coverage --sections stock_weekly --start 20120101 --end <D>`。
 2. **60 分钟线（后做，最大头）**：
-   - 对应窗口 `--end` 须在收盘后（15:00 后）且日线 qfq/raw 已就绪；生产 `--start 20260101`（唯一白名单）。
+   - 对应窗口 `--end` 须在收盘后（15:00 后）；生产 `--start 20260101`（唯一白名单）。#451 起 60 分钟 qfq 初始化来自上游 `adjustflag=2`、不再依赖日线价格表（仅停牌日 `tradestatus` 核验读 `stock_daily_qfq`）。
    - 新建 `qfq-backfill --frequency 60 --all --start 20260101 --end <D> --report-dir <新目录> --backup-dir <目录> --max-runtime-seconds <N>`；记住 run_id 与目录。中断/到时限/预算耗尽 → 次日同目录 `qfq-backfill --resume --report-dir <新目录>`（只能带 report-dir）。已提交票 0 请求跳过，`fetched_valid` 直接提交，`committing` 哈希恢复，状态不明报 `checkpoint_conflict`（人工核对，禁止自动重抓）。
    - 覆盖核验：`coverage --sections stock_minute60 --start 20260101 --end <D>`（有 bar 交易日 4 根 + 标准 bar 时刻；停牌日经 `tradestatus=0` 确认的 0 行不计缺口并单列 `suspended_no_row_days`，有 bar 照常校验；pending 不判 complete）。
 3. **验收与记录**：汇总前后行数/最大日期/哈希、`summary.json`、`weekly-batch-summary.json`、`failures.csv`、覆盖核验输出、备份与恢复验证报告、上游请求数与租约状态（释放确认）；写入执行记录。不得在未验收前开始下一步。

@@ -276,9 +276,9 @@ def _minute60_section(conn, stock_codes: Sequence[str], start_d: str, end_d: str
                 "（10:30/11:30/14:00/15:00）；停牌日（stock_daily_qfq"
                 " tradestatus=0 确认）上游存在 0 行或返回 bar 双形态（ADR 0030"
                 " §2.4，#346 P8 / #372 实测），0 行停牌日不计缺口并单列"
-                " suspended_no_row_days，有 bar 仍照常校验；依赖日线 qfq 缺失被"
-                "分钟派生门禁跳过的日期不在本表、无独立覆盖证明；核验对象"
-                " stock_minute60_qfq 读模型"
+                " suspended_no_row_days，有 bar 仍照常校验；核验对象"
+                " stock_minute60_qfq 读模型（#451：上游 adjustflag=2 初始化 +"
+                " 前向事件重锚；停牌日 tradestatus 取自 stock_daily_qfq）"
             ),
         }
         if pending:

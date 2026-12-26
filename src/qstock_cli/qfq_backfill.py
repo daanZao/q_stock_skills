@@ -54,9 +54,15 @@ from qstock_cli.repository import (
     clear_qfq_pending,
     insert_qfq_commit,
     replace_daily_qfq_rows,
+    replace_minute60_qfq_rows,
     replace_minute60_raw_rows,
 )
-from qstock_core.read_model.repository import select_qfq_business_rows, select_qfq_commit, select_stock_codes
+from qstock_core.read_model.repository import (
+    select_minute60_qfq_rows,
+    select_qfq_business_rows,
+    select_qfq_commit,
+    select_stock_codes,
+)
 
 log = logging.getLogger(__name__)
 
@@ -389,6 +395,8 @@ def validate_qfq_payload(
     mapped_rows: Sequence[dict],
     pages: int,
     frequency: str = DEFAULT_FREQUENCY,
+    adjustflag: int | None = None,
+    value_origin: str | None = None,
 ) -> dict:
     """校验单票完整响应，返回规范化行、哈希与完整性结论。
 
@@ -403,6 +411,11 @@ def validate_qfq_payload(
     """
     config = frequency_config(frequency)
     minute60 = config.frequency == "60"
+    # #451：60 分钟一次运行抓两份载荷（raw adjustflag=3 / qfq adjustflag=2），
+    # 期望 adjustflag 可由调用方显式覆盖；日线/周线缺省取频率配置。
+    expected_adjustflag = (
+        config.adjustflag if adjustflag is None else int(adjustflag)
+    )
     errors: list[str] = []
     expected_fields = list(config.fields)
     if list(fields) != expected_fields:
@@ -421,10 +434,10 @@ def validate_qfq_payload(
         raw_code = str(item.get("code") or "")
         if raw_code.split(".", 1)[-1] != stock_code:
             errors.append(f"第 {index} 行 code={raw_code!r} 与请求 {stock_code} 不一致")
-        if str(item.get("adjustflag") or "") != str(config.adjustflag):
+        if str(item.get("adjustflag") or "") != str(expected_adjustflag):
             errors.append(
                 f"第 {index} 行 adjustflag={item.get('adjustflag')!r}"
-                f" != {config.adjustflag}"
+                f" != {expected_adjustflag}"
             )
         if minute60:
             bar_time = str(item.get("time") or "")
@@ -491,16 +504,16 @@ def validate_qfq_payload(
         error_kind = None
 
     anchor = str(mapped[-1]["trade_date"]) if mapped else None
-    if config.frequency == "60":
+    if config.frequency == "60" and value_origin is None:
         # 60 分钟 raw 事实表无 value_origin/qfq_anchor_date/adjustment_status 列
         target_rows = [{**row, "source": source} for row in mapped]
     else:
-        value_origin = config.value_origin or "upstream_qfq"
+        resolved_origin = value_origin or config.value_origin or "upstream_qfq"
         target_rows = [
             {
                 **row,
                 "source": source,
-                "value_origin": value_origin,
+                "value_origin": resolved_origin,
                 "qfq_anchor_date": anchor,
                 "adjustment_status": None,
             }
@@ -550,10 +563,17 @@ def _adapter_result(
     start: str,
     end: str,
     frequency: str = DEFAULT_FREQUENCY,
+    adjustflag: str | None = None,
 ) -> dict:
-    """按频率调用适配器逐票完整响应（#364；默认日线保持既有入口）。"""
+    """按频率调用适配器逐票完整响应（#364；默认日线保持既有入口）。
+
+    #451：`frequency="60"` 由 `adjustflag` 选择载荷口径——`"3"`=不复权 raw 事实
+    （默认），`"2"`=上游前复权 qfq 初始化载荷（与日线同构）。
+    """
     if frequency == "60":
-        result = adapter.fetch_qfq_minute60_result(stock_code, start, end)
+        result = adapter.fetch_qfq_minute60_result(
+            stock_code, start, end, adjustflag=adjustflag or "3"
+        )
     elif frequency == "w":
         result = adapter.fetch_weekly_result(stock_code, start, end)
     else:
@@ -840,7 +860,69 @@ def _load_staged(
         raise ValueError(f"暂存响应复验失败: {result['error_kind']}")
     if result["target_hash"] != validation.get("target_hash"):
         raise ValueError("暂存目标哈希与 validation 不一致")
-    return {"response": response, "validation": validation, **result}
+    staged = {"response": response, "validation": validation, **result}
+    if frequency == "60":
+        staged["minute60_qfq"] = _load_staged_minute60_qfq(
+            directory, stock_code, validation
+        )
+    return staged
+
+
+def _minute60_qfq_summary(validation: dict) -> dict:
+    """#451：60 分钟上游 qfq 载荷的暂存/提交摘要（与 raw 的 validation 分开存）。"""
+    return {
+        "rows": validation["rows"],
+        "target_hash": validation["target_hash"],
+        "count": validation["count"],
+        "first_date": validation["first_date"],
+        "last_date": validation["last_date"],
+        "anchor": validation["anchor"],
+        "completeness": validation["completeness"],
+        "response_sha256": validation["response_sha256"],
+    }
+
+
+def _load_staged_minute60_qfq(
+    directory: Path, stock_code: str, validation: dict
+) -> dict:
+    """#451：读取并复验 60 分钟上游 qfq 暂存载荷（response_qfq/validation_qfq）。"""
+    response_path = directory / "response_qfq.json.gz"
+    validation_path = directory / "validation_qfq.json"
+    if not response_path.exists() or not validation_path.exists():
+        raise ValueError(
+            "暂存缺少 60 分钟上游 qfq 载荷（response_qfq.json.gz / validation_qfq.json，"
+            "#451 口径）；请新建运行"
+        )
+    response = _read_json_gz(response_path)
+    qvalidation = _read_json(validation_path)
+    if response.get("stock_code") != stock_code:
+        raise ValueError("暂存 60 分钟 qfq 股票代码不一致")
+    if response.get("response_sha256") != qvalidation.get("response_sha256"):
+        raise ValueError("暂存 60 分钟 qfq 响应哈希不一致")
+    computed = response_sha256(
+        response.get("fields") or [], response.get("raw_rows") or [],
+        int(response.get("pages") or 0),
+    )
+    if computed != response.get("response_sha256"):
+        raise ValueError("暂存 60 分钟 qfq 响应内容哈希不一致")
+    result = validate_qfq_payload(
+        stock_code=stock_code,
+        start=validation["start"],
+        end=validation["end"],
+        source=qvalidation["source"],
+        fields=response.get("fields") or [],
+        raw_rows=response.get("raw_rows") or [],
+        mapped_rows=response.get("mapped_rows") or [],
+        pages=int(response.get("pages") or 0),
+        frequency="60",
+        adjustflag=2,
+        value_origin="upstream_qfq",
+    )
+    if not result["ok"]:
+        raise ValueError(f"暂存 60 分钟 qfq 响应复验失败: {result['error_kind']}")
+    if result["target_hash"] != qvalidation.get("target_hash"):
+        raise ValueError("暂存 60 分钟 qfq 目标哈希与 validation 不一致")
+    return _minute60_qfq_summary(result)
 
 
 # ---------------------------------------------------------------- preflight
@@ -937,9 +1019,14 @@ def _preflight(
         "limited": bool(manifest.get("limited")),
         "qfq_max_date": qfq_max,
         "request_estimate": {
-            "logical_queries": manifest["selected_count"],
+            # #451：60 分钟每次运行逐票抓两份载荷（raw adjustflag=3 + qfq adjustflag=2）
+            "logical_queries": manifest["selected_count"]
+            * (2 if config.frequency == "60" else 1),
             "pages_estimate": round(
-                manifest["selected_count"] * config.pages_per_code, 1
+                manifest["selected_count"]
+                * config.pages_per_code
+                * (2 if config.frequency == "60" else 1),
+                1,
             ),
             "note": config.pages_note,
         },
@@ -1026,7 +1113,8 @@ def _commit_stock(
     pre_hash = business_hash(pre_rows, frequency)
     refresh = manifest.get("command") == REFRESH_TOOL
     refresh_daily = refresh and frequency == "d"
-    minute60_derivation: dict[str, Any] | None = None
+    minute60_qfq_staged = staged.get("minute60_qfq") if frequency == "60" else None
+    minute60_qfq_result: dict[str, Any] | None = None
     pending_cleared = 0
     state = _write_state(
         report, stock_code, state="committing", run_id=manifest["run_id"],
@@ -1100,6 +1188,12 @@ def _commit_stock(
                     replace_minute60_raw_rows(
                         cur, stock_code, start, end, target_rows, source
                     )
+                    replace_minute60_qfq_rows(
+                        cur, stock_code, start, end,
+                        minute60_qfq_staged["rows"], source,
+                        value_origin="upstream_qfq",
+                        anchor=minute60_qfq_staged["anchor"],
+                    )
                 else:
                     raise ValueError(
                         f"qfq 提交不支持 frequency={frequency!r}"
@@ -1118,11 +1212,6 @@ def _commit_stock(
                     window_start=start,
                     window_end=end,
                 )
-                if frequency == "60":
-                    from .minute60_qfq import derive_minute60_qfq_rows
-                    minute60_derivation = derive_minute60_qfq_rows(
-                        cur, stock_code, start, end, replace_window=refresh
-                    )
             post_rows = select_qfq_business_rows(
                 conn, stock_code, start, end, frequency=frequency
             )
@@ -1140,6 +1229,32 @@ def _commit_stock(
                 or str(post_rows[-1]["trade_date"]) != staged["last_date"]
             ):
                 raise ValueError("提交后首末日期不一致")
+            if frequency == "60":
+                post_qfq = select_minute60_qfq_rows(conn, stock_code, start, end)
+                post_qfq_hash = business_hash(post_qfq, frequency)
+                if post_qfq_hash != minute60_qfq_staged["target_hash"]:
+                    raise ValueError(
+                        "提交后 60 分钟 qfq 业务哈希不一致: "
+                        f"{post_qfq_hash} != {minute60_qfq_staged['target_hash']}"
+                    )
+                if len(post_qfq) != len(minute60_qfq_staged["rows"]):
+                    raise ValueError(
+                        "提交后 60 分钟 qfq 行数不一致: "
+                        f"{len(post_qfq)} != {len(minute60_qfq_staged['rows'])}"
+                    )
+                if post_qfq and (
+                    str(post_qfq[0]["trade_date"])
+                    != minute60_qfq_staged["first_date"]
+                    or str(post_qfq[-1]["trade_date"])
+                    != minute60_qfq_staged["last_date"]
+                ):
+                    raise ValueError("提交后 60 分钟 qfq 首末日期不一致")
+                minute60_qfq_result = {
+                    "rows": len(post_qfq),
+                    "target_hash": post_qfq_hash,
+                    "anchor": minute60_qfq_staged["anchor"],
+                    "value_origin": "upstream_qfq",
+                }
             ledger = select_qfq_commit(
                 conn, manifest["run_id"], stock_code, frequency=frequency
             )
@@ -1168,8 +1283,8 @@ def _commit_stock(
         "anchor_date": anchor,
         "pending_cleared": pending_cleared,
         "committed_at": datetime.now(_UTC).isoformat(timespec="seconds"),
-        **({"minute60_qfq": minute60_derivation}
-           if minute60_derivation is not None else {}),
+        **({"minute60_qfq": minute60_qfq_result}
+           if minute60_qfq_result is not None else {}),
     })
     _write_state(
         report, stock_code, state="committed", run_id=manifest["run_id"],
@@ -1199,7 +1314,7 @@ def _commit_stock(
         "target_hash": target_hash,
         "anchor": anchor,
         "pending_cleared": pending_cleared,
-        "minute60_qfq": minute60_derivation,
+        "minute60_qfq": minute60_qfq_result,
     }
 
 
@@ -1765,7 +1880,7 @@ def _run_qfq_operation(
         failed_rows: list[dict] = []
         failures: dict[str, dict] = {}
         committed_hashes: list[dict] = []
-        minute60_derivations: list[dict] = []
+        minute60_results: list[dict] = []
         requests = int(previous_summary.get("requests") or 0)
         pages_total = int(previous_summary.get("pages") or 0)
         actions_total = int(previous_summary.get("protocol_actions") or 0)
@@ -1844,7 +1959,7 @@ def _run_qfq_operation(
                     )
                     committed += 1
                     if result.get("minute60_qfq") is not None:
-                        minute60_derivations.append({
+                        minute60_results.append({
                             "stock_code": stock_code,
                             "result": result["minute60_qfq"],
                         })
@@ -1867,6 +1982,13 @@ def _run_qfq_operation(
                 try:
                     payload = _adapter_result(
                         adapter, stock_code, start_d, end_d, frequency=frequency
+                    )
+                    qfq_payload = (
+                        _adapter_result(
+                            adapter, stock_code, start_d, end_d,
+                            frequency=frequency, adjustflag="2",
+                        )
+                        if frequency == "60" else None
                     )
                 except BaostockBudgetExhausted as exc:
                     stopped = "budget"
@@ -1952,8 +2074,16 @@ def _run_qfq_operation(
                 connection_failures = 0
                 duration = time.monotonic() - fetch_started
                 after = _budget_total(budget_provider)
-                actions = (after - before) if (after is not None and before is not None) else 1 + payload["pages"]
-                pages_total += payload["pages"]
+                total_pages = payload["pages"] + (
+                    qfq_payload["pages"] if qfq_payload is not None else 0
+                )
+                fetch_queries = 2 if qfq_payload is not None else 1
+                actions = (
+                    (after - before)
+                    if (after is not None and before is not None)
+                    else fetch_queries + total_pages
+                )
+                pages_total += total_pages
                 actions_total += max(0, int(actions))
                 requests += 1
                 validation = validate_qfq_payload(
@@ -1961,6 +2091,23 @@ def _run_qfq_operation(
                     source=source, fields=payload["fields"],
                     raw_rows=payload["raw_rows"], mapped_rows=payload["rows"],
                     pages=payload["pages"], frequency=frequency,
+                )
+                qfq_validation = None
+                if qfq_payload is not None:
+                    qfq_validation = validate_qfq_payload(
+                        stock_code=stock_code, start=start_d, end=end_d,
+                        source=source, fields=qfq_payload["fields"],
+                        raw_rows=qfq_payload["raw_rows"],
+                        mapped_rows=qfq_payload["rows"],
+                        pages=qfq_payload["pages"], frequency=frequency,
+                        adjustflag=2, value_origin="upstream_qfq",
+                    )
+                both_ok = validation["ok"] and (
+                    qfq_validation is None or qfq_validation["ok"]
+                )
+                failed_validation = (
+                    validation if not validation["ok"]
+                    else (qfq_validation or validation)
                 )
                 _write_json_gz(_stock_dir(report, stock_code) / "response.json.gz", {
                     "stock_code": stock_code,
@@ -1993,43 +2140,91 @@ def _run_qfq_operation(
                         if "bar_completeness" in validation else {}
                     ),
                 })
+                if qfq_payload is not None:
+                    _write_json_gz(
+                        _stock_dir(report, stock_code) / "response_qfq.json.gz",
+                        {
+                            "stock_code": stock_code,
+                            "start": start_d,
+                            "end": end_d,
+                            "fields": qfq_payload["fields"],
+                            "raw_rows": qfq_payload["raw_rows"],
+                            "mapped_rows": qfq_payload["rows"],
+                            "pages": qfq_payload["pages"],
+                            "response_sha256": qfq_validation["response_sha256"],
+                            "fetched_at": datetime.now(_UTC).isoformat(timespec="seconds"),
+                        },
+                    )
+                    _write_json(
+                        _stock_dir(report, stock_code) / "validation_qfq.json",
+                        {
+                            "stock_code": stock_code, "start": start_d, "end": end_d,
+                            "frequency": frequency,
+                            "source": source, "ok": qfq_validation["ok"],
+                            "error_kind": qfq_validation["error_kind"],
+                            "errors": qfq_validation["errors"],
+                            "count": qfq_validation["count"],
+                            "first_date": qfq_validation["first_date"],
+                            "last_date": qfq_validation["last_date"],
+                            "anchor": qfq_validation["anchor"],
+                            "completeness": qfq_validation["completeness"],
+                            "pages": qfq_validation["pages"],
+                            "response_sha256": qfq_validation["response_sha256"],
+                            "target_hash": qfq_validation["target_hash"],
+                            "null_counts": qfq_validation["null_counts"],
+                            **(
+                                {"bar_completeness": qfq_validation["bar_completeness"]}
+                                if "bar_completeness" in qfq_validation else {}
+                            ),
+                        },
+                    )
                 _log_request(
                     report, stock_code=stock_code, start=start_d, end=end_d,
-                    pages=payload["pages"], actions=actions, before=before,
+                    pages=total_pages, actions=actions, before=before,
                     after=after, duration=duration,
-                    outcome="ok" if validation["ok"] else validation["error_kind"],
-                    error=None if validation["ok"] else "; ".join(validation["errors"]),
+                    outcome="ok" if both_ok else failed_validation["error_kind"],
+                    error=None if both_ok else "; ".join(failed_validation["errors"]),
                 )
-                if not validation["ok"]:
+                if not both_ok:
                     _write_state(
                         report, stock_code, state="invalid",
                         run_id=manifest["run_id"],
-                        error_kind=validation["error_kind"],
-                        error="; ".join(validation["errors"])[:500],
+                        error_kind=failed_validation["error_kind"],
+                        error="; ".join(failed_validation["errors"])[:500],
                     )
                     failures[stock_code] = _failure(
                         stock_code, "validation",
-                        validation["error_kind"] or "invalid_response",
-                        "; ".join(validation["errors"])[:500] or "响应不完整",
+                        failed_validation["error_kind"] or "invalid_response",
+                        "; ".join(failed_validation["errors"])[:500] or "响应不完整",
                         resumable=False, next_action="新建运行重抓该票",
                     )
                     continue
+                staged_payload = validation
+                if qfq_validation is not None:
+                    staged_payload = {
+                        **validation,
+                        "minute60_qfq": _minute60_qfq_summary(qfq_validation),
+                    }
                 _write_state(
                     report, stock_code, state="fetched_valid",
                     run_id=manifest["run_id"], target_hash=validation["target_hash"],
                     anchor=validation["anchor"], rows=validation["count"],
                     first_date=validation["first_date"],
                     last_date=validation["last_date"],
+                    **(
+                        {"qfq_target_hash": qfq_validation["target_hash"]}
+                        if qfq_validation is not None else {}
+                    ),
                 )
                 stage = "committing"
                 result = _commit_stock(
                     conn, report=report, manifest=manifest,
                     stock_code=stock_code, start=start_d, end=end_d,
-                    staged=validation, source=source,
+                    staged=staged_payload, source=source,
                 )
                 committed += 1
                 if result.get("minute60_qfq") is not None:
-                    minute60_derivations.append({
+                    minute60_results.append({
                         "stock_code": stock_code,
                         "result": result["minute60_qfq"],
                     })
@@ -2130,9 +2325,16 @@ def _run_qfq_operation(
             stage = "limited" if manifest.get("limited") else "partial"
         minute60_summary = None
         if frequency == "60":
-            from .minute60_qfq import _aggregate_derivation
-
-            minute60_summary = _aggregate_derivation(minute60_derivations)
+            qfq_results = [item["result"] for item in minute60_results]
+            minute60_summary = {
+                "status": "ok",
+                "codes": len(qfq_results),
+                "rows": sum(int(item.get("rows") or 0) for item in qfq_results),
+                "value_origin": "upstream_qfq",
+                "reanchor_pending": [],
+                "events_applied": 0,
+                "reanchored_rows": 0,
+            }
         summary = {
             "status": status,
             "stage": stage,

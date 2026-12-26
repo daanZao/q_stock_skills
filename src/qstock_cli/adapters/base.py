@@ -67,7 +67,7 @@ class MinuteWeeklyAdapter(Protocol):
     name: str
 
     def fetch_qfq_minute60_result(
-        self, stock_code: str, start: str, end: str
+        self, stock_code: str, start: str, end: str, *, adjustflag: str = "3"
     ) -> dict: ...
 
     def fetch_weekly_result(

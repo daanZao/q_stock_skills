@@ -297,7 +297,7 @@ baostock `foreAdjustFactor` 的分段前复权乘数；直接价格为 `qfq=raw�
 _Avoid_: 用 back 或 adjustFactor 代替 fore、永久缓存随新事件重锚的 fore 绝对值
 
 **前复权读模型**:
-以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。ADR 0030 另在 PostgreSQL 内新增 60 分钟线（`stock_minute60_qfq`，本地自算）与周线（`stock_weekly_qfq`，全本地自算）两张 qfq 读表；「#352 新频率无 MCP 查询工具」已两度修订——周线与财报读面见 ADR 0035 §7（`query_weekly_qfq`/`query_financials`，工具数 14→17），60 分钟线读面见 ADR 0036 §4（`query_index_minute60`/`query_minute60_qfq`，工具数 17→19）。
+以当前最新除权事实为锚的可变 qfq 视图；初始化采用上游 qfq 请求，纯 `2` 响应进入可用视图，后续按事件重锚历史，不承诺 point-in-time（ADR 0021）。含 `3` 的混合响应只归档并整窗隔离，不属于可用视图。它是对外唯一日线服务，经纯读 `query_daily_qfq` 提供；raw 仅是内部事实，不形成另一套公共查询或 skill 消费口径。ADR 0030 另在 PostgreSQL 内新增 60 分钟线（`stock_minute60_qfq`，上游 `adjustflag=2` 初始化 + 事件重锚，#451）与周线（`stock_weekly_qfq`，全本地自算）两张 qfq 读表；「#352 新频率无 MCP 查询工具」已两度修订——周线与财报读面见 ADR 0035 §7（`query_weekly_qfq`/`query_financials`，工具数 14→17），60 分钟线读面见 ADR 0036 §4（`query_index_minute60`/`query_minute60_qfq`，工具数 17→19）。
 _Avoid_: point-in-time qfq、固定历史前复权价、归档响应即 qfq 可用、对外 raw 日线
 
 **涨停池价格口径（未复权原值）**:
@@ -379,7 +379,7 @@ _Avoid_: 正常缺席、停牌证明、退市证明、全市场完整、刷新�
 _Avoid_: 任意起始日回填、恢复后重新全量抓取、以新窗口静默续跑
 
 **提交台账（qfq_backfill_commit）**:
-`qfq-backfill` 按 `(run_id, stock_code, frequency)`（`frequency` ∈ `d`/`w`/`60`，默认 `d`）记录的提交判据（target/pre 哈希、行数、首末日期、锚日期；`window_start/window_end` 为 text 窗口，分钟频率可为 bar 粒度时刻），与对应频率读表窗口替换同事务写入（`d` 写日线 qfq 替换、`60` 写分钟 raw 窗口替换并同事务派生分钟 qfq）；周线本地自算不经该台账、无分段续抓断点（单票 `--resume` 仅复用同身份已完成 summary）。`collection_log` 只是 append-only 审计，不是断点判据。人工生产重置导出并清空活台账后，旧运行不得续跑。
+`qfq-backfill` 按 `(run_id, stock_code, frequency)`（`frequency` ∈ `d`/`w`/`60`，默认 `d`）记录的提交判据（target/pre 哈希、行数、首末日期、锚日期；`window_start/window_end` 为 text 窗口，分钟频率可为 bar 粒度时刻），与对应频率读表窗口替换同事务写入（`d` 写日线 qfq 替换、`60` 写分钟 raw 与上游 qfq 两窗口替换，#451）；周线本地自算不经该台账、无分段续抓断点（单票 `--resume` 仅复用同身份已完成 summary）。`collection_log` 只是 append-only 审计，不是断点判据。人工生产重置导出并清空活台账后，旧运行不得续跑。
 _Avoid_: 用 collection_log 代替断点台账、只凭行内容判断已提交、重复写台账伪造第二次提交
 
 **前复权重锚**:
@@ -395,7 +395,7 @@ _Avoid_: 重复除权、把已含事件的基线再乘一次
 _Avoid_: 实际除权日、point-in-time 版本、逐行各自推断事件版本、最新 raw 日期与 F_latest 的组合、混合响应借 raw 行日期设锚
 
 **价格来源（value_origin）**:
-qfq 价格字段的来源分类：初始化响应行的 `upstream_qfq` 只表示来自 qfq 初始化请求，不证明单行实际为 qfq，单行口径以 `adjustflag` 为准；`raw_identity` 为最新 raw 恒等写入（60 分钟线中表示按已锚定日线水平求比初始化，不是上游分钟 qfq），`local_reanchor` 为本地事件乘算。不据此推断成交量、成交额等非价格字段也被本地计算。
+qfq 价格字段的来源分类：初始化响应行的 `upstream_qfq` 只表示来自 qfq 初始化请求，不证明单行实际为 qfq，单行口径以 `adjustflag` 为准；`raw_identity` 为最新 raw 恒等写入（日线增量/旧本地口径存量）；60 分钟 qfq #451 起初始化写 `upstream_qfq`（上游 `adjustflag=2` 响应）、事件重锚写 `local_reanchor`；`local_reanchor` 为本地事件乘算。不据此推断成交量、成交额等非价格字段也被本地计算。
 _Avoid_: upstream_qfq 即每行都是 qfq、整行本地计算、raw 恒等行即上游 qfq
 
 **周线本地自算（`local_derived`）**:
