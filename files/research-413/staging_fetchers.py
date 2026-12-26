@@ -5,7 +5,7 @@ Design:
 - Per-shard (per trading day / per stock) Parquet files via StagingStore with SHA256
   manifest receipts. Resume skips only hash-verified completed shards (0 requests).
 - Hard non-Holdout date guards before any disk write.
-- Tushare: >=0.4s (default >=0.5s) start-to-start spacing, shared per-local-day request
+- Tushare: >=0.35s default start-to-start spacing (~171/min under user-provided 200/min sheet), shared per-local-day request
   budget file (conservative default 30,000/day vs official 100,000/day), permission/rate
   errors stop immediately, network/5xx bounded retry (<=1 retry, 1.5s backoff), 3 consecutive
   failures circuit breaker, never logs token.
@@ -174,7 +174,12 @@ class TushareHttpClient:
         *,
         env_path: Path,
         state_dir: Path,
-        min_interval_s: float = 0.5,
+        # 频次依据（2026-12-26 用户拍板提供官方积分频次表）：
+        # Tushare 2000 积分档 200 次/分钟，来源 https://docs.qq.com/sheet/DT0FIYUxYakJ5c1FF?tab=BB08J2
+        # （用户提供链接，官方配额上限口径；上游承载 TPS 与长期安全性标「待验证」）。
+        # 工程默认 0.35s 启动间隔（约 171 次/分，低于 200 次/分上限留 ~14% 余量）；
+        # 日配额按官方 100,000 次/接口/日之下设保守本地 daily_cap=30,000（默认，可调）。
+        min_interval_s: float = 0.35,
         timeout_s: float = 45.0,
         max_requests_per_run: int = 5000,
         daily_cap: int = 30000,
@@ -182,6 +187,8 @@ class TushareHttpClient:
     ) -> None:
         self._token = load_env_token(env_path, "TUSHARE_TOKEN")
         self.min_interval_s = float(min_interval_s)
+        if self.min_interval_s < 0.3:
+            raise ValueError("min_interval_s must be >= 0.30s (200/min hard ceiling from user-provided quota sheet)")
         self.timeout_s = float(timeout_s)
         self.max_requests_per_run = int(max_requests_per_run)
         self.daily_cap = int(daily_cap)
@@ -502,3 +509,222 @@ def run_tushare_balancesheet_shards(
         "elapsed_s": round(time.monotonic() - t0, 2),
         "stop_reason": stop_reason,
     }
+
+
+def run_tushare_adj_factor_shards(
+    *,
+    client: TushareHttpClient,
+    store: StagingStore,
+    days: list[str],
+    fields: str = "ts_code,trade_date,adj_factor",
+    max_runtime_s: float = 3600.0,
+    row_cap_warn: int = 5900,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    completed = skipped = failed = 0
+    stop_reason = None
+    row_cap_warnings = []
+    for d in days:
+        assert_non_holdout_ymd(d)
+        key = f"adj_factor_{d}"
+        if store.has_valid_shard(key):
+            skipped += 1
+            continue
+        if time.monotonic() - t0 >= max_runtime_s:
+            stop_reason = "runtime_cap_reached"
+            break
+        try:
+            rows = client.call("adj_factor", {"trade_date": d}, fields)
+            # Note: ts_code set can include .BJ codes (Tushare adj_factor includes BJ too).
+            # Persist raw unfiltered response (immutable upstream fact); filter at compute time.
+            if len(rows) >= row_cap_warn:
+                row_cap_warnings.append({"date": d, "rows": len(rows)})
+            cols = fields.split(",")
+            store.put_parquet_shard(key, f"adj_factor/{d}.parquet", rows, columns=cols, date_columns=("trade_date",))
+            store.manifest["shards"][key]["row_cap_warning"] = len(rows) >= row_cap_warn
+            store._save()
+            completed += 1
+        except (TushareRateOrDailyLimit, TushareConfigError) as exc:
+            stop_reason = f"{type(exc).__name__}: {exc}"
+            break
+        except Exception as exc:  # noqa: BLE001
+            failed += 1
+            store.manifest.setdefault("day_failures", {})[d] = f"{type(exc).__name__}: {exc}"
+            store._save()
+    return {
+        "completed_this_run": completed,
+        "skipped_resumed": skipped,
+        "failed_this_run": failed,
+        "target_days": len(days),
+        "requests_this_run": client.requests_this_run,
+        "row_cap_warnings": row_cap_warnings,
+        "elapsed_s": round(time.monotonic() - t0, 2),
+        "stop_reason": stop_reason,
+    }
+
+
+def run_chinabond_rf_segments(
+    *,
+    store: StagingStore,
+    segments: list[tuple[str, str]],
+    reuse_html: dict[str, Path] | None = None,
+    timeout_s: float = 90.0,
+    min_interval_s: float = 2.5,
+    max_retries_per_segment: int = 1,
+) -> dict[str, Any]:
+    """Fetch ChinaBond treasury yield curve 1Y column for <1-year segments (serial, >=2.5s)."""
+    import html as html_mod
+    import re
+    import signal
+    import urllib.parse
+
+    ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+    reuse_html = reuse_html or {}
+    results = []
+    last_req_at: float | None = None
+
+    class _HardTimeout(Exception):
+        pass
+
+    def _alarm_handler(signum, frame):
+        raise _HardTimeout(f"chinabond hard wall timeout {timeout_s}s")
+
+    for sd, ed in segments:
+        assert_non_holdout_ymd(sd, "rf.segment_start")
+        assert_non_holdout_ymd(ed, "rf.segment_end")
+        key = f"rf_{sd}_{ed}"
+        if store.has_valid_shard(key):
+            results.append({"start": sd, "end": ed, "ok": True, "reused_from_manifest": True})
+            continue
+        # Convert date difference check < 1 year (365 days max diff)
+        d0 = datetime.strptime(sd, "%Y%m%d").date()
+        d1 = datetime.strptime(ed, "%Y%m%d").date()
+        if (d1 - d0).days >= 365:
+            raise ValueError(f"RF segment {sd}-{ed} is not strictly < 1 year")
+
+        attempts = []
+        html_path = None
+        if f"{sd}_{ed}" in reuse_html and Path(reuse_html[f"{sd}_{ed}"]).exists():
+            html_path = Path(reuse_html[f"{sd}_{ed}"])
+            attempts.append({"ok": True, "reused_local_html": True, "elapsed_s": 0.0})
+
+        for attempt in range(max_retries_per_segment + 1):
+            if html_path is not None:
+                break
+            if last_req_at is not None:
+                wait = min_interval_s - (time.monotonic() - last_req_at)
+                if wait > 0:
+                    time.sleep(wait)
+            params = {
+                "startDate": f"{sd[:4]}-{sd[4:6]}-{sd[6:]}",
+                "endDate": f"{ed[:4]}-{ed[4:6]}-{ed[6:]}",
+                "gjqx": "0",
+                "qxId": "ycqx",
+                "locale": "cn_ZH",
+            }
+            url = "https://yield.chinabond.com.cn/cbweb-pbc-web/pbc/historyQuery?" + urllib.parse.urlencode(params)
+            t0 = time.monotonic()
+            last_req_at = time.monotonic()
+            prev_handler = signal.signal(signal.SIGALRM, _alarm_handler)
+            signal.setitimer(signal.ITIMER_REAL, timeout_s)
+            try:
+                req = urllib.request.Request(url, headers={"User-Agent": ua})
+                with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                    blob = resp.read()
+                    status = resp.status
+                attempts.append({"ok": True, "http_status": status, "elapsed_s": round(time.monotonic() - t0, 3), "bytes": len(blob)})
+                cand = store.root / "raw_html" / f"chinabond_{sd}_{ed}.html"
+                from staging_common import atomic_write_bytes, sha256_file
+
+                atomic_write_bytes(cand, blob)
+                html_path = cand
+            except Exception as exc:  # noqa: BLE001
+                attempts.append({"ok": False, "error": f"{type(exc).__name__}: {exc}", "elapsed_s": round(time.monotonic() - t0, 3)})
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, prev_handler)
+
+        if html_path is None:
+            results.append({"start": sd, "end": ed, "ok": False, "attempts": attempts})
+            store.manifest.setdefault("rf_failed_segments", []).append({"start": sd, "end": ed, "attempts": attempts})
+            store._save()
+            continue
+
+        from staging_common import sha256_file
+
+        text = html_path.read_text(encoding="utf-8", errors="replace").replace("&nbsp", "").replace("\xa0", "")
+        trs = re.findall(r"<tr[^>]*>(.*?)</tr>", text, flags=re.S | re.I)
+        by_date: dict[str, float] = {}
+        for tr in trs:
+            cells = re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr, flags=re.S | re.I)
+            vals = [html_mod.unescape(re.sub(r"<[^>]+>", "", c)).strip() for c in cells]
+            if len(vals) >= 5 and vals[0].strip() == "中债国债收益率曲线" and re.match(r"^\d{4}-\d{2}-\d{2}$", vals[1].strip()):
+                dymd = assert_non_holdout_ymd(vals[1].strip(), "rf.curve_date")
+                yval = vals[4].strip()
+                try:
+                    fv = float(yval)
+                except ValueError:
+                    continue
+                by_date[dymd] = fv
+        tidy_rows = [{"date": d, "y_1y_pct": by_date[d]} for d in sorted(by_date)]
+        rec = store.put_parquet_shard(key, f"rf/segments/{key}.parquet", tidy_rows, columns=["date", "y_1y_pct"], date_columns=("date",))
+        rec["html_sha256"] = sha256_file(html_path)
+        rec["attempts"] = attempts
+        store.manifest["shards"][key] = rec
+        store._save()
+        results.append({"start": sd, "end": ed, "ok": True, "rows": len(tidy_rows), "min_date": rec["min_date"], "max_date": rec["max_date"], "attempts": attempts})
+
+    ok_n = sum(1 for r in results if r.get("ok"))
+    return {"segments_total": len(segments), "segments_ok": ok_n, "segments_failed": len(segments) - ok_n, "results": results, "finished_at": now_iso()}
+
+
+def export_local_pg_nonholdout_snapshot(store: StagingStore, pg_dsn: str) -> dict[str, Any]:
+    """Freeze small local PG reference inputs (index OHLC + SW L1 industry history) read-only.
+
+    Never selects rows with trade_date >= 20220104 or effective_date > 2021-12-31.
+    """
+    import psycopg2
+    from staging_common import assert_non_holdout_ymd
+
+    conn = psycopg2.connect(pg_dsn)
+    try:
+        conn.set_session(isolation_level="REPEATABLE READ", readonly=True)
+        cur = conn.cursor()
+        cur.execute("SET LOCAL statement_timeout = 120000")
+        cur.execute(
+            "SELECT index_code, trade_date, open, close FROM index_daily "
+            "WHERE index_code IN ('000905','000001','000300') AND trade_date BETWEEN '20050101' AND '20211231' "
+            "AND trade_date < '20220104' ORDER BY index_code, trade_date"
+        )
+        cols = ["index_code", "trade_date", "open", "close"]
+        idx_rows = [
+            {"index_code": r[0], "trade_date": r[1], "open": float(r[2]) if r[2] is not None else None, "close": float(r[3]) if r[3] is not None else None}
+            for r in cur.fetchall()
+        ]
+        store.put_parquet_shard("pg_index_daily_nonholdout", "local_pg/index_daily_nonholdout.parquet", idx_rows, columns=cols, date_columns=("trade_date",))
+
+        cur.execute("SELECT * FROM sw_industry_class WHERE effective_date <= '2021-12-31'")
+        desc = [d[0] for d in cur.description]
+        sw_rows = []
+        max_eff = None
+        for r in cur.fetchall():
+            d = {}
+            for k, v in zip(desc, r):
+                if k == "id":
+                    continue
+                sv = str(v) if v is not None else None
+                d[k] = sv
+            eff = str(d.get("effective_date") or "")
+            if eff:
+                ed = assert_non_holdout_ymd(eff, "sw.effective_date")
+                if eff[:10].count("-") == 2:
+                    assert ed <= "20211231"
+                max_eff = ed if max_eff is None or ed > max_eff else max_eff
+            sw_rows.append(d)
+        keep_cols = [c for c in desc if c != "id"]
+        store.put_parquet_shard("pg_sw_industry_class_eff_le_20211231", "local_pg/sw_industry_class_nonholdout.parquet", sw_rows, columns=keep_cols, date_columns=())
+        conn.close()
+        return {"index_rows": len(idx_rows), "sw_rows": len(sw_rows), "sw_columns": keep_cols, "sw_max_effective_date_ymd": max_eff}
+    except Exception:
+        conn.close()
+        raise
