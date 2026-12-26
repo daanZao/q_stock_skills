@@ -387,6 +387,7 @@ def run_analysis(
 
     ev_pct = OpsEvaluator(base, univ, ts_mat, macro_defs, rank_scale="percentile_0_1", track_reasons=True)
     ev_int = OpsEvaluator(base, univ, ts_mat, macro_defs, rank_scale="int_1_N", track_reasons=False)
+    ev_common_pct = OpsEvaluator(base, univ, ts_mat, macro_defs, rank_scale="common_denom_pct", track_reasons=False)
 
     factors = sorted(d_json["factors"], key=lambda f: f["num"])
     group1_rows: list[dict[str, Any]] = []
@@ -482,79 +483,81 @@ def run_analysis(
             "mean_non_nan_dev_and_sel": float(np.mean([w["overall_non_nan_in_u"] for w in win_cov.values() if w])) if win_cov else None,
         }
 
-        # Group 2 RANK scale comparison (compute int variant only when RANK/TSRANK present; else diff identically 0)
+        # Group 2 RANK scale: Track B = frozen r/N_valid (pct) vs int r; Track A (for SV_PRES) = common-denominator r/U_count_t vs int r
         needs_int = has_calls(ast, {"RANK"})
         vi = (ev_int.eval_factor(ast)[0] if needs_int else vp)
+        vi_common = None
+        if needs_int and num in SV_PRES_159_SET:
+            vi_common = (ev_common_pct.eval_factor(ast)[0] if num in SV_PRES_159_SET else None)
+
         for basis_name, r_mat in (("next_open_to_next_open_d2", R_open_d2), ("close_to_close_d2", R_cc_d2)):
-            if not needs_int:
-                for wk, ridx in win_row_indices.items():
-                    if len(ridx) == 0:
-                        continue
-                    group2_rows.append({
-                        "factor_id": fid, "num": num,
-                        "sv_group": ("SV_PRES_159" if num in SV_PRES_159_SET else ("C19" if num in C_GROUP_19 else "D13")),
-                        "basis": basis_name, "split": wk, "n_valid_days": int(np.sum(univ[ridx])),
-                        "same_cross_section_mask_rate": 1.0,
-                        "ic_pct_mean": None, "ic_int_mean": None, "ic_diff_int_minus_pct_mean": 0.0,
-                        "ic_abs_diff_p50": 0.0, "ic_abs_diff_p90": 0.0, "ic_abs_diff_max": 0.0, "ic_diff_series_std": 0.0,
-                        "f_k_abs_diff_max": 0.0, "u_z_max_abs_diff": 0.0,
-                        "x_spearman_mean": 1.0, "x_spearman_min": 1.0, "x_spearman_p05": 1.0,
-                        "mean_abs_rank_frac_diff": 0.0,
-                        "sv_theorem_pass_ic_le_1e_10": True if num in SV_PRES_159_SET else None,
-                        "note": "factor contains no cross-sectional RANK -> value identical across rank_scale by construction",
-                    })
-                continue
             for wk, ridx in win_row_indices.items():
                 if len(ridx) == 0:
                     continue
-                recs = []
-                daily_diffs = []
-                for t in ridx:
-                    res = eval_ic_fk_pair(vp[t], vi[t], r_mat[t], gids_all[t], univ[t], min_n=min_cs_n)
-                    if res.get("ic_pc") is not None and res.get("ic_ic") is not None:
-                        res["ic_p_own"], res["ic_i_own"] = res["ic_p"], res["ic_i"]
-                        res["ic_p"], res["ic_i"] = res["ic_pc"], res["ic_ic"]
-                        res["fk_p"], res["fk_i"] = res["fk_pc"], res["fk_ic"]
-                        recs.append(res)
-                        daily_diffs.append((iso_dates[t], res["ic_p"], res["ic_i"]))
-                if needs_int and daily_diffs:
-                    # Keep daily rows only for factors with RANK/TSRANK to bound size (and SV_PRES check)
-                    for d_iso, icp, ici in daily_diffs:
-                        group2_daily_rows.append({"factor_id": fid, "split": wk, "basis": basis_name, "trade_date": d_iso, "ic_pct": icp, "ic_int": ici, "ic_diff_int_minus_pct": ici - icp})
-                if not recs:
-                    group2_rows.append({"factor_id": fid, "num": num, "sv_group": ("SV_PRES_159" if num in SV_PRES_159_SET else ("C19" if num in C_GROUP_19 else "D13")), "basis": basis_name, "split": wk, "n_valid_days": 0})
+                if not needs_int:
+                    for track_label in ("B_frozen_N_valid", "A_common_denom"):
+                        if track_label == "A_common_denom" and num not in SV_PRES_159_SET:
+                            continue
+                        group2_rows.append({
+                            "factor_id": fid, "num": num, "track": track_label,
+                            "sv_group": ("SV_PRES_159" if num in SV_PRES_159_SET else ("C19" if num in C_GROUP_19 else "D13")),
+                            "basis": basis_name, "split": wk, "n_valid_days": int(len(ridx)),
+                            "same_cross_section_mask_rate": 1.0, "ic_pct_mean": None, "ic_int_mean": None,
+                            "ic_diff_int_minus_pct_mean": 0.0, "ic_abs_diff_p50": 0.0, "ic_abs_diff_p90": 0.0, "ic_abs_diff_max": 0.0,
+                            "ic_diff_series_std": 0.0, "f_k_abs_diff_max": 0.0, "u_z_max_abs_diff": 0.0,
+                            "x_spearman_mean": 1.0, "x_spearman_min": 1.0, "x_spearman_p05": 1.0, "mean_abs_rank_frac_diff": 0.0,
+                            "sv_theorem_pass_ic_le_1e_10": True if num in SV_PRES_159_SET else None,
+                            "note": "no cross-sectional RANK in AST -> identical across RANK scale by construction",
+                        })
                     continue
-                dic = [r["ic_i"] - r["ic_p"] for r in recs]
-                dfk = [(r["fk_i"] - r["fk_p"]) for r in recs if r["fk_i"] is not None and r["fk_p"] is not None]
-                sp_x = [r["x_spearman_common"] for r in recs if r["x_spearman_common"] is not None]
-                uz_diffs = [r["max_abs_u_z_diff"] for r in recs if r["max_abs_u_z_diff"] is not None]
-                ic_p_s = summarize_series([r["ic_p"] for r in recs])
-                ic_i_s = summarize_series([r["ic_i"] for r in recs])
-                d_s = summarize_series(dic)
-                max_uz = max(uz_diffs) if uz_diffs else None
-                max_abs_ic_d = max((abs(x) for x in dic), default=None)
-                same_S_rate = sum(1 for r in recs if r["same_S"]) / len(recs)
-                ic_mean_diff = float(np.mean(dic))
-                group2_rows.append({
-                    "factor_id": fid, "num": num,
-                    "sv_group": ("SV_PRES_159" if num in SV_PRES_159_SET else ("C19" if num in C_GROUP_19 else "D13")),
-                    "basis": basis_name, "split": wk, "n_valid_days": len(recs),
-                    "same_cross_section_mask_rate": same_S_rate,
-                    "ic_pct_mean": ic_p_s["mean"], "ic_int_mean": ic_i_s["mean"],
-                    "ic_diff_int_minus_pct_mean": ic_mean_diff,
-                    "ic_abs_diff_p50": float(np.median(np.abs(dic))), "ic_abs_diff_p90": float(np.quantile(np.abs(dic), 0.9)),
-                    "ic_abs_diff_max": max_abs_ic_d,
-                    "ic_diff_series_std": d_s.get("std"),
-                    "f_k_abs_diff_max": max((abs(x) for x in dfk), default=None),
-                    "u_z_max_abs_diff": max_uz,
-                    "x_spearman_mean": float(np.mean(sp_x)) if sp_x else None,
-                    "x_spearman_min": min(sp_x) if sp_x else None,
-                    "x_spearman_p05": float(np.quantile(sp_x, 0.05)) if sp_x else None,
-                    "mean_abs_rank_frac_diff": float(np.mean([r["mean_abs_rank_frac_diff"] for r in recs if r["mean_abs_rank_frac_diff"] is not None])) if any(r["mean_abs_rank_frac_diff"] is not None for r in recs) else None,
-                    "sv_theorem_pass_ic_le_1e_10": bool(max_abs_ic_d is not None and max_abs_ic_d <= 1e-10 and (max_uz is None or max_uz <= 1e-10)) if num in SV_PRES_159_SET else None,
-                })
-                if num in SV_PRES_159_SET:
-                    sv_pres_checks.append({"factor_id": fid, "split": wk, "basis": basis_name, "pass": group2_rows[-1].get("sv_theorem_pass_ic_le_1e_10"), "max_abs_ic_diff": max_abs_ic_d, "max_uz_diff": max_uz})
+
+                tracks_to_run = [("B_frozen_N_valid", vp)]
+                if num in SV_PRES_159_SET and vi_common is not None:
+                    tracks_to_run.append(("A_common_denom", vi_common))
+
+                for track_label, v_ref in tracks_to_run:
+                    recs = []
+                    daily_diffs = []
+                    for t in ridx:
+                        res = eval_ic_fk_pair(v_ref[t], vi[t], r_mat[t], gids_all[t], univ[t], min_n=min_cs_n)
+                        if res.get("ic_pc") is not None and res.get("ic_ic") is not None:
+                            recs.append(res)
+                            daily_diffs.append((iso_dates[t], res["ic_pc"], res["ic_ic"]))
+                    if track_label == "B_frozen_N_valid" and daily_diffs and num not in SV_PRES_159_SET:
+                        for d_iso, icp, ici in daily_diffs:
+                            group2_daily_rows.append({"factor_id": fid, "split": wk, "basis": basis_name, "trade_date": d_iso, "ic_pct": icp, "ic_int": ici, "ic_diff_int_minus_pct": ici - icp})
+
+                    cls_name = "SV_PRES_159" if num in SV_PRES_159_SET else ("C19" if num in C_GROUP_19 else "D13")
+                    if not recs:
+                        group2_rows.append({"factor_id": fid, "num": num, "track": track_label, "sv_group": cls_name, "basis": basis_name, "split": wk, "n_valid_days": 0})
+                        continue
+                    dic = [r["ic_i"] - r["ic_p"] for r in recs]  # int minus reference variant
+                    dfk = [(r["fk_i"] - r["fk_p"]) for r in recs if r["fk_i"] is not None and r["fk_p"] is not None]
+                    sp_x = [r["x_spearman_common"] for r in recs if r["x_spearman_common"] is not None]
+                    uz_diffs = [r["max_abs_u_z_diff"] for r in recs if r["max_abs_u_z_diff"] is not None]
+                    ic_p_s = summarize_series([r["ic_p"] for r in recs])
+                    ic_i_s = summarize_series([r["ic_i"] for r in recs])
+                    max_uz = max(uz_diffs) if uz_diffs else None
+                    max_abs_ic_d = max((abs(x) for x in dic), default=None)
+                    row_g2 = {
+                        "factor_id": fid, "num": num, "track": track_label, "sv_group": cls_name,
+                        "basis": basis_name, "split": wk, "n_valid_days": len(recs),
+                        "same_cross_section_mask_rate": sum(1 for r in recs if r["same_S"]) / len(recs),
+                        "ic_pct_mean": ic_p_s["mean"], "ic_int_mean": ic_i_s["mean"],
+                        "ic_diff_int_minus_pct_mean": float(np.mean(dic)),
+                        "ic_abs_diff_p50": float(np.median(np.abs(dic))), "ic_abs_diff_p90": float(np.quantile(np.abs(dic), 0.9)),
+                        "ic_abs_diff_max": max_abs_ic_d, "ic_diff_series_std": summarize_series(dic).get("std"),
+                        "f_k_abs_diff_max": max((abs(x) for x in dfk), default=None),
+                        "u_z_max_abs_diff": max_uz,
+                        "x_spearman_mean": float(np.mean(sp_x)) if sp_x else None,
+                        "x_spearman_min": min(sp_x) if sp_x else None,
+                        "x_spearman_p05": float(np.quantile(sp_x, 0.05)) if sp_x else None,
+                        "mean_abs_rank_frac_diff": float(np.mean([r["mean_abs_rank_frac_diff"] for r in recs if r["mean_abs_rank_frac_diff"] is not None])) if any(r["mean_abs_rank_frac_diff"] is not None for r in recs) else None,
+                        "sv_theorem_pass_ic_le_1e_10": bool(max_abs_ic_d is not None and max_abs_ic_d <= 1e-10 and (max_uz is None or max_uz <= 1e-10)) if num in SV_PRES_159_SET else None,
+                    }
+                    group2_rows.append(row_g2)
+                    if num in SV_PRES_159_SET:
+                        sv_pres_checks.append({"track": track_label, "factor_id": fid, "split": wk, "basis": basis_name, "pass": row_g2["sv_theorem_pass_ic_le_1e_10"], "max_abs_ic_diff": max_abs_ic_d, "max_uz_diff": max_uz})
 
         print(f"[run] factor {num}/191 {fid} done in {time.monotonic()-tf0:.2f}s", flush=True)
 
@@ -752,16 +755,34 @@ def run_analysis(
     bottom30 = [{"factor_id": k, "mean_non_nan": v["mean_non_nan_dev_and_sel"], "L_theoretical": v["L_theoretical"], "windows": v["windows"]} for k, v in low_sorted[:30]]
     below85 = [{"factor_id": k, "mean_non_nan": v["mean_non_nan_dev_and_sel"], "L_theoretical": v["L_theoretical"]} for k, v in low_sorted if v["mean_non_nan_dev_and_sel"] is not None and v["mean_non_nan_dev_and_sel"] < 0.85]
 
-    # Group 2 summaries by SV class for primary basis next_open_to_next_open_d2
+    # Low-coverage factor lists (threshold & bottom 30) for group 1
+    low_sorted = sorted(group1_summary.items(), key=lambda kv: kv[1]["mean_non_nan_dev_and_sel"] if kv[1]["mean_non_nan_dev_and_sel"] is not None else 1.0)
+    bottom30 = [{"factor_id": k, "mean_non_nan": v["mean_non_nan_dev_and_sel"], "L_theoretical": v["L_theoretical"], "windows": v["windows"]} for k, v in low_sorted[:30]]
+    below85 = [{"factor_id": k, "mean_non_nan": v["mean_non_nan_dev_and_sel"], "L_theoretical": v["L_theoretical"]} for k, v in low_sorted if v["mean_non_nan_dev_and_sel"] is not None and v["mean_non_nan_dev_and_sel"] < 0.85]
+
     g2_class_summary = {}
-    for cls in ("SV_PRES_159", "C19", "D13"):
-        rows_c = [r for r in group2_rows if r.get("sv_group") == cls and r.get("basis") == "next_open_to_next_open_d2" and r.get("n_valid_days", 0) > 0]
-        g2_class_summary[cls] = {
-            "n_factor_window_rows": len(rows_c),
-            "ic_abs_diff_max_distribution": summarize_series([r["ic_abs_diff_max"] for r in rows_c if r.get("ic_abs_diff_max") is not None]),
-            "ic_mean_diff_distribution": summarize_series([r["ic_diff_int_minus_pct_mean"] for r in rows_c if r.get("ic_diff_int_minus_pct_mean") is not None]),
-            "mean_abs_rank_frac_diff_distribution": summarize_series([r["mean_abs_rank_frac_diff"] for r in rows_c if r.get("mean_abs_rank_frac_diff") is not None]),
-            "n_rows_passing_1e_10_invariance": sum(1 for r in rows_c if r.get("sv_theorem_pass_ic_le_1e_10") is True),
+    for trk in ("B_frozen_N_valid", "A_common_denom"):
+        for cls in ("SV_PRES_159", "C19", "D13"):
+            rows_c = [r for r in group2_rows if r.get("track") == trk and r.get("sv_group") == cls and r.get("basis") == "next_open_to_next_open_d2" and r.get("n_valid_days", 0) > 0]
+            if not rows_c:
+                continue
+            g2_class_summary[f"{trk}|{cls}"] = {
+                "n_factor_window_rows": len(rows_c),
+                "ic_abs_diff_max_distribution": summarize_series([r["ic_abs_diff_max"] for r in rows_c if r.get("ic_abs_diff_max") is not None]),
+                "ic_mean_diff_distribution": summarize_series([r["ic_diff_int_minus_pct_mean"] for r in rows_c if r.get("ic_diff_int_minus_pct_mean") is not None]),
+                "mean_abs_rank_frac_diff_distribution": summarize_series([r["mean_abs_rank_frac_diff"] for r in rows_c if r.get("mean_abs_rank_frac_diff") is not None]),
+                "n_rows_passing_1e_10_invariance": sum(1 for r in rows_c if r.get("sv_theorem_pass_ic_le_1e_10") is True),
+            }
+
+    def _sv_track_sum(trk):
+        sub = [s for s in sv_pres_checks if s["track"] == trk]
+        return {
+            "total_factor_window_basis_checks": len(sub),
+            "n_pass_1e_10": sum(1 for s in sub if s["pass"]),
+            "n_fail_1e_10": sum(1 for s in sub if not s["pass"]),
+            "max_observed_abs_ic_diff": max((s["max_abs_ic_diff"] for s in sub if s["max_abs_ic_diff"] is not None), default=None),
+            "max_observed_u_z_diff": max((s["max_uz_diff"] for s in sub if s["max_uz_diff"] is not None), default=None),
+            "failures_sample": [s for s in sub if not s["pass"]][:15],
         }
 
     metrics = {
@@ -783,7 +804,7 @@ def run_analysis(
             "return_price_basis_primary": "next_open_to_next_open d=2 (execution_lag_open_bars=1, holding_bars=2 per #405)",
             "return_price_basis_parallel": "close_to_close d=2",
             "excluded_signal_days_due_to_holdout_boundary_open_d2_per_window_note": excl_open_d2,
-            "rank_int_comparison_scope": "Cross-sectional RANK r_int vs r/N only; TSRANK fixed r/n unchanged (c_s from N_s per #396; TSRANK-only changes would break SV_PRES, verified)",
+            "rank_int_comparison_scope": "Cross-sectional RANK only (TSRANK fixed r/n unchanged). Track A reference RANK = r/U_count_t common per-date denominator; Track B reference = frozen #402 r/N_valid.",
             "L_max_computed_from_canonical_ast": L_max_computed,
         },
         "input_binding": {
@@ -803,15 +824,10 @@ def run_analysis(
             "files": {"monthly_csv": "group1_factor_monthly_coverage.csv"},
         },
         "group2_rank_scale": {
-            "sv_pres_159_invariance_summary": {
-                "total_factor_window_basis_checks": len(sv_pres_checks),
-                "n_pass_1e_10": sum(1 for s in sv_pres_checks if s["pass"]),
-                "n_fail_1e_10": sum(1 for s in sv_pres_checks if not s["pass"]),
-                "max_observed_abs_ic_diff": max((s["max_abs_ic_diff"] for s in sv_pres_checks if s["max_abs_ic_diff"] is not None), default=None),
-                "max_observed_u_z_diff": max((s["max_uz_diff"] for s in sv_pres_checks if s["max_uz_diff"] is not None), default=None),
-                "failures_sample": [s for s in sv_pres_checks if not s["pass"]][:10],
-            },
-            "by_sv_class_primary_open_d2": g2_class_summary,
+            "track_A_common_denom_sv_pres_invariance": _sv_track_sum("A_common_denom"),
+            "track_B_frozen_N_valid_sv_pres_deviation_summary": _sv_track_sum("B_frozen_N_valid"),
+            "by_track_and_sv_class_primary_open_d2": g2_class_summary,
+            "dual_track_explanation": "Track A tests #396 pure common c_s scaling (all RANK divided by same U_count_t denominator, RANK-only scaling TSRANK fixed r/n); Track B tests #402 production r/N_valid per-input denominator vs integer r. On real panels, multi-RANK factors have sibling N_valid differences due to inner NaN mask heterogeneity (suspensions/zero-var CORR), breaking common c_s premise for part of the 159.",
             "C_group_19_factor_nums": C_GROUP_19,
             "D_group_13_factor_nums": D_GROUP_13,
             "files": {"factor_summary_csv": "group2_factor_summary.csv", "daily_ic_diff_csv": "group2_daily_ic_diff.csv"},
@@ -861,7 +877,7 @@ def main() -> int:
         decision_json_path=Path(args.decision_json), out_dir=Path(args.out_dir), smoke=args.smoke,
         allow_partial_test_panel=args.allow_partial_test_panel,
     )
-    print(json.dumps({"ok": True, "runtime_s": metrics["runtime_seconds"], "factor_count": metrics["factor_count"], "sv_pres": metrics["group2_rank_scale"]["sv_pres_159_invariance_summary"]}, ensure_ascii=False))
+    print(json.dumps({"ok": True, "runtime_s": metrics["runtime_seconds"], "factor_count": metrics["factor_count"], "track_A_sv_pres": metrics["group2_rank_scale"]["track_A_common_denom_sv_pres_invariance"], "track_B_sv_pres": metrics["group2_rank_scale"]["track_B_frozen_N_valid_sv_pres_deviation_summary"]}, ensure_ascii=False))
     return 0
 
 

@@ -114,7 +114,7 @@ class OpsEvaluator:
         self_init_value: float = 1.0,
         track_reasons: bool = True,
     ) -> None:
-        assert rank_scale in ("percentile_0_1", "int_1_N")
+        assert rank_scale in ("percentile_0_1", "int_1_N", "common_denom_pct")
         assert filter_variant in ("c1_pairwise_compact", "market_condition_last252")
         self.base = base
         self.univ = np.asarray(univ_mask, dtype=bool)
@@ -601,7 +601,13 @@ class OpsEvaluator:
             avg_r = (starts + 1 + ends) / 2.0
             ranks = np.empty(n, dtype=np.float64)
             ranks[order] = np.repeat(avg_r, ends - starts)
-            out[t, idx] = (ranks / n) if self.rank_scale == "percentile_0_1" else ranks
+            if self.rank_scale == "percentile_0_1":
+                out[t, idx] = ranks / n
+            elif self.rank_scale == "common_denom_pct":
+                # Diagnostic common c_s mode: common per-date denominator U_count_t for ALL RANK calls
+                out[t, idx] = ranks / max(int(self.univ[t].sum()), 1)
+            else:
+                out[t, idx] = ranks
         return out, low_n
 
     def _sma(self, a: np.ndarray, n: int, m: float) -> np.ndarray:
