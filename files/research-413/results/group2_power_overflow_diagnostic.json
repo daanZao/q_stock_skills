@@ -1,0 +1,75 @@
+{
+  "created_at": "2026-12-27T10:46:51.004+08:00",
+  "cross_check_max_abs_daily_vs_summary_ic_diff_mean": 0.0,
+  "explanation": "Alpha108 and Alpha115 have RANK(x)^RANK(y) power structure: frozen pct RANK in (0,1] keeps power bounded (finite on ~2200-3440 U stocks/day), integer RANK 1..N overflows float64 in power (~2000^2000 -> inf -> G-NAN NaN) collapsing finite cross-section to ~97-114 stocks/day (<min_cs_n=250). Hence n_valid_days=0 for IC comparison on common S.",
+  "per_factor": {
+    "Alpha108": {
+      "close_to_close_d2": {
+        "dev_repro": {
+          "int_days_reaching_min_cs_n_250": 0,
+          "int_mean_finite_n_in_U_with_R": 102.78156467854376,
+          "n_valid_days_common_S_ic": 0,
+          "pct_mean_finite_n_in_U_with_R": 2229.725793958172,
+          "pct_own_S_ic_mean": 0.0036589200512609364
+        },
+        "selection": {
+          "int_days_reaching_min_cs_n_250": 0,
+          "int_mean_finite_n_in_U_with_R": 97.26140350877193,
+          "n_valid_days_common_S_ic": 0,
+          "pct_mean_finite_n_in_U_with_R": 3399.8912280701757,
+          "pct_own_S_ic_mean": 0.0026839385765779263
+        }
+      },
+      "next_open_to_next_open_d2": {
+        "dev_repro": {
+          "int_days_reaching_min_cs_n_250": 0,
+          "int_mean_finite_n_in_U_with_R": 102.21688613477924,
+          "n_valid_days_common_S_ic": 0,
+          "pct_mean_finite_n_in_U_with_R": 2219.5538342370255,
+          "pct_own_S_ic_mean": 0.0039119091814080464
+        },
+        "selection": {
+          "int_days_reaching_min_cs_n_250": 0,
+          "int_mean_finite_n_in_U_with_R": 97.07192982456141,
+          "n_valid_days_common_S_ic": 0,
+          "pct_mean_finite_n_in_U_with_R": 3393.5543859649124,
+          "pct_own_S_ic_mean": 0.004165335610385067
+        }
+      }
+    },
+    "Alpha115": {
+      "close_to_close_d2": {
+        "dev_repro": {
+          "int_days_reaching_min_cs_n_250": 0,
+          "int_mean_finite_n_in_U_with_R": 114.36560805577072,
+          "n_valid_days_common_S_ic": 0,
+          "pct_mean_finite_n_in_U_with_R": 2212.7172734314486,
+          "pct_own_S_ic_mean": 0.0018910677290946763
+        },
+        "selection": {
+          "int_days_reaching_min_cs_n_250": 0,
+          "int_mean_finite_n_in_U_with_R": 108.25526315789473,
+          "n_valid_days_common_S_ic": 0,
+          "pct_mean_finite_n_in_U_with_R": 3443.1815789473685,
+          "pct_own_S_ic_mean": -0.0020345707185587328
+        }
+      },
+      "next_open_to_next_open_d2": {
+        "dev_repro": {
+          "int_days_reaching_min_cs_n_250": 0,
+          "int_mean_finite_n_in_U_with_R": 113.80480247869869,
+          "n_valid_days_common_S_ic": 0,
+          "pct_mean_finite_n_in_U_with_R": 2202.744384198296,
+          "pct_own_S_ic_mean": 0.0015364203702791246
+        },
+        "selection": {
+          "int_days_reaching_min_cs_n_250": 0,
+          "int_mean_finite_n_in_U_with_R": 108.03508771929825,
+          "n_valid_days_common_S_ic": 0,
+          "pct_mean_finite_n_in_U_with_R": 3436.7412280701756,
+          "pct_own_S_ic_mean": -0.002620397293155441
+        }
+      }
+    }
+  }
+}

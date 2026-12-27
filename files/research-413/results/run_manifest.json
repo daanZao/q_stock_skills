@@ -1,0 +1,36 @@
+{
+  "run_kind": "FORMAL_#413_4_GROUP_NON_HOLDOUT",
+  "git_commit_sha_at_analysis_run": "287e0efc23adcd9e5328e013a117ef9ed3803c15",
+  "branch": "research/413-alpha191-real-panel",
+  "input_data_version": "sha256:e6eaad2e69cbda85508a26efe78ed2e0c30310854793eaa3fa0d35d734261419",
+  "raw_source_mix": {
+    "baostock_raw_daily_days": 2632,
+    "tushare_daily_fill_days": 168,
+    "tushare_fill_dates_min_max": [
+      "20210427",
+      "20211231"
+    ],
+    "user_decision_note": "User 2026-12-27: unadjusted daily available from Tushare/fuyao, do not run slow baostock for tail; Tushare daily tail + namechange isST used for uncovered 168 days after 0-diff parity audit on overlap days."
+  },
+  "panel_npz_sha256": "sha256:7af8c62ab47a0067c8c18ddca7204d2af98cd076cb019c43397a495449ed6914",
+  "ff3_series_parquet_sha256": "sha256:965648c54fb3a1d8ecbf335a15931bef87186f75683160e3bcdf1153bbc1763a",
+  "ff3_manifest_sha256": "sha256:c0d39fce2d6cfd26328aaea7174742aff2d6dfe247d98cfde9df5a9b85b0e942",
+  "ff3_ch3_gate": {
+    "approved": true,
+    "corr_MKT_vs_mktrf_CH3": 0.9981874933856523,
+    "corr_SMB_vs_SMB_CH3": 0.9476088484200911,
+    "gate_threshold": 0.5,
+    "note": "CH-3 VMG is EP-based, NOT used for HML per #404; gate checks MKT and SMB correlations only.",
+    "overlap_days_n": 2799
+  },
+  "formula_set_hash": "sha256:9c7ff72b8d09c61914092e32750ae2f732138dbcc35fbf0cd5519a8b9eae9682",
+  "decision_json_sha256": "sha256:224ab6745702a149cd6285c896d821d32877994127b2852e979a62117ea44830",
+  "runtime_seconds": 2042.91,
+  "group4_elapsed_seconds": 1128.396,
+  "holdout_excluded": true,
+  "pg_business_write_rows": 0,
+  "pg_ddl_count": 0,
+  "baostock_requests_in_formal_analysis": 0,
+  "metrics_json_sha256": "sha256:532ee6727b0f5cd42ef7225de27cb040e71307b62b5b9cef3c674be2f5be3293",
+  "metrics_summary_alignment_note": "Group2 Track B C19/D13 summary IC/f_k diffs aligned to exact common-S (ic_pc/ic_ic/fk_pc/fk_ic) and cross-checked == mean of daily common-S diff CSV (max diff 0.0); SV_PRES rows unchanged. Factor matrices, G1/G3/G4 results unchanged from formal run."
+}

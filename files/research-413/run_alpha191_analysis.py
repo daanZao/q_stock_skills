@@ -293,6 +293,37 @@ def build_forward_return(open_mat: np.ndarray, close_mat: np.ndarray, d: int, ba
     return out, excluded_boundary_days
 
 
+def build_g2_class_summary(group2_rows: list[dict]) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for trk in ("B_frozen_N_valid", "A_common_denom"):
+        for cls in ("SV_PRES_159", "C19", "D13"):
+            rows_c = [r for r in group2_rows if r.get("track") == trk and r.get("sv_group") == cls and r.get("basis") == "next_open_to_next_open_d2" and r.get("n_valid_days", 0) > 0]
+            if not rows_c:
+                continue
+            out[f"{trk}|{cls}"] = {
+                "n_factor_window_rows": len(rows_c),
+                "ic_abs_diff_max_distribution": summarize_series([r["ic_abs_diff_max"] for r in rows_c if r.get("ic_abs_diff_max") is not None]),
+                "ic_mean_diff_distribution": summarize_series([r["ic_diff_int_minus_pct_mean"] for r in rows_c if r.get("ic_diff_int_minus_pct_mean") is not None]),
+                "mean_abs_rank_frac_diff_distribution": summarize_series([r["mean_abs_rank_frac_diff"] for r in rows_c if r.get("mean_abs_rank_frac_diff") is not None]),
+                "n_rows_passing_1e_10_invariance": sum(1 for r in rows_c if r.get("sv_theorem_pass_ic_le_1e_10") is True),
+            }
+    return out
+
+
+def build_sv_track_summaries(sv_pres_checks: list[dict]) -> tuple[dict, dict]:
+    def _s(trk):
+        sub = [s for s in sv_pres_checks if s["track"] == trk]
+        return {
+            "total_factor_window_basis_checks": len(sub),
+            "n_pass_1e_10": sum(1 for s in sub if s["pass"]),
+            "n_fail_1e_10": sum(1 for s in sub if not s["pass"]),
+            "max_observed_abs_ic_diff": max((s["max_abs_ic_diff"] for s in sub if s["max_abs_ic_diff"] is not None), default=None),
+            "max_observed_u_z_diff": max((s["max_uz_diff"] for s in sub if s["max_uz_diff"] is not None), default=None),
+            "failures_sample": [s for s in sub if not s["pass"]][:15],
+        }
+    return _s("A_common_denom"), _s("B_frozen_N_valid")
+
+
 def run_analysis(
     *,
     npz_path: Path,
@@ -538,14 +569,14 @@ def run_analysis(
 
                     cls_name = "SV_PRES_159" if num in SV_PRES_159_SET else ("C19" if num in C_GROUP_19 else "D13")
                     if not recs:
-                        group2_rows.append({"factor_id": fid, "num": num, "track": track_label, "sv_group": cls_name, "basis": basis_name, "split": wk, "n_valid_days": 0})
+                        group2_rows.append({"factor_id": fid, "num": num, "track": track_label, "sv_group": cls_name, "basis": basis_name, "split": wk, "n_valid_days": 0, "note": "no dates reach min_cross_section_n on common S (e.g. int-RANK power overflow)"})
                         continue
-                    dic = [r["ic_i"] - r["ic_p"] for r in recs]  # int minus reference variant
-                    dfk = [(r["fk_i"] - r["fk_p"]) for r in recs if r["fk_i"] is not None and r["fk_p"] is not None]
+                    dic = [r["ic_ic"] - r["ic_pc"] for r in recs]  # common-S int minus reference IC diff
+                    dfk = [(r["fk_ic"] - r["fk_pc"]) for r in recs if r["fk_ic"] is not None and r["fk_pc"] is not None]
                     sp_x = [r["x_spearman_common"] for r in recs if r["x_spearman_common"] is not None]
                     uz_diffs = [r["max_abs_u_z_diff"] for r in recs if r["max_abs_u_z_diff"] is not None]
-                    ic_p_s = summarize_series([r["ic_p"] for r in recs])
-                    ic_i_s = summarize_series([r["ic_i"] for r in recs])
+                    ic_p_s = summarize_series([r["ic_pc"] for r in recs])
+                    ic_i_s = summarize_series([r["ic_ic"] for r in recs])
                     max_uz = max(uz_diffs) if uz_diffs else None
                     max_abs_ic_d = max((abs(x) for x in dic), default=None)
                     row_g2 = {
@@ -806,19 +837,8 @@ def run_analysis(
     bottom30 = [{"factor_id": k, "mean_non_nan": v["mean_non_nan_dev_and_sel"], "L_theoretical": v["L_theoretical"], "top3_reasons_on_u": v["top3_reasons_on_u"], "windows": v["windows"]} for k, v in low_sorted[:30]]
     below85 = [{"factor_id": k, "mean_non_nan": v["mean_non_nan_dev_and_sel"], "L_theoretical": v["L_theoretical"], "top3_reasons_on_u": v["top3_reasons_on_u"]} for k, v in low_sorted if v["mean_non_nan_dev_and_sel"] is not None and v["mean_non_nan_dev_and_sel"] < 0.85]
 
-    g2_class_summary = {}
-    for trk in ("B_frozen_N_valid", "A_common_denom"):
-        for cls in ("SV_PRES_159", "C19", "D13"):
-            rows_c = [r for r in group2_rows if r.get("track") == trk and r.get("sv_group") == cls and r.get("basis") == "next_open_to_next_open_d2" and r.get("n_valid_days", 0) > 0]
-            if not rows_c:
-                continue
-            g2_class_summary[f"{trk}|{cls}"] = {
-                "n_factor_window_rows": len(rows_c),
-                "ic_abs_diff_max_distribution": summarize_series([r["ic_abs_diff_max"] for r in rows_c if r.get("ic_abs_diff_max") is not None]),
-                "ic_mean_diff_distribution": summarize_series([r["ic_diff_int_minus_pct_mean"] for r in rows_c if r.get("ic_diff_int_minus_pct_mean") is not None]),
-                "mean_abs_rank_frac_diff_distribution": summarize_series([r["mean_abs_rank_frac_diff"] for r in rows_c if r.get("mean_abs_rank_frac_diff") is not None]),
-                "n_rows_passing_1e_10_invariance": sum(1 for r in rows_c if r.get("sv_theorem_pass_ic_le_1e_10") is True),
-            }
+    g2_class_summary = build_g2_class_summary(group2_rows)
+    _sv_track_sum = None  # replaced by module-level build_sv_track_summaries below
 
     def _sv_track_sum(trk):
         sub = [s for s in sv_pres_checks if s["track"] == trk]

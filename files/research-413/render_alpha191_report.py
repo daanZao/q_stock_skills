@@ -107,7 +107,7 @@ def render(metrics: dict, out_dir: Path, meta_extra: dict | None = None) -> str:
     L.append("- **必须区分的两种数学前提**：#396 定理的不变性条件是「当日所有 `RANK` 乘**同一个公共正缩放** `c_s = 1/N_s`」。而 #402 正式 `G-RANK` 规定分母为**各自入参的 `N_valid`**（`average_rank / N_valid`，`NaN` 不进分母）。为把纯数学定理与投产分母规则分开，本票在**相同共同截面 `S_common`** 上同时做两条轨：")
     L.append("  - **轨道 A（检验定理原设）**：对照 RANK 取公共分母 `r / U_count_t`（当日所有 RANK 统一除以当日 `|U_t|` 常数）对拍整数名次 `r`。严格满足同一公共 `c_s` 前提。")
     L.append("  - **轨道 B（检验 #402 正式规则）**：对照 RANK 取冻结正式值 `r / N_valid`（每个 RANK 各自入参非 NaN 数）对拍整数名次 `r`。这是投研引擎切 RANK 值域时的真实差异。")
-    L.append(f"- IC 口径：#405 `single_factor_exposure_ic` 同型口径（`X_industry` 残差暴露 `u_z` 与残差化未来收益 Pearson corr，`min_cross_section_n={ec['min_cross_section_n_for_ic']}`），并列 CSV 中给出 `f_k`（每 1σ 残差暴露截面斜率）与截面 Spearman；对照 IC 差异均在**两变体共同非 NaN 的同一股票集合 `S_common`** 上计算，排除样本集不同造成的伪差异。汇总覆盖 `dev_repro` 与 `selection` 分窗和两种收益基准。\n")
+    L.append(f"- IC 口径：#405 `single_factor_exposure_ic` 同型口径（`X_industry` 残差暴露 `u_z` 与残差化未来收益 Pearson corr，`min_cross_section_n={ec['min_cross_section_n_for_ic']}`），并列 CSV 中给出 `f_k`（每 1σ 残差暴露截面斜率）与截面 Spearman；汇总表中的 IC 均值、`ic_diff`、`|ic_diff|` 与 `f_k` 差均在**两变体共同非 NaN 的同一股票集合 `S_common`** 上计算（已与逐日共同截面 IC CSV 交叉核验均值差 `<1e-12`），排除样本集不同造成的伪差异。汇总覆盖 `dev_repro` 与 `selection` 分窗和两种收益基准。\n")
 
     ta = g2["track_A_common_denom_sv_pres_invariance"]
     tb = g2["track_B_frozen_N_valid_sv_pres_deviation_summary"]
@@ -122,8 +122,12 @@ def render(metrics: dict, out_dir: Path, meta_extra: dict | None = None) -> str:
 
     fail_fids = sorted({r["factor_id"] for r in g2_rows if r.get("track") == "B_frozen_N_valid" and r.get("sv_group") == "SV_PRES_159" and r.get("sv_theorem_pass_ic_le_1e_10") == "False"}, key=lambda s: int(s[5:]))
     ta_concl = "实测全部通过 1e-10 容差（残差 z-score 与 IC 在机器精度内一致）" if ta["n_fail_1e_10"] == 0 else f"出现 {ta['n_fail_1e_10']} 项超出 1e-10，详见 CSV"
-    L.append(f"\n- **轨道 A 结论**：159 个 `SV_PRES` 在公共分母条件下{ta_concl}，实证支持 #396 尺度不变性数学定理在真实 A 股价格上的适用前提。")
-    L.append(f"- **轨道 B 关键实测发现**：在 #402 正式 `r/N_valid` 分母规则下，159 个 SV_PRES 中有 **{len(fail_fids)} 个因子**在至少一个对拍项中出现超过 1e-10 的 IC 差异（占 159 个的 {fnum(len(fail_fids)/159*100, 2)}%，通过项 `{tb['n_pass_1e_10']}/{tb['total_factor_window_basis_checks']}`）：`{', '.join(fail_fids) if fail_fids else '无'}`。")
+    sv_b_rows = [r for r in g2_rows if r.get("track") == "B_frozen_N_valid" and r.get("sv_group") == "SV_PRES_159" and r.get("f_k_abs_diff_max") not in (None, "")]
+    sv_a_rows = [r for r in g2_rows if r.get("track") == "A_common_denom" and r.get("sv_group") == "SV_PRES_159" and r.get("f_k_abs_diff_max") not in (None, "")]
+    fk_a_max = max(float(r["f_k_abs_diff_max"]) for r in sv_a_rows) if sv_a_rows else None
+    fk_b_max = max(float(r["f_k_abs_diff_max"]) for r in sv_b_rows) if sv_b_rows else None
+    L.append(f"\n- **轨道 A 结论**：159 个 `SV_PRES` 在公共分母条件下{ta_concl}，实证支持 #396 尺度不变性数学定理在真实 A 股价格上的适用前提。其中 `u_z` 即行业残差化 z-score（`max |u_z 差|` 衡量残差 z-score 一致性），在 636 个 `dev_repro/selection × 2 收益基准` 汇总行中最大残差 z-score 差 `{fnum(ta['max_observed_u_z_diff'], 3)}`、最大 `f_k` 差 **`{fnum(fk_a_max, 3)}`**（均处机器精度，对应截面排序与每 1σ 暴露收益斜率 `f_k` 实测零差异）。")
+    L.append(f"- **轨道 B 关键实测发现**：在 #402 正式 `r/N_valid` 分母规则下，159 个 SV_PRES 中有 **{len(fail_fids)} 个因子**在至少一个对拍项中出现超过 1e-10 的 IC 差异（占 159 个的 {fnum(len(fail_fids)/159*100, 2)}%，通过项 `{tb['n_pass_1e_10']}/{tb['total_factor_window_basis_checks']}`）：`{', '.join(fail_fids) if fail_fids else '无'}`（轨道 B 全部汇总行最大 `f_k` 差 `{fnum(fk_b_max, 5)}`，最大残差 z-score 差 `{fnum(tb['max_observed_u_z_diff'], 4)}`）。")
     L.append("  - **机制（已由一手数据直接验证）**：这些因子含有 **2 个及以上截面 `RANK` 节点，且不同 `RANK` 的入参非 NaN 掩码不同**（真实市场停牌槽位使价格/均线类入参非 NaN 数与含 `CORR` 等易退化入参的非 NaN 数不同，本样本已核验兄弟 RANK 的 `N_X ≠ N_Y` 普遍存在）。把分位值 `r/N_X` 与 `r/N_Y` 改成整数名次 `r` 时，相当于左右两侧分别乘了**不同的缩放因子 `N_X` 与 `N_Y`**，不再满足定理要求的「统一乘同一 `c_s`」；在 `MIN(A,B)`、`A-B` 或 `A<B` 比较下比例不再保持。")
     L.append(f"  - **对 Spec 的直接含义**：① 若研究口径想让 RANK 尺度严格满足数学不变性定理，分母须固定为截面统一常数（或只对「所有 RANK 入参共享非 NaN 掩码」的子集使用 `N_valid` 自由替换）；② 若坚持 #402 `N_valid` 分母规则，切 RANK 尺度是**实际改变因子定义**的操作，不能只当无损数值重标定看待（这 {len(fail_fids)} 个偏离定理的因子连同 C19/D13 都应纳入敏感性关注名单）。\n")
 
@@ -147,7 +151,18 @@ def render(metrics: dict, out_dir: Path, meta_extra: dict | None = None) -> str:
     for r in sorted([r for r in g2_rows if r.get("track") == "B_frozen_N_valid" and r.get("sv_group") in ("C19", "D13") and r.get("basis") == "next_open_to_next_open_d2"], key=lambda x: (int(x["num"]), x["split"])):
         det_rows.append([r["factor_id"], r["split"], r.get("n_valid_days"), fnum(r.get("ic_pct_mean"), 5), fnum(r.get("ic_int_mean"), 5), fnum(r.get("ic_diff_int_minus_pct_mean"), 5), fnum(r.get("ic_abs_diff_p90"), 4), fnum(r.get("ic_abs_diff_max"), 4), fnum(r.get("x_spearman_mean"), 4)])
     L.append(md_table(["factor_id", "窗口", "有效天数", "IC(r/N_valid)均值", "IC(int)均值", "IC 差均值(int−pct)", "|IC差|P90", "|IC差|最大", "因子值截面Spearman均值"], det_rows))
-    L.append("\n- 附件：`group2_factor_summary.csv`（逐因子汇总）与 `group2_daily_ic_diff.csv`（C19+D13 轨道 B 逐日 IC 差序列，可独立重算 T 统计/方向一致率）。\n")
+    ovd = g2.get("power_overflow_diagnostic_alpha108_alpha115", {})
+    if ovd:
+        L.append("\n**重大实测发现：D13 中 `Alpha108` 与 `Alpha115` 在整数名次 `RANK` 下发生幂指数 float64 溢出，截面塌缩至约百股、无法达到 250 只截面 IC 门禁（表中有效天数=0，D13 汇总行数 22 = 其余 11 个因子 × 2 窗口；C19 汇总 38 = 19 × 2 完整）**：")
+        L.append("- 两因子公式核心均为 `RANK(x) ^ RANK(y)`（**幂运算，指数也是截面 RANK**）。冻结分位尺度 `r/N_valid ∈ (0,1]` 下底数与指数均在 `(0,1]`，幂值良好有界；切到整数名次 `r ∈ [1, N_valid]`（约 1–4,000）后，幂式变成约 `2000 ^ 2000` 量级，直接超出 float64 上限（`~1.8e308`）变为 `inf`，按 G-NAN 规则清洗为 NaN：")
+        ov_rows = []
+        for fid, lbl in (("Alpha108", "Alpha108"), ("Alpha115", "Alpha115")):
+            d1 = ovd[fid]["next_open_to_next_open_d2"]["dev_repro"]
+            d2 = ovd[fid]["next_open_to_next_open_d2"]["selection"]
+            ov_rows.append([lbl, fnum(d1["pct_mean_finite_n_in_U_with_R"], 0), fnum(d1["int_mean_finite_n_in_U_with_R"], 0), fnum(d2["pct_mean_finite_n_in_U_with_R"], 0), fnum(d2["int_mean_finite_n_in_U_with_R"], 0), fnum(d1["pct_own_S_ic_mean"], 5), fnum(d2["pct_own_S_ic_mean"], 5)])
+        L.append(md_table(["因子", "dev 分位RANK日均有限股数", "dev 整数RANK日均有限股数", "sel 分位RANK日均有限股数", "sel 整数RANK日均有限股数", "dev 分位RANK自身截面IC均值", "sel 分位RANK自身截面IC均值"], ov_rows))
+        L.append("  - 注意：上两列自身截面 IC 均值仅是冻结分位尺度 `r/N_valid` 在自身非 NaN 股票集上的表现（说明分位尺度下因子完全可算、并非因子本身为空）；整数名次尺度在全部窗口日均值只有约百股非 NaN（全部交易日 0 天达到 `min_cross_section_n=250`），且即便只看幸存股票也严重偏向小指数子样本，因此**没有可比的全截面 `IC_int`**。这是 D 组「非齐次、对 RANK 尺度极端敏感」中最强的一类证据：**整数 RANK 值域在这两个 `RANK^RANK` 幂结构上不是数值重标定，而是把因子在数学/数值上摧毁**。详见 `group2_power_overflow_diagnostic.json`。")
+    L.append("\n- 附件：`group2_factor_summary.csv`（逐因子汇总，含 `own_s_pct_*` 参照列）与 `group2_daily_ic_diff.csv`（C19+D13 轨道 B 逐日共同截面 IC 差序列，可独立重算 T 统计/方向一致率；交叉核验其与汇总均值差最大 `0.0`）。\n")
 
     # Group 3
     L.append("\n## 3. `SELF` 递推（Alpha143）与 `FILTER`（Alpha149）真实行为（闭合 #396 V8）\n")
@@ -155,13 +170,13 @@ def render(metrics: dict, out_dir: Path, meta_extra: dict | None = None) -> str:
     e1 = a143["e1_main"]
     L.append("### 3.1 Alpha143（#402 B3 选定 `E1` 毛收益版）真实行为\n")
     L.append("- 冻结正式口径 `CLOSE>DELAY(CLOSE,1)?CLOSE/DELAY(CLOSE,1)*SELF:SELF`，`init_value=1.0`、`anchor_date='2010-12-22'`、顺序物化、停牌延续上一有效状态：")
-    L.append(f"  - **下溢/归零实测**：有限值最小 `{fnum(e1['finite_min'], 6)}`、中位 `{fnum(e1['finite_p50'], 4)}`、99% 分位 `{fnum(e1['finite_p99'], 4)}`、最大 `{fnum(e1['finite_max'], 6)}`；精确 0 值单元格 **{e1['zero_value_cell_count']}**，次正规数（`|v|<1e-300`）单元格 **{e1['subnormal_abs_lt_1e_300_cell_count']}**；截面标准差 `<1e-12` 锁死天数 **{e1['days_with_cross_sectional_std_lt_1e_12_count']}**（首锁死日期 `{e1['first_lock_date']}`，最小截面 std = `{fnum(e1['min_cross_sectional_std'], 6)}`）。")
+    L.append(f"  - **下溢/归零实测（全因子网格逐日 U_t 内统计）**：有限值最小 `{fnum(e1['finite_min'], 6)}`、中位 `{fnum(e1['finite_p50'], 4)}`、99% 分位 `{fnum(e1['finite_p99'], 4)}`、最大 `{fnum(e1['finite_max'], 6)}`；精确 0 值单元格 **{e1['zero_value_cell_count']}**，次正规数（`|v|<1e-300`）单元格 **{e1['subnormal_abs_lt_1e_300_cell_count']}**；截面标准差 `<1e-12` 锁死天数 **{e1['days_with_cross_sectional_std_lt_1e_12_count']}**（首锁死日期 `{e1['first_lock_date'] or '无（未锁死）'}`，最小截面 std = `{fnum(e1['min_cross_sectional_std'], 6)}`）。")
     L.append(f"  - **量级与分布特征披露**：E1 消除了小数收益率 `r` 的指数级下溢，但代价是只在上涨日连乘毛收益（无均值回归遗忘因子），长期净值呈强烈右偏与量级漂移（本样本实测最大有限值即上行 `finite_max`），因此其截面分布依赖个股累计上涨毛收益路径，**对正公共初值缩放不变、但对递推锚点起点敏感**。")
     isens = a143["initial_value_sensitivity"]
-    L.append(f"- **初值敏感性实测**（验证初值对截面排序的影响）：`init=0.5` 与 `init=2.0` 相对 `init=1.0` 的平均截面 Spearman 分别为 `{fnum(isens['init_0.5']['mean_cross_spearman_vs_init1'], 8)}` / `{fnum(isens['init_2.0']['mean_cross_spearman_vs_init1'], 8)}`，每股比值偏离常数缩放的最大相对误差 `{fnum(max(isens['init_0.5']['max_relative_deviation_from_per_stock_constant_scale'] or 0, isens['init_2.0']['max_relative_deviation_from_per_stock_constant_scale'] or 0), 3)}` —— 对正公共初值 `c` 严格线性齐次，截面排序/RANK/z-score 完全不变。")
-    L.append("- **锚点依赖实测**（改变顺序递推起点日期，非默认对照，正式版本仍只用冻结锚 `2010-12-22`）：")
+    L.append(f"- **初值敏感性实测**（验证初值对截面排序的影响，在自 `t0` 起按等距步长抽样的约 60 个截面上计算）：`init=0.5` 与 `init=2.0` 相对 `init=1.0` 的平均截面 Spearman 分别为 `{fnum(isens['init_0.5']['mean_cross_spearman_vs_init1'], 8)}` / `{fnum(isens['init_2.0']['mean_cross_spearman_vs_init1'], 8)}`，每股比值偏离常数缩放的最大相对误差 `{fnum(max(isens['init_0.5']['max_relative_deviation_from_per_stock_constant_scale'] or 0, isens['init_2.0']['max_relative_deviation_from_per_stock_constant_scale'] or 0), 3)}` —— 对正公共初值 `c` 严格线性齐次，截面排序/RANK/z-score 完全不变。")
+    L.append("- **锚点依赖实测**（改变顺序递推起点日期，非默认对照，正式版本仍只用冻结锚 `2010-12-22`；对比日期为自 `t0` 起按约 40 个交易日等距抽样的截面）：")
     a_rows = [[x["alternative_anchor_date"], x["n_common_eval_dates"], fnum(x["mean_cross_spearman_vs_frozen_anchor"], 4), fnum(x["min_cross_spearman"], 4)] for x in a143["anchor_shift_sensitivity"]]
-    L.append(md_table(["替代递推锚点", "共同比较日期数", "与冻结锚截面 Spearman 均值", "最小截面 Spearman"], a_rows))
+    L.append(md_table(["替代递推锚点", "等距抽样比较截面数", "与冻结锚截面 Spearman 均值", "最小截面 Spearman"], a_rows))
     L.append("- 解释：移动锚点相当于删除每股在 `旧锚 → 新锚` 区间的累计毛收益乘子 `P_i`，而各股 `P_i` 不同（不是全市场同一公共常数），因此**截面相对排序发生改变**。这证明 Alpha143 的 `recursion.anchor_date` 必须作为公式复算契约固定在 manifest 中（与 #402 规则一致，严禁每次运行临时取起算日）。")
     lit = a143["legacy_literal_r_self_diagnostic_not_frozen_formula"]
     L.append(f"- **附：#396 字面 `r*SELF` 对照诊断**（独立标记的 `legacy_literal` 诊断轨，**绝不进入 `gtja191_v1`**）：在真实面板上「截面过半股票绝对值 `<1e-12`」首次发生于 **`{lit['first_date_majority_abs_lt_1e_12']}`**，累计该状态天数 **{lit['days_majority_abs_value_lt_1e_12_count']}** 天；首次出现 `<1e-300` 次正规量级单元格日期 **`{lit['first_date_any_subnormal_abs_lt_1e_300']}`**。这直接实证支持 #402 选 `E1` 消除下溢锁死的终裁（与 #396 合成示意下溢方向一致，且给出了真实市场时间尺度）。\n")
@@ -180,7 +195,10 @@ def render(metrics: dict, out_dir: Path, meta_extra: dict | None = None) -> str:
     L.append("- 解读：① 本地指数预读证明 000905 从 `2010-12-22` 累计满 126 个下跌日的日期为 `2011-12-20`（早于 `t0`）；② 正式因子要求**个股成对非 NaN**（个股在停牌槽位收益为 NaN 不计入该股的有效对），停牌较多或上市较晚的个股自身累计对数到 `t0` 仍未满 126，故 `t0` 截面非 NaN 率不是 100% 而是上述实测值；③ 一旦个股累计满 126 对，C1「取最近至多 252 个有效对」保证其后续不再因样本数跌破 126 而回落 NaN。")
     for wk in ("dev_repro", "selection"):
         if f"{wk}_c1_non_nan_in_u" in a149:
-            L.append(f"- `{wk}` 窗口内 `U_t` 非 NaN 比例：冻结 C1 = **`{fnum(a149.get(wk+'_c1_non_nan_in_u')*100 if a149.get(wk+'_c1_non_nan_in_u') is not None else None, 2)}%`**；对照轨「最近 252 个市场下跌日 + 个股成对掩码」= **`{fnum(a149.get(wk+'_variant_market_condition_last252_non_nan_in_u')*100 if a149.get(wk+'_variant_market_condition_last252_non_nan_in_u') is not None else None, 2)}%`**（对照轨会因窗口内个股停牌增多而跌回 `min_valid` 以下，这正是 C1 拍板避免的现象）。")
+            vc = a149.get(wk+'_c1_non_nan_in_u')
+            vv = a149.get(wk+'_variant_market_condition_last252_non_nan_in_u')
+            dpp = (vc - vv) * 100 if (vc is not None and vv is not None) else None
+            L.append(f"- `{wk}` 窗口内 `U_t` 非 NaN 比例：冻结 C1 = **`{fnum(vc*100 if vc is not None else None, 2)}%`**；对照轨「最近 252 个市场条件日 + 当日个股成对非 NaN 掩码（`market_condition_last252`）」= **`{fnum(vv*100 if vv is not None else None, 2)}%`**（C1 高 `{fnum(dpp, 2)}` 个百分点。差距量级小是因为该对照轨本身也拉长到最近约 252 个市场条件日而非 252 个日历槽；残余非 NaN 缺口主要不是样本对数不足，而是窗口内自变量方差退化 `sxx≤1e-20`，C1 额外消除了「市场条件日窗口内个股停牌导致有效对数回落到 126 以下」的这一小部分缺口）。")
 
     mkt_pass = a149.get("fixed_252_slot_pure_market_pair_threshold_pass_rate", {})
     L.append("\n**固定 252 日历槽 `min_valid` 实测检验（对照 #396 理论 `52.51%/28.34%` 与 `min_valid≤108` 门槛）**：")
@@ -211,7 +229,7 @@ def render(metrics: dict, out_dir: Path, meta_extra: dict | None = None) -> str:
         vals_mv = [r.get("dev_repro"), r.get("selection")]
         if all(v is not None and v >= 0.99 for v in vals_mv):
             best_mv_99_mkt = mv
-    L.append(f"- 与 #396 理论数字对照：#396 在假设 `p=0.50` 时给 `P(Bin(252,p)>=126)=52.51%`、1% 不达标预算（通过率≥99%）对应 `min_valid≤108`；代入本面板各窗口平均下跌概率均值 `p≈{fnum(p_ref, 4)}` 后，独立二项近似下 `P(Bin(252,p)>=126)≈{fnum(binom_126_emp*100, 2)}%`（实测纯市场计数通过率见上表，受真实波动聚簇影响与独立二项近似存在差异）。")
+    L.append(f"- 与 #396 理论数字对照：#396 给 `P(Bin(252,p)>=126)` 在 `p=0.50` 与 `p=0.48` 下分别为 **`52.51%`** 与 **`28.34%`**、1% 不达标预算（通过率≥99%）对应 `min_valid≤108`；而本面板实测纯市场下跌计数通过率 `min_valid=126` 仅 **dev `{fnum(mr.get('126',{}).get('dev_repro'), 4)}` / sel `{fnum(mr.get('126',{}).get('selection'), 4)}`**（与理论同量级但略低于 `p=0.48` 的 28.34%，因实测 `p_down` 约 0.441–0.469 更低且有自相关/波动聚簇）。代入本面板各窗口平均下跌概率均值 `p≈{fnum(p_ref, 4)}` 后，独立二项近似下 `P(Bin(252,p)>=126)≈{fnum(binom_126_emp*100, 2)}%`（实测计数通过率高于同均值独立二项近似（见上表与 `8.54%` 对照），说明真实市场下跌日的分布离散/聚集特征与独立同分布二项近似不同（单轮非 Holdout 样本特征，不外推长期））。")
     L.append(f"- **「1% 不达标预算（≥99%）」在本面板的两层口径实测结论**：纯市场下跌日计数层面能达到双窗口通过率 ≥99% 的最大网格 `min_valid` 为 **`{best_mv_99_mkt if best_mv_99_mkt is not None else '网格内无（含90亦<99%）'}`**；而考虑个股停牌成对掩码后，能使 `dev_repro`、`selection` 及全期个股截面非 NaN 均值**同时 ≥99%** 的网格内 `min_valid` 为 **`{best_mv_99_stock if best_mv_99_stock is not None else '网格内无（连 min_valid=90 亦达不到同时≥99%）'}`**。这说明固定 252 日历槽对「全个股截面 99% 非 NaN」极难兼容，从截面维度实证支持 #402 改用 C1 compact 累计的决策。")
     L.append("- **门槛设定建议区间**：① 主口径继续坚持 #402 已冻结的 **C1 `min_valid=126, max_samples=252`**（它保证「个股一旦攒满 126 对后永不因样本数回落」，残余 `t0` 初始缺口只来自上市史/停牌史累计对数不足的个股，属预期内预热而非同步塌空，无需重开公式版本）；② 若后续评估对 C1 初始预热更宽松的敏感性版本，可在**另立 `formula_version`** 的前提下测试 `min_valid ∈ [95, 126]` 区间（属改公式版本，不能原地改 `gtja191_v1`）；③ 若未来另有固定日历槽方案，`min_valid≤108` 只能按「纯市场计数门槛」理解，不能当成「全个股截面覆盖」承诺；若要求全个股截面 ≥99% 非 NaN，门槛须按上表实测另定或改用 compact 窗口（详见给 Spec #409 的建议汇总）。\n")
 
@@ -233,7 +251,8 @@ def render(metrics: dict, out_dir: Path, meta_extra: dict | None = None) -> str:
     for key in ("pg_now_vs_pit_asof", "pg_now_vs_common_fixed", "common_fixed_vs_pit_asof"):
         d = ps[key]
         ps_rows.append([label_map[key], d["n_month_end_cross_sections"], fnum(d["mean_spearman"]), fnum(d["min_spearman"]), f"{d['total_exact_strict_inversion_pairs']:,}", f"{d['total_exact_strict_comparable_pairs']:,}", fnum(d["overall_pair_inversion_rate"]*100 if d["overall_pair_inversion_rate"] is not None else None, 4) + "%"])
-    L.append(md_table(["对比基准对", "月末截面数", "平均 Spearman", "最小 Spearman", "精确反转对数", "精确可比对数", "总反转率"], ps_rows))
+    L.append(md_table(["对比基准对", "对拍截面数(月末×因子)", "平均 Spearman", "最小 Spearman", "精确反转对数", "精确可比对数", "合并总反转率"], ps_rows))
+    L.append("- 注：79 个月末 × 29 个表达式 = 2,291 个组合，实有 2,282 个有效对拍截面（个别月末×因子共同非 NaN 股票数 `< min_cs_n` 被剔除）；上表「合并总反转率」是把所有表达式截面合并后的对数比，不同因子间反转率差异很大，**逐因子自身反转率请看下表与 CSV**（不能把合并比率直接当成某个因子的反转率）。")
 
     d20_full = ps.get("direct_DELTA_20_full_daily_random20k_pair_check_pg_now_vs_pit_asof", {})
     if d20_full:
@@ -246,7 +265,9 @@ def render(metrics: dict, out_dir: Path, meta_extra: dict | None = None) -> str:
     g4_rows = [r for r in csv.DictReader(g4_csv_path.open(encoding="utf-8")) if r.get("pair") == "pg_now_vs_pit_asof"] if g4_csv_path.exists() else []
     g4_rows.sort(key=lambda r: float(r.get("pair_inversion_rate") or 0), reverse=True)
     rtab = [[r["factor_id"], r["n_month_ends"], fnum(r.get("mean_spearman")), fnum(r.get("min_spearman")), fnum(float(r.get("pair_inversion_rate"))*100, 3) + "%"] for r in g4_rows[:30]]
-    L.append(md_table(["factor_id", "月末截面数", "平均 Spearman", "最小 Spearman", "精确对反转率"], rtab))
+    L.append(md_table(["factor_id", "参与月末截面数", "平均 Spearman", "最小 Spearman", "精确对反转率"], rtab))
+    if g4_rows:
+        L.append(f"\n- 逐因子 `pg_now` vs `pit_asof` 总反转率分布：最低 `{fnum(float(g4_rows[-1]['pair_inversion_rate'])*100, 4)}%`（`{g4_rows[-1]['factor_id']}`），最高 `{fnum(float(g4_rows[0]['pair_inversion_rate'])*100, 4)}%`（`{g4_rows[0]['factor_id']}`）；逐因子总反转率区间在约 `0.001%–8.06%`（全部 29 个表达式均在此范围内），直接 `DELTA_20` 月末精确对拍约 4.33%，而全评估日 `DELTA_20` 随机抽对均值约 7.33%（月末截面与全评估日采样分布不同）。这也说明 PG 非 PIT 多锚扭曲对不同公式的绝对价差影响极不均匀（如 `Alpha44`/`Alpha136` 约 0.001%，而 `Alpha138` 达 8.06%），实施上不能用单一平均扭曲率替代逐因子评估。")
 
     L.append("\n### 4.2 对「#400 拍板输入口径是否消除非 PIT 扭曲」的直接回答\n")
     L.append("1. **严格 as-of-t（`P_pit_asof`）彻底消除非 PIT 锚扭曲**：时点 `t` 的 close 精确回到当日 raw 价格尺度（自检误差机器精度），各股在 `t` 处的价格差以当日统一「元」尺度比较，不再含个股后视累计缩放 `K_i`。")
@@ -256,12 +277,16 @@ def render(metrics: dict, out_dir: Path, meta_extra: dict | None = None) -> str:
     # Manifest / files / non-targets
     L.append("\n## 5. 工件清单、复算方式与纪律核对\n")
     files_block = []
+    n_daily_fids = len({r["factor_id"] for r in csv.DictReader((out_dir / "group2_daily_ic_diff.csv").open(encoding="utf-8"))})
     desc_map = {
         "metrics.json": "四组全部机器可读汇总与输入绑定/配置（含本报告全部数字来源字段）",
-        "group1_factor_monthly_coverage.csv": "逐月×因子非 NaN 率与 9 类原因份额（含理论 L 与不变量校验）",
-        "group2_factor_summary.csv": "双轨×191 因子×2 窗口×2 收益基准 RANK 尺度汇总表",
-        "group2_daily_ic_diff.csv": "轨道 B 敏感 RANK 因子（C19+D13 共 32 个）逐日 IC(pct/int) 与差序列",
+        "group1_factor_monthly_coverage.csv": "逐月×因子非 NaN 率与 9 类原因份额（含理论 L 与不变量校验；含 split=pre_t0_staging 预热段月行供审计，窗口统计仅用 dev_repro/selection）",
+        "group2_factor_summary.csv": "双轨×191 因子×2 窗口×2 收益基准 RANK 尺度汇总表（含共同截面 IC 与幂溢出上下文列）",
+        "group2_daily_ic_diff.csv": f"轨道 B 敏感 RANK 因子（C19+D13 中 {n_daily_fids} 个有共同截面 IC 的因子；Alpha108/115 因幂溢出 0 日）逐日共同截面 IC 与差序列",
         "group4_delta_month_end_summary.csv": "第 4 组逐因子月末三基准 Spearman 与精确反转对计数",
+        "group2_power_overflow_diagnostic.json": "Alpha108/115 幂指数 float64 溢出与截面塌缩专项诊断及逐日/汇总共同截面核验",
+        "run_manifest.json": "正式运行绑定元数据（git commit、input_data_version、FF3/panel/decision SHA256、Holdout/PG 写核对）",
+        "ff3_formal_manifest.json": "正式 FF3 `ff3_classic_bm_v1` manifest（含 CH-3 门禁与 RF 诊断）",
     }
     for fn, desc in desc_map.items():
         fp = out_dir / fn

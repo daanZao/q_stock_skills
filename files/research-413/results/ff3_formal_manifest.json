@@ -1,0 +1,205 @@
+{
+  "be_lookup_keys_n": 47211,
+  "ch3_gate": {
+    "approved": true,
+    "corr_MKT_vs_mktrf_CH3": 0.9981874933856523,
+    "corr_SMB_vs_SMB_CH3": 0.9476088484200911,
+    "gate_threshold": 0.5,
+    "note": "CH-3 VMG is EP-based, NOT used for HML per #404; gate checks MKT and SMB correlations only.",
+    "overlap_days_n": 2799
+  },
+  "delist_weight_removals_count": 0,
+  "ff_spec_version": "ff3_classic_bm_v1",
+  "formations": {
+    "2010": {
+      "F_y": "20100630",
+      "be_missing_or_nonfinite_excluded_n": 58,
+      "in_market_total_n": 1871,
+      "member_counts": {
+        "BH": 255,
+        "BL": 238,
+        "BMP": 300,
+        "SH": 221,
+        "SL": 238,
+        "SM": 335
+      },
+      "pool_elig_n": 1587,
+      "t_fy": 0
+    },
+    "2011": {
+      "F_y": "20110630",
+      "be_missing_or_nonfinite_excluded_n": 64,
+      "in_market_total_n": 2210,
+      "member_counts": {
+        "BH": 296,
+        "BL": 295,
+        "BMP": 357,
+        "SH": 273,
+        "SL": 274,
+        "SM": 401
+      },
+      "pool_elig_n": 1896,
+      "t_fy": 243
+    },
+    "2012": {
+      "F_y": "20120629",
+      "be_missing_or_nonfinite_excluded_n": 56,
+      "in_market_total_n": 2425,
+      "member_counts": {
+        "BH": 325,
+        "BL": 365,
+        "BMP": 381,
+        "SH": 318,
+        "SL": 278,
+        "SM": 475
+      },
+      "pool_elig_n": 2142,
+      "t_fy": 485
+    },
+    "2013": {
+      "F_y": "20130628",
+      "be_missing_or_nonfinite_excluded_n": 87,
+      "in_market_total_n": 2472,
+      "member_counts": {
+        "BH": 317,
+        "BL": 417,
+        "BMP": 384,
+        "SH": 354,
+        "SL": 254,
+        "SM": 511
+      },
+      "pool_elig_n": 2237,
+      "t_fy": 724
+    },
+    "2014": {
+      "F_y": "20140630",
+      "be_missing_or_nonfinite_excluded_n": 91,
+      "in_market_total_n": 2522,
+      "member_counts": {
+        "BH": 349,
+        "BL": 374,
+        "BMP": 365,
+        "SH": 304,
+        "SL": 279,
+        "SM": 505
+      },
+      "pool_elig_n": 2176,
+      "t_fy": 968
+    },
+    "2015": {
+      "F_y": "20150630",
+      "be_missing_or_nonfinite_excluded_n": 51,
+      "in_market_total_n": 2779,
+      "member_counts": {
+        "BH": 380,
+        "BL": 350,
+        "BMP": 396,
+        "SH": 296,
+        "SL": 326,
+        "SM": 505
+      },
+      "pool_elig_n": 2253,
+      "t_fy": 1213
+    },
+    "2016": {
+      "F_y": "20160630",
+      "be_missing_or_nonfinite_excluded_n": 68,
+      "in_market_total_n": 2871,
+      "member_counts": {
+        "BH": 405,
+        "BL": 376,
+        "BMP": 456,
+        "SH": 337,
+        "SL": 366,
+        "SM": 534
+      },
+      "pool_elig_n": 2474,
+      "t_fy": 1458
+    },
+    "2017": {
+      "F_y": "20170630",
+      "be_missing_or_nonfinite_excluded_n": 91,
+      "in_market_total_n": 3282,
+      "member_counts": {
+        "BH": 524,
+        "BL": 337,
+        "BMP": 580,
+        "SH": 341,
+        "SL": 528,
+        "SM": 572
+      },
+      "pool_elig_n": 2882,
+      "t_fy": 1701
+    },
+    "2018": {
+      "F_y": "20180629",
+      "be_missing_or_nonfinite_excluded_n": 92,
+      "in_market_total_n": 3533,
+      "member_counts": {
+        "BH": 513,
+        "BL": 495,
+        "BMP": 575,
+        "SH": 437,
+        "SL": 455,
+        "SM": 691
+      },
+      "pool_elig_n": 3166,
+      "t_fy": 1945
+    },
+    "2019": {
+      "F_y": "20190628",
+      "be_missing_or_nonfinite_excluded_n": 95,
+      "in_market_total_n": 3633,
+      "member_counts": {
+        "BH": 592,
+        "BL": 506,
+        "BMP": 597,
+        "SH": 425,
+        "SL": 511,
+        "SM": 759
+      },
+      "pool_elig_n": 3390,
+      "t_fy": 2187
+    },
+    "2020": {
+      "F_y": "20200630",
+      "be_missing_or_nonfinite_excluded_n": 104,
+      "in_market_total_n": 3877,
+      "member_counts": {
+        "BH": 524,
+        "BL": 682,
+        "BMP": 566,
+        "SH": 539,
+        "SL": 381,
+        "SM": 852
+      },
+      "pool_elig_n": 3544,
+      "t_fy": 2430
+    },
+    "2021": {
+      "F_y": "20210630",
+      "be_missing_or_nonfinite_excluded_n": 74,
+      "in_market_total_n": 4374,
+      "member_counts": {
+        "BH": 581,
+        "BL": 800,
+        "BMP": 671,
+        "SH": 651,
+        "SL": 432,
+        "SM": 970
+      },
+      "pool_elig_n": 4105,
+      "t_fy": 2674
+    }
+  },
+  "m_t_input_for_ff_is_not_used": "FF3 uses raw close/preclose returns per #404 (close/preclose-1 on trading, suspended r=0); m_t only enters factor qfq panel",
+  "n_days_series": 2799,
+  "rf_diagnostics": {
+    "rf_fallback_zero_days_n": 0,
+    "rf_locf_used_days_n": 7
+  },
+  "series_end": "20211231",
+  "series_parquet": "/Users/noasasme/.pi-desktop/scratch/7b19f8bb-3a39-4729-9f83-c058762e8bcf/staging-413-full/ff3_formal/ff3_classic_bm_v1_series.parquet",
+  "series_parquet_sha256": "sha256:965648c54fb3a1d8ecbf335a15931bef87186f75683160e3bcdf1153bbc1763a",
+  "series_start": "20100701"
+}
