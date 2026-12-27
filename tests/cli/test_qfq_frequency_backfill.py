@@ -39,6 +39,7 @@ from tests.cli.qfq_workbench import (
     NoCallAdapter,
     days_from,
     minute60_payload,
+    minute60_qfq_payload,
     qfq_payload,
     run_backfill,
     weekly_payload,
@@ -218,6 +219,35 @@ def test_validate_minute60_rejects_partial_day_duplicate_and_wrong_fields():
     assert wrong_flag["ok"] is False
     assert wrong_flag["error_kind"] == "invalid_response"
     assert any("adjustflag" in error for error in wrong_flag["errors"])
+
+
+def test_validate_minute60_qfq_accepts_mixed_adjustflag_2_and_3():
+    # #451（2026-12-27 生产实测 688808）：qfq 请求逐行允许上游返回 2/3，原样保留
+    payload = minute60_qfq_payload(
+        "688808", ["2026-01-05", "2026-01-06"],
+        unadjusted_days=["2026-01-05"],
+    )
+    result = validate_qfq_payload(
+        stock_code="688808", start=MINUTE60_START, end=END, source="baostock",
+        fields=payload["fields"], raw_rows=payload["raw_rows"],
+        mapped_rows=payload["rows"], pages=payload["pages"], frequency="60",
+        adjustflag=2, value_origin="upstream_qfq",
+    )
+    assert result["ok"] is True, result["errors"]
+    flags = {(r["trade_date"], r["adjustflag"]) for r in result["rows"]}
+    assert flags == {("20260105", 3), ("20260106", 2)}
+
+    other_raw = [list(row) for row in payload["raw_rows"]]
+    other_raw[0][-1] = "1"  # 1=后复权：不在 2/3 允许集
+    other = validate_qfq_payload(
+        stock_code="688808", start=MINUTE60_START, end=END, source="baostock",
+        fields=payload["fields"], raw_rows=other_raw,
+        mapped_rows=payload["rows"], pages=payload["pages"], frequency="60",
+        adjustflag=2, value_origin="upstream_qfq",
+    )
+    assert other["ok"] is False
+    assert other["error_kind"] == "invalid_response"
+    assert any("adjustflag" in error for error in other["errors"])
 
 
 def test_validate_minute60_multi_page_requires_page_proof():

@@ -204,6 +204,7 @@ qstock-scheduler coverage --start 20260101 --end 20261221 --adj qfq \
 - 停牌日：上游存在**双形态**——**0 行**（#372 `300245` `20260428`、`600187` `20260430`，日线 `tradestatus=0`；上游 60 分钟无行）或**返回 bar**（如 #346 P8 4 根全 0 行 OHLC=0、volume=0、amount=0、另见 0.5 价零量 bar）。返回的 bar 原样落库、不过滤、不臆造；0 行则无行、不补造。完整性判据=有 bar 交易日 4 根标准收盘时刻 + 响应/分页完整性 + 逐票提交台账；0 行停牌日经日线 `tradestatus=0` 确认后不计缺口并单列 `suspended_no_row_days`。注意这与日线 `query_daily_qfq` 的查询层「停牌占位行」不是同一概念（后者是查询层补行、本条说的是上游原始返回有无行）。
 - `stock_minute60_qfq`（#451 与日线同构：上游 `adjustflag=2` 初始化 + 事件重锚）：
   - 初始化：上游 `frequency="60"`、`adjustflag="2"` 的完整单票响应整窗写入；`value_origin='upstream_qfq'`、`adjustflag=2`、`qfq_anchor_date` = 窗口内最后一个交易日、`adjustment_status=NULL`、`source` 继承请求来源（当前 `baostock`）；`preclose` 恒 NULL；`volume/amount` 原样。2026-12-26 只读探针（2 票 × 15 日）：15:00 bar close 与 `stock_daily_qfq.close` 精确一致，与「不复权 × 日线因子」同水平。
+  - **逐行 adjustflag 2/3 混合（2026-12-27 #451 拍板）**：qfq 请求（`adjustflag="2"`）响应逐行允许上游返回 2 或 3 并原样落库（不改写为 2）；raw 请求（`adjustflag="3"`）仍严格要求 3。生产实测 688808（上市首日 4 根 bar 返回 3、其后 660 根返回 2，与日线 qfq 该票 20260424 行 `adjustflag=3` 一致），单票经 `qfq-refresh --frequency 60 --code 688808` 补抓。
   - 前向事件：共用 `stock_qfq_event`（`ON CONFLICT (stock_code, ex_date) DO NOTHING` 保留日线既有因子行，不修改日线）；`f_T = fore_prev / fore_cur`，只缩放 `trade_date < T` 的 bar，`value_origin='local_reanchor'`。**水位只看 `stock_minute60_qfq.qfq_anchor_date`**，绝不以共享事件行存在为判据。
   - 依赖边界：只依赖 `stock_minute60_raw` 与 `stock_qfq_event`，**不读写日线价格表**；日线 pending/混合隔离不再阻断分钟 qfq（#451 解除 58 只混合票与 `688121` 的连带阻断）。
   - 事件重锚失败：在分钟线表整票标 `adjustment_status='reanchor_pending'` 并停止该票后续事件处理（重试全部成功后清除）；不写日线。

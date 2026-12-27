@@ -6,7 +6,8 @@
 （`replace_minute60_qfq_rows`），与日线同构（#451 推翻 ADR 0030 §2 的本地比值口径）：
 
 - 初始化来源：上游 `frequency="60"`、`adjustflag="2"` 的完整单票响应 →
-  `value_origin='upstream_qfq'`、`adjustflag=2`、`qfq_anchor_date` = 窗口内最后
+  `value_origin='upstream_qfq'`、逐行 `adjustflag` 原样（2026-12-27 拍板允许
+  2/3 混合，如 688808 上市首日）、`qfq_anchor_date` = 窗口内最后
   交易日（日期粒度）、`adjustment_status=NULL`；`source` 逐行继承原始请求来源
   （当前 `baostock`）。不再按日线比值本地乘算，也不依赖 `stock_daily_raw` /
   `stock_daily_qfq`。

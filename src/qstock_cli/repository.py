@@ -172,9 +172,10 @@ def replace_minute60_qfq_rows(
     """在调用方事务内替换单票 [start,end] 60 分钟 qfq 读模型行；不提交。
 
     #451 口径：60 分钟 qfq 与日线同构，由上游 frequency=60、adjustflag=2 的完整
-    响应初始化（value_origin='upstream_qfq'、adjustflag=2、qfq_anchor_date=anchor、
-    adjustment_status=NULL）；之后前向事件由 minute60_qfq.sync_minute60_events
-    本地重锚（local_reanchor）。窗口整窗删除后重插，旧口径派生行随之替换。
+    响应初始化（value_origin='upstream_qfq'、逐行 adjustflag 原样——2026-12-27 起
+    允许 2/3 混合、qfq_anchor_date=anchor、adjustment_status=NULL）；之后前向事件由
+    minute60_qfq.sync_minute60_events 本地重锚（local_reanchor）。窗口整窗删除后重插，
+    旧口径派生行随之替换。
     """
     values = [
         [

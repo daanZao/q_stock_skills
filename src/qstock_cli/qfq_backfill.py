@@ -416,6 +416,13 @@ def validate_qfq_payload(
     expected_adjustflag = (
         config.adjustflag if adjustflag is None else int(adjustflag)
     )
+    # #451（2026-12-27 生产实测 688808）：上游对 adjustflag=2（前复权）请求会逐行
+    # 返回 2/3 混合 flag——688808 上市首日 4 根 bar 返回 3（不复权值），其后 660 根
+    # 返回 2，与该票日线 qfq 既有落库形态一致。qfq 口径（期望 2）逐行接受 2 或 3 并
+    # 原样落库（不把 3 改写为 2）；raw 口径（期望 3）仍严格要求 3。
+    allowed_adjustflags = (
+        (2, 3) if expected_adjustflag == 2 else (expected_adjustflag,)
+    )
     errors: list[str] = []
     expected_fields = list(config.fields)
     if list(fields) != expected_fields:
@@ -434,10 +441,12 @@ def validate_qfq_payload(
         raw_code = str(item.get("code") or "")
         if raw_code.split(".", 1)[-1] != stock_code:
             errors.append(f"第 {index} 行 code={raw_code!r} 与请求 {stock_code} 不一致")
-        if str(item.get("adjustflag") or "") != str(expected_adjustflag):
+        if str(item.get("adjustflag") or "") not in {
+            str(value) for value in allowed_adjustflags
+        }:
             errors.append(
                 f"第 {index} 行 adjustflag={item.get('adjustflag')!r}"
-                f" != {expected_adjustflag}"
+                f" 不在 {list(allowed_adjustflags)}"
             )
         if minute60:
             bar_time = str(item.get("time") or "")

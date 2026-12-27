@@ -191,6 +191,32 @@ def test_minute60_qfq_init_from_upstream_adjustflag2(pg_test, tmp_path):
     ) == [("60", 8)]
 
 
+def test_minute60_qfq_init_keeps_mixed_adjustflag_3_rows(pg_test, tmp_path):
+    # #451（2026-12-27 生产实测 688808）：qfq 请求响应逐行混合 2/3 时原样落库
+    code = "688808"
+    raw_payload = minute60_payload(code, ["2026-01-05", "2026-01-06"])
+    qfq_payload = minute60_qfq_payload(
+        code, ["2026-01-05", "2026-01-06"],
+        unadjusted_days=["2026-01-05"],
+        close="12.5",
+    )
+    adapter = FakeQfqAdapter(
+        minute60_responses={code: raw_payload},
+        minute60_qfq_responses={code: qfq_payload},
+    )
+    result = run_backfill(
+        tmp_path / "mixed", adapter, codes=(code,), frequency="60", end=END,
+    )
+    assert result["status"] == "ok", result
+    assert result["summary"]["minute60_qfq"]["rows"] == 8
+    rows = _minute60_qfq_rows(pg_test, code)
+    assert {(row[0], row[9]) for row in rows} == {
+        ("20260105", 3), ("20260106", 2),
+    }
+    assert all(row[11] == "upstream_qfq" for row in rows)
+    assert all(row[5] == _quant("12.5") for row in rows)
+
+
 # ------------------------------------------------------------------ 事件重锚边界
 
 

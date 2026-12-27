@@ -177,12 +177,19 @@ def minute60_payload(
     }
 
 
-def minute60_qfq_from_raw(payload: dict) -> dict:
-    """把 60 分钟 raw 载荷改写成上游 qfq 形态（仅 adjustflag→2；#451 测试辅助）。"""
+def minute60_qfq_from_raw(payload: dict, *, unadjusted_days=()) -> dict:
+    """把 60 分钟 raw 载荷改写成上游 qfq 形态（默认 adjustflag→2；#451 测试辅助）。
+
+    `unadjusted_days` 指定仍保留 adjustflag=3 的日期（如上市首日混合 flag，
+    2026-12-27 生产实测 688808）。
+    """
     fields = list(payload["fields"])
     idx = fields.index("adjustflag")
+    keep3 = {str(day).replace("-", "") for day in unadjusted_days}
     raw_rows = [
-        list(row[:idx]) + ["2"] + list(row[idx + 1:])
+        list(row[:idx])
+        + ["3" if str(row[0]).replace("-", "") in keep3 else "2"]
+        + list(row[idx + 1:])
         for row in payload["raw_rows"]
     ]
     return {
@@ -193,9 +200,14 @@ def minute60_qfq_from_raw(payload: dict) -> dict:
     }
 
 
-def minute60_qfq_payload(code: str, days: list[str], **kwargs) -> dict:
-    """60 分钟上游前复权载荷（#451：adjustflag=2）。"""
-    return minute60_qfq_from_raw(minute60_payload(code, days, **kwargs))
+def minute60_qfq_payload(
+    code: str, days: list[str], *, unadjusted_days=(), **kwargs
+) -> dict:
+    """60 分钟上游前复权载荷（#451：逐行 adjustflag 2/3 混合允许）。"""
+    return minute60_qfq_from_raw(
+        minute60_payload(code, days, **kwargs),
+        unadjusted_days=unadjusted_days,
+    )
 
 
 def weekly_raw_row(code: str, day: str, close: str = "10.1234567891") -> list[str]:
