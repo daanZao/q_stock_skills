@@ -191,12 +191,13 @@ def load_staging_panel_to_npz(
     *,
     allow_partial_for_test: bool = False,
     price_common_anchor_date: str = "20211231",
+    extra_raw_fill_manifest: Path | None = None,
 ) -> dict[str, Any]:
     """Streaming row-by-row assembly into preallocated numpy arrays (low peak memory).
 
     Verifies SHA256 of every included raw/adj/daily_basic shard. Formal mode refuses any
-    missing shard among target trading_days. Partial test mode writes only with
-    partial_test_mode=True metadata so formal FF3/analysis scripts refuse it.
+    missing shard among target trading_days unless explicitly supplied via extra_raw_fill_manifest
+    (only used on days absent from verified baostock raw, with per-day source recorded in meta).
     """
     import json
     from staging_common import sha256_file
@@ -222,20 +223,29 @@ def load_staging_panel_to_npz(
             if p.exists() and sha256_file(p) == rec["sha256"]:
                 present_raw_days.add(d)
 
+    raw_rec_map: dict[str, tuple[Path, dict]] = {d: (mp_raw, m_raw["shards"][f"raw_daily_{d}"]) for d in present_raw_days}
+    fill_days_used_set: set[str] = set()
+    m_fill_mp = Path(extra_raw_fill_manifest) if extra_raw_fill_manifest is not None else None
+    if m_fill_mp is not None:
+        m_fill = json.loads(m_fill_mp.read_text(encoding="utf-8"))
+        for k, rec in m_fill["shards"].items():
+            if k.startswith("raw_daily_"):
+                d = k[len("raw_daily_"):]
+                assert int(d) < 20220104, f"fill manifest Holdout date {d}"
+                p = rec_path(m_fill_mp, rec)
+                if d not in raw_rec_map and p.exists() and sha256_file(p) == rec["sha256"]:
+                    raw_rec_map[d] = (m_fill_mp, rec)
+                    fill_days_used_set.add(d)
+
     if not allow_partial_for_test:
-        miss_r = [d for d in trading_days if d not in present_raw_days]
+        miss_r = [d for d in trading_days if d not in raw_rec_map]
         miss_a = [d for d in trading_days if f"adj_factor_{d}" not in m_adj["shards"]]
         miss_db = [d for d in trading_days if f"daily_basic_{d}" not in m_db["shards"]]
         if miss_r or miss_a or miss_db:
             raise RuntimeError(f"staging incomplete: missing raw {len(miss_r)} adj {len(miss_a)} daily_basic {len(miss_db)}")
-    # Hash verify adj and daily_basic once upfront (only included days in partial mode)
-    days_used = [d for d in trading_days if (d in present_raw_days or allow_partial_for_test and d in present_raw_days)] if allow_partial_for_test else list(trading_days)
-    # In partial test mode, restrict to contiguous prefix of raw available days so date axis is consecutive trading days
+    days_used = list(trading_days) if not allow_partial_for_test else []
     if allow_partial_for_test:
-        days_used = [d for d in trading_days if d in present_raw_days]
-        # Keep contiguous prefix from trading_days[0] for clean time-series rolling windows
         prefix = []
-        tset = set(trading_days)
         for d in trading_days:
             if d in present_raw_days:
                 prefix.append(d)
@@ -247,8 +257,8 @@ def load_staging_panel_to_npz(
     # First pass to discover codes6 set from raw rows (cheap code column only)
     codes_set = set()
     for d in days_used:
-        rec = m_raw["shards"][f"raw_daily_{d}"]
-        t = pq.read_table(str(rec_path(mp_raw, rec)), columns=["code"])
+        mp_r_d, rec = raw_rec_map[d]
+        t = pq.read_table(str(rec_path(mp_r_d, rec)), columns=["code"])
         for c in t.column("code").to_pylist():
             if c and is_hs_a_bs_code(c):
                 codes_set.add(c[-6:])
@@ -270,8 +280,8 @@ def load_staging_panel_to_npz(
 
     adj_fields = ["ts_code", "adj_factor"]
     for t, d in enumerate(days_used):
-        rec_r = m_raw["shards"][f"raw_daily_{d}"]
-        dct = pq.read_table(str(rec_path(mp_raw, rec_r))).to_pydict()
+        mp_r_d, rec_r = raw_rec_map[d]
+        dct = pq.read_table(str(rec_path(mp_r_d, rec_r))).to_pydict()
         codes_col = dct["code"]
         def col_or_none(name):
             return dct.get(name) or [None] * len(codes_col)
@@ -366,6 +376,7 @@ def load_staging_panel_to_npz(
             list_dates[j] = str(r.get("ipoDate") or "")[:10].replace("-", "")
             delist_dates[j] = str(r.get("outDate") or "")[:10].replace("-", "")
 
+    fill_used_sorted = sorted(d for d in fill_days_used_set if d in set(days_used))
     meta = {
         "adj_alias_filled_cells": adj_alias_filled_cells,
         "adj_locf_cells": adj_locf_cells,
@@ -374,6 +385,13 @@ def load_staging_panel_to_npz(
         "n_codes": N,
         "price_common_anchor_date_actual": days_used[a_t],
         "code_change_disclosure": CODE_CHANGE_DISCLOSURE,
+        "raw_source_day_counts": {
+            "baostock_raw_daily": T - len(fill_used_sorted),
+            "tushare_daily_fill": len(fill_used_sorted),
+        },
+        "tushare_daily_fill_min_max_dates": [fill_used_sorted[0], fill_used_sorted[-1]] if fill_used_sorted else None,
+        "extra_raw_fill_manifest_sha256": sha256_file(m_fill_mp) if m_fill_mp is not None else None,
+        "tushare_fill_st_source": "tushare_namechange_intervals_validated_0_over_60222_mismatch" if fill_used_sorted else None,
     }
     out = {
         "dates": np.array(days_used, dtype="U8"), "codes6": np.array(codes6, dtype="U6"),

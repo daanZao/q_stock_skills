@@ -1,0 +1,151 @@
+{
+  "artifact_name": "research413_formal_full_input_snapshot_191_nonholdout",
+  "binding_payload": {
+    "alpha191_decision_json_sha256": "sha256:224ab6745702a149cd6285c896d821d32877994127b2852e979a62117ea44830",
+    "baostock_sorted_shard_set_root_sha256": "sha256:44e0ee52197eca68e247549c520a31a7283e01e26a4c41462671046be9bda4f5",
+    "formula_set_hash": "sha256:9c7ff72b8d09c61914092e32750ae2f732138dbcc35fbf0cd5519a8b9eae9682",
+    "formula_version": "gtja191_v1",
+    "local_pg_qfq_nonholdout_manifest_sha256": "sha256:ec50b1752d9fcc77c870f0ad268a4b61d4db76627a714ce433e992b5b26d86aa",
+    "local_pg_qfq_nonholdout_parquet_sha256": "sha256:39ddb98f626affbaeee76263c60c6873fbf22e5b4526a3c8277c36be0b25d7ca",
+    "m_t_choice": "M_A_tushare_adj_factor_daily_user_approved",
+    "op_semantics_version": "ops_v1",
+    "price_common_anchor_date": "20211231",
+    "prior_constituents": {
+      "ch3_pre2022_csv_sha256": "sha256:1dd62447216955851f46f8cef239ed43f40bc9142aecba477ad53b3244191fa7",
+      "industry_matrix_spec": "X_industry_39cols_sw_level1_per_404",
+      "m_t_choice": "M_A_tushare_adj_factor_daily",
+      "rf_merged_parquet_sha256": "09579415816afb0f64e1e073fd4731780ea9fcc524544f75399164ab1cd0d3df",
+      "stock_basic_snapshot_parquet_sha256": "sha256:ee86037340b63e99768aea67cba4b6f0835e9d5516647e741663094bf912c0f7",
+      "submanifest_sha256s": {
+        "local_pg": "sha256:cd1396915d223e01cae823c5c2675c4d1b299689aea45c46170143800fd8b816",
+        "rf_chinabond_1y": "sha256:7c829dbd3361b52699cf29ca6445d3dd886dd9dd6dfe36914acab35e2925a1ae",
+        "tushare_adj_factor": "sha256:45a64a22288e4a345db7685d44cdc51e50ae414ced6c5ce27658e648fa44d21a",
+        "tushare_balancesheet": "sha256:1dee81d62e41178f6b14e55f8436311d492285fdcc761d82041be873d65e4635",
+        "tushare_daily_basic": "sha256:919d045968710246a5a528020f9419d6c7376945ab20c0c7e7d55015c846780d"
+      }
+    },
+    "prior_extra_files_sha256": {
+      "ch3_pre2022_csv": "sha256:1dd62447216955851f46f8cef239ed43f40bc9142aecba477ad53b3244191fa7",
+      "rf_merged_parquet": "sha256:09579415816afb0f64e1e073fd4731780ea9fcc524544f75399164ab1cd0d3df",
+      "stock_basic_snapshot_parquet": "sha256:ee86037340b63e99768aea67cba4b6f0835e9d5516647e741663094bf912c0f7"
+    },
+    "prior_partial_input_data_version": "sha256:0f6f66249fec2b0088eafdee8c216b3af9a40661b95165e13d42ff6f89a545a2",
+    "prior_partial_manifest_file_sha256": "sha256:66179a4ad71ca6d3721defa749a346f88ef7140dfa0bbf2360d504d85fb9f5ba",
+    "raw_source_mix": {
+      "baostock_raw_daily_days": 2632,
+      "tushare_daily_fill_days": 168,
+      "tushare_fill_dates_min_max": [
+        "20210427",
+        "20211231"
+      ],
+      "user_decision_note": "User 2026-12-27: unadjusted daily available from Tushare/fuyao, do not run slow baostock for tail; Tushare daily tail + namechange isST used for uncovered 168 days after 0-diff parity audit on overlap days."
+    },
+    "residual_matrix": "X_industry_39cols",
+    "schema_version": 1,
+    "scope_status": "FORMAL_FULL_191_NONHOLDOUT_COMPLETE_20100630_20211231",
+    "tushare_fill_parity_audit_sha256": "sha256:4d033a7340cbe59f0664bd54f8ff3d1440e33ed4ca309d55f3ceb85ace65ba22",
+    "tushare_fill_sorted_shard_set_root_sha256": "sha256:05823a99d9f53d64d2ca26a894ca2c1a41d87446616399d7ef5a66c43081e81b",
+    "tushare_namechange_manifest_sha256": "sha256:12a57482e0efa22dc2c607a0d0ba8d0027e49a253a2b2709d26c360ee7bd7353"
+  },
+  "created_at": "2026-12-27T10:02:55.810+08:00",
+  "holdout_guard": {
+    "holdout_rows_in_panel": 0,
+    "holdout_start": "2022-01-04",
+    "max_trade_date_used": "20211231",
+    "pg_business_write_rows": 0,
+    "pg_ddl_count": 0
+  },
+  "input_data_version": "sha256:e6eaad2e69cbda85508a26efe78ed2e0c30310854793eaa3fa0d35d734261419",
+  "panel_npz": {
+    "codes6_n": 4683,
+    "max_date": "20211231",
+    "min_date": "20100630",
+    "panel_meta": {
+      "adj_alias_filled_cells": 7129,
+      "adj_locf_cells": 76657,
+      "code_change_disclosure": "Columns are keyed by historical 6-digit code appearing in baostock raw rows; no synthetic stitching across code changes. Tushare adj_factor missing on 3 legacy codes falls back to explicit #411 successor code mapping.",
+      "extra_raw_fill_manifest_sha256": "sha256:8f39846f2b74199643db10b26393c1e9b4a8a8284bedc06fc378fdb2b99c5636",
+      "n_codes": 4683,
+      "partial_test_mode": false,
+      "price_common_anchor_date_actual": "20211231",
+      "raw_source_day_counts": {
+        "baostock_raw_daily": 2632,
+        "tushare_daily_fill": 168
+      },
+      "trading_days_count": 2800,
+      "tushare_daily_fill_min_max_dates": [
+        "20210427",
+        "20211231"
+      ],
+      "tushare_fill_st_source": "tushare_namechange_intervals_validated_0_over_60222_mismatch"
+    },
+    "path": "/Users/noasasme/.pi-desktop/scratch/7b19f8bb-3a39-4729-9f83-c058762e8bcf/staging-413-full/panel_full.npz",
+    "sha256": "sha256:7af8c62ab47a0067c8c18ddca7204d2af98cd076cb019c43397a495449ed6914",
+    "trading_days": 2800
+  },
+  "prior_extra_files_recheck": {
+    "ch3_pre2022_csv": {
+      "actual": "sha256:1dd62447216955851f46f8cef239ed43f40bc9142aecba477ad53b3244191fa7",
+      "expected": "sha256:1dd62447216955851f46f8cef239ed43f40bc9142aecba477ad53b3244191fa7",
+      "match": true
+    },
+    "rf_merged_parquet": {
+      "actual": "sha256:09579415816afb0f64e1e073fd4731780ea9fcc524544f75399164ab1cd0d3df",
+      "expected": "sha256:09579415816afb0f64e1e073fd4731780ea9fcc524544f75399164ab1cd0d3df",
+      "match": true
+    },
+    "stock_basic_snapshot_parquet": {
+      "actual": "sha256:ee86037340b63e99768aea67cba4b6f0835e9d5516647e741663094bf912c0f7",
+      "expected": "sha256:ee86037340b63e99768aea67cba4b6f0835e9d5516647e741663094bf912c0f7",
+      "match": true
+    }
+  },
+  "prior_store_manifest_recheck": {
+    "local_pg": {
+      "actual": "sha256:cd1396915d223e01cae823c5c2675c4d1b299689aea45c46170143800fd8b816",
+      "expected": "sha256:cd1396915d223e01cae823c5c2675c4d1b299689aea45c46170143800fd8b816",
+      "match": true
+    },
+    "rf_chinabond_1y": {
+      "actual": "sha256:7c829dbd3361b52699cf29ca6445d3dd886dd9dd6dfe36914acab35e2925a1ae",
+      "expected": "sha256:7c829dbd3361b52699cf29ca6445d3dd886dd9dd6dfe36914acab35e2925a1ae",
+      "match": true
+    },
+    "tushare_adj_factor": {
+      "actual": "sha256:45a64a22288e4a345db7685d44cdc51e50ae414ced6c5ce27658e648fa44d21a",
+      "expected": "sha256:45a64a22288e4a345db7685d44cdc51e50ae414ced6c5ce27658e648fa44d21a",
+      "match": true
+    },
+    "tushare_balancesheet": {
+      "actual": "sha256:1dee81d62e41178f6b14e55f8436311d492285fdcc761d82041be873d65e4635",
+      "expected": "sha256:1dee81d62e41178f6b14e55f8436311d492285fdcc761d82041be873d65e4635",
+      "match": true
+    },
+    "tushare_daily_basic": {
+      "actual": "sha256:919d045968710246a5a528020f9419d6c7376945ab20c0c7e7d55015c846780d",
+      "expected": "sha256:919d045968710246a5a528020f9419d6c7376945ab20c0c7e7d55015c846780d",
+      "match": true
+    }
+  },
+  "raw_shard_sha256_audit": {
+    "bad_sha256_count": 0,
+    "baostock_missing_dates_min_max": [
+      "20210427",
+      "20211231"
+    ],
+    "baostock_raw_manifest_file_sha256": "sha256:780e5e7c30340b8709fbcf6298ed324cbe81ace96afd88910545572548261823",
+    "baostock_sorted_shard_set_root_sha256": "sha256:44e0ee52197eca68e247549c520a31a7283e01e26a4c41462671046be9bda4f5",
+    "baostock_verified_shards_sha256_ok": 2632,
+    "pg_connections_in_this_verification": 0,
+    "target_days": 2800,
+    "tushare_fill_manifest_file_sha256": "sha256:8f39846f2b74199643db10b26393c1e9b4a8a8284bedc06fc378fdb2b99c5636",
+    "tushare_fill_sorted_shard_set_root_sha256": "sha256:05823a99d9f53d64d2ca26a894ca2c1a41d87446616399d7ef5a66c43081e81b",
+    "tushare_fill_verified_shards_sha256_ok_for_uncovered_days": 168,
+    "uncovered_dates_first10": [],
+    "uncovered_days_count": 0,
+    "upstream_requests_in_this_verification": 0,
+    "verify_elapsed_seconds": 0.69
+  },
+  "schema_version": 1,
+  "scope_status": "FORMAL_FULL_191_NONHOLDOUT_COMPLETE_20100630_20211231"
+}

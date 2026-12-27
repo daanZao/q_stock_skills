@@ -1,0 +1,75 @@
+{
+  "created_at": "2026-12-27T10:01:36.830+08:00",
+  "elapsed_seconds": 147.12,
+  "namechange_parquet_sha256": "sha256:d6a789bc4ab3b3d7cb67319e2664e29f10bf2a733f36c2b3817ad14da670ab81",
+  "overlap_parity_summary": {
+    "amount_rel_diff_p99": 7.998865702781499e-08,
+    "is_st_mismatch_total_on_tr1_common": 0,
+    "max_abs_price_diff_observed": 0.0,
+    "overlap_days_tested": 8,
+    "price_cells_mismatch_gt_1e_6_total": 0.0,
+    "tr1_symmetric_difference_cells_total": 0,
+    "volume_rel_diff_p99": 0.0
+  },
+  "per_day": [
+    {
+      "common_tr1_n": 2326,
+      "date": "20150612",
+      "is_st_mismatch_n": 0,
+      "max_abs_price_diff": 0.0,
+      "tr1_sym_diff_n": 0
+    },
+    {
+      "common_tr1_n": 2549,
+      "date": "20160104",
+      "is_st_mismatch_n": 0,
+      "max_abs_price_diff": 0.0,
+      "tr1_sym_diff_n": 0
+    },
+    {
+      "common_tr1_n": 3389,
+      "date": "20180725",
+      "is_st_mismatch_n": 0,
+      "max_abs_price_diff": 0.0,
+      "tr1_sym_diff_n": 0
+    },
+    {
+      "common_tr1_n": 3672,
+      "date": "20190930",
+      "is_st_mismatch_n": 0,
+      "max_abs_price_diff": 0.0,
+      "tr1_sym_diff_n": 0
+    },
+    {
+      "common_tr1_n": 3941,
+      "date": "20200824",
+      "is_st_mismatch_n": 0,
+      "max_abs_price_diff": 0.0,
+      "tr1_sym_diff_n": 0
+    },
+    {
+      "common_tr1_n": 4122,
+      "date": "20210105",
+      "is_st_mismatch_n": 0,
+      "max_abs_price_diff": 0.0,
+      "tr1_sym_diff_n": 0
+    },
+    {
+      "common_tr1_n": 4258,
+      "date": "20210426",
+      "is_st_mismatch_n": 0,
+      "max_abs_price_diff": 0.0,
+      "tr1_sym_diff_n": 0
+    },
+    {
+      "common_tr1_n": 4118,
+      "date": "20201231",
+      "is_st_mismatch_n": 0,
+      "max_abs_price_diff": 0.0,
+      "tr1_sym_diff_n": 0
+    }
+  ],
+  "tushare_daily_tail_days_staged": 168,
+  "tushare_fill_manifest_sha256": "sha256:8f39846f2b74199643db10b26393c1e9b4a8a8284bedc06fc378fdb2b99c5636",
+  "tushare_requests_this_script_total": 176
+}

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Build #413 formal full non-Holdout panel.npz and FULL INPUT_SNAPSHOT_MANIFEST.
 
-0 upstream requests; PG 0 connections (calendar derived from frozen 2,800 daily_basic/adj_factor shard keys).
+0 upstream requests; PG 0 connections (calendar derived from frozen 2,800 adj_factor shard keys).
 Verifies prior store manifests/extra files unchanged since INPUT_SNAPSHOT_MANIFEST.json (0f6f...),
-verifies all 2,800 baostock raw shards by SHA256, builds panel with price_common_anchor_date=20211231,
-partial_test_mode=False, and writes formal input_data_version binding every constituent.
+verifies baostock raw shards + explicit optional Tushare fill shards by SHA256, builds panel with
+price_common_anchor_date=20211231, partial_test_mode=False, and binds all constituent hashes into
+formal input_data_version.
 """
 from __future__ import annotations
 
@@ -34,16 +35,16 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--staging-root", required=True)
     ap.add_argument("--decision-json", required=True)
+    ap.add_argument("--tushare-fill-manifest", default=None)
     ap.add_argument("--verify-raw-only", action="store_true")
     ap.add_argument("--out-npz", default=None)
-    ap.add_argument("--manifest-out", default=None, help="Optional repo path to also write formal manifest JSON")
+    ap.add_argument("--manifest-out", default=None)
     args = ap.parse_args()
 
     R = Path(args.staging_root)
     prior_mp = R / "INPUT_SNAPSHOT_MANIFEST.json"
     prior = json.loads(prior_mp.read_text(encoding="utf-8"))
 
-    # 1. Re-verify all prior store manifests and extra files unchanged
     store_checks = {}
     for name, info in prior["stores"].items():
         cur_h = sha256_file(Path(info["manifest_path"]))
@@ -55,47 +56,61 @@ def main() -> int:
     assert all(v["match"] for v in store_checks.values()), f"store manifest drift: {store_checks}"
     assert all(v["match"] for v in extra_checks.values()), f"extra file drift: {extra_checks}"
 
-    # 2. Trading days from frozen tushare_adj_factor manifest (2800 days, all < Holdout)
     m_adj = json.loads((R / "tushare_adj_factor" / "manifest.json").read_text(encoding="utf-8"))
-    days = sorted(k[len("adj_factor_"):] for k in m_adj["shards"] if k.startswith("adj_factor_") and len(k) == len("adj_factor_") + 8)
+    days = sorted(k[11:] for k in m_adj["shards"] if k.startswith("adj_factor_") and len(k) == 19)
     assert len(days) == 2800, f"expected 2800 trading days, got {len(days)}"
     assert days[0] == "20100630" and days[-1] == "20211231"
     assert all(d < HOLDOUT_START_YMD for d in days)
 
-    # 3. Verify raw shards SHA256 independently
     t0 = time.monotonic()
     raw_mp = R / "baostock_raw_daily" / "manifest.json"
     m_raw = json.loads(raw_mp.read_text(encoding="utf-8"))
-    missing = []
+    bs_missing = []
     bad_hash = []
-    day_to_sha = {}
+    bs_day_to_sha = {}
     for d in days:
-        k = f"raw_daily_{d}"
-        rec = m_raw["shards"].get(k)
-        if not rec:
-            missing.append(d)
-            continue
-        fp = raw_mp.parent / rec["file"]
-        if not fp.exists():
-            missing.append(d)
+        rec = m_raw["shards"].get(f"raw_daily_{d}")
+        fp = raw_mp.parent / rec["file"] if rec else None
+        if not rec or not fp.exists():
+            bs_missing.append(d)
             continue
         actual_h = sha256_file(fp)
         exp_hex = str(rec["sha256"]).replace("sha256:", "")
         if actual_h.replace("sha256:", "") != exp_hex:
             bad_hash.append(d)
             continue
-        day_to_sha[d] = f"sha256:{exp_hex}"
+        bs_day_to_sha[d] = f"sha256:{exp_hex}"
 
-    raw_root_hash = canonical_sha256([{"day": d, "sha256": day_to_sha[d]} for d in sorted(day_to_sha)])
+    fill_mp = Path(args.tushare_fill_manifest) if args.tushare_fill_manifest else None
+    fill_day_to_sha = {}
+    if fill_mp is not None:
+        m_fill = json.loads(fill_mp.read_text(encoding="utf-8"))
+        for d in bs_missing:  # only fill days genuinely missing from verified baostock
+            rec = m_fill["shards"].get(f"raw_daily_{d}")
+            fp = fill_mp.parent / rec["file"] if rec else None
+            if rec and fp.exists():
+                actual_h = sha256_file(fp)
+                exp_hex = str(rec["sha256"]).replace("sha256:", "")
+                if actual_h.replace("sha256:", "") == exp_hex:
+                    fill_day_to_sha[d] = f"sha256:{exp_hex}"
+                else:
+                    bad_hash.append(d)
+
+    uncovered_days = [d for d in days if d not in bs_day_to_sha and d not in fill_day_to_sha]
+    bs_root_hash = canonical_sha256([{"day": d, "sha256": bs_day_to_sha[d]} for d in sorted(bs_day_to_sha)])
+    fill_root_hash = canonical_sha256([{"day": d, "sha256": fill_day_to_sha[d]} for d in sorted(fill_day_to_sha)]) if fill_day_to_sha else None
     raw_summary = {
         "target_days": 2800,
-        "verified_shards_sha256_ok": len(day_to_sha),
-        "missing_count": len(missing),
-        "missing_dates_first10": missing[:10],
+        "baostock_verified_shards_sha256_ok": len(bs_day_to_sha),
+        "tushare_fill_verified_shards_sha256_ok_for_uncovered_days": len(fill_day_to_sha),
+        "uncovered_days_count": len(uncovered_days),
+        "uncovered_dates_first10": uncovered_days[:10],
+        "baostock_missing_dates_min_max": [bs_missing[0], bs_missing[-1]] if bs_missing else None,
         "bad_sha256_count": len(bad_hash),
-        "bad_sha256_dates": bad_hash[:10],
-        "baostock_raw_sorted_shard_set_root_sha256": raw_root_hash,
+        "baostock_sorted_shard_set_root_sha256": bs_root_hash,
+        "tushare_fill_sorted_shard_set_root_sha256": fill_root_hash,
         "baostock_raw_manifest_file_sha256": sha256_file(raw_mp),
+        "tushare_fill_manifest_file_sha256": sha256_file(fill_mp) if fill_mp else None,
         "verify_elapsed_seconds": round(time.monotonic() - t0, 2),
         "upstream_requests_in_this_verification": 0,
         "pg_connections_in_this_verification": 0,
@@ -103,26 +118,35 @@ def main() -> int:
     print(json.dumps({"raw_verify": raw_summary}, ensure_ascii=False), flush=True)
     if args.verify_raw_only:
         atomic_write_json(R / "raw_sha256_verify_latest.json", {"created_at": now_iso(), "raw_verify": raw_summary})
-        return 0 if (not missing and not bad_hash) else 3
+        return 0 if (not uncovered_days and not bad_hash) else 3
 
-    if missing or bad_hash:
-        raise RuntimeError(f"refusing formal panel build: missing={len(missing)} bad_hash={len(bad_hash)}")
+    if uncovered_days or bad_hash:
+        raise RuntimeError(f"refusing formal panel build: uncovered={len(uncovered_days)} bad_hash={len(bad_hash)}")
 
     pg_qfq_mp = R / "local_pg" / "stock_daily_qfq_nonholdout_manifest.json"
     pg_qfq_pq = R / "local_pg" / "stock_daily_qfq_nonholdout_20101222_20211231.parquet"
-    assert pg_qfq_mp.exists() and pg_qfq_pq.exists()
     pg_qfq_mp_hash = sha256_file(pg_qfq_mp)
     pg_qfq_pq_hash = sha256_file(pg_qfq_pq)
 
+    fill_parity_p = fill_mp.parent / "parity_audit.json" if fill_mp else None
+    nc_man_p = R / "tushare_namechange" / "manifest.json"
     binding_payload = {
         "schema_version": 1,
         "scope_status": "FORMAL_FULL_191_NONHOLDOUT_COMPLETE_20100630_20211231",
+        "raw_source_mix": {
+            "baostock_raw_daily_days": len(bs_day_to_sha),
+            "tushare_daily_fill_days": len(fill_day_to_sha),
+            "tushare_fill_dates_min_max": [min(fill_day_to_sha), max(fill_day_to_sha)] if fill_day_to_sha else None,
+            "user_decision_note": "User 2026-12-27: unadjusted daily available from Tushare/fuyao, do not run slow baostock for tail; Tushare daily tail + namechange isST used for uncovered 168 days after 0-diff parity audit on overlap days.",
+        },
         "prior_partial_input_data_version": prior["input_data_version"],
         "prior_partial_manifest_file_sha256": sha256_file(prior_mp),
         "prior_constituents": prior["constituents"],
         "prior_extra_files_sha256": {k: v["sha256"] for k, v in prior["extra_files"].items()},
-        "baostock_raw_sorted_shard_set_root_sha256": raw_root_hash,
-        "baostock_raw_days_verified_sha256": len(day_to_sha),
+        "baostock_sorted_shard_set_root_sha256": bs_root_hash,
+        "tushare_fill_sorted_shard_set_root_sha256": fill_root_hash,
+        "tushare_fill_parity_audit_sha256": sha256_file(fill_parity_p) if (fill_parity_p and fill_parity_p.exists()) else None,
+        "tushare_namechange_manifest_sha256": sha256_file(nc_man_p) if (fill_day_to_sha and nc_man_p.exists()) else None,
         "local_pg_qfq_nonholdout_manifest_sha256": pg_qfq_mp_hash,
         "local_pg_qfq_nonholdout_parquet_sha256": pg_qfq_pq_hash,
         "price_common_anchor_date": "20211231",
@@ -138,8 +162,9 @@ def main() -> int:
     out_npz = Path(args.out_npz) if args.out_npz else R / "panel_full.npz"
     if out_npz.exists():
         out_npz.unlink()
-    meta_ret = load_staging_panel_to_npz(
-        R, days, out_npz, allow_partial_for_test=False, price_common_anchor_date="20211231"
+    load_staging_panel_to_npz(
+        R, days, out_npz, allow_partial_for_test=False, price_common_anchor_date="20211231",
+        extra_raw_fill_manifest=fill_mp,
     )
     z = np.load(str(out_npz), allow_pickle=False)
     pmeta = json.loads(str(z["panel_meta_json"].item()))
@@ -148,6 +173,7 @@ def main() -> int:
     assert max(dates_npz) < HOLDOUT_START_YMD
     assert pmeta.get("partial_test_mode") is False, f"formal panel flagged partial: {pmeta}"
     assert pmeta.get("price_common_anchor_date_actual") == "20211231"
+    assert pmeta.get("raw_source_day_counts", {}).get("tushare_daily_fill") == len(fill_day_to_sha)
     panel_npz_sha = sha256_file(out_npz)
 
     full_manifest = {
@@ -177,11 +203,10 @@ def main() -> int:
             "pg_ddl_count": 0,
         },
     }
-    out_mp_path = R / "INPUT_SNAPSHOT_MANIFEST_FULL.json"
-    atomic_write_json(out_mp_path, full_manifest)
+    atomic_write_json(R / "INPUT_SNAPSHOT_MANIFEST_FULL.json", full_manifest)
     if args.manifest_out:
         atomic_write_json(Path(args.manifest_out), full_manifest)
-    print(json.dumps({"ok": True, "input_data_version": input_data_version, "panel_npz_sha256": panel_npz_sha, "codes6_n": full_manifest["panel_npz"]["codes6_n"], "adj_locf_cells": pmeta.get("adj_locf_cells")}, ensure_ascii=False), flush=True)
+    print(json.dumps({"ok": True, "input_data_version": input_data_version, "panel_npz_sha256": panel_npz_sha, "codes6_n": full_manifest["panel_npz"]["codes6_n"], "raw_source_day_counts": pmeta.get("raw_source_day_counts")}, ensure_ascii=False), flush=True)
     return 0
 
 
