@@ -390,3 +390,73 @@ def test_coverage_optional_index_minute60_section(pg_test):
     assert by_code["399001"]["status"] == "gap"
     assert by_code["399001"]["missing_days"] == ["20260105"]
     assert len(entries) == 9
+
+
+def test_minute60_field_level_tolerances_and_per_day_skip(pg_test):
+    """#479：开收 0.1% / 高低 1% / 量 2%+1 手；逐日超差跳过不整源拒收。"""
+    code = "000001"
+    days = ("20261224", "20261225", "20261226", "20261227")
+    _seed_daily(pg_test, code, days=days)
+    good = _bars("20261224", 100.0)
+    boundary = _bars("20261225", 101.0)
+    # 边界内：开 +0.05（0.05% <0.1%）、高 +0.5（0.5% <1%）、量 -150（1.5% <2%）
+    boundary[0]["open"] += 0.05
+    boundary[0]["high"] += 0.5
+    boundary[0]["volume"] -= 150
+    bad_open = _bars("20261226", 102.0)
+    bad_open[0]["open"] += 0.5  # 0.5% > 0.1%
+    bad_high = _bars("20261227", 103.0)
+    bad_high[0]["high"] += 3.0  # > 1%
+    rows = good + boundary + bad_open + bad_high
+    result = fetch_index_minute60(
+        codes=[code], start=days[0], end=days[-1],
+        adapters=[FakeMinute60Adapter("sina", {code: rows})],
+    )
+    assert result["status"] == "ok"
+    entry = result["indices"][0]
+    assert entry["status"] == "ok" and entry["source"] == "sina"
+    assert entry["rows"] == 8  # 20261224 + 20261225 两日合规
+    assert entry["days"] == 2
+    assert entry["skipped_days"] == ["20261226", "20261227"]
+    issues = entry["skipped_day_issues"]
+    assert any("open_close_mismatch" in x for x in issues)
+    assert any("high_low_mismatch" in x for x in issues)
+
+    conn = psycopg2.connect(pg_test)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT trade_date, count(*) FROM index_minute60"
+                " GROUP BY trade_date ORDER BY trade_date"
+            )
+            assert cur.fetchall() == [("20261224", 4), ("20261225", 4)]
+            cur.execute(
+                "SELECT status, rows, detail FROM collection_log"
+                " WHERE section='index_minute60' ORDER BY id DESC LIMIT 1"
+            )
+            status, n, detail = cur.fetchone()
+            assert status == "ok" and n == 8
+            assert "skipped_days=2" in detail
+    finally:
+        conn.close()
+
+
+def test_minute60_volume_tolerance_98_percent_and_amount_kept(pg_test):
+    """量容差 2%+1 手（98% 一致）；amount 仍按 0.1%+1 万元（Sina 必过）。"""
+    code = "000001"
+    _seed_daily(pg_test, code, days=("20261224",))
+    rows = _bars("20261224", 100.0)
+    rows[0]["volume"] -= 400  # 4% > 2%+1 手
+    result = fetch_index_minute60(
+        codes=[code], start="20261224", end="20261224",
+        adapters=[FakeMinute60Adapter("sina", {code: rows})],
+    )
+    assert result["status"] == "error"
+    assert result["indices"][0]["rows"] == 0
+    conn = psycopg2.connect(pg_test)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM index_minute60")
+            assert cur.fetchone()[0] == 0
+    finally:
+        conn.close()

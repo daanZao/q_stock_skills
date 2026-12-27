@@ -301,6 +301,8 @@ def query_index_minute60(
             "amount_missing": bool(report["amount_missing"]),
             "volume_matches_daily": report["volume_matches_daily"],
             "amount_matches_daily": report["amount_matches_daily"],
+            "open_close_matches_daily": report["open_close_matches_daily"],
+            "high_low_matches_daily": report["high_low_matches_daily"],
             "ohlc_matches_daily": report["ohlc_matches_daily"],
             "source": sorted(
                 {str(b.get("source")) for b in day_bars if b.get("source")}
