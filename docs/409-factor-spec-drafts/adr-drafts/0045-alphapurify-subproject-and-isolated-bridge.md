@@ -1,11 +1,9 @@
 # ADR 0045：AlphaPurify 上游优先子项目治理、锁版本隔离 venv 批处理桥与禁用边界
 
-> 草案文件（#409 同步工件草案）。终审通过后目标路径 `docs/adr/0045-alphapurify-subproject-and-isolated-bridge.md`。
-
-Status: Proposed
+Status: Accepted
 Baseline: 0.1.0rc1
 Map: #394
-Draft-task: #409
+Spec: 由 #409 蓝本草稿定稿（主 Spec issue 编号在 T1 落盘时回填至本行）
 Sources: #399、#403 Resolution（及 #406/#454 后序修订评论）、#406 Resolution §四、#453 Resolution、#454 Resolution
 
 ## Context
@@ -23,7 +21,7 @@ Sources: #399、#403 Resolution（及 #406/#454 后序修订评论）、#406 Res
    - 默认兼容上游：不原地改变 AP 既有默认行为与参数语义，新能力通过新增可选参数/方法/模块提供且默认行为不变；通用修复尽量可向上游提 PR。每次 fork 变更必须带 AP 侧单元测试/手算对拍并在 lock 元数据记录 `patch_ids`/功能清单与 `base_commit_sha`。
    - 本项目专属业务规则（GTJA191 DSL、CNE5 公式、报告 `f_k`/IR、LP、`report_sim`/`tradable_sim`）一律留在 `src/qstock_factor`，不进 AP 通用库。
 2. **首批 fork 开发范围（上游兼容 + 测试门禁）**：
-   - **F1–F4 最小正确性补丁**（基于上游基线 `ca5aa85553f343f66b864b5ea0387ecaeff2b6c5` 等价移植；具体行号随上游 merge 后代码核对）：
+   - **F1–F4 最小正确性补丁**（基于上游基线短前缀 `ca5aa855`（完整 SHA 见主 Spec 附件 06）等价移植；具体行号随上游 merge 后代码核对）：
      - `F1`：`ResearchConfig` 默认值去尾随逗号、标量/tuple 与字符串兼容解包（修 float/str 报错及 `"sell"`→`'s'`，原 tuple 行为不变）。
      - `F2`：`PL` 判 `mean_loss` 非 None 且 `>0`、`ann_ret` 判 `cum_nv[-1]` 有效正数；病态时对应展示字段干净置 `np.nan`，不改 `returns_dict`/`ics_dict`。
      - `F3`：分位末行日期用 `replace_strict(next_map, default=None)`（`next_map` 取自完整交易日序列而非 `df_result` 行 shift）替代 `shift(-1)`，防末行映射 NaT 被删；用 `replace_strict`（兼容 Polars 1.35 及 2.x 参数语义）而非将被移除的 `replace(default=)`。

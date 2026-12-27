@@ -357,24 +357,36 @@ provenance_and_audit:
 
 #### 4.12.1 版本化常量表（不为参数改 v1 Schema）
 
-`selection_rule_version = "local_screen_abs_ir_v1"` 的数值参数固化在版本化代码常量表（实施位置 `src/qstock_factor/domain/selection_rules.py`：`SELECTION_RULES["local_screen_abs_ir_v1"]`，只读映射），**禁止调用方传参覆盖同名版本的阈值**；改任何阈值/规则须新建 `selection_rule_version`（如 `local_screen_abs_ir_v2`）。参数同时完整写入 gate 快照 `rule_parameters` 与 `selection.evaluated_metrics_note` 摘要。本蓝本 `local-screen-abs-ir-gate-snapshot-v1.schema.json` 已对固定数值/字符串用 `const` 锁定。
+`selection_rule_version = "local_screen_abs_ir_v1"` 的数值参数固化在版本化代码常量表（实施位置 `src/qstock_factor/domain/selection_rules.py`：`SELECTION_RULES["local_screen_abs_ir_v1"]`，只读映射），**禁止调用方传参覆盖同名版本的阈值**；改任何阈值/规则须新建 `selection_rule_version`（如 `local_screen_abs_ir_v2`）。gate 快照 `rule_parameters` 为 Schema G 锁定的 **22 个 required 键闭包对象**（`additionalProperties: false`），本蓝本 Schema G 已对固定值用 `const` 精确锁定，完整写快照 `rule_parameters` 并在 `selection.evaluated_metrics_note` 写摘要。
+
+**不写入 `rule_parameters` 的规则上下文参数**（避免违反 22 键闭包 Schema；分别落 Manifest `selection` 与快照 `source_identity`/筛选规则代码常量上下文）：候选清单 `factor_set_id`/`factor_set_version` = `"local_screened_absir1p2_xi0p5"` / `"1.0.0"`（若按 C6 在正式 `input_base_400_v1` 重跑后成员变化，则同 `factor_set_id`、`factor_set_version` 升 `"1.1.0"`）；`selection.selection_source` / 目标 `approval.status` = `"local_screened"` / `"candidate"`（不改 `registry/approved_default.json`）；`random_seed = null`（纯确定性）；`holding_bars` / `execution_lag_open_bars` = `2` / `1`；`factor_return_lookback_T` / `rebalance_phase_anchor_date` = `250` / `"2012-01-04"`（规则上下文登记，与 Manifest 同名键一致）；单因子中性化矩阵为 `X_industry` 39 列（ADR 0043）；`exclusion_reason` 非空概括剔除规则（见 §4.12.2）。
 
 | 参数键 | 冻结值 |
 |---|---|
 | `selection_rule_version` | `"local_screen_abs_ir_v1"` |
-| 候选清单 `factor_set_id` / `factor_set_version` | `"local_screened_absir1p2_xi0p5"` / `"1.0.0"`（若按 C6 在正式 `input_base_400_v1` 重跑后成员变化，则同 `factor_set_id`、`factor_set_version` 升 `"1.1.0"`） |
-| `selection.selection_source` / 目标 `approval.status` | `"local_screened"` / `"candidate"`（本票及默认运行均不改 `registry/approved_default.json`） |
-| `screening_window` | `{"start": "2012-01-04", "end": "2017-04-28"}`（`dev_repro`） |
-| `random_seed` | `null`（纯确定性） |
-| `horizon_d` / `holding_bars` / `execution_lag_open_bars` | `2` / `2` / `1`（`next_open_to_next_open`） |
-| `residual_scale_mode` / 缩尾 | `"spec_recommended_zresid"` / `mean ± 3σ` 截断缩尾 |
-| 单因子中性化矩阵（`f_k` 口径） | `X_industry` 39 列（ADR 0043 统一口径） |
-| IR 初筛硬门槛 | `abs(factor_ir_report(2)) >= 1.2`（初筛闭区间；主字段 `factor_ir_report`，并列说明字段 `factor_ir_std_scale = IR_report/√2`；`d=1,3,4,5` 只作报告附表不另设门槛） |
-| `ξ` 与冗余规则 | `ξ = 0.5`；冗余边为 `|corr(f_k, f_j)| >= ξ`；保留条件为与全部已入选因子 **`|corr| < 0.5`（严格 `<`）** |
-| 相关对象 / 方法 / 重叠门槛 | 单因子收益斜率 `f_k` **时间序列** Pearson 相关（非截面暴露相关、非 AP `corr_matrix`）；共同非 NaN 暴露日 `n_overlap >= 120`；`n_overlap < 120` 或相关系数无法定义的对**不触发冗余排除**；Spearman 相关矩阵只作并列对照 |
-| 去重算法与优先级 | 确定性贪心前向两两非冗余选择（**不用**单链连通分量代表）：优先级 `|factor_ir_report(2)|` 降序、并列按**因子数字编号升序** |
-| `min_cross_section_n` / `min_joint_residual_df` / `min_pair_overlap_days` | `250` / `100` / `120` |
-| `factor_return_lookback_T` / `rebalance_phase_anchor_date` | `250` / `"2012-01-04"`（作为规则上下文参数登记） |
+| `screening_window` | `{"start": "2012-01-04", "end": "2017-04-28"}` |
+| `horizon_d` | `2` |
+| `return_price_basis` | `"next_open_to_next_open"` |
+| `residual_scale_mode` | `"spec_recommended_zresid"` |
+| `winsorize_mean_3sd` | `true` |
+| `ir_field` | `"factor_ir_report"` |
+| `ir_threshold_abs` | `1.2` |
+| `ir_pre_filter_rule` | `"abs(factor_ir_report(d=2)) >= 1.2"` |
+| `ir_sign_rule` | `"two_sided_abs_ir_no_sign_multiplier_in_manifest"` |
+| `correlation_series` | `"single_factor_residual_slope_f_k"` |
+| `correlation_method` | `"pearson"` |
+| `correlation_window` | `"same_as_screening_window_dev_repro"` |
+| `redundancy_rule` | `"abs_corr"` |
+| `xi` | `0.5` |
+| `dedup_keep_rule` | `"keep candidate iff max_abs_corr_with_all_already_selected < xi (strict <)"` |
+| `priority_order` | `"abs(factor_ir_report(d=2)) descending, tie-break factor numeric id ascending"` |
+| `min_cross_section_n` | `250` |
+| `min_joint_residual_df` | `100` |
+| `min_pair_overlap_days` | `120` |
+| `insufficient_overlap_pair_rule` | `"pairs with n_overlap < min_pair_overlap_days or undefined corr never trigger redundancy exclusion (0 such pairs in dev_repro d=2)"` |
+| `inference_reference_policy` | `{"hard_gates":"only ir_pre_filter_rule and dedup_keep_rule; no HAC bandwidth t or p threshold is ever a hard veto gate","hac_primary":"t_hac_nw / p_hac_nw with pre-registered L = max(d-1, floor(4*(N_eff/100)^(2/9)))","hac_secondary":"t_hac_lag_dminus1 / p_hac_lag_dminus1 (L = d-1) parallel sensitivity only","nonoverlap_columns":"nonoverlap_t_median / nonoverlap_t_min / nonoverlap_t_max; cross-phase direction consistency reads min for positive-IR factors and max for negative-IR factors","bh_fdr":"bh_qvalue_within_d primary reference and bh_qvalue_global secondary reference; reference markers only (not used by local_screen_abs_ir_v1 gate)"}` |
+
+上表 22 行第二列均为精确 JSON 冻结值（与 Schema G `const` 逐字一致）；语义备注：`ir_field` 并列说明字段 `factor_ir_std_scale = IR_report/√2` 只进报告附表，`d=1,3,4,5` 不另设门槛；相关为 `f_k` 时间序列 Pearson（非截面暴露相关、非 AP `corr_matrix`，Spearman 只作并列对照）；冗余边为 `|corr| >= ξ`、保留要求严格 `< ξ`；`n_overlap < 120` 或不可定义对不触发排除；优先级为确定性贪心前向两两非冗余（不用单链连通分量）。
 
 `gate_metrics_snapshot_ref` 快照 `schema_version` 固定 `"local_screen_abs_ir_gate_snapshot/v1"`，结构 = 本蓝本 `local-screen-abs-ir-gate-snapshot-v1.schema.json`（12 个顶层 required 键：`schema_version, rule_parameters, source_identity, screening_window, evaluated_window, excluded_holdout, holdout_boundary_guard, counts, selected_factor_ids_by_ir_priority, selected_factor_ids_canonical, selection_out_of_sample_validation, per_factor_detail`）。`rule_parameters` 与上表一一对应（字段名完全沿用 #456 预览 JSON 的 22 键结构：`selection_rule_version, screening_window, horizon_d, return_price_basis, residual_scale_mode, winsorize_mean_3sd, ir_field, ir_threshold_abs, ir_pre_filter_rule, ir_sign_rule, correlation_series, correlation_method, correlation_window, redundancy_rule, xi, dedup_keep_rule, priority_order, min_cross_section_n, min_joint_residual_df, min_pair_overlap_days, insufficient_overlap_pair_rule, inference_reference_policy{hard_gates, hac_primary, hac_secondary, nonoverlap_columns, bh_fdr}`）。`per_factor_detail` 恰 191 行（`factor_num` 覆盖 1..191），每行 `dev` 含 `n_eff, ir_report, ir_std_scale, mean_f, l_nw, t_hac_nw, p_hac_nw, t_hac_lag_dminus1, p_hac_lag_dminus1, bh_qvalue_within_d, m_test_within_d, bh_qvalue_global, m_test_global`（13 个 required），`nonoverlap_dev` 含 `nonoverlap_t_median, nonoverlap_t_min, nonoverlap_t_max, n_phases_valid`（`n_phases_valid <= 2`）。
 

@@ -1,11 +1,9 @@
 # ADR 0041：因子值不可变 `materialization_key` 快照、固定分片布局与三类清单分层
 
-> 草案文件（#409 同步工件草案）。终审通过后目标路径 `docs/adr/0041-immutable-factor-value-snapshots-and-run-manifests.md`。
-
-Status: Proposed
+Status: Accepted
 Baseline: 0.1.0rc1
 Map: #394
-Draft-task: #409
+Spec: 由 #409 蓝本草稿定稿（主 Spec issue 编号在 T1 落盘时回填至本行）
 Sources: #402 §5、#405 §1/§4.2、#406 Resolution §二/§四.3、#454/#455/#413 实证
 
 ## Context

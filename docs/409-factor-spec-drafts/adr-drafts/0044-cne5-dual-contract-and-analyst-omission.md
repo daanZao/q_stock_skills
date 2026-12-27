@@ -1,11 +1,9 @@
 # ADR 0044：CNE5 双层契约、分析师预期小类全截面统一裁剪与 Tushare 2000 积分外部源取舍
 
-> 草案文件（#409 同步工件草案）。终审通过后目标路径 `docs/adr/0044-cne5-dual-contract-and-analyst-omission.md`。
-
-Status: Proposed
+Status: Accepted
 Baseline: 0.1.0rc1
 Map: #394
-Draft-task: #409
+Spec: 由 #409 蓝本草稿定稿（主 Spec issue 编号在 T1 落盘时回填至本行）
 Sources: #401 Resolution（§一–§十一）、#450 Resolution（含 100 行截断、银行 `total_ncl` NULL、多版本观测反例）、#409 跨票收敛
 
 ## Context
@@ -46,4 +44,4 @@ Sources: #401 Resolution（§一–§十一）、#450 Resolution（含 100 行�
 
 - `Earnings_Yield` 与 `Growth` 首版分别缺 0.68 与 0.29 官方权重的前瞻预期维度，必须永久在报告头部披露残余风格暴露；`Volatility`/`Leverage`/`Liquidity` 等其余列仍按既定权重完整计算。
 - 银行股的 `Leverage` 暴露与 `CNE5-avail` 非银部分的合成结构不同（以 DTOA 为主），在风格暴露归因解释时需结合 `ld_total_ncl_null_share` 披露；这一局限不会被静默掩盖。
-- 窄窗口分段使财报采集请求数高于「单股 1 次」的理想估算：每只股 2005 起按 ≤4 年分段约 6–7 段（按公告日覆盖至 2026 约 6 段，若细分则更多），预算须按实施预检的实测分段参数重新计算并在回补前经用户授权确认（见主 Spec §生产前置条件与实施票 D2）。
+- 窄窗口分段使财报采集请求数高于「单股 1 次」的理想估算：每只股 2005 起按 ≤4 年分段约 6–7 段（按公告日覆盖至 2026 约 6 段，若细分则更多），预算须按实施预检的实测分段参数重新计算并在回补前经用户授权确认（见主 Spec §生产前置条件与实施票 D1-b）。

@@ -54,7 +54,7 @@
 
 **银行 `total_ncl` NULL 处理（#450 实测硬化，消除待决策留白）**：
 - `LD` 保持 `total_ncl` 原值定义（NULL 不替换 `total_liab`）。银行 `total_ncl` 实测 100% NULL 时，`MLEV` 与 `BLEV` 因 `LD` 缺失输出 `NaN`（`DTOA` 用 `total_liab/total_assets` 仍可算）。
-- 该股 `Leverage` 大类按 #401 §五「个股偶发缺失」规则对非缺失小类按名义权重重归一：只剩 `DTOA` 时 `Leverage_i = DTOA_i`（归一权重 1）；若 `DTOA` 也 NaN 则走「大类所有小类全 NaN → 填 0 + `style_missing_mask`」规则。manifest 记录 `ld_bank_null_share` 与各大类有效覆盖率，报告头部披露「银行股 Leverage 在 v1 主要由 DTOA 承载（`total_ncl` 上游 NULL 未填非流动负债）」。不给银行偷换 `LD` 代理科目；若未来决定改银行 `LD` 公式须递增 `risk_model_version`。
+- 该股 `Leverage` 大类按 #401 §五「个股偶发缺失」规则对非缺失小类按名义权重重归一：只剩 `DTOA` 时 `Leverage_i = DTOA_i`（归一权重 1）；若 `DTOA` 也 NaN 则走「大类所有小类全 NaN → 填 0 + `style_missing_mask`」规则。manifest 记录 `ld_total_ncl_null_share` 与各大类有效覆盖率，报告头部披露「银行股 Leverage 在 v1 主要由 DTOA 承载（`total_ncl` 上游 NULL 未填非流动负债）」。不给银行偷换 `LD` 代理科目；若未来决定改银行 `LD` 公式须递增 `risk_model_version`。
 - `oth_eqt_tools` NULL 按 0 处理（#450 非银 0% 非空/有永续债银行股 66% 非空支持「NULL 表无其他权益工具」），全量 staging 做非空分布审计并写 manifest `oth_eqt_tools_null_audit`；若审计发现异常说明该 NULL 非「无工具」则记 NaN 而非盲目填 0。
 
 **风格载荷预处理、合成与正交流水线（顺序严格固定）**：
@@ -70,7 +70,7 @@
    - `start_date` 总下限 `'20050101'`（过滤**公告日**，#450 实测 `ann_date`/`f_ann_date` 均落在区间内）；默认按公告日每 **≤4 个自然年**（如 `[2005-01-01,2008-12-31]`、`[2009-01-01,2012-12-31]` 等连续覆盖至当前）分段，每段必须满足 `rows < 100`；若某段返回行数 `>= 100` 自动二分日期区间重拉（下限细分至单月），直到每段 `< 100` 行并校验窗口首尾无缺口；分段与请求参数全部写入采集 manifest。
    - `report_type` 优先级：首版默认 `report_type_priority = ["1"]`（合并报表优先）；在 D0 正式放量前先做 **P0 受控只读探针**（预算单列，见 §9）实测显式 `report_type` 非 `'1'` 是否返回不同 `f_ann_date` 版本以及 `limit/offset` 是否支持分页：若证实某 `report_type`（如 `'4'` 调整合并报表）携带更早公告日版本，按探针结果把固定 `report_type_priority` 表写入采集 manifest 与 `X_style` 派生 manifest；未探针证实前只用 `report_type='1'`，不盲混母公司表/单季表。
    - 对固定 `end_date` 与 `f_ann_date <= t`：先按 `report_type_priority` 顺序选最高优先类别中存在的行，再在该类别内取 **`f_ann_date` 最大**的行；若同一 `(end_date, report_type, f_ann_date)` 有多行（#450 实测存在同公告日重复行）：先请求全业务字段比对，业务字段完全相同的重复行直接 dedup 保留 1 行；业务字段有差异的行按「固定排序键 = 全部请求字段按字段名排序后的 canonical JSON 字符串升序」取第一行并累计 `n_duplicate_key_conflicts` 披露（确定性可复算，不按接口返回顺序任取）。
-   - **版本观测状态字段**：派生 manifest 写 `version_observation`（`"multi_version_f_ann_date"` 或 `"single_f_ann_date_observed_only"`）与 `restatement_bias`（后者存在时写 `"possible_latest_restated_values_under_earliest_f_ann_date"`，否则 `"multi_version_filtered"`）。若降级使用单值最新表，门控改为 `first_disclosure_date <= t` 并标 `restatement_bias = "latest_restated_values_disclosed"`。
+   - **版本观测状态字段**：派生 manifest 统一写 `version_observation_mode`（枚举 `"multi_version_f_ann_date"` 或 `"single_f_ann_date_observed_only"`，与 C8 及 `input_data_version` 载荷同名）与 `restatement_bias`：当 `version_observation_mode == "single_f_ann_date_observed_only"` 时固定 `"possible_unobserved_in_place_revision"`，当 `"multi_version_f_ann_date"` 时固定 `"multi_version_pit_filtered"`。若降级使用仅含最新值且无历史公告日链的表，门控改为 `first_disclosure_date <= t` 并写 `version_observation_mode = "single_f_ann_date_observed_only"`、`restatement_bias = "possible_unobserved_in_place_revision"`。
 3. **首披露日交叉核对**：免费巨潮 `getPrbookInfo`（`pagesize=10000`，全市场约 60 次请求，串行间隔 `>=2s`）与 Tushare `disclosure_date` 交叉核对 `(stock_code, end_date) → first_disclosure_date`（`f006d_0102` 实际披露日）；仅在多版本路径缺行降级时按上述规则使用。巨潮个别缺失期兜底**法定披露截止日次日**：Q1→当年 `05-01`、半年报→`09-01`、Q3→`11-01`、年报→次年 `05-01`。注意 #450 样本 `f_ann_date` 与巨潮实际披露日对 `600519` 年报核对一致（`20130329`），可作正向验证记录。
 4. **统一截面报告期锚（硬契约）**：同一截面 `t` 同一小类所有非 NaN 股票使用完全相同的目标报告期（MRQ/TTM 用 `P_ref(t)`，年度成长用 `FY_ref(t)`，两者独立计算），但**个股仍须自身满足 `f_ann_date <= t`**，未披露该股 NaN 绝不回退旧期；新股在 `P_ref` 后才上市无该期合并行也记 NaN（不拼招股书）。
 5. **默认 `report_anchor_strategy = "dominant_coverage"`（`min_cov = 0.90` 参数化）**：
@@ -82,7 +82,7 @@
    - MRQ 资产负债表（`BTOP`/`MLEV`/`BLEV`/`DTOA`）全取 `row_at(i, P_ref, t)` **同一行**。
    - `CNE5-avail` CAGR：`FY_ref` 年度 `Y` 取末期 `row_at(i, Y-12-31, t)` 与基期 `row_at(i, (Y−5)-12-31, t)`，均 `>0` 才计算 `(V_end/V_base)^(1/5) − 1`，否则 NaN。
    - 备选枚举 `report_anchor_strategy = "statutory_deadline"`（`01-01`–`04-30` 锚上年 `0930`，年报/一季报 `04-30` 后首个交易日切 `0331`，`08-31` 后切 `0630`，`10-31` 后切 `0930`；年度锚 `04-30` 后切当年最新已截止年报）保留作参数诊断对照，首版默认不启用，其诊断锚值每日写 manifest。
-6. **审计参数（进 `derived_inputs/x_style` manifest）**：`report_anchor_strategy`、`min_cov`、`P_ref(t)`/`FY_ref(t)`、当日锚覆盖率与法定截止日参考锚、`raw_weights`/`effective_weights`/`omitted_subfactors`、`analyst_subfactors_status`、`cetop_proxy`、`cmra_variant`、`ld_caliber`、`version_observation`、`restatement_bias`、`n_duplicate_key_conflicts`、各大类 `style_coverage` 与 `size_total_mv_coverage`。修改策略或阈值必须改变 `risk_model_version` 或派生输入参数哈希。
+6. **审计参数（进 `derived_inputs/x_style` manifest）**：`report_anchor_strategy`、`min_cov`、`P_ref(t)`/`FY_ref(t)`、当日锚覆盖率与法定截止日参考锚、`raw_weights`/`effective_weights`/`omitted_subfactors`、`analyst_subfactors_status`、`cetop_proxy`、`cmra_variant`、`ld_caliber`、`version_observation_mode`、`restatement_bias`、`n_duplicate_key_conflicts`、各大类 `style_coverage` 与 `size_total_mv_coverage`。修改策略或阈值必须改变 `risk_model_version` 或派生输入参数哈希。
 
 #### 5.1.5 价量窗口、WLS、风险模型窗前 staging 与 `LNCAP` 兜底
 

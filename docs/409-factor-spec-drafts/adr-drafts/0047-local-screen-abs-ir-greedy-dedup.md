@@ -1,11 +1,9 @@
 # ADR 0047：本地筛选因子集的双侧 `|IR|` 与 `|corr|` 贪心去重规则及稳健推断非硬门禁边界
 
-> 草案文件（#409 同步工件草案）。终审通过后目标路径 `docs/adr/0047-local-screen-abs-ir-greedy-dedup.md`。
-
-Status: Proposed
+Status: Accepted
 Baseline: 0.1.0rc1
 Map: #394
-Draft-task: #409
+Spec: 由 #409 蓝本草稿定稿（主 Spec issue 编号在 T1 落盘时回填至本行）
 Sources: #396 MC 证据、#405 §2.3/§2.4、#455 Resolution、#456 Resolution
 
 ## Context

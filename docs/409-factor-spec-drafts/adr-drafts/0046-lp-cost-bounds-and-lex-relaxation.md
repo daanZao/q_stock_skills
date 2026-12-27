@@ -1,11 +1,9 @@
 # ADR 0046：组合优化成本双参数解耦、不可成交边界约束与最小松弛回退契约
 
-> 草案文件（#409 同步工件草案；正文主决策段与备选/后果忠实沿用 #408 Resolution §六，补充跨票修订索引）。终审通过后目标路径 `docs/adr/0046-lp-cost-bounds-and-lex-relaxation.md`。
-
-Status: Proposed
+Status: Accepted
 Baseline: 0.1.0rc1
 Map: #394
-Draft-task: #409
+Spec: 由 #409 蓝本草稿定稿（主 Spec issue 编号在 T1 落盘时回填至本行）
 Sources: #407 Resolution、#408 Resolution（全文，尤其 §六 ADR 草案、§一–§四参数与决策树）
 
 ## Context

@@ -1,11 +1,9 @@
 # ADR 0043：首版 Step1/Step2 行业 39 列正交矩阵、LP 风格 9 列约束与 `style_snapshot_ref` 阶段契约
 
-> 草案文件（#409 同步工件草案）。终审通过后目标路径 `docs/adr/0043-step1-industry39-and-lp-style9-boundary.md`。
-
-Status: Proposed
+Status: Accepted
 Baseline: 0.1.0rc1
 Map: #394
-Draft-task: #409
+Spec: 由 #409 蓝本草稿定稿（主 Spec issue 编号在 T1 落盘时回填至本行）
 Sources: #405 §2.1（Z=48 原文）、#413 用户拍板与 Resolution、#455 Resolution §1/§4、#456 Resolution §2/§4/§8、#408 §一.2
 
 ## Context

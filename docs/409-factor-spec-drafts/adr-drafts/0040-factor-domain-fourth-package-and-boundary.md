@@ -1,11 +1,9 @@
 # ADR 0040：因子域独立第四包 `qstock_factor`、独立入口 `qstock-factor` 与 PG/MCP 零写边界
 
-> 草案文件（#409 同步工件草案）。终审通过后目标路径 `docs/adr/0040-factor-domain-fourth-package-and-boundary.md`，并随实施票更新本状态。
-
-Status: Proposed
+Status: Accepted
 Baseline: 0.1.0rc1
 Map: #394
-Draft-task: #409
+Spec: 由 #409 蓝本草稿定稿（主 Spec issue 编号在 T1 落盘时回填至本行）
 Sources: #406 Resolution §一、§三、§七；ADR 0022；#454 原型实证
 
 ## Context

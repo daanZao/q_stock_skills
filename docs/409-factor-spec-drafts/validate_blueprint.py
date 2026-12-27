@@ -10,7 +10,6 @@ import copy
 import hashlib
 import json
 import math
-import sys
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -291,10 +290,10 @@ def validate_manifest(m: Any, *, ref_base_dir: Path | None = None, check_files: 
 
     # Optional file reference verification.
     if check_files:
-        for label, ref, extra_sha_key in (
-            ("style_snapshot_ref", m.get("style_snapshot_ref"), None),
-            ("gate_metrics_snapshot_ref", gref, None),
-            ("delisted_staging_ref", m.get("delisted_staging_ref"), None),
+        for label, ref in (
+            ("style_snapshot_ref", m.get("style_snapshot_ref")),
+            ("gate_metrics_snapshot_ref", gref),
+            ("delisted_staging_ref", m.get("delisted_staging_ref")),
         ):
             if not isinstance(ref, dict):
                 continue
@@ -377,6 +376,9 @@ def validate_gate_snapshot(g: Any) -> list[str]:
     stage_counts = {"ir_abs_threshold": 0, "abs_corr_greedy_dedup": 0, None: 0}
     p_nonnull = 0
     m_test_seen = set()
+    rule_params = default_local_screen_rule_parameters()
+    ir_thr = rule_params["ir_threshold_abs"]
+    xi = rule_params["xi"]
     for d in details:
         if not isinstance(d, dict):
             continue
@@ -393,10 +395,10 @@ def validate_gate_snapshot(g: Any) -> list[str]:
         if d.get("selected") is True:
             if stage is not None or blockers:
                 errs.append(f"{d.get('factor_id')} 入选行 exclusion_stage/blocking_factor_ids 必须为空")
-            if not isinstance(ir, (int, float)) or abs(ir) < 1.2:
-                errs.append(f"{d.get('factor_id')} 入选行 |ir_report| 必须 >= 1.2")
+            if not isinstance(ir, (int, float)) or abs(ir) < ir_thr:
+                errs.append(f"{d.get('factor_id')} 入选行 |ir_report| 必须 >= {ir_thr}")
             mc = d.get("max_abs_corr_with_final_selected")
-            if mc is not None and mc >= 0.5:
+            if mc is not None and mc >= xi:
                 errs.append(f"{d.get('factor_id')} 入选行 max_abs_corr_with_final_selected 必须 < 0.5")
         elif stage == "ir_abs_threshold":
             if blockers:

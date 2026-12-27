@@ -1,11 +1,9 @@
 # ADR 0042：Factor Set Manifest 不可变内容哈希边界与 Holdout 解封账本契约
 
-> 草案文件（#409 同步工件草案）。终审通过后目标路径 `docs/adr/0042-factor-set-hash-and-holdout-ledger.md`。
-
-Status: Proposed
+Status: Accepted
 Baseline: 0.1.0rc1
 Map: #394
-Draft-task: #409
+Spec: 由 #409 蓝本草稿定稿（主 Spec issue 编号在 T1 落盘时回填至本行）
 Sources: #405 Resolution §4/§5/A.3、#406 §三.2/§三.3、#408 §一.1/§四.1（对 #405 的已生效修订）
 
 ## Context
