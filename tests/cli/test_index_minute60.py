@@ -393,7 +393,7 @@ def test_coverage_optional_index_minute60_section(pg_test):
 
 
 def test_minute60_field_level_tolerances_and_per_day_skip(pg_test):
-    """#479：开收 0.1% / 高低 1% / 量 2%+1 手；逐日超差跳过不整源拒收。"""
+    """#479/#481：开收 0.1% / 高低 1% / 量 5%+1 手；逐日超差跳过不整源拒收。"""
     code = "000001"
     days = ("20261224", "20261225", "20261226", "20261227")
     _seed_daily(pg_test, code, days=days)
@@ -441,12 +441,28 @@ def test_minute60_field_level_tolerances_and_per_day_skip(pg_test):
         conn.close()
 
 
-def test_minute60_volume_tolerance_98_percent_and_amount_kept(pg_test):
-    """量容差 2%+1 手（98% 一致）；amount 仍按 0.1%+1 万元（Sina 必过）。"""
+def test_minute60_volume_tolerance_5_percent_and_amount_kept(pg_test):
+    """量容差 5%+1 手（#481）；amount 仍按 0.1%+1 万元（Sina 必过）。"""
     code = "000001"
     _seed_daily(pg_test, code, days=("20261224",))
     rows = _bars("20261224", 100.0)
-    rows[0]["volume"] -= 400  # 4% > 2%+1 手
+    rows[0]["volume"] -= 400  # 4% ≤ 5%+1 手 → 接受（20260625 同类异常）
+    ok_result = fetch_index_minute60(
+        codes=[code], start="20261224", end="20261224",
+        adapters=[FakeMinute60Adapter("sina", {code: rows})],
+    )
+    assert ok_result["status"] == "ok"
+    assert ok_result["indices"][0]["rows"] == 4
+    conn = psycopg2.connect(pg_test)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM index_minute60")
+            cur.execute("DELETE FROM collection_log WHERE section='index_minute60'")
+        conn.commit()
+    finally:
+        conn.close()
+    rows = _bars("20261224", 100.0)
+    rows[0]["volume"] -= 700  # 7% > 5%+1 手
     result = fetch_index_minute60(
         codes=[code], start="20261224", end="20261224",
         adapters=[FakeMinute60Adapter("sina", {code: rows})],
