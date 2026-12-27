@@ -47,11 +47,14 @@ def main() -> int:
 
     store_checks = {}
     for name, info in prior["stores"].items():
-        cur_h = sha256_file(Path(info["manifest_path"]))
+        mp_cand = R / name / "manifest.json"
+        cur_mp = mp_cand if mp_cand.exists() else Path(info["manifest_path"])
+        cur_h = sha256_file(cur_mp)
         store_checks[name] = {"expected": info["manifest_sha256"], "actual": cur_h, "match": cur_h == info["manifest_sha256"]}
     extra_checks = {}
     for name, info in prior["extra_files"].items():
-        cur_h = sha256_file(Path(info["path"]))
+        fp_cand = next(R.glob(f"*/{Path(info['path']).name}"), None)
+        cur_h = sha256_file(fp_cand) if fp_cand is not None else None
         extra_checks[name] = {"expected": info["sha256"], "actual": cur_h, "match": cur_h == info["sha256"]}
     assert all(v["match"] for v in store_checks.values()), f"store manifest drift: {store_checks}"
     assert all(v["match"] for v in extra_checks.values()), f"extra file drift: {extra_checks}"

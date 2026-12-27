@@ -1,0 +1,68 @@
+{
+  "artifact_name": "issue413_durable_asset_index",
+  "purpose": "Persist #413 formal staging, panel.npz, FF3, raw/derived inputs and receipts outside ephemeral session scratch (moved via atomic rename, SHA256 re-verified after move).",
+  "durable_root": "/Users/noasasme/Documents/qstock_research_data/issue-413",
+  "staging_root": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging",
+  "supersedes_ephemeral_scratch_path": "/Users/noasasme/.pi-desktop/scratch/7b19f8bb-3a39-4729-9f83-c058762e8bcf/staging-413-full (ephemeral, moved away; manifests retain build-time path strings as immutable audit records while relative rec['file'] paths remain valid under durable staging_root)",
+  "research_branch": "research/413-alpha191-real-panel",
+  "formal_report_and_results_commit_sha": "9d832a1b084193c6d88ac25decc554adf8304c65",
+  "input_data_version": "sha256:e6eaad2e69cbda85508a26efe78ed2e0c30310854793eaa3fa0d35d734261419",
+  "key_files": {
+    "formal_panel_npz": {
+      "path": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging/panel_full.npz",
+      "sha256": "sha256:7af8c62ab47a0067c8c18ddca7204d2af98cd076cb019c43397a495449ed6914",
+      "bytes": 1534781276
+    },
+    "formal_input_snapshot_manifest": {
+      "path": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging/INPUT_SNAPSHOT_MANIFEST_FULL.json",
+      "sha256": "sha256:3444ed1d45be67f87896a896fbfcc4f029ac2ba2c89deaa0001c33ab56cbf37e"
+    },
+    "formal_ff3_parquet": {
+      "path": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging/ff3_formal/ff3_classic_bm_v1_series.parquet",
+      "sha256": "sha256:965648c54fb3a1d8ecbf335a15931bef87186f75683160e3bcdf1153bbc1763a"
+    },
+    "formal_ff3_manifest": {
+      "path": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging/ff3_formal/ff3_manifest.json",
+      "sha256": "sha256:c0d39fce2d6cfd26328aaea7174742aff2d6dfe247d98cfde9df5a9b85b0e942"
+    },
+    "rf_merged_parquet": {
+      "path": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging/rf_chinabond_1y/rf_china_1y_20100101_20211230_merged.parquet",
+      "sha256": "sha256:09579415816afb0f64e1e073fd4731780ea9fcc524544f75399164ab1cd0d3df"
+    },
+    "local_pg_qfq_nonholdout_parquet": {
+      "path": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging/local_pg/stock_daily_qfq_nonholdout_20101222_20211231.parquet",
+      "sha256": "sha256:39ddb98f626affbaeee76263c60c6873fbf22e5b4526a3c8277c36be0b25d7ca"
+    },
+    "baostock_raw_manifest": {
+      "path": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging/baostock_raw_daily/manifest.json",
+      "sha256": "sha256:780e5e7c30340b8709fbcf6298ed324cbe81ace96afd88910545572548261823"
+    },
+    "tushare_fill_manifest": {
+      "path": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging/tushare_raw_daily_fill/manifest.json",
+      "sha256": "sha256:8f39846f2b74199643db10b26393c1e9b4a8a8284bedc06fc378fdb2b99c5636"
+    },
+    "tushare_namechange_manifest": {
+      "path": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging/tushare_namechange/manifest.json",
+      "sha256": "sha256:12a57482e0efa22dc2c607a0d0ba8d0027e49a253a2b2709d26c360ee7bd7353"
+    }
+  },
+  "raw_source_counts": {
+    "baostock_raw_daily_days": 2632,
+    "tushare_daily_fill_days": 168,
+    "total_days": 2800
+  },
+  "checks": {
+    "panel_npz_sha256_matches_formal_manifest": true,
+    "ff3_parquet_sha256_matches_ff3_manifest": true,
+    "ff3_ch3_gate_approved": true,
+    "all_prior_store_manifests_unchanged": true,
+    "all_prior_extra_files_unchanged": true,
+    "input_data_version_canonical_recompute_matches": true,
+    "all_2800_daily_raw_shards_sha256_ok": true,
+    "baostock_raw_root_hash_matches": true,
+    "results_repo_copy_present": true
+  },
+  "all_checks_passed": true,
+  "reproduce_load_snippet": "sys.path.insert(0, '<repo>/files/research-413'); from panel_loader import load_staging_panel_to_npz; np.load('/Users/noasasme/Documents/qstock_research_data/issue-413/staging/panel_full.npz')  # or load_staging_panel_to_npz(Path('/Users/noasasme/Documents/qstock_research_data/issue-413/staging'), days, out, allow_partial_for_test=False, price_common_anchor_date='20211231', extra_raw_fill_manifest=Path('/Users/noasasme/Documents/qstock_research_data/issue-413/staging/tushare_raw_daily_fill/manifest.json'))",
+  "environment_note": "Use Python 3.12 venv with pinned packages in requirements-research-413.txt (main repo .venv lacks pyarrow/scipy; venv-413 in session scratch is ephemeral)."
+}
