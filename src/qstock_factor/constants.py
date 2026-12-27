@@ -32,6 +32,16 @@ SELECTION_WINDOW = {"start": "2017-05-02", "end": "2021-12-31"}
 HOLDOUT_START = "2022-01-04"
 HOLDOUT_END = "2026-12-25"
 
+# 含精确 AST 函数节点 `DELTA(` 的 27 个因子（Spec C6/§3.4，非字符串子串匹配 DELAY）。
+DELTA_FACTOR_NUMS: frozenset[int] = frozenset(
+    {
+        1, 2, 6, 7, 8, 17, 25, 35, 38, 39, 41, 44, 45, 61, 85, 87, 92, 98, 104,
+        125, 131, 136, 138, 142, 156, 157, 180,
+    }
+)
+# Alpha 因子全局结构最大预热偏移 L_max = 252（含 t 共 253 根 bar，锚定 2010-12-22）。
+MAX_LOOKBACK_L = 252
+
 SCHEMA_FILES: dict[str, str] = {
     "manifest": "factor-set-manifest-v1.schema.json",
     "strategy_params": "strategy-params-v1.schema.json",
