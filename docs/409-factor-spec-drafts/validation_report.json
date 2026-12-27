@@ -1,0 +1,41 @@
+{
+  "schemas_check_schema_passed": true,
+  "schema_files": {
+    "manifest": "sha256:40fcc174c33cd682587f723977fc429c5dc83845437a2bcbb3580bd209df1386",
+    "strategy_params": "sha256:ee87e7eb577e3fc61dc1467ae8d5bbba13aacbecd966a7f58ebbad0e1891e00f",
+    "gate_snapshot": "sha256:5a6f9c1529f9c12a3215a37804642c75f5d43ba8d158dda763dd2d00710fcc1f",
+    "metrics": "sha256:1059b6d33bd10e3994c2e24d4d6ba265a7b168a9a8b179dcee0fb2645fe43161"
+  },
+  "frozen_config_sha256": "sha256:759a8a47b3c1c2640b3feb8fdc70890f2b72ced632de5ea19b7075defbce7dcc",
+  "audit_manifest_errors": [
+    "schema[<root>] (required): 'warmup_max_missing_slots' is a required property",
+    "research_config_hash 无法按最终 v1 载荷重算：缺少 warmup_max_missing_slots"
+  ],
+  "audit_manifest_after_warmup_migration_errors": [],
+  "audit_manifest_hashes": {
+    "original_manifest_hash": "sha256:5f3eb89da6e52344c7c55e96f764b4dc30a54799456068a643d449f827d6449f",
+    "original_research_config_hash": "sha256:c6c715db152ae96fb9acbe3f3243eef08e9a70579e59894d55f2b93e8f638449",
+    "migrated_manifest_hash": "sha256:cf4c3fb245013381c5b363d734c254b63a81a2ab2a2be0b4c4d30a418a46fa7b",
+    "migrated_research_config_hash": "sha256:c4324b40cf2822fb57f2d910067fd41dbbceedcf1d798aef31683cd6765be2e9"
+  },
+  "audit_manifest_original_manifest_hash_matches_legacy_payload": true,
+  "audit_gate_snapshot_schema_error_count": 573,
+  "audit_gate_snapshot_missing_required_keys": [
+    "bh_qvalue_global",
+    "m_test_global",
+    "m_test_within_d"
+  ],
+  "audit_gate_snapshot_missing_schema_error_count": 573,
+  "audit_gate_snapshot_non_schema_errors": [
+    "m_test_within_d 须全表一致且等于非 null p_hac_nw 计数 (191)，实见 {None}"
+  ],
+  "unit_tests": {
+    "testsRun": 10,
+    "successful": true,
+    "log_tail": [
+      "Ran 10 tests in 0.153s",
+      "",
+      "OK"
+    ]
+  }
+}
