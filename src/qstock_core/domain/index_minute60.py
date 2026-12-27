@@ -15,8 +15,14 @@ INDEX_MINUTE60_BAR_SUFFIXES = ("103000000", "113000000", "140000000", "150000000
 INDEX_MINUTE60_STANDARD_TIMES = ("10:30", "11:30", "14:00", "15:00")
 INDEX_MINUTE60_EXPECTED_BARS = 4
 INDEX_MINUTE60_SOURCES = ("sina", "tencent")
-INDEX_MINUTE60_PRICE_TOLERANCE = 0.005
-INDEX_MINUTE60_VOLUME_REL_TOLERANCE = 0.001
+# 2026-12-27 全窗口实测（qstock_prod 20260101–20261225 共 238 交易日）：开收最大
+# |Δ| 0.694 点（相对 0.017%，000001 20260625）、高低最大 |Δ| 0.02 点（000300
+# 20261103）、Sina 20260625 多指数 volume 偏约 4%。用户 2026-12-27 决定：
+# 开收 99.9% 一致（相对 0.1%）、高低 99% 一致（相对 1%）、volume 98% 一致
+# （相对 2%，另加绝对 1 手尾差）；均为工程阈值、待验证。
+INDEX_MINUTE60_OPEN_CLOSE_REL_TOLERANCE = 0.001
+INDEX_MINUTE60_HIGH_LOW_REL_TOLERANCE = 0.01
+INDEX_MINUTE60_VOLUME_REL_TOLERANCE = 0.02
 INDEX_MINUTE60_VOLUME_ABS_TOLERANCE = 100.0
 INDEX_MINUTE60_AMOUNT_REL_TOLERANCE = 0.001
 INDEX_MINUTE60_AMOUNT_ABS_TOLERANCE = 1.0
@@ -174,6 +180,8 @@ def validate_index_minute60_day(
     daily_reference = bool(daily)
     volume_matches_daily: bool | None = None
     amount_matches_daily: bool | None = None
+    open_close_matches_daily: bool | None = None
+    high_low_matches_daily: bool | None = None
     ohlc_matches_daily: bool | None = None
     if not daily_reference:
         issues.append("reference_missing")
@@ -221,15 +229,28 @@ def validate_index_minute60_day(
                 }
             except (KeyError, TypeError, ValueError):
                 daily_prices = {}
-            ohlc_matches_daily = bool(daily_prices) and all(
-                daily_prices.get(key) is not None
-                and prices.get(key) is not None
-                and abs(float(prices[key]) - float(daily_prices[key]))
-                <= INDEX_MINUTE60_PRICE_TOLERANCE + 1e-9
-                for key in ("open", "high", "low", "close")
+            def _rel_match(key: str, rel: float) -> bool:
+                ref = daily_prices.get(key)
+                val = prices.get(key)
+                if ref is None or val is None:
+                    return False
+                return abs(float(val) - float(ref)) <= abs(float(ref)) * rel + 1e-9
+
+            open_close_matches_daily = bool(daily_prices) and all(
+                _rel_match(key, INDEX_MINUTE60_OPEN_CLOSE_REL_TOLERANCE)
+                for key in ("open", "close")
             )
-            if not ohlc_matches_daily:
-                issues.append("ohlc_mismatch")
+            if not open_close_matches_daily:
+                issues.append("open_close_mismatch")
+            high_low_matches_daily = bool(daily_prices) and all(
+                _rel_match(key, INDEX_MINUTE60_HIGH_LOW_REL_TOLERANCE)
+                for key in ("high", "low")
+            )
+            if not high_low_matches_daily:
+                issues.append("high_low_mismatch")
+            ohlc_matches_daily = bool(
+                open_close_matches_daily and high_low_matches_daily
+            )
 
     return {
         "trade_date": trade_date,
@@ -246,6 +267,8 @@ def validate_index_minute60_day(
         "amount": amount,
         "amount_missing": amount_missing,
         "daily_reference": daily_reference,
+        "open_close_matches_daily": open_close_matches_daily,
+        "high_low_matches_daily": high_low_matches_daily,
         "ohlc_matches_daily": ohlc_matches_daily,
         "volume_matches_daily": volume_matches_daily,
         "amount_matches_daily": amount_matches_daily,

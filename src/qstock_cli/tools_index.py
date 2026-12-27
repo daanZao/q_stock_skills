@@ -342,21 +342,33 @@ def _validate_minute60_candidate(
     rows: list[dict],
     daily_by_date: dict[str, dict],
     source: str,
-) -> tuple[list[dict], dict[str, dict], list[str]]:
-    """按交易日分组校验候选源；任一日失败则整源候选拒收（不跨源拼 bar）。"""
+) -> tuple[list[dict], dict[str, dict], list[str], list[str]]:
+    """按交易日分组校验候选源：逐日判定，合规日入候选、超差日跳过披露。
+
+    不再任一日超差就整源拒收（#479/ADR 0039）；整源无任何合规日时才交由
+    调用方继续回退下一源。不跨源拼接同一指数同一窗口（回退按整指数选择）。
+    """
     grouped: dict[str, list[dict]] = {}
     for row in rows:
         grouped.setdefault(str(row["trade_date"]), []).append(row)
     reports: dict[str, dict] = {}
     issues: list[str] = []
+    valid_rows: list[dict] = []
+    skipped_days: list[str] = []
     for day in sorted(grouped):
         report = validate_index_minute60_day(
             day, grouped[day], daily_by_date.get(day), source=source
         )
         reports[day] = report
-        if not report["ok"]:
+        if report["ok"]:
+            valid_rows.extend(grouped[day])
+        else:
+            skipped_days.append(day)
             issues.append(f"{day}:{'+'.join(report['issues']) or 'invalid'}")
-    return (rows if rows and not issues else []), reports, issues
+    valid_rows.sort(
+        key=lambda row: (str(row.get("trade_date") or ""), str(row.get("bar_time") or ""))
+    )
+    return valid_rows, reports, issues, skipped_days
 
 
 def fetch_index_minute60(
@@ -433,6 +445,8 @@ def fetch_index_minute60(
             accepted_rows: list[dict] = []
             accepted_source: str | None = None
             day_reports: dict[str, dict] = {}
+            accepted_skipped_days: list[str] = []
+            accepted_skipped_issues: list[str] = []
             only_empty = True
             for idx, adapter in enumerate(adapters):
                 source_name = str(getattr(adapter, "name", "unknown"))
@@ -478,7 +492,7 @@ def fetch_index_minute60(
                     )
                     continue
                 only_empty = False
-                valid_rows, reports, issues = _validate_minute60_candidate(
+                valid_rows, reports, issues, skipped_days = _validate_minute60_candidate(
                     rows, daily_by_date, source_name
                 )
                 if not valid_rows:
@@ -492,17 +506,24 @@ def fetch_index_minute60(
                         }
                     )
                     continue
-                attempted.append(
-                    {
-                        "source": source_name,
-                        "status": "ok",
-                        "rows": len(valid_rows),
-                        "days": len(reports),
-                    }
-                )
+                valid_reports = {
+                    day: report for day, report in reports.items() if report["ok"]
+                }
+                attempt_entry: dict = {
+                    "source": source_name,
+                    "status": "ok",
+                    "rows": len(valid_rows),
+                    "days": len(valid_reports),
+                }
+                if skipped_days:
+                    attempt_entry["skipped_days"] = len(skipped_days)
+                    attempt_entry["issues"] = issues[:20]
+                attempted.append(attempt_entry)
                 accepted_rows = valid_rows
                 accepted_source = source_name
-                day_reports = reports
+                day_reports = valid_reports
+                accepted_skipped_days = skipped_days
+                accepted_skipped_issues = issues
                 break
             if accepted_rows and accepted_source:
                 n = upsert_index_minute60(conn, code, accepted_rows, accepted_source)
@@ -515,6 +536,11 @@ def fetch_index_minute60(
                     detail += f" fallback_from={attempted[0]['source']} attempted={attempted}"
                 if amount_missing:
                     detail += " amount_missing=true"
+                if accepted_skipped_days:
+                    detail += (
+                        f" skipped_days={len(accepted_skipped_days)}"
+                        f" skipped={accepted_skipped_issues[:20]}"
+                    )
                 record_collection(
                     conn,
                     trade_date=end_n,
@@ -538,6 +564,9 @@ def fetch_index_minute60(
                     entry["fallback_from"] = attempted[0]["source"]
                 if amount_missing:
                     entry["amount_missing"] = True
+                if accepted_skipped_days:
+                    entry["skipped_days"] = accepted_skipped_days
+                    entry["skipped_day_issues"] = accepted_skipped_issues[:20]
                 indices.append(entry)
                 continue
             # 未接受任何源：全部为空且无错误 → empty；否则 error
