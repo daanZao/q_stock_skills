@@ -1,0 +1,58 @@
+{
+  "ff_spec_version": "ff3_classic_bm_v1",
+  "source": "issue #404 Resolution frozen parameter table (verbatim cell text)",
+  "parameters": [
+    {
+      "parameter_item": "市场范围",
+      "frozen_value": "沪深 A 股（排除北交所）；形成日 `F_y` 在市条件 `list_date <= F_y` 且（`delist_date` 为空或 `delist_date > F_y`）"
+    },
+    {
+      "parameter_item": "分组形成频率与时点",
+      "frozen_value": "**年度**：形成日 `F_y` = 第 `y` 年 6 月最后一个交易日；新组合自 `s > F_y` 的第一个交易日（7 月首个交易日）起生效，`F_y` 当日收益仍归旧组合，持有至下一形成日 `F_{y+1}`（含当日）"
+    },
+    {
+      "parameter_item": "6 组合（SMB/HML）入池过滤",
+      "frozen_value": "在 `F_y` 当日：`isST = 0`（PIT `isST` 字段）、`tradestatus = 1`（未停牌）、`ME = daily_basic.total_mv`（万元）非空且 `> 0`；且上一财年年报 `end_date = '{y-1}-12-31'` 的 `BE_common` 按 `f_ann_date <= F_y` 可见并存在"
+    },
+    {
+      "parameter_item": "`BE_common` 分子与 PIT 版本",
+      "frozen_value": "复用 #401 `BE_common = total_hldr_eqy_exc_min_int − oth_eqt_tools`（元 `÷10,000` 转万元）；同 `end_date` 多版本按 #401 第四节 `report_type` 优先级规则 + 最大 `f_ann_date <= F_y`（同日 tie-break 沿用 #401 经 #450 实测锁定的规则，未实测前按 #401 默认 `report_type=1` 优先）取时点可见版本；保留 `oth_eqt_tools` 空值按 0 处理须与非空审计一致（若上游 NULL 表「无其他权益工具」则按 0，若异常缺失则记 NaN——实现时以 #450 对该列非空率/NULL 含义的实测记录为准并写入 manifest）"
+    },
+    {
+      "parameter_item": "`BM` 定义",
+      "frozen_value": "`BM = BE_common(FY_{y-1}) / ME(F_y)`（两者均为万元，无量纲；分母用 6 月末形成日总市值，非财年末市值）"
+    },
+    {
+      "parameter_item": "Size / BM 分组阈值",
+      "frozen_value": "仅在通过 6 组合入池过滤的股票池内计算：`ME` 中位数二分（`≤ median` → `S`，`> median` → `B`）；`BM` 按 `np.quantile(bm, [0.3, 0.7], method=\"linear\")` 得 `p30, p70`（`BM <= p30` → `L`，`p30 < BM <= p70` → `M`，`BM > p70` → `H`）；独立交叉成 `SL, SM, SH, BL, BM, BH`"
+    },
+    {
+      "parameter_item": "组内收益加权与漂移",
+      "frozen_value": "形成日按 `ME(F_y)` **总市值加权**初始化组内权重；持有期内逐日收益自然漂移不再平衡：`w_{i,s} ∝ w_{i,s-1}(1+r_{i,s})` 组内归一，`R_{p,s} = Σ_{i∈p} w_{i,s-1} r_{i,s}`（`r = close/preclose − 1`，停牌 `r=0`）。正式摘牌后该股权重从组内移除并将残余权重按比例分配给组内其余在市股票归一（披露「退市残值按比例再投资本组其余股票」简化假设；摘牌前停牌期 `r=0`）"
+    },
+    {
+      "parameter_item": "`SMB_t` / `HML_t`",
+      "frozen_value": "`SMB_t = (R_{SL,t} + R_{SM,t} + R_{SH,t})/3 − (R_{BL,t} + R_{BM,t} + R_{BH,t})/3`；`HML_t = (R_{SH,t} + R_{BH,t})/2 − (R_{SL,t} + R_{BL,t})/2`（单位小数收益）"
+    },
+    {
+      "parameter_item": "市场组合收益 `R_{mkt,t}`",
+      "frozen_value": "`AllA_t` = 当日在市全部沪深 A 股（含 ST 与 `BE<=0` 股，排除北交所），权重取**前一交易日收盘总市值 `ME_{i,t-1}`**：`R_{mkt,t} = Σ_{i∈AllA_t, ME_{i,t-1}>0} ME_{i,t-1} r_{i,t} / Σ ME_{i,t-1}`（停牌 `r=0`，仅纳入 `r` 可定义的股票）"
+    },
+    {
+      "parameter_item": "无风险利率 `RF_t` 与 `MKT_t`",
+      "frozen_value": "中债国债 1 年期收益率 `y_1y`（免费 `akshare bond_china_yield`，中国债券信息网）：日利率 `RF_t = y_1y / 100 / 365`。PIT 门控：中债当日曲线盘后发布，计算 `t` 日因子收益只用 **`≤ t−1`（`t` 之前最近一个已发布交易日）** 的曲线值；缺失时前值 LOCF 最多 **5 个交易日**，仍缺则 `RF_t = 0` 并标 `rf_fallback_zero_t = true`。`MKT_t = R_{mkt,t} − RF_t`（小数收益）"
+    },
+    {
+      "parameter_item": "序列产出起点与顺延",
+      "frozen_value": "默认从 **`2010-07-01`** 起连续产出（用 `2010-06-30` 形成日与 `FY2009` 年报 `BE`），可充分覆盖 `t0=2012-01-04` 的 A30 窗口（最早约需 2011-09 的 FF 值）。**条件顺延规则**：若 #450 实测 Tushare `daily_basic` 起点晚于 `2010-06` 或 `FY2009` 财报起始覆盖不足，则序列起点顺延到「首个市值与财报均满足完整入池条件的 6 月形成日之后的第一个交易日」，在 manifest 和 #405 交接中如实登记顺延后的起点与 `t0` 后 A30 可用日偏移"
+    },
+    {
+      "parameter_item": "CH-3 对照诊断门禁",
+      "frozen_value": "下载鸣石公开 `CH3_factors_daily` xlsx（记录下载 URL、数据截止日期、文件 SHA256，不入 git、不二次分发），对齐重叠交易日计算 Pearson 相关：`corr(MKT_local, mktrf_CH3)` 与 `corr(SMB_local, SMB_CH3)`，并列均值与 std 比。**任一相关系数 `< 0.5`（或方向显著反号）触发人工复核门禁**：FF 工件不得标记为可用（`approved`），暂停排查市值单位、收益口径、分位或权重实现，**严禁自动调参凑相关**；CH-3 的 `VMG` 仅作额外参考列打印，不混入默认"
+    },
+    {
+      "parameter_item": "输出与单位契约",
+      "frozen_value": "Parquet 主列 `MKT, SMB, HML`（**小数日收益**，如 `0.01` = 1%，严格满足 #402 `daily_decimal_return`）+ 诊断列 `R_mkt, RF, rf_fallback_zero, 各组合股票数, bm_excluded_share` 等；不可变 Parquet + manifest（含输入 staging 快照哈希、参数哈希、中债/Tushare 请求预算与实测记录）"
+    }
+  ]
+}

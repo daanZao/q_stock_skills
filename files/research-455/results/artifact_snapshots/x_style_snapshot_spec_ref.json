@@ -1,0 +1,20 @@
+{
+  "schema": "x_style_snapshot_spec_reference/v1",
+  "risk_model_version": "cne5_avail_report14_v1",
+  "style_columns": [
+    "Beta",
+    "Momentum",
+    "Size",
+    "Earnings_Yield",
+    "Volatility",
+    "Growth",
+    "Value",
+    "Leverage",
+    "Liquidity"
+  ],
+  "style_scale_contract": "consume #401 output as-is (3sigma winsorize, cap-weighted mean / eq std ddof=1 z-score, ResVol perp Beta); no second z-score",
+  "spec_issue": 404,
+  "spec_comment_id": 8058735711,
+  "materialization_status": "spec_and_input_binding_reference_only_not_materialized_x_style_panel",
+  "materialization_note": "Full X_style Parquet panel is not materialized in the #455 local offline environment (#455/#456 single-factor screening used X_industry 39 columns only). Before any promotion to approved_default, materialize the full X_style payload and replace this reference with the actual persisted payload snapshot sha256."
+}

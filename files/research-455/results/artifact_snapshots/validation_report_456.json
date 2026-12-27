@@ -1,0 +1,81 @@
+{
+  "passed": true,
+  "jsonschema_draft_2020_12_valid": true,
+  "schema_allof_embedded_valid": true,
+  "cross_field_checks_passed": true,
+  "approval_hash_invariance_test_passed": true,
+  "member_tamper_hash_detection_passed": true,
+  "negative_sign_field_rejected_by_schema": true,
+  "selected_set_matches_exploratory_D1_exactly": true,
+  "manifest_hash": "sha256:5f3eb89da6e52344c7c55e96f764b4dc30a54799456068a643d449f827d6449f",
+  "manifest_file_sha256": "sha256:6f91c02a310d177039c8a15593aa34f141212c1ca7c1c04ec43b75b7510b4a66",
+  "gate_snapshot_file_sha256": "sha256:39365f93479cc885c7afdc58b6cf5996ac30ec599c21c4a940073fdf80ae565a",
+  "counts": {
+    "total_factors": 191,
+    "pre_filter_ir_pass": 156,
+    "excluded_by_ir_threshold": 35,
+    "excluded_by_corr_dedup": 124,
+    "selected": 32,
+    "pairs_below_min_overlap_120": 0
+  },
+  "selected_factor_ids_canonical": [
+    "Alpha1",
+    "Alpha5",
+    "Alpha7",
+    "Alpha11",
+    "Alpha13",
+    "Alpha15",
+    "Alpha38",
+    "Alpha42",
+    "Alpha52",
+    "Alpha76",
+    "Alpha80",
+    "Alpha85",
+    "Alpha98",
+    "Alpha99",
+    "Alpha101",
+    "Alpha109",
+    "Alpha113",
+    "Alpha114",
+    "Alpha130",
+    "Alpha143",
+    "Alpha146",
+    "Alpha150",
+    "Alpha152",
+    "Alpha154",
+    "Alpha165",
+    "Alpha170",
+    "Alpha173",
+    "Alpha180",
+    "Alpha182",
+    "Alpha183",
+    "Alpha184",
+    "Alpha190"
+  ],
+  "validation_summary": {
+    "window_role": "out_of_sample_validation_display_only_not_used_for_screening_or_tuning",
+    "window": {
+      "start": "2017-05-02",
+      "end": "2021-12-31",
+      "n_signal_days": 1140
+    },
+    "n_selected_factors": 32,
+    "n_selected_with_negative_dev_ir": 12,
+    "validation_ir_report_median": 1.952171763016194,
+    "validation_abs_ir_report_median": 3.2973989419159286,
+    "validation_factors_bh_q_within_d_lt_0_05_count": 24,
+    "validation_max_pairwise_abs_corr_within_subset": 0.730330514051385,
+    "validation_max_pairwise_abs_corr_note": "pairs with |corr| >= 0.5 here come from correlation drift outside screening window; disclosed only, never triggers re-screening",
+    "oriented_fk_combo_caveat": "Simple f_k-return linear summary weighted by dev mean(f_k)/sum(|dev mean(f_k)|) with no sign multiplier field; NOT LP portfolio NAV, before transaction costs/constraints, cross-sectional slope units only.",
+    "oriented_fk_combo_dev": {
+      "ir_report": 13.5672784324468,
+      "annualized_factor_return_mean": 0.1612387816869666,
+      "n_valid_days": 1029
+    },
+    "oriented_fk_combo_selection_validation": {
+      "ir_report": 7.997226345903692,
+      "annualized_factor_return_mean": 0.07591658542683637,
+      "n_valid_days": 1137
+    }
+  }
+}
