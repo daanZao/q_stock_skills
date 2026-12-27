@@ -3,7 +3,7 @@
 Status: Accepted
 Baseline: 0.1.0rc1
 Map: #394
-Spec: 由 #409 蓝本草稿定稿（主 Spec issue 编号在 T1 落盘时回填至本行）
+Spec: #459（主 Spec《基于短周期价量特征的多因子选股体系（因子库 / 因子研究 / 因子应用）》，由 #409 蓝本草稿产出）
 Sources: #407 Resolution、#408 Resolution（全文，尤其 §六 ADR 草案、§一–§四参数与决策树）
 
 ## Context
