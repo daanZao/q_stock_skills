@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/daanZao/q_stock_skills/specs/local-screen-abs-ir-gate-snapshot-v1.schema.json",
+  "title": "local_screen_abs_ir_v1 gate metrics snapshot (formal; adds bh_qvalue_global/m_test counts required by #456 §1.B.9)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "rule_parameters",
+    "source_identity",
+    "screening_window",
+    "evaluated_window",
+    "excluded_holdout",
+    "holdout_boundary_guard",
+    "counts",
+    "selected_factor_ids_by_ir_priority",
+    "selected_factor_ids_canonical",
+    "selection_out_of_sample_validation",
+    "per_factor_detail"
+  ],
+  "properties": {
+    "schema_version": {"const": "local_screen_abs_ir_gate_snapshot/v1"},
+    "rule_parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selection_rule_version", "screening_window", "horizon_d", "return_price_basis",
+        "residual_scale_mode", "winsorize_mean_3sd", "ir_field", "ir_threshold_abs",
+        "ir_pre_filter_rule", "ir_sign_rule", "correlation_series", "correlation_method",
+        "correlation_window", "redundancy_rule", "xi", "dedup_keep_rule", "priority_order",
+        "min_cross_section_n", "min_joint_residual_df", "min_pair_overlap_days",
+        "insufficient_overlap_pair_rule", "inference_reference_policy"
+      ],
+      "properties": {
+        "selection_rule_version": {"const": "local_screen_abs_ir_v1"},
+        "screening_window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["start", "end"],
+          "properties": {
+            "start": {"const": "2012-01-04"},
+            "end": {"const": "2017-04-28"}
+          }
+        },
+        "horizon_d": {"const": 2},
+        "return_price_basis": {"const": "next_open_to_next_open"},
+        "residual_scale_mode": {"const": "spec_recommended_zresid"},
+        "winsorize_mean_3sd": {"const": true},
+        "ir_field": {"const": "factor_ir_report"},
+        "ir_threshold_abs": {"const": 1.2},
+        "ir_pre_filter_rule": {"const": "abs(factor_ir_report(d=2)) >= 1.2"},
+        "ir_sign_rule": {"const": "two_sided_abs_ir_no_sign_multiplier_in_manifest"},
+        "correlation_series": {"const": "single_factor_residual_slope_f_k"},
+        "correlation_method": {"const": "pearson"},
+        "correlation_window": {"const": "same_as_screening_window_dev_repro"},
+        "redundancy_rule": {"const": "abs_corr"},
+        "xi": {"const": 0.5},
+        "dedup_keep_rule": {"const": "keep candidate iff max_abs_corr_with_all_already_selected < xi (strict <)"},
+        "priority_order": {"const": "abs(factor_ir_report(d=2)) descending, tie-break factor numeric id ascending"},
+        "min_cross_section_n": {"const": 250},
+        "min_joint_residual_df": {"const": 100},
+        "min_pair_overlap_days": {"const": 120},
+        "insufficient_overlap_pair_rule": {"const": "pairs with n_overlap < min_pair_overlap_days or undefined corr never trigger redundancy exclusion (0 such pairs in dev_repro d=2)"},
+        "inference_reference_policy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["hard_gates", "hac_primary", "hac_secondary", "nonoverlap_columns", "bh_fdr"],
+          "properties": {
+            "hard_gates": {"type": "string", "minLength": 1},
+            "hac_primary": {"type": "string", "minLength": 1},
+            "hac_secondary": {"type": "string", "minLength": 1},
+            "nonoverlap_columns": {"type": "string", "minLength": 1},
+            "bh_fdr": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
+    "source_identity": {
+      "type": "object",
+      "required": [
+        "panel_full_npz_sha256", "input_data_version", "formula_version",
+        "formula_set_hash", "op_semantics_version", "universe_rule_version"
+      ],
+      "properties": {
+        "panel_full_npz_sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "input_data_version": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "formula_version": {"type": "string"},
+        "formula_set_hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "op_semantics_version": {"type": "string"},
+        "universe_rule_version": {"type": "string"}
+      }
+    },
+    "screening_window": {"$ref": "#/$defs/dateWindow"},
+    "evaluated_window": {"$ref": "#/$defs/dateWindow"},
+    "excluded_holdout": {"const": true},
+    "holdout_boundary_guard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["holdout_start", "max_exposure_date", "max_realized_end_trade_date_used"],
+      "properties": {
+        "holdout_start": {"const": "2022-01-04"},
+        "max_exposure_date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+        "max_realized_end_trade_date_used": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "total_factors", "pre_filter_ir_pass", "excluded_by_ir_threshold",
+        "excluded_by_corr_dedup", "selected", "pairs_below_min_overlap_120"
+      ],
+      "properties": {
+        "total_factors": {"type": "integer", "const": 191},
+        "pre_filter_ir_pass": {"type": "integer", "minimum": 0},
+        "excluded_by_ir_threshold": {"type": "integer", "minimum": 0},
+        "excluded_by_corr_dedup": {"type": "integer", "minimum": 0},
+        "selected": {"type": "integer", "minimum": 0},
+        "pairs_below_min_overlap_120": {"type": "integer", "minimum": 0}
+      }
+    },
+    "selected_factor_ids_by_ir_priority": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/factorId"}
+    },
+    "selected_factor_ids_canonical": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/factorId"}
+    },
+    "selection_out_of_sample_validation": {
+      "type": "object",
+      "required": ["window", "n_selected_factors"],
+      "properties": {
+        "window": {
+          "type": "object",
+          "required": ["start", "end"],
+          "properties": {
+            "start": {"type": "string"},
+            "end": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}
+          }
+        },
+        "n_selected_factors": {"type": "integer", "minimum": 0}
+      }
+    },
+    "per_factor_detail": {
+      "type": "array",
+      "minItems": 191,
+      "maxItems": 191,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "factor_id", "factor_num", "dev", "nonoverlap_dev", "selected",
+          "exclusion_stage", "blocking_factor_ids", "max_abs_corr_with_final_selected"
+        ],
+        "properties": {
+          "factor_id": {"$ref": "#/$defs/factorId"},
+          "factor_num": {"type": "integer", "minimum": 1, "maximum": 191},
+          "dev": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "n_eff", "ir_report", "ir_std_scale", "mean_f", "l_nw",
+              "t_hac_nw", "p_hac_nw", "t_hac_lag_dminus1", "p_hac_lag_dminus1",
+              "bh_qvalue_within_d", "m_test_within_d", "bh_qvalue_global", "m_test_global"
+            ],
+            "properties": {
+              "n_eff": {"type": "integer", "minimum": 0},
+              "ir_report": {"type": ["number", "null"]},
+              "ir_std_scale": {"type": ["number", "null"]},
+              "mean_f": {"type": ["number", "null"]},
+              "l_nw": {"type": ["integer", "null"]},
+              "t_hac_nw": {"type": ["number", "null"]},
+              "p_hac_nw": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+              "t_hac_lag_dminus1": {"type": ["number", "null"]},
+              "p_hac_lag_dminus1": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+              "bh_qvalue_within_d": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+              "m_test_within_d": {"type": "integer", "minimum": 0, "maximum": 191},
+              "bh_qvalue_global": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+              "m_test_global": {"type": "integer", "minimum": 0, "maximum": 955}
+            }
+          },
+          "nonoverlap_dev": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["nonoverlap_t_median", "nonoverlap_t_min", "nonoverlap_t_max", "n_phases_valid"],
+            "properties": {
+              "nonoverlap_t_median": {"type": ["number", "null"]},
+              "nonoverlap_t_min": {"type": ["number", "null"]},
+              "nonoverlap_t_max": {"type": ["number", "null"]},
+              "n_phases_valid": {"type": "integer", "minimum": 0, "maximum": 2}
+            }
+          },
+          "selected": {"type": "boolean"},
+          "exclusion_stage": {"enum": [null, "ir_abs_threshold", "abs_corr_greedy_dedup"]},
+          "blocking_factor_ids": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {"$ref": "#/$defs/factorId"}
+          },
+          "max_abs_corr_with_final_selected": {"type": ["number", "null"], "minimum": 0, "maximum": 1.0000001}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "factorId": {
+      "type": "string",
+      "pattern": "^Alpha([1-9]|[1-9][0-9]|1[0-8][0-9]|19[01])$"
+    },
+    "dateWindow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {
+        "start": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+        "end": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"}
+      }
+    }
+  }
+}

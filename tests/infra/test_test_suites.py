@@ -2,7 +2,7 @@
 
 分套后的硬约束，全部静态可得，不触库不触网：
 
-- `tests/` 顶层只剩 `conftest.py`、`support/` 与六个套件目录，测试文件都在套件内（递归）；
+- `tests/` 顶层只剩 `conftest.py`、`support/` 与七个套件目录，测试文件都在套件内（递归）；
 - 套件目录与 `tests/` 都带 `__init__.py`，模块名固定为 `tests.<suite>.<module>`；
 - `tests/support` 不被收集（无 `test_*.py`），且只提供中立数据/环境工具；
 - 测试文件不 import 另一个测试文件、不用相对 import，也不再用 `from fakes import` /
@@ -10,10 +10,11 @@
 - `tests/cli` 不 import `qstock_mcp`、`tests/mcp` 不 import `qstock_cli`（测试文件与套件
   `conftest.py` 一并检查）；跨入口 import 只出现在 `tests/integration`；
 - `tests/adapters` 只打适配器与共享核心（不触 PG）；`tests/core` 只允许
-  `qstock_cli.repository` / `qstock_cli.adapters` 作写侧种子；
-- 套件夹具的 DSN 注入各自单一：CLI 只注入 `PG_DSN`，MCP 只注入 `MCP_PG_DSN`，其余套件
-  沿用根夹具（`PG_DSN`，同时删掉 `MCP_PG_DSN`）；
-- `core`/`adapters`/`mcp`/`infra` 不直接读墙钟（`date.today()` / `datetime.now()`），
+  `qstock_cli.repository` / `qstock_cli.adapters` 作写侧种子；`tests/factor` 纯离线
+  测第四包契约/计算，禁 PG、禁网、禁 import `qstock_cli`/`qstock_mcp`；
+- 套件夹具的 DSN 注入各自单一：CLI 只注入 `PG_DSN`，MCP 只注入 `MCP_PG_DSN`，其余触 PG
+  套件沿用根夹具（`PG_DSN`，同时删掉 `MCP_PG_DSN`）；`factor` 不注入也不删除 DSN；
+- `core`/`adapters`/`mcp`/`infra`/`factor` 不直接读墙钟（`date.today()` / `datetime.now()`），
   用固定日期常量或注入时钟；`cli`/`integration` 允许读墙钟——实时语义 section
   （`indices`/`boards` 历史日期防线）与收盘批用例必须用真实的今天，静态判不了，靠评审；
 
@@ -32,7 +33,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS = REPO_ROOT / "tests"
-SUITES = ("cli", "mcp", "core", "adapters", "integration", "infra")
+SUITES = ("cli", "mcp", "core", "adapters", "integration", "infra", "factor")
 SUPPORT = TESTS / "support"
 
 # 套件 → 允许出现的 qstock_cli 模块前缀（其余入口 import 一律禁止）
@@ -43,6 +44,7 @@ CLI_PREFIXES_HOSTING_ENTRY = {
     "core": ("qstock_cli.repository", "qstock_cli.adapters"),
     "adapters": ("qstock_cli.adapters",),
     "mcp": (),
+    "factor": (),
 }
 MCP_PREFIXES_HOSTING_ENTRY = {
     "mcp": ("qstock_mcp",),
@@ -51,9 +53,10 @@ MCP_PREFIXES_HOSTING_ENTRY = {
     "cli": (),
     "core": (),
     "adapters": (),
+    "factor": (),
 }
 # 不读墙钟的套件（确定性由常量/注入给出）
-WALL_CLOCK_FORBIDDEN = ("core", "adapters", "mcp", "infra")
+WALL_CLOCK_FORBIDDEN = ("core", "adapters", "mcp", "infra", "factor")
 
 
 def _test_files(suite: str) -> list[Path]:
@@ -257,6 +260,51 @@ def test_adapters_suite_does_not_touch_postgres() -> None:
                     f"{path.relative_to(REPO_ROOT)}:{node.lineno} 调用 psycopg2.connect()"
                 )
     assert not offenders, f"适配器套件是纯解析（不触 PG）：{offenders}"
+
+
+FACTOR_FORBIDDEN_IMPORTS = (
+    "psycopg2",
+    "socket",
+    "urllib.request",
+    "requests",
+    "httpx",
+    "aiohttp",
+)
+FACTOR_DSN_ENV_NAMES = {"PG_DSN", "MCP_PG_DSN", "QSTOCK_TEST_PG_DSN", "QSTOCK_TEST_MAINT_DSN"}
+
+
+def test_factor_suite_is_pure_offline_without_pg_or_dsn_injection() -> None:
+    """第七套件 `tests/factor` 零 PG、零网络、不注入 DSN、不用 PG 夹具。"""
+    offenders: list[str] = []
+    for path in _boundary_files("factor"):
+        for name in _imported_modules(path):
+            if any(_touches(name, prefix) for prefix in FACTOR_FORBIDDEN_IMPORTS):
+                offenders.append(f"{path.relative_to(REPO_ROOT)} → {name}")
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                used = {
+                    arg.arg
+                    for arg in node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+                } & PG_FIXTURES
+                if used:
+                    offenders.append(
+                        f"{path.relative_to(REPO_ROOT)}:{node.lineno} 使用 PG 夹具 {sorted(used)}"
+                    )
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "connect"
+            ):
+                offenders.append(
+                    f"{path.relative_to(REPO_ROOT)}:{node.lineno} 调用 *.connect()"
+                )
+
+    factor_conftest = TESTS / "factor" / "conftest.py"
+    set_env, del_env = _dsn_env_calls(factor_conftest)
+    touched_dsn_env = (set_env | del_env) & FACTOR_DSN_ENV_NAMES
+    assert not touched_dsn_env, f"factor conftest 不得注入/删除 DSN 环境变量：{touched_dsn_env}"
+    assert not offenders, f"tests/factor 必须保持纯离线零 PG：{offenders}"
 
 
 def test_wall_clock_free_suites_do_not_read_time() -> None:
