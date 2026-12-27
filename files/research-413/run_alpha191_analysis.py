@@ -477,8 +477,17 @@ def run_analysis(
                 "monthly_non_nan_mean": float(np.mean([v["non_nan_in_u"] for v in vals])) if vals else None,
                 "monthly_non_nan_min": min((v["non_nan_in_u"] for v in vals), default=None),
             }
+        u_cells_tot = float(sum(univ[ridx].sum() for ridx in win_row_indices.values()))
+        rsn_tot_shares = {}
+        for code, fname in REASON_CODE_TO_FIELD.items():
+            # compute exact share over all U cells in eval windows by re-evaluating vp reason mask on window rows
+            cnt_code = sum(int(np.sum((rp[ridx] == code) & univ[ridx])) for ridx in win_row_indices.values() if len(ridx))
+            rsn_tot_shares[fname] = (cnt_code / u_cells_tot) if u_cells_tot else 0.0
+        top3_reasons = sorted([(k, v) for k, v in rsn_tot_shares.items() if v > 0.0], key=lambda kv: -kv[1])[:3]
         group1_summary[fid] = {
             "num": num, "L_theoretical": L_map[fid], "windows": win_cov,
+            "overall_reason_shares_of_u": rsn_tot_shares,
+            "top3_reasons_on_u": [{"reason": k, "share_of_u": v} for k, v in top3_reasons],
             "elapsed_factor_s": round(time.monotonic() - tf0, 4),
             "mean_non_nan_dev_and_sel": float(np.mean([w["overall_non_nan_in_u"] for w in win_cov.values() if w])) if win_cov else None,
         }
@@ -694,6 +703,46 @@ def run_analysis(
         rec_m["overall_t_ge_251_mean_over_stocks_and_days"] = float(np.mean([np.mean(ok_mv[t][univ[t]]) for t in range(251, T) if univ[t].sum() > 0]))
         a149_stats["fixed_252_slot_min_valid_empirical_non_nan_rates"][str(mv)] = rec_m
 
+    # Benchmark 000905 real down-day p, autocorrelation and runs on factor grid and eval windows
+    b_ret_vec = np.zeros(T, dtype=np.float64)
+    b_ret_vec[1:] = bc[1:] / bc[:-1] - 1.0
+    p_block = {}
+    for wk, ridx in win_row_indices.items():
+        rr = ridx[ridx >= 1]
+        if len(rr) < 10:
+            continue
+        rvals = b_ret_vec[rr]
+        dvals = (rvals < 0).astype(np.float64)
+        runs, cur_r = [], 0
+        for x in dvals:
+            if x > 0: cur_r += 1
+            elif cur_r: runs.append(cur_r); cur_r = 0
+        if cur_r: runs.append(cur_r)
+        p_block[wk] = {
+            "n_return_days": len(rr), "p_down_close_lt_prev_close": float(dvals.mean()),
+            "lag1_return_autocorr": float(np.corrcoef(rvals[:-1], rvals[1:])[0, 1]),
+            "lag1_down_indicator_autocorr": float(np.corrcoef(dvals[:-1], dvals[1:])[0, 1]) if len(dvals) > 2 else None,
+            "down_run_mean": float(np.mean(runs)) if runs else 0.0, "down_run_max": max(runs) if runs else 0,
+        }
+    a149_stats["benchmark_000905_down_day_stats"] = p_block
+
+    # Pure market pair count in trailing 252 calendar slots (Bin(252,p) empirical check independent of stock suspensions)
+    mkt_down_cnt_252 = wsum(bdown_vec[:, None], 252)[:, 0]  # count of benchmark down days in last 252 slots; t<251 excluded by mat_t
+    mkt_pair_pass = {}
+    mat_t = np.arange(T) >= 251
+    for mv in (90, 95, 98, 100, 108, 126):
+        okm = mkt_down_cnt_252 >= mv
+        rec_w = {}
+        for wk, ridx in win_row_indices.items():
+            rr = ridx[mat_t[ridx]] if len(ridx) else ridx
+            rec_w[wk] = float(np.mean([okm[t] for t in rr])) if len(rr) else None
+        mkt_pair_pass[str(mv)] = rec_w
+    a149_stats["fixed_252_slot_pure_market_pair_threshold_pass_rate"] = {
+        "definition": "P(count of benchmark down days in last 252 calendar slots >= min_valid), measured over dates with t>=251 in each window (direct test of #396 52.51%/28.34% and min_valid<=108 threshold)",
+        "rates": mkt_pair_pass,
+        "binomial_theory_reference": {"p_0.50": {"108": 0.979, "126": 0.525106}, "p_0.48": {"108": None, "126": 0.283362}, "note": "#396 exact: P>=126 at p=0.50/0.48/0.45 = 52.51%/28.34%/6.30%; 1% failure min_valid cap at p=0.50/0.48/0.45 = 108/103/95"},
+    }
+
     # ---------------- Group 4 DELTA / anchor sensitivity on month-ends ----------------
     print("[run] computing group 4 DELTA / price anchor sensitivity", flush=True)
     # Load PG non-PIT qfq close panel aligned to (dates, codes6)
@@ -717,13 +766,15 @@ def run_analysis(
     # Load PG qfq close into full (T_all, N) matrix for P_now comparison
     qfq_pq_path = Path(npz_path).parent / "local_pg_qfq_nonholdout.parquet"
     # Find PG qfq parquet path via staging root recorded or arg
-    me_dates_used = [d for d in (all_month_ends if smoke else every2_month_ends) if d >= (("20110101") if smoke else "20150630")]
+    me_dates_used = [d for d in all_month_ends if d >= (("20110101") if smoke else "20150630")]
+    t_g4_0 = time.monotonic()
     group4_res = run_group4_impl(
         z=z, dates_all=dates_all, codes6=codes6, factors=factors, macro_defs=macro_defs,
         month_end_dates=me_dates_used, t0_ymd="20120104", min_cs_n=min_cs_n,
         pg_qfq_parquet=Path(globals()["_PG_QFQ_PARQUET_PATH"]) if globals().get("_PG_QFQ_PARQUET_PATH") else None,
         base_main=base, univ_fac=univ, ts_fac=ts_mat, dates_fac=dates,
     )
+    group4_elapsed_s = round(time.monotonic() - t_g4_0, 3)
 
     # ---------------- Assemble final JSON & CSV ----------------
     out_dir = Path(out_dir)
@@ -752,13 +803,8 @@ def run_analysis(
 
     # Low-coverage factor lists (threshold & bottom 30) for group 1
     low_sorted = sorted(group1_summary.items(), key=lambda kv: kv[1]["mean_non_nan_dev_and_sel"] if kv[1]["mean_non_nan_dev_and_sel"] is not None else 1.0)
-    bottom30 = [{"factor_id": k, "mean_non_nan": v["mean_non_nan_dev_and_sel"], "L_theoretical": v["L_theoretical"], "windows": v["windows"]} for k, v in low_sorted[:30]]
-    below85 = [{"factor_id": k, "mean_non_nan": v["mean_non_nan_dev_and_sel"], "L_theoretical": v["L_theoretical"]} for k, v in low_sorted if v["mean_non_nan_dev_and_sel"] is not None and v["mean_non_nan_dev_and_sel"] < 0.85]
-
-    # Low-coverage factor lists (threshold & bottom 30) for group 1
-    low_sorted = sorted(group1_summary.items(), key=lambda kv: kv[1]["mean_non_nan_dev_and_sel"] if kv[1]["mean_non_nan_dev_and_sel"] is not None else 1.0)
-    bottom30 = [{"factor_id": k, "mean_non_nan": v["mean_non_nan_dev_and_sel"], "L_theoretical": v["L_theoretical"], "windows": v["windows"]} for k, v in low_sorted[:30]]
-    below85 = [{"factor_id": k, "mean_non_nan": v["mean_non_nan_dev_and_sel"], "L_theoretical": v["L_theoretical"]} for k, v in low_sorted if v["mean_non_nan_dev_and_sel"] is not None and v["mean_non_nan_dev_and_sel"] < 0.85]
+    bottom30 = [{"factor_id": k, "mean_non_nan": v["mean_non_nan_dev_and_sel"], "L_theoretical": v["L_theoretical"], "top3_reasons_on_u": v["top3_reasons_on_u"], "windows": v["windows"]} for k, v in low_sorted[:30]]
+    below85 = [{"factor_id": k, "mean_non_nan": v["mean_non_nan_dev_and_sel"], "L_theoretical": v["L_theoretical"], "top3_reasons_on_u": v["top3_reasons_on_u"]} for k, v in low_sorted if v["mean_non_nan_dev_and_sel"] is not None and v["mean_non_nan_dev_and_sel"] < 0.85]
 
     g2_class_summary = {}
     for trk in ("B_frozen_N_valid", "A_common_denom"):
@@ -835,6 +881,7 @@ def run_analysis(
         "group3_self_and_filter": {"alpha143": a143_stats, "alpha149": a149_stats},
         "group4_delta_and_anchor": group4_res,
         "runtime_seconds": round(time.monotonic() - t_start, 2),
+        "group4_elapsed_seconds": group4_elapsed_s,
     }
     atomic_write_json(out_dir / "metrics.json", metrics)
     write_group4_csv(out_dir, group4_res)
@@ -895,16 +942,21 @@ def run_group4_impl(z, dates_all, codes6, factors, macro_defs, month_end_dates, 
     # Load PG qfq close/high/low/open/preclose onto (T_all, N)
     pg_close = np.full((T_all, N), np.nan)
     if pg_qfq_parquet is not None and Path(pg_qfq_parquet).exists():
-        t = pq.read_table(str(pg_qfq_parquet), columns=["stock_code", "trade_date", "close"]).to_pylist()
+        pf_pg = pq.ParquetFile(str(pg_qfq_parquet))
         cidx = {c: j for j, c in enumerate(codes6)}
         didx = date_to_all_idx
-        for r in t:
-            td = str(r["trade_date"])
-            sc = str(r["stock_code"])
-            ti = didx.get(td)
-            cj = cidx.get(sc)
-            if ti is not None and cj is not None and r["close"] is not None and int(td) < 20220104:
-                pg_close[ti, cj] = float(r["close"])
+        for batch in pf_pg.iter_batches(batch_size=250000, columns=["stock_code", "trade_date", "close"]):
+            d_b = batch.to_pydict()
+            for td, sc, cl in zip(d_b["trade_date"], d_b["stock_code"], d_b["close"]):
+                if cl is None:
+                    continue
+                td_s = str(td).replace("-", "")[:8]
+                if int(td_s) >= 20220104:
+                    continue
+                ti = didx.get(td_s)
+                cj = cidx.get(str(sc))
+                if ti is not None and cj is not None:
+                    pg_close[ti, cj] = float(cl)
     # Map P_now into base_main window: scale all price leaves of base_main by ratio pg_close(t)/close_q_common(t)
     close_q_all = np.asarray(z["close_qfq"], dtype=np.float64)
     m_common_all = np.asarray(z["m_common"], dtype=np.float64)
@@ -926,6 +978,7 @@ def run_group4_impl(z, dates_all, codes6, factors, macro_defs, month_end_dates, 
     raw_close_all = np.asarray(z["raw_close"], dtype=np.float64)
     max_asof_t0_check_diff = 0.0
     n_me_used = 0
+    cf_check_samples: list[tuple[int, np.ndarray, np.ndarray]] = []
 
     for d_me in month_end_dates:
         if d_me not in date_to_all_idx:
@@ -969,15 +1022,16 @@ def run_group4_impl(z, dates_all, codes6, factors, macro_defs, month_end_dates, 
         ev_pit = OpsEvaluator(b_pit, u_win, ts_win, macro_defs, track_reasons=False)
 
         row_u_mask = u_win[-1]
+        k_vec = pg_close[ti_full] / np.where(raw_t_vec > 0, raw_t_vec, np.nan)
+        k_valid = k_vec[np.isfinite(k_vec) & (k_vec > 0) & row_u_mask]
+        k_cv = float(np.std(k_valid, ddof=1) / np.mean(k_valid)) if len(k_valid) > 10 else None
         for spec_name, expr in eval_specs:
             v_pg = ev_pg.eval_factor(expr)[0][-1]
             v_cm = ev_cm.eval_factor(expr)[0][-1]
             v_pit = ev_pit.eval_factor(expr)[0][-1]
             vecs = {"pg_now": v_pg, "common": v_cm, "pit_asof": v_pit}
-            # K_i(t) = PG close / PIT as-of-t close (= PG raw factor scale ratio on date t)
-            k_vec = pg_close[ti_full] / np.where(raw_t_vec > 0, raw_t_vec, np.nan)
-            k_valid = k_vec[np.isfinite(k_vec) & (k_vec > 0) & row_u_mask]
-            k_cv = float(np.std(k_valid, ddof=1) / np.mean(k_valid)) if len(k_valid) > 10 else None
+            if spec_name == "DELTA_CLOSE_20_direct" and n_me_used < 3:
+                cf_check_samples.append((local_t, v_pit.copy(), v_pg.copy()))
 
             for pair_label, (na, nb) in pair_specs:
                 va, vb = vecs[na], vecs[nb]
@@ -1026,6 +1080,55 @@ def run_group4_impl(z, dates_all, codes6, factors, macro_defs, month_end_dates, 
             "inversion_pairs": rec["inv"], "comparable_pairs": rec["tot"],
             "pair_inversion_rate": (rec["inv"] / rec["tot"]) if rec["tot"] else None,
         })
+    # Full daily exact closed-form DELTA_20 on all factor grid dates (no window loop):
+    # P_pit(s;t) = raw_close(s) * adj(s) / adj(t) = close_q_common(s) / m_common(t)
+    # => P_pit(t-20;t) = delay(raw_close, 20) * m_lag / m_cur (m = adj / adj(anchor), ratio cancels anchor)
+    # Both legs masked by tradestatus==1 (CLOSE leaf NaN on suspended slots, matching OpsEvaluator CLOSE).
+    from ops_v1_engine import delay as _delay2d
+    m_full = np.asarray(z["m_common"][i0:], dtype=np.float64)
+    rc_act = np.where(ts_fac == 1, np.asarray(z["raw_close"][i0:], dtype=np.float64), np.nan)
+    m_lag = _delay2d(m_full, 20)
+    m_cur_safe = np.where(np.isfinite(m_full) & (m_full != 0), m_full, np.nan)
+    with np.errstate(all="ignore"):
+        d20_asof_all = rc_act - _delay2d(rc_act, 20) * (m_lag / m_cur_safe)
+        pg_close_fac = np.where(ts_fac == 1, pg_close[i0:], np.nan)
+        d20_pg_all = pg_close_fac - _delay2d(pg_close_fac, 20)
+    cf_err_pit = 0.0
+    cf_err_pg = 0.0
+    for loc_t_s, ref_pit_v, ref_pg_v in cf_check_samples:
+        mp = np.isfinite(d20_asof_all[loc_t_s]) & np.isfinite(ref_pit_v) & (np.abs(ref_pit_v) > 1e-12)
+        if mp.any():
+            cf_err_pit = max(cf_err_pit, float(np.max(np.abs(d20_asof_all[loc_t_s][mp] / ref_pit_v[mp] - 1.0))))
+        mg = np.isfinite(d20_pg_all[loc_t_s]) & np.isfinite(ref_pg_v) & (np.abs(ref_pg_v) > 1e-12)
+        if mg.any():
+            cf_err_pg = max(cf_err_pg, float(np.max(np.abs(d20_pg_all[loc_t_s][mg] / ref_pg_v[mg] - 1.0))))
+    assert cf_err_pit < 1e-9 and cf_err_pg < 1e-9, f"closed-form DELTA20 mismatch vs engine: pit={cf_err_pit} pg={cf_err_pg}"
+    d20_inv_rates = []
+    rng_g4 = np.random.default_rng(413)
+    for t in range(252, T_local := len(dates_fac)):
+        uu = univ_fac[t] & np.isfinite(d20_asof_all[t]) & np.isfinite(d20_pg_all[t])
+        cnt_u = int(uu.sum())
+        if cnt_u < max(min_cs_n, 100):
+            continue
+        idx_u = np.flatnonzero(uu)
+        # Sample up to 20,000 random pairs with fixed seed for daily series + compute exact on month-ends above
+        n_samp = min(20000, cnt_u * (cnt_u - 1) // 2)
+        pa = rng_g4.choice(idx_u, size=n_samp, replace=True)
+        pb = rng_g4.choice(idx_u, size=n_samp, replace=True)
+        diff_a = d20_asof_all[t][pa] - d20_asof_all[t][pb]
+        diff_b = d20_pg_all[t][pa] - d20_pg_all[t][pb]
+        valid_p = (pa != pb) & (diff_a != 0) & (diff_b != 0)
+        if valid_p.sum() > 100:
+            inv_r = float(np.mean(np.sign(diff_a[valid_p]) != np.sign(diff_b[valid_p])))
+            d20_inv_rates.append(inv_r)
+    pair_summary["direct_DELTA_20_full_daily_random20k_pair_check_pg_now_vs_pit_asof"] = {
+        "n_eval_days": len(d20_inv_rates), "mean_pair_inversion_rate": float(np.mean(d20_inv_rates)) if d20_inv_rates else None,
+        "p10_pair_inversion_rate": float(np.quantile(d20_inv_rates, 0.1)) if d20_inv_rates else None,
+        "p90_pair_inversion_rate": float(np.quantile(d20_inv_rates, 0.9)) if d20_inv_rates else None,
+        "method": "Closed-form exact as-of-t DELTA20 vs PG stock_daily_qfq DELTA20 on all factor grid dates, 20k fixed-seed random stock pairs per day",
+        "closed_form_vs_engine_max_rel_diff_pit": cf_err_pit,
+        "closed_form_vs_engine_max_rel_diff_pg": cf_err_pg,
+    }
     return {
         "month_ends_used_count": n_me_used,
         "month_ends_range": [month_end_dates[0] if month_end_dates else None, month_end_dates[-1] if month_end_dates else None],
