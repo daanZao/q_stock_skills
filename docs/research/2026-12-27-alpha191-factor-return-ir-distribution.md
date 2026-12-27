@@ -260,7 +260,7 @@
 
 - **描述对象**：按 #405 §2.5 `pairwise_series_basis` 锁定为**单因子截面回归斜率 `f_k` 的日度时间序列**之间的相关（**不是**当日个股截面暴露相关，也**不采用**已被 #453 证伪禁用的 AP `Exposures.corr_matrix`）。Pearson 主口径主块周期 `d_main = 2`，同时对全部 `d ∈ {1..5}` 计算了分布。
 - **成对样本规则**：每一对 `(k, k')` 在各自 `f_k` **共同非 NaN 暴露日交集**上计算相关（pairwise deletion，各对允许不同重叠日集合），要求共同重叠天数 `n_overlap >= min_pair_overlap_days = 120`，不足的对不计入分布（`valid=False`），并单列重叠不足剔除对数。Spearman 对照矩阵在**同一共同交集上**用 `rankdata(average)` 后的 Pearson 相关计算（即 `f_k` 序列的秩相关对照，消除厚尾极值对 Pearson 的影响）。
-- **CSV 文件清单**（首行/首列为按数字编号升序的 `Alpha1..Alpha191`）：
+- **CSV 文件清单**（标准带标签方阵：首行 `factor_id,Alpha1,...,Alpha191`，每行首列为对应行因子名；读法 `pd.read_csv(path, index_col=0)` 直接得到 191×191 方阵且行列索引完全一致；`corr_n_overlap` 为整数矩阵）：
   - Pearson `d=2` 矩阵：`corr_pearson_d2_{dev_repro,selection,all_research,selection_excl_fill_dates,all_research_excl_fill_dates}.csv`；
   - Pearson `d=1,3,4,5` 在 `selection` 的矩阵：`corr_pearson_d{1,3,4,5}_selection.csv`（加 `d=2` 凑齐 selection 全周期）；
   - Spearman `d=2` 对照矩阵：`corr_spearman_d2_<上述 5 个 scope>.csv`；
@@ -961,26 +961,26 @@
 
 | 文件（位于 `files/research-455/results/`） | 字节数 | SHA256（前 24 位，完整值见 `run_manifest_455.json`） |
 |---|---|---|
-| corr_n_overlap_d2_all_research.csv | 256,978 | `sha256:4ea27a6e1b41270f6…` |
-| corr_n_overlap_d2_all_research_excl_fill_dates.csv | 256,978 | `sha256:24d66d18078fbd01f…` |
-| corr_n_overlap_d2_dev_repro.csv | 255,466 | `sha256:66ab7305e303dd53f…` |
-| corr_n_overlap_d2_selection.csv | 256,978 | `sha256:ab4113b4be46e9e0a…` |
-| corr_n_overlap_d2_selection_excl_fill_dates.csv | 220,497 | `sha256:aab21ae7bdceb24eb…` |
+| corr_n_overlap_d2_all_research.csv | 185,637 | `sha256:a16adf780ea3f8972…` |
+| corr_n_overlap_d2_all_research_excl_fill_dates.csv | 185,637 | `sha256:2343d0fa459cf1836…` |
+| corr_n_overlap_d2_dev_repro.csv | 184,125 | `sha256:783aeb7adfb5ad49f…` |
+| corr_n_overlap_d2_selection.csv | 185,637 | `sha256:828545a707ce02446…` |
+| corr_n_overlap_d2_selection_excl_fill_dates.csv | 149,156 | `sha256:71affc63b54ef7e56…` |
 | corr_pairwise_distribution_summary.csv | 10,669 | `sha256:bdc57bcc962885b7e…` |
-| corr_pearson_d1_selection.csv | 727,281 | `sha256:17a52530fb85c5014…` |
-| corr_pearson_d2_all_research.csv | 731,009 | `sha256:721707612fe71fc22…` |
-| corr_pearson_d2_all_research_excl_fill_dates.csv | 731,319 | `sha256:086aa423c4b113335…` |
-| corr_pearson_d2_dev_repro.csv | 732,639 | `sha256:de5a8402bd9484a0a…` |
-| corr_pearson_d2_selection.csv | 727,673 | `sha256:4421db1031978f884…` |
-| corr_pearson_d2_selection_excl_fill_dates.csv | 728,049 | `sha256:12d4eec50d9a8767c…` |
-| corr_pearson_d3_selection.csv | 728,941 | `sha256:cbfec0c6309b3af87…` |
-| corr_pearson_d4_selection.csv | 729,633 | `sha256:547cc7b824cb4b5ff…` |
-| corr_pearson_d5_selection.csv | 729,847 | `sha256:17d865a760a5bfddd…` |
-| corr_spearman_d2_all_research.csv | 731,305 | `sha256:603ae63e650144dd0…` |
-| corr_spearman_d2_all_research_excl_fill_dates.csv | 731,877 | `sha256:cb5ccaacc19287f6d…` |
-| corr_spearman_d2_dev_repro.csv | 732,621 | `sha256:b0e9ecbb34bca1aa5…` |
-| corr_spearman_d2_selection.csv | 730,043 | `sha256:d409d211ec89058e9…` |
-| corr_spearman_d2_selection_excl_fill_dates.csv | 730,065 | `sha256:f3852a76cc032096c…` |
+| corr_pearson_d1_selection.csv | 728,902 | `sha256:54ea5eaefdf37e0d8…` |
+| corr_pearson_d2_all_research.csv | 732,630 | `sha256:fe722efa66d0cf3cf…` |
+| corr_pearson_d2_all_research_excl_fill_dates.csv | 732,940 | `sha256:bc84b876c3371b93c…` |
+| corr_pearson_d2_dev_repro.csv | 734,260 | `sha256:6dec445766ec380fd…` |
+| corr_pearson_d2_selection.csv | 729,294 | `sha256:24ca7bd198bff3bb4…` |
+| corr_pearson_d2_selection_excl_fill_dates.csv | 729,670 | `sha256:aa7c3ece807740eb1…` |
+| corr_pearson_d3_selection.csv | 730,562 | `sha256:3c8575bded72657ef…` |
+| corr_pearson_d4_selection.csv | 731,254 | `sha256:ce77ad90fa80f52f8…` |
+| corr_pearson_d5_selection.csv | 731,468 | `sha256:c4848e5e6da21528b…` |
+| corr_spearman_d2_all_research.csv | 732,926 | `sha256:65a7963f12cc5c8b6…` |
+| corr_spearman_d2_all_research_excl_fill_dates.csv | 733,498 | `sha256:a2ce9b1bc030b4024…` |
+| corr_spearman_d2_dev_repro.csv | 734,242 | `sha256:8530339c6155e718b…` |
+| corr_spearman_d2_selection.csv | 731,664 | `sha256:69f4759b90bc8c841…` |
+| corr_spearman_d2_selection_excl_fill_dates.csv | 731,686 | `sha256:57f5956fd24e907a9…` |
 | factor_return_corr_matrix_d2_all_research.parquet | 208,361 | `sha256:cd073c9f9db76ded5…` |
 | factor_returns_daily.parquet | 23,811,381 | `sha256:514936657534317fb…` |
 | factor_returns_primary_matrices.npz | 20,978,906 | `sha256:986941ce7eaf0e22f…` |

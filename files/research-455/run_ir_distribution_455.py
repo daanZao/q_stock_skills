@@ -723,11 +723,11 @@ def main() -> int:
     pearson_matrices: dict[tuple[str, int], dict[str, np.ndarray]] = {}
     spearman_matrices: dict[tuple[str, int], dict[str, np.ndarray]] = {}
 
-    def _write_corr_csv(arr: np.ndarray, name: str) -> None:
-        df_m = pd.DataFrame(arr, index=factor_ids, columns=factor_ids)
-        df_m.index.name = "factor_id"
+    def _write_corr_csv(arr: np.ndarray, name: str, *, integer: bool = False) -> None:
+        arr_use = arr.astype(np.int64) if integer else arr
+        df_m = pd.DataFrame(arr_use, index=factor_ids, columns=factor_ids)
         p = out_dir / name
-        df_m.to_csv(p, index=False)
+        df_m.to_csv(p, index=True, index_label="factor_id")
         factor_files.append(p)
 
     for scope in corr_scopes_pearson_all_d:
@@ -765,7 +765,7 @@ def main() -> int:
             if d == D_MAIN or scope == "selection":
                 _write_corr_csv(pm["corr"], f"corr_pearson_d{d}_{scope}.csv")
             if d == D_MAIN:
-                _write_corr_csv(pm["n_overlap"].astype(np.float64), f"corr_n_overlap_d2_{scope}.csv")
+                _write_corr_csv(pm["n_overlap"], f"corr_n_overlap_d2_{scope}.csv", integer=True)
 
         # Spearman comparison matrices at d_main=2 (f_k time-series Spearman on common non-NaN dates)
         F2 = block_cache_F[(scope, D_MAIN)]

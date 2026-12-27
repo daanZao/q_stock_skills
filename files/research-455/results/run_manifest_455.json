@@ -8,7 +8,7 @@
   "command": "files/research-455/run_ir_distribution_455.py --workers 4",
   "code_file_sha256": {
     "fk_stats_core.py": "sha256:6e0e030cee1d5169f85aa69149f689ad6d5c0f288400cc73c3f6d26559eb3410",
-    "run_ir_distribution_455.py": "sha256:338bcc2e8cacedca85fb84c299e052aff47443865c8bd74ce69573dd5620d9de"
+    "run_ir_distribution_455.py": "sha256:19c2e09a51f369d1e3cb1c9327e9c77f9a0e58b6730361c497ce29e59c7d99f7"
   },
   "research413_engine_files_sha256": {
     "ops_v1_engine.py": "sha256:cc8b43cd8cb84704e8eaaa902cf51994d671f35e097ac08e90cddab5fc0a097e",
@@ -41,28 +41,28 @@
   "outputs": [
     {
       "name": "corr_n_overlap_d2_all_research.csv",
-      "bytes": 256978,
-      "sha256": "sha256:4ea27a6e1b41270f6b2efb8fc5cdaf7b1f60c9c46209e12546c6050b6d37e7b8"
+      "bytes": 185637,
+      "sha256": "sha256:a16adf780ea3f897275dc42152cd470c91a2fd7d922b7f73996362dfda20b85e"
     },
     {
       "name": "corr_n_overlap_d2_all_research_excl_fill_dates.csv",
-      "bytes": 256978,
-      "sha256": "sha256:24d66d18078fbd01f1a7258794dfabda7f7fdd5591410be61bcacdb905cb13e1"
+      "bytes": 185637,
+      "sha256": "sha256:2343d0fa459cf18364eccf80c78cb9219c74c13f775f9ff74ada35dbeb545ad9"
     },
     {
       "name": "corr_n_overlap_d2_dev_repro.csv",
-      "bytes": 255466,
-      "sha256": "sha256:66ab7305e303dd53f39d5c3b2a8694e0a64c753163e65fc717e24c1f1f419317"
+      "bytes": 184125,
+      "sha256": "sha256:783aeb7adfb5ad49fd0ec4bed5249714cad7cf7320de9bdcd13a4fa34aecdd04"
     },
     {
       "name": "corr_n_overlap_d2_selection.csv",
-      "bytes": 256978,
-      "sha256": "sha256:ab4113b4be46e9e0a7f81f5fda5e6c4f7bc47b0d7da8129ba7a331a28cdd3278"
+      "bytes": 185637,
+      "sha256": "sha256:828545a707ce02446dc9adfb6fc3040f8282e37bf4fd2557a71db6f62b18a551"
     },
     {
       "name": "corr_n_overlap_d2_selection_excl_fill_dates.csv",
-      "bytes": 220497,
-      "sha256": "sha256:aab21ae7bdceb24eb2d9000ecb1d4ac64cadd8de88143ebd6f10a6fdeaeeb387"
+      "bytes": 149156,
+      "sha256": "sha256:71affc63b54ef7e56b1defb4cace1c7cc56855a6c4263311a109981fc8c63d43"
     },
     {
       "name": "corr_pairwise_distribution_summary.csv",
@@ -71,73 +71,73 @@
     },
     {
       "name": "corr_pearson_d1_selection.csv",
-      "bytes": 727281,
-      "sha256": "sha256:17a52530fb85c5014738c2b61546a290410e3ebcd79757570db9e9e1999df0d8"
+      "bytes": 728902,
+      "sha256": "sha256:54ea5eaefdf37e0d8690c2dddabc3efb96f947b4ec241197a94f73ca3abc7046"
     },
     {
       "name": "corr_pearson_d2_all_research.csv",
-      "bytes": 731009,
-      "sha256": "sha256:721707612fe71fc227a836c65bf8b54c32a276d665a2c3473281039d6622ef7c"
+      "bytes": 732630,
+      "sha256": "sha256:fe722efa66d0cf3cf80d79fd229b6f64a6b55852e397e05b5dabfe2ed7ed8fc7"
     },
     {
       "name": "corr_pearson_d2_all_research_excl_fill_dates.csv",
-      "bytes": 731319,
-      "sha256": "sha256:086aa423c4b11333506732cd70b594032e07e613632af897598d98c8b8a5aca8"
+      "bytes": 732940,
+      "sha256": "sha256:bc84b876c3371b93c81b2c93bfc24636678111a25fa51006f35ad7da54c3af75"
     },
     {
       "name": "corr_pearson_d2_dev_repro.csv",
-      "bytes": 732639,
-      "sha256": "sha256:de5a8402bd9484a0abe4206603c7a312f3d40440e2f7eb12136324de45e88da8"
+      "bytes": 734260,
+      "sha256": "sha256:6dec445766ec380fdfa80da53308b8a5d768973a5f25c8c72fa19c0292b676fc"
     },
     {
       "name": "corr_pearson_d2_selection.csv",
-      "bytes": 727673,
-      "sha256": "sha256:4421db1031978f884574f3bf4746313c5df83ccb9bceee79d933a759e1dee814"
+      "bytes": 729294,
+      "sha256": "sha256:24ca7bd198bff3bb427a7328dcec75ea58827c857692172cf1c864f238cf3497"
     },
     {
       "name": "corr_pearson_d2_selection_excl_fill_dates.csv",
-      "bytes": 728049,
-      "sha256": "sha256:12d4eec50d9a8767c4cc81816dc718c6f25e2172a418a254d46cd0dcac2c8c87"
+      "bytes": 729670,
+      "sha256": "sha256:aa7c3ece807740eb1b946f3f68c71a0e84bbeafe58ef729a2da475cc91e39669"
     },
     {
       "name": "corr_pearson_d3_selection.csv",
-      "bytes": 728941,
-      "sha256": "sha256:cbfec0c6309b3af871dfc6e6480ba50d23606b6c72b7c30c510d27cc19437225"
+      "bytes": 730562,
+      "sha256": "sha256:3c8575bded72657efec922c90f6ca94ccb4c2781f11b1baeea6c25be5b8745d1"
     },
     {
       "name": "corr_pearson_d4_selection.csv",
-      "bytes": 729633,
-      "sha256": "sha256:547cc7b824cb4b5ffce92fb3195bdf9854aa10cb1fc84283b54eeda1213e4264"
+      "bytes": 731254,
+      "sha256": "sha256:ce77ad90fa80f52f8c5c1d5850fb3e0a59b66897493ccbe0db4b1e0bbd4eb8cc"
     },
     {
       "name": "corr_pearson_d5_selection.csv",
-      "bytes": 729847,
-      "sha256": "sha256:17d865a760a5bfddd27ecee34760ad7a8e49d43cdd7568a6837cd5a1aa481fc2"
+      "bytes": 731468,
+      "sha256": "sha256:c4848e5e6da21528b942714898d8c6afa4850218a6faa61e4622e2f8da477518"
     },
     {
       "name": "corr_spearman_d2_all_research.csv",
-      "bytes": 731305,
-      "sha256": "sha256:603ae63e650144dd0c815d3e79274c65cb33d3288faf9f461a4d1b1236a3cc9d"
+      "bytes": 732926,
+      "sha256": "sha256:65a7963f12cc5c8b63abb87ce78c672bce728de2e24569395d41c8816c331c3b"
     },
     {
       "name": "corr_spearman_d2_all_research_excl_fill_dates.csv",
-      "bytes": 731877,
-      "sha256": "sha256:cb5ccaacc19287f6d9c8f14a27227ec322bca7bd165f6954da623bb629b9f579"
+      "bytes": 733498,
+      "sha256": "sha256:a2ce9b1bc030b402478ee03d6f40819defd68f21ac92cb79c6004fba0b1e7f6b"
     },
     {
       "name": "corr_spearman_d2_dev_repro.csv",
-      "bytes": 732621,
-      "sha256": "sha256:b0e9ecbb34bca1aa544576f5c86f7a341481903743a145e0d8084bb19167c72b"
+      "bytes": 734242,
+      "sha256": "sha256:8530339c6155e718b385f0eb62885dce6d04349a0fb835a6711035742b98b867"
     },
     {
       "name": "corr_spearman_d2_selection.csv",
-      "bytes": 730043,
-      "sha256": "sha256:d409d211ec89058e935f2a546bb414b4cec3dbe8b8fb614b83b6763f35b8f244"
+      "bytes": 731664,
+      "sha256": "sha256:69f4759b90bc8c8416a8e140ba0137d0653e548f3d9dfbdd68e01b778cfa1654"
     },
     {
       "name": "corr_spearman_d2_selection_excl_fill_dates.csv",
-      "bytes": 730065,
-      "sha256": "sha256:f3852a76cc032096c12d3d7d042975dadcf5622a03689f20c69093018cfc6e80"
+      "bytes": 731686,
+      "sha256": "sha256:57f5956fd24e907a9a28df10720135861fec25becf493f2e3704ef9a98967f36"
     },
     {
       "name": "factor_return_corr_matrix_d2_all_research.parquet",
@@ -184,5 +184,10 @@
       "bytes": 50808,
       "sha256": "sha256:2262c82f7470cb4224737c52e71f858e24ab82175ccd9cd5b4f15948fe7fe5fc"
     }
-  ]
+  ],
+  "csv_matrix_row_label_fix_note": "Only CSV matrix index-label serialization was corrected after initial factor run (index=True, index_label='factor_id', integer n_overlap): _write_corr_csv had omitted row labels. All 19 matrix CSVs were regenerated with the patched script from matrices recomputed from factor_returns_primary_matrices.npz and verified BYTE-IDENTICAL to results/*.csv. Numeric results in f_k/IR/corr are unchanged.",
+  "code_file_sha256_at_initial_factor_run": {
+    "fk_stats_core.py": "sha256:6e0e030cee1d5169f85aa69149f689ad6d5c0f288400cc73c3f6d26559eb3410",
+    "run_ir_distribution_455.py": "sha256:338bcc2e8cacedca85fb84c299e052aff47443865c8bd74ce69573dd5620d9de"
+  }
 }

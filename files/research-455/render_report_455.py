@@ -80,6 +80,9 @@ def render(results_dir: Path, allow_smoke: bool = False) -> str:
     for fname, exp_sha in man["research413_engine_files_sha256"].items():
         got = "sha256:" + hashlib.sha256((HERE.parent / "research-413" / fname).read_bytes()).hexdigest()
         assert got == exp_sha, f"research413 engine drift on {fname}"
+    for o in man["outputs"]:
+        fp = results_dir / o["name"]
+        assert "sha256:" + hashlib.sha256(fp.read_bytes()).hexdigest() == o["sha256"], f"output sha drift {o['name']}"
 
     L: list[str] = []
     L.append("# 本地非 Holdout 191 因子 Factor Return / IR 序列与因子收益相关矩阵分布实测（#455）\n")
@@ -238,7 +241,7 @@ def render(results_dir: Path, allow_smoke: bool = False) -> str:
 
 - **描述对象**：按 #405 §2.5 `pairwise_series_basis` 锁定为**单因子截面回归斜率 `f_k` 的日度时间序列**之间的相关（**不是**当日个股截面暴露相关，也**不采用**已被 #453 证伪禁用的 AP `Exposures.corr_matrix`）。Pearson 主口径主块周期 `d_main = 2`，同时对全部 `d ∈ {{1..5}}` 计算了分布。
 - **成对样本规则**：每一对 `(k, k')` 在各自 `f_k` **共同非 NaN 暴露日交集**上计算相关（pairwise deletion，各对允许不同重叠日集合），要求共同重叠天数 `n_overlap >= min_pair_overlap_days = {p['min_pair_overlap_days']}`，不足的对不计入分布（`valid=False`），并单列重叠不足剔除对数。Spearman 对照矩阵在**同一共同交集上**用 `rankdata(average)` 后的 Pearson 相关计算（即 `f_k` 序列的秩相关对照，消除厚尾极值对 Pearson 的影响）。
-- **CSV 文件清单**（首行/首列为按数字编号升序的 `Alpha1..Alpha191`）：
+- **CSV 文件清单**（标准带标签方阵：首行 `factor_id,Alpha1,...,Alpha191`，每行首列为对应行因子名；读法 `pd.read_csv(path, index_col=0)` 直接得到 191×191 方阵且行列索引完全一致；`corr_n_overlap` 为整数矩阵）：
   - Pearson `d=2` 矩阵：`corr_pearson_d2_{{dev_repro,selection,all_research,selection_excl_fill_dates,all_research_excl_fill_dates}}.csv`；
   - Pearson `d=1,3,4,5` 在 `selection` 的矩阵：`corr_pearson_d{{1,3,4,5}}_selection.csv`（加 `d=2` 凑齐 selection 全周期）；
   - Spearman `d=2` 对照矩阵：`corr_spearman_d2_<上述 5 个 scope>.csv`；
