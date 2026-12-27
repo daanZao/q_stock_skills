@@ -280,6 +280,24 @@ def test_close_batch_treats_planned_absent_as_success(pg_test, monkeypatch, caps
     占位 section 出现在出批 JSON 但不计 failed_sections。"""
     _init(pg_test)
     _registry(monkeypatch, {"zt_pool": REASON_ZT})
+    from qstock_cli import tools_mx_consensus, tools_mx_flow
+
+    monkeypatch.setattr(
+        tools_mx_consensus, "fetch_consensus_forecast",
+        lambda **kw: {
+            "status": "ok", "rows": 0, "requests": 0, "pool_date": TODAY,
+            "pool_fallback": False, "empty_kind": "no_due",
+            "deferred_codes": [], "ignored_codes": [], "codes_fetched": [],
+        },
+    )
+    monkeypatch.setattr(
+        tools_mx_flow, "fetch_stock_fund_flow",
+        lambda **kw: {
+            "status": "ok", "rows": 0, "requests": 0, "pool_date": TODAY,
+            "trigger_count": 0, "trigger_codes": [], "ignored_codes": [],
+            "empty_kind": "no_trigger",
+        },
+    )
     monkeypatch.setattr("qstock_cli.tools_board.last_closed_trading_day", lambda: TODAY)
     monkeypatch.setattr("qstock_cli.tools_board.is_trading_day", lambda _d: True)
     indices_rows = [{**r, "trade_date": TODAY} for r in INDEX_ROWS]

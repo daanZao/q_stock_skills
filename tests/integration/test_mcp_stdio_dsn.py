@@ -16,6 +16,13 @@ EXPECTED_TOOLS = {
     "baostock_lock",
     "query_daily_qfq",
     "query_amount_rank",
+    "query_financials",
+    "query_weekly_qfq",
+    "query_index_minute60",
+    "query_minute60_qfq",
+    "query_overseas_daily",
+    "query_consensus_forecast",
+    "query_stock_fund_flow",
     "query_sw_board_daily",
     "query_index_daily",
     "query_snapshot",
@@ -60,11 +67,11 @@ def _unreachable_dsn() -> str:
     return f"postgresql://127.0.0.1:{port}/qstock_unreachable?connect_timeout=2"
 
 
-def test_stdio_without_dsn_initializes_and_lists_14_tools(tmp_path):
+def test_stdio_without_dsn_initializes_and_lists_21_tools(tmp_path):
     with _spawn_mcp(tmp_path) as client:
         client.handshake()
         names = _tool_names(client)
-    assert len(names) == 14
+    assert len(names) == 21
     assert set(names) == EXPECTED_TOOLS
 
 
@@ -73,12 +80,27 @@ def test_stdio_db_tools_require_mcp_pg_dsn_and_do_not_write(
 ):
     with _spawn_mcp(tmp_path, PG_DSN=pg_test) as client:
         client.handshake()
-        assert len(_tool_names(client)) == 14
+        assert len(_tool_names(client)) == 21
 
         news = client.call_tool("query_news", {"limit": 5})
         assert news["status"] == "error"
         assert news["tool"] == "query_news"
         assert "MCP_PG_DSN" in news["error"]
+
+        overseas = client.call_tool("query_overseas_daily", {})
+        assert overseas["status"] == "error"
+        assert overseas["tool"] == "query_overseas_daily"
+        assert "MCP_PG_DSN" in overseas["error"]
+
+        consensus = client.call_tool("query_consensus_forecast", {})
+        assert consensus["status"] == "error"
+        assert consensus["tool"] == "query_consensus_forecast"
+        assert "MCP_PG_DSN" in consensus["error"]
+
+        fund_flow = client.call_tool("query_stock_fund_flow", {})
+        assert fund_flow["status"] == "error"
+        assert fund_flow["tool"] == "query_stock_fund_flow"
+        assert "MCP_PG_DSN" in fund_flow["error"]
 
         saved = client.call_tool("save_conclusion", {
             "subject_type": "market",
@@ -106,7 +128,7 @@ def test_stdio_unreachable_mcp_pg_dsn_starts_and_returns_connection_error(
     dsn = _unreachable_dsn()
     with _spawn_mcp(tmp_path, MCP_PG_DSN=dsn) as client:
         client.handshake()
-        assert len(_tool_names(client)) == 14
+        assert len(_tool_names(client)) == 21
 
         out = client.call_tool("query_news", {"limit": 1})
         assert out["status"] == "error"
@@ -114,4 +136,4 @@ def test_stdio_unreachable_mcp_pg_dsn_starts_and_returns_connection_error(
         assert "数据库连接失败" in out["error"]
 
         assert client._process.poll() is None
-        assert len(_tool_names(client)) == 14
+        assert len(_tool_names(client)) == 21

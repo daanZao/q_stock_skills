@@ -8,7 +8,15 @@ import hashlib
 import json
 from datetime import timedelta, timezone
 from qstock_core.utils.dates import add_days
-from qstock_core.domain.fields import BAR_FIELDS, LHB_STATISTIC_FIELDS, SNAPSHOT_FIELDS
+from qstock_core.domain.fields import (
+    BAR_FIELDS,
+    CONSENSUS_FORECAST_FIELDS,
+    FINANCIAL_STATEMENTS,
+    LHB_STATISTIC_FIELDS,
+    OVERSEAS_DAILY_FIELDS,
+    SNAPSHOT_FIELDS,
+    STOCK_FUND_FLOW_FIELDS,
+)
 
 
 def select_latest_qfq_trade_date(conn, stock_code: str) -> str | None:
@@ -201,6 +209,120 @@ def select_amount_rank(conn, trade_date: str, limit: int) -> list[dict]:
         return [
             dict(zip(_AMOUNT_RANK_COLS, row)) for row in cur.fetchall()
         ]
+
+# 全市场日线聚合口径（#433 / ADR 0035 §2）：`stock_daily_qfq` 当日全市场，排除北交所
+# （4/8/9 开头，与 qfq 默认 Universe 及快照分市场口径一致）。
+_NOT_BSE_SQL = (
+    " stock_code NOT LIKE '4%%' AND stock_code NOT LIKE '8%%'"
+    " AND stock_code NOT LIKE '9%%'"
+)
+
+_AMOUNT_RANK_DETAIL_COLS = (
+    "stock_code", "stock_name", "amount", "close", "change_percent", "high", "low",
+)
+
+def select_amount_rank_detailed(
+    conn, trade_date: str, limit: int
+) -> list[dict]:
+    """成交额前 N 的展示明细（issue #433）：保持 `select_amount_rank` 排序不变，
+    通过 `stock_list` 左连接补名称，并带当日 `stock_daily_qfq` 的收盘/涨跌幅/极值。
+    价格/涨跌幅仅作报告展示与 CLV 辅助，金额单位万元（ADR 0006）。"""
+    with conn.cursor() as cur:
+        # MCP 受限角色不授予 stock_list 读权（ADR 0022 只读白名单）；仅在有权限时
+        # 连接补名称，无权限则返回 NULL 名称而不触发权限错误（价格/涨跌幅仍来自
+        # stock_daily_qfq，不依赖 snapshot）。
+        can_name = False
+        cur.execute(
+            "SELECT to_regclass('public.stock_list') IS NOT NULL"
+        )
+        stock_list_exists = bool(cur.fetchone()[0])
+        if stock_list_exists:
+            cur.execute(
+                "SELECT has_table_privilege(current_user,"
+                " 'public.stock_list', 'SELECT')"
+            )
+            can_name = bool(cur.fetchone()[0])
+        name_expr = "s.stock_name" if can_name else "NULL::text"
+        join_sql = (
+            " LEFT JOIN stock_list s ON s.stock_code = d.stock_code"
+            if can_name else ""
+        )
+        cur.execute(
+            f"SELECT d.stock_code, {name_expr}, d.amount, d.close,"
+            f" d.change_percent, d.high, d.low"
+            f" FROM stock_daily_qfq d{join_sql}"
+            f" WHERE d.trade_date=%s AND d.amount IS NOT NULL"
+            f" ORDER BY d.amount DESC, d.stock_code ASC LIMIT %s",
+            (trade_date, limit),
+        )
+        rows = []
+        for row in cur.fetchall():
+            item = dict(zip(_AMOUNT_RANK_DETAIL_COLS, row))
+            for key in ("amount", "close", "change_percent", "high", "low"):
+                value = item.get(key)
+                item[key] = None if value is None else float(value)
+            rows.append(item)
+        return rows
+
+_MARKET_SUMMARY_SQL = (
+    "SELECT count(*),"
+    " count(*) FILTER (WHERE change_percent > 0),"
+    " count(*) FILTER (WHERE change_percent < 0),"
+    " count(*) FILTER (WHERE change_percent = 0),"
+    " count(*) FILTER (WHERE change_percent IS NULL),"
+    " avg(change_percent) FILTER (WHERE change_percent IS NOT NULL),"
+    " sum(amount) FILTER (WHERE amount IS NOT NULL)"
+    " FROM stock_daily_qfq WHERE trade_date=%s AND" + _NOT_BSE_SQL
+)
+
+def _select_disclosure_codes(conn, trade_date: str, where: str) -> list[str]:
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT DISTINCT stock_code FROM stock_daily_qfq"
+            f" WHERE trade_date=%s AND {where} AND" + _NOT_BSE_SQL +
+            " ORDER BY stock_code",
+            (trade_date,),
+        )
+        return [str(row[0]) for row in cur.fetchall()]
+
+def select_market_daily_summary(conn, trade_date: str) -> dict:
+    """`stock_daily_qfq` 当日全市场（排除北交所）聚合（#433 / ADR 0035 §2）。
+
+    up/down/flat 按 `change_percent` 符号判定；`change_percent IS NULL`（停牌/缺值）
+    单列 no_change，保证 total_rows = up+down+flat+no_change；等权收益 =
+    `avg(change_percent)`（百分数值平均）；成交额合计为万元（ADR 0006）。同时披露
+    同日同 Universe 的 pending（adjustment_status 非空）与混合隔离（adjustflag=3）
+    代码清单，不绕过既有披露口径。
+    """
+    with conn.cursor() as cur:
+        cur.execute(_MARKET_SUMMARY_SQL, (trade_date,))
+        row = cur.fetchone()
+    total, up, down, flat, no_change, avg_pct, amount_total = row
+    pending_codes = _select_disclosure_codes(
+        conn, trade_date, "adjustment_status IS NOT NULL"
+    )
+    quarantined_codes = _select_disclosure_codes(
+        conn, trade_date, "adjustflag = 3"
+    )
+    return {
+        "trade_date": trade_date,
+        "basis": "stock_daily_qfq 当日全市场（排除北交所）change_percent/amount 聚合",
+        "excludes_bse": True,
+        "total_rows": int(total or 0),
+        "up": int(up or 0),
+        "down": int(down or 0),
+        "flat": int(flat or 0),
+        "no_change": int(no_change or 0),
+        "equal_weight_return_pct": (
+            None if avg_pct is None else round(float(avg_pct), 4)
+        ),
+        "amount_total": 0.0 if amount_total is None else float(amount_total),
+        "amount_unit": "万元",
+        "pending_count": len(pending_codes),
+        "pending_codes": pending_codes,
+        "quarantined_count": len(quarantined_codes),
+        "quarantined_codes": quarantined_codes,
+    }
 
 def select_qfq_pending_rows(conn, stock_code: str) -> list[dict]:
     with conn.cursor() as cur:
@@ -453,6 +575,109 @@ def select_index_daily(
     rows.reverse()
     return rows
 
+
+_INDEX_MINUTE60_QUERY_COLS = (
+    "index_code", "trade_date", "bar_time", "open", "high", "low", "close",
+    "volume", "amount", "source",
+)
+
+
+def select_index_minute60(
+    conn,
+    index_code: str,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """按指数代码 + 日期区间查询 index_minute60，升序返回最近 limit 根。
+
+    行键为 `bar_time` 规范 17 位；limit 先倒序限量再翻转回升序；内部列不返回。
+    `amount` 可为 NULL（Tencent 无 amount，ADR 0039）。
+    """
+    where = ["index_code = %s"]
+    args: list[str | int] = [index_code]
+    if start is not None:
+        where.append("trade_date >= %s")
+        args.append(start)
+    if end is not None:
+        where.append("trade_date <= %s")
+        args.append(end)
+    sql = (
+        f"SELECT {', '.join(_INDEX_MINUTE60_QUERY_COLS)} FROM index_minute60"
+        f" WHERE {' AND '.join(where)}"
+        " ORDER BY trade_date DESC, bar_time DESC"
+    )
+    if limit is not None:
+        sql += " LIMIT %s"
+        args.append(limit)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        rows = [
+            dict(zip(_INDEX_MINUTE60_QUERY_COLS, row)) for row in cur.fetchall()
+        ]
+    rows.reverse()
+    return rows
+
+
+def select_index_minute60_days(
+    conn,
+    index_code: str,
+    start: str | None = None,
+    end: str | None = None,
+) -> dict[str, list[dict]]:
+    """按交易日分组返回 index_minute60 行（用于就绪元数据/校验；升序）。"""
+    rows = select_index_minute60(conn, index_code, start, end)
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(str(row["trade_date"]), []).append(row)
+    return grouped
+
+_STOCK_MINUTE60_QFQ_QUERY_COLS = (
+    "stock_code", "trade_date", "bar_time", "open", "high", "low", "close",
+    "preclose", "volume", "amount", "adjustflag", "turnover_rate",
+    "change_percent", "tradestatus", "is_st", "source", "value_origin",
+    "qfq_anchor_date", "adjustment_status",
+)
+_STOCK_MINUTE60_QFQ_PRICE_FIELDS = ("open", "high", "low", "close", "preclose")
+
+
+def select_stock_minute60_qfq_rows(
+    conn,
+    stock_code: str,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """逐股查询 stock_minute60_qfq，升序返回最近 limit 行（价格 10 位串）。"""
+    where = ["stock_code = %s"]
+    args: list[str | int] = [stock_code]
+    if start is not None:
+        where.append("trade_date >= %s")
+        args.append(start)
+    if end is not None:
+        where.append("trade_date <= %s")
+        args.append(end)
+    sql = (
+        f"SELECT {', '.join(_STOCK_MINUTE60_QFQ_QUERY_COLS)} FROM stock_minute60_qfq"
+        f" WHERE {' AND '.join(where)}"
+        " ORDER BY trade_date DESC, bar_time DESC"
+    )
+    if limit is not None:
+        sql += " LIMIT %s"
+        args.append(limit)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        raw_rows = cur.fetchall()
+    rows = []
+    for values in raw_rows:
+        row = dict(zip(_STOCK_MINUTE60_QFQ_QUERY_COLS, values))
+        for field in _STOCK_MINUTE60_QFQ_PRICE_FIELDS:
+            row[field] = format(row[field], "f") if row[field] is not None else None
+        rows.append(row)
+    rows.reverse()
+    return rows
+
+
 def select_lhb_statistic(conn, trade_date: str) -> list[dict]:
     """读某日 statistic 自算快照（`lhb --check` 对拍的库内侧；纯读）。"""
     cols = ("trade_date",) + LHB_STATISTIC_FIELDS
@@ -674,3 +899,392 @@ BOARD_QUERY_TABLES: dict[str, tuple[str, str]] = {
     "lhb_yyb_most": ("trade_date", "seat_name"),
     SW_INDUSTRY_CLASS_TABLE: ("effective_date", "stock_code"),
 }
+
+
+def select_financial_statement_rows(
+    conn, statement: str, thscode: str
+) -> list[dict]:
+    """三大报表按 `(thscode)` 读全部行（issue #434）：纯读，不补抓。
+
+    `statement` 取 `FINANCIAL_STATEMENTS` 的键（income/balance/cash_flow）；
+    返回该票的所有 `report_period` × `report_type` 行（按报告期、类型升序），
+    字段集逐字照上游科目名（含元信息列），单季差分/去重/PIT 过滤由调用方做。
+    """
+    table, fields = FINANCIAL_STATEMENTS[statement]
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT {', '.join(fields)} FROM {table}"
+            " WHERE thscode = %s ORDER BY report_period, report_type",
+            (thscode,),
+        )
+        return [dict(zip(fields, row)) for row in cur.fetchall()]
+
+
+# ------------------------------------------------------------------ 周线读面（#434）
+
+_WEEKLY_QFQ_COLUMNS = (
+    "trade_date",
+    "open",
+    "high",
+    "low",
+    "close",
+    "preclose",
+    "volume",
+    "amount",
+    "adjustflag",
+    "turnover_rate",
+    "change_percent",
+    "tradestatus",
+    "is_st",
+    "source",
+    "value_origin",
+    "qfq_anchor_date",
+    "adjustment_status",
+)
+_WEEKLY_PRICE_FIELDS = ("open", "high", "low", "close", "preclose")
+# 规范周末日的最小当周行数（ADR 0035 §5）：ISO 周内行数 ≥ 1000 的最后一个交易日
+WEEKLY_CANONICAL_MIN_ROWS = 1000
+
+
+def select_weekly_qfq_rows(
+    conn,
+    stock_code: str,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """单票周线行（issue #434）：按日期闭区间过滤，升序返回最近 limit 行。
+
+    价格列保持 10 位小数字符串（与 `select_daily_qfq` 同形），其余列原值。
+    """
+    where = ["stock_code = %s"]
+    args: list = [stock_code]
+    if start is not None:
+        where.append("trade_date >= %s")
+        args.append(start)
+    if end is not None:
+        where.append("trade_date <= %s")
+        args.append(end)
+    sql = (
+        f"SELECT {', '.join(_WEEKLY_QFQ_COLUMNS)} FROM stock_weekly_qfq"
+        f" WHERE {' AND '.join(where)} ORDER BY trade_date DESC"
+    )
+    if limit is not None:
+        sql += " LIMIT %s"
+        args.append(limit)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        raw_rows = cur.fetchall()
+    rows = []
+    for values in raw_rows:
+        row = dict(zip(_WEEKLY_QFQ_COLUMNS, values))
+        for field in _WEEKLY_PRICE_FIELDS:
+            row[field] = format(row[field], "f") if row[field] is not None else None
+        rows.append(row)
+    rows.reverse()
+    return rows
+
+
+_WEEKLY_ISO_YEAR_SQL = "extract(isoyear FROM to_date(trade_date, 'YYYYMMDD'))::int"
+_WEEKLY_ISO_WEEK_SQL = "extract(week FROM to_date(trade_date, 'YYYYMMDD'))::int"
+
+_WEEKLY_BREADTH_SQL = f"""
+WITH week_groups AS (
+    SELECT {_WEEKLY_ISO_YEAR_SQL} AS iso_year,
+           {_WEEKLY_ISO_WEEK_SQL} AS iso_week,
+           max(trade_date) AS last_trade_date,
+           count(*)::bigint AS week_rows
+    FROM stock_weekly_qfq
+    GROUP BY 1, 2
+),
+canonical AS (
+    SELECT iso_year, iso_week, last_trade_date
+    FROM week_groups
+    WHERE week_rows >= %s
+),
+week_metrics AS (
+    SELECT c.iso_year, c.iso_week, c.last_trade_date,
+           count(*)::bigint AS sample_count,
+           count(*) FILTER (WHERE w.change_percent > 0)::bigint AS up,
+           count(*) FILTER (WHERE w.change_percent < 0)::bigint AS down,
+           count(*) FILTER (WHERE w.change_percent = 0)::bigint AS flat,
+           count(*) FILTER (WHERE w.change_percent IS NULL)::bigint
+               AS no_change_percent,
+           avg(w.change_percent) AS equal_weight_change_percent
+    FROM canonical c
+    JOIN stock_weekly_qfq w ON w.trade_date = c.last_trade_date
+    GROUP BY c.iso_year, c.iso_week, c.last_trade_date
+),
+ratios AS (
+    SELECT *,
+           CASE WHEN up + down + flat > 0
+                THEN up::double precision / (up + down + flat)
+                ELSE NULL END AS up_ratio
+    FROM week_metrics
+),
+ranked AS (
+    SELECT *,
+           percent_rank() OVER (ORDER BY up_ratio) AS up_ratio_pct_rank,
+           percent_rank() OVER (ORDER BY equal_weight_change_percent)
+               AS equal_weight_change_pct_rank
+    FROM ratios
+)
+SELECT iso_year, iso_week, last_trade_date, sample_count, up, down, flat,
+       no_change_percent, up_ratio, equal_weight_change_percent,
+       up_ratio_pct_rank, equal_weight_change_pct_rank
+FROM ranked
+WHERE (%s::text IS NULL OR last_trade_date >= %s::text)
+  AND (%s::text IS NULL OR last_trade_date <= %s::text)
+ORDER BY last_trade_date
+"""
+
+_WEEKLY_EXCLUDED_WEEKS_SQL = f"""
+SELECT {_WEEKLY_ISO_YEAR_SQL} AS iso_year,
+       {_WEEKLY_ISO_WEEK_SQL} AS iso_week,
+       max(trade_date) AS last_trade_date,
+       count(*)::bigint AS week_rows
+FROM stock_weekly_qfq
+GROUP BY 1, 2
+HAVING count(*) < %s
+   AND (%s::text IS NULL OR max(trade_date) >= %s::text)
+   AND (%s::text IS NULL OR max(trade_date) <= %s::text)
+ORDER BY max(trade_date)
+"""
+
+_WEEKLY_BREADTH_COLUMNS = (
+    "iso_year",
+    "iso_week",
+    "last_trade_date",
+    "sample_count",
+    "up",
+    "down",
+    "flat",
+    "no_change_percent",
+    "up_ratio",
+    "equal_weight_change_percent",
+    "up_ratio_pct_rank",
+    "equal_weight_change_pct_rank",
+)
+_WEEKLY_EXCLUDED_COLUMNS = (
+    "iso_year", "iso_week", "last_trade_date", "week_rows",
+)
+
+
+def select_weekly_breadth(
+    conn,
+    start: str | None = None,
+    end: str | None = None,
+    min_rows: int = WEEKLY_CANONICAL_MIN_ROWS,
+) -> dict:
+    """全市场周线广度服务端聚合（issue #434，ADR 0035 §5/§7）：不返回原始行。
+
+    规范周末日 = ISO 周分组、当周行数 ≥ `min_rows` 的最后一个交易日；
+    仅该交易日的行参与当周广度。分位 `percent_rank` 在**全部**规范周上计算
+    （不受 start/end 截断影响），缺周不插值。返回 {"weeks": [...],
+    "excluded_weeks": [...]}；excluded_weeks 为当周行数不足门槛的伪周
+    （按各自最后交易日过滤在 start/end 内），只含元数据与行数。
+    全市场周线分位聚合性能未实测（ADR 0035 §8 待验证），不写成已验证结论。
+    """
+    with conn.cursor() as cur:
+        cur.execute(
+            _WEEKLY_BREADTH_SQL,
+            (min_rows, start, start, end, end),
+        )
+        weeks = [
+            dict(zip(_WEEKLY_BREADTH_COLUMNS, row)) for row in cur.fetchall()
+        ]
+        cur.execute(
+            _WEEKLY_EXCLUDED_WEEKS_SQL,
+            (min_rows, start, start, end, end),
+        )
+        excluded = [
+            dict(zip(_WEEKLY_EXCLUDED_COLUMNS, row)) for row in cur.fetchall()
+        ]
+    return {"weeks": weeks, "excluded_weeks": excluded}
+
+
+# ------------------------------------------------------------------ 海外收盘读面（#440）
+
+_OVERSEAS_DAILY_QUERY_COLUMNS = OVERSEAS_DAILY_FIELDS + ("fetched_at",)
+
+
+def select_overseas_daily_rows(
+    conn,
+    codes,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """只读 `overseas_daily` 原始行（issue #440，ADR 0038）：纯 SELECT。
+
+    `codes` 为已校验的白名单代码序列；`start`/`end` 为闭区间（yyyymmdd）；
+    `limit` 取最近 limit 行（按 `trade_date DESC, instrument_code ASC` 选窗），
+    返回时按要求的 `instrument_code ASC, trade_date ASC` 升序排列。只发 SELECT，
+    不写库、不执行 DDL、不触发上游。
+    """
+    columns = ", ".join(_OVERSEAS_DAILY_QUERY_COLUMNS)
+    where = ["instrument_code = ANY(%s)"]
+    args: list = [list(codes)]
+    if start is not None:
+        where.append("trade_date >= %s")
+        args.append(start)
+    if end is not None:
+        where.append("trade_date <= %s")
+        args.append(end)
+    where_sql = " AND ".join(where)
+    if limit is not None:
+        sql = (
+            f"SELECT {columns} FROM ("
+            f"SELECT {columns} FROM overseas_daily WHERE {where_sql} "
+            "ORDER BY trade_date DESC, instrument_code ASC LIMIT %s"
+            f") recent ORDER BY instrument_code ASC, trade_date ASC"
+        )
+        args.append(limit)
+    else:
+        sql = (
+            f"SELECT {columns} FROM overseas_daily WHERE {where_sql} "
+            "ORDER BY instrument_code ASC, trade_date ASC"
+        )
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        return [
+            dict(zip(_OVERSEAS_DAILY_QUERY_COLUMNS, row))
+            for row in cur.fetchall()
+        ]
+
+
+def select_overseas_latest_trade_date(
+    conn,
+    codes=None,
+    start: str | None = None,
+    end: str | None = None,
+) -> str | None:
+    """`overseas_daily` 最新交易日（yyyymmdd）（issue #440）：纯 SELECT。
+
+    `codes` 缺省不过滤（全表/全部白名单）；可叠加日期闭区间，用于响应元数据
+    `latest_trade_date` 与库内最新交易日证据比较。
+    """
+    where: list[str] = []
+    args: list = []
+    if codes is not None:
+        where.append("instrument_code = ANY(%s)")
+        args.append(list(codes))
+    if start is not None:
+        where.append("trade_date >= %s")
+        args.append(start)
+    if end is not None:
+        where.append("trade_date <= %s")
+        args.append(end)
+    sql = "SELECT max(trade_date) FROM overseas_daily"
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        value = cur.fetchone()[0]
+    return str(value) if value is not None else None
+
+
+
+# ------------------------------------------------------------------ 妙想窄池读面（#443 / T9，ADR 0037）
+
+_CONSENSUS_FORECAST_QUERY_COLUMNS = CONSENSUS_FORECAST_FIELDS + ("fetched_at",)
+_STOCK_FUND_FLOW_QUERY_COLUMNS = STOCK_FUND_FLOW_FIELDS + ("fetched_at",)
+
+
+def select_consensus_forecast_rows(
+    conn,
+    stock_code: str | None = None,
+    as_of_date: str | None = None,
+    target_fiscal_year: int | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """只读 `consensus_forecast` 行（issue #443 / T9，ADR 0037）：纯 SELECT。
+
+    - `as_of_date` 为 None 时按「每只股票库内最大 `as_of_date`」取该日全部
+      `target_fiscal_year` 行（相关子查询按 `stock_code` 分组，先定最新 as_of
+      再叠加 `target_fiscal_year` 过滤，不退回更旧 as_of 补行）。
+    - 传 `as_of_date` 时严格等于该日。
+    - 行序固定 `stock_code ASC, as_of_date ASC, target_fiscal_year ASC`；
+      `limit` 在该序上截断。
+    不写库、不执行 DDL、不触发 MX/上游。
+    """
+    columns = ", ".join(_CONSENSUS_FORECAST_QUERY_COLUMNS)
+    where: list[str] = []
+    args: list = []
+    if stock_code is not None:
+        where.append("c.stock_code = %s")
+        args.append(stock_code)
+    if as_of_date is not None:
+        where.append("c.as_of_date = %s")
+        args.append(as_of_date)
+    else:
+        where.append(
+            "c.as_of_date = (SELECT max(c2.as_of_date) FROM consensus_forecast c2"
+            " WHERE c2.stock_code = c.stock_code)"
+        )
+    if target_fiscal_year is not None:
+        where.append("c.target_fiscal_year = %s")
+        args.append(target_fiscal_year)
+    sql = (
+        f"SELECT {columns} FROM consensus_forecast c"
+        f" WHERE {' AND '.join(where)}"
+        " ORDER BY c.stock_code ASC, c.as_of_date ASC, c.target_fiscal_year ASC"
+    )
+    if limit is not None:
+        sql += " LIMIT %s"
+        args.append(limit)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        return [
+            dict(zip(_CONSENSUS_FORECAST_QUERY_COLUMNS, row))
+            for row in cur.fetchall()
+        ]
+
+
+def select_latest_stock_fund_flow_date(conn) -> str | None:
+    """`stock_fund_flow` 库内最新交易日（issue #443 / T9）：纯 SELECT。"""
+    with conn.cursor() as cur:
+        cur.execute("SELECT max(trade_date) FROM stock_fund_flow")
+        value = cur.fetchone()[0]
+    return str(value) if value is not None else None
+
+
+def select_stock_fund_flow_rows(
+    conn,
+    trade_date: str | None = None,
+    stock_code: str | None = None,
+    limit: int | None = None,
+) -> list[dict]:
+    """只读 `stock_fund_flow` 行（issue #443 / T9，ADR 0037）：纯 SELECT。
+
+    `trade_date` 为 None 时取库内最新 `trade_date` 截面（单日，不混日期）；
+    行序固定 `trade_date ASC, stock_code ASC`，`limit` 在该序上截断。
+    不写库、不执行 DDL、不触发 MX/上游。
+    """
+    columns = ", ".join(_STOCK_FUND_FLOW_QUERY_COLUMNS)
+    where: list[str] = []
+    args: list = []
+    if trade_date is not None:
+        where.append("trade_date = %s")
+        args.append(trade_date)
+    else:
+        where.append(
+            "trade_date = (SELECT max(trade_date) FROM stock_fund_flow)"
+        )
+    if stock_code is not None:
+        where.append("stock_code = %s")
+        args.append(stock_code)
+    sql = (
+        f"SELECT {columns} FROM stock_fund_flow"
+        f" WHERE {' AND '.join(where)}"
+        " ORDER BY trade_date ASC, stock_code ASC"
+    )
+    if limit is not None:
+        sql += " LIMIT %s"
+        args.append(limit)
+    with conn.cursor() as cur:
+        cur.execute(sql, args)
+        return [
+            dict(zip(_STOCK_FUND_FLOW_QUERY_COLUMNS, row))
+            for row in cur.fetchall()
+        ]

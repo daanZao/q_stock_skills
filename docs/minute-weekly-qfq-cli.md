@@ -2,7 +2,7 @@
 
 适用场景：按 `qstock-scheduler` 固定 CLI 入口写入 baostock **60 分钟线**（`stock_minute60_raw` / `stock_minute60_qfq`）与**周线**（`stock_weekly_qfq`）读模型，并按 `--resume` 断点续传、按备份/恢复/对账/覆盖核验治理。决策与原因见 [ADR 0030](adr/0030-minute-weekly-frequency-adjustment-split.md)；表语义、字段来源与降级列见 [数据库字典](database-dictionary.md) §4.1 与 §3.3；通用 qfq 回填/刷新契约见 [qfq CLI 设计](qfq-cli-design.md)、恢复后追赶见 [qfq-catchup 手册](qfq-catchup-cli.md)。
 
-> 职责时点：CLI 是市场数据与 schema 的唯一写方；MCP 仍然只有 14 个工具，**新频率没有 MCP 查询面**（#352 决定），`scripts/mcp_pg_role.sql` 只读白名单仍为 27 张表（三张新表不在白名单内），外部契约快照不变（CLI 仍 34 个顶层子命令、`--frequency` 与 `coverage --sections` 是参数）。
+> 职责时点（2026-12-26）：CLI 是市场数据与 schema 的唯一写方；MCP 当前 21 个工具（个股 60m 与周线/财报已按 ADR 0035/0036/#434/#446 开放只读面），`scripts/mcp_pg_role.sql` 只读白名单 34 张（含 `stock_minute60_qfq`/`index_minute60`、不含 `stock_minute60_raw`）；外部契约快照为 CLI 39 命令 / MCP 21 工具（`--frequency` 与 `coverage --sections` 是既有命令参数）。线上历史备注见下节补记；指数 60m 替代源契约见 ADR 0039（Sina→Tencent）。
 
 ## 1. 范围与边界
 
@@ -11,7 +11,7 @@
   - 60 分钟线固定从 `20260101` 起（首个交易日 `20260105`），是**固定起点 + 向前追加**；不回填 2020–2025（官方可用下界 2020-01-03，将来扩窗须另行授权并以当时一手探针为准）。生产 `qfq-backfill --frequency 60` / `qfq-refresh --frequency 60` 的 `--start` 白名单**仅 `20260101`**。
   - 周线与 `stock_daily_qfq` 同窗，从 `20120101` 起。
 - **非目标**：5/15/30 分钟线、月线 `m`、指数/ETF 分钟线、北交所新频率；不改 ADR 0021 日线口径；新频率不接 `morning` / `close` 自动批；不新增顶层子命令；不开放 MCP 读面（#352）；周线不对干净票发上游请求。
-- **补记（2026-12-24，#425 决策 / ADR 0036）**：上列非目标中「指数/ETF 分钟线」的**指数部分已改判**——9 大指数 60 分钟线纳入库内事实，单表 `index_minute60`（不复权、无 qfq/pending/锚、无停牌豁免），入口 `index --frequency 60`，每日增量挂 `close` 非核心 section；窗口仍 `20260101` 起。**ETF 分钟线仍是非目标**。同次另修订两条：「新频率不接 `close` 自动批」→ 仅指数 60m 例外挂非核心段（个股 60m 仍不接）；「不开放 MCP 读面」→ 开两个只读工具 `query_index_minute60` / `query_minute60_qfq`（对 #352 的第二次修订）。均为决策，实施另票；指数 60m 的 baostock 可得性与字段**待探针验证**。
+- **补记（2026-12-24，#425 决策 / ADR 0036；2026-12-26 ADR 0039）**：上列非目标中「指数/ETF 分钟线」的**指数部分已改判**——9 大指数 60 分钟线纳入库内事实，单表 `index_minute60`（不复权、无 qfq/pending/锚、无停牌豁免），入口 `index --frequency 60`，每日增量挂 `close` 非核心 section；窗口 `20260101` 起。**ETF 分钟线仍是非目标**。同次另修订「新频率不接 `close` 自动批」→ 仅指数 60m 例外挂非核心段（个股 60m 仍不接）；「不开放 MCP 读面」→ 开两个只读工具 `query_index_minute60` / `query_minute60_qfq`。实施已由 #445/#446/#447 完成；指数 60m 上游经 baostock 被推翻（官方无指数分钟线）后按 ADR 0039 改为 **Sina 主源 → Tencent 次选**（显式回退、腾讯无 amount 时 `amount=NULL` 披露），东财末选未启用；腾讯全量/窗口与 20:30 可得性仍为待验证项，不写成已验证结论。
 - **只交付代码与手册**：本票（#368 / T7）不执行任何生产写入。生产执行须另经用户批准排期（#351）与独立预检记录，见 §9。
 
 ## 2. 执行命令

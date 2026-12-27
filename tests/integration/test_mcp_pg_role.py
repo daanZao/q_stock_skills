@@ -32,9 +32,16 @@ ROLE = "qstock_mcp"
 READ_ONLY_TABLES = (
     "abnormal_monitor",
     "auction_snapshot",
+    "auction_opportunity",
     "stock_daily_qfq",
+    "stock_weekly_qfq",
+    "overseas_daily",
+    "consensus_forecast",
+    "stock_fund_flow",
     "qfq_backfill_commit",
     "index_daily",
+    "index_minute60",
+    "stock_minute60_qfq",
     "market_snapshot",
     "market_indices",
     "market_boards",
@@ -1219,8 +1226,15 @@ EXPECTED_MCP_TOOLS = {
     "baostock_lock",
     "query_daily_qfq",
     "query_amount_rank",
+    "query_financials",
+    "query_weekly_qfq",
+    "query_overseas_daily",
+    "query_consensus_forecast",
+    "query_stock_fund_flow",
     "query_sw_board_daily",
     "query_index_daily",
+    "query_index_minute60",
+    "query_minute60_qfq",
     "query_snapshot",
     "query_board_data",
     "query_collection_log",
@@ -1279,7 +1293,7 @@ def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
         client.handshake()
         tools = client._request("tools/list", {})["tools"]
         tool_names = [tool["name"] for tool in tools]
-        assert len(tool_names) == 14
+        assert len(tool_names) == 21
         assert set(tool_names) == EXPECTED_MCP_TOOLS
 
         def call(tool: str, params: dict) -> dict:
@@ -1290,10 +1304,42 @@ def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
         assert daily["status"] == "ok" and daily["count"] == 0
         amount_rank = call("query_amount_rank", {"trade_date": "20261218"})
         assert amount_rank["status"] == "ok" and amount_rank["count"] == 0
+        financials = call("query_financials", {"stock_code": "600519"})
+        assert financials["status"] == "ok"
+        assert financials["statements"]["income"]["annual"]["count"] == 0
+        weekly = call("query_weekly_qfq", {"aggregate": "breadth"})
+        assert weekly["status"] == "ok" and weekly["count"] == 0
+        weekly_rows = call("query_weekly_qfq", {"stock_code": "600519"})
+        assert weekly_rows["status"] == "ok" and weekly_rows["count"] == 0
+        overseas = call("query_overseas_daily", {})
+        assert overseas["status"] == "ok" and overseas["count"] == 0
+        assert overseas["latest_trade_date"] is None
+        assert overseas["is_latest_expected"] is None
+        consensus = call("query_consensus_forecast", {})
+        assert consensus["status"] == "ok" and consensus["count"] == 0
+        assert consensus["as_of_date"] is None
+        fund_flow = call("query_stock_fund_flow", {})
+        assert fund_flow["status"] == "ok" and fund_flow["count"] == 0
+        assert fund_flow["trade_date"] is None
         sw_board = call("query_sw_board_daily", {"level": 1})
         assert sw_board["status"] == "ok" and sw_board["count"] == 0
         index_daily = call("query_index_daily", {"index_code": "000001", "limit": 10})
         assert index_daily["status"] == "ok" and index_daily["count"] == 0
+        index_minute60 = call(
+            "query_index_minute60",
+            {"index_code": "000001", "trade_date": "20261218"},
+        )
+        assert index_minute60["status"] == "ok" and index_minute60["count"] == 0
+        minute60_rows = call(
+            "query_minute60_qfq",
+            {"stock_code": "600519", "trade_date": "20261218"},
+        )
+        assert minute60_rows["status"] == "ok" and minute60_rows["count"] == 0
+        minute60_market = call(
+            "query_minute60_qfq", {"aggregate": "market", "trade_date": "20261218"}
+        )
+        assert minute60_market["status"] == "ok"
+        assert minute60_market["rows_returned"] is False
         snapshot = call("query_snapshot", {"limit": 1})
         assert snapshot["status"] == "ok" and snapshot["count"] == 0
         board = call("query_board_data", {"table": "market_indices"})
@@ -1357,7 +1403,7 @@ def test_mcp_stdio_restricted_role_cli_to_db_full_tool_surface(
         assert lock_status["action"] == "status"
         assert lock_status["leased"] is False
 
-    assert len(set(called)) == 14
+    assert len(set(called)) == 21
     assert set(called) == set(tool_names)
 
 

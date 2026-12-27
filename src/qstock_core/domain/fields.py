@@ -375,3 +375,53 @@ FINANCIAL_STATEMENTS = {
     "balance": ("balance_sheet", BALANCE_SHEET_FIELDS),
     "cash_flow": ("cash_flow_statement", CASH_FLOW_STATEMENT_FIELDS),
 }
+
+# 海外收盘锚点（issue #436，Spec #431 T5，ADR 0038）：`overseas_daily` 行 dict 键集
+# （15 列，含 `source`/`fetch_method`；`fetched_at` 由库默认值/更新语句生成，不在行键集）。
+# 价格保留美元/点位原值（不复权、不换算人民币）；`volume` 股（ADR 0008）；`amount`
+# 万美元（上游美元成交额 ÷10000，ADR 0006 万元单位、币种 USD；指数行恒 NULL）；
+# `pre_close`/`change_percent`/`quote_time` 仅 `fetch_method='quote'` 行可填，
+# `daily_k` 行恒 NULL（禁止相邻不复权收盘硬算）。
+OVERSEAS_DAILY_FIELDS = (
+    "instrument_code",
+    "asset_type",
+    "trade_date",
+    "open",
+    "high",
+    "low",
+    "close",
+    "pre_close",
+    "change_percent",
+    "volume",
+    "amount",
+    "quote_time",
+    "source",
+    "fetch_method",
+)
+
+# 机构一致预期（issue #442 / T8，ADR 0037）：`consensus_forecast` 行 dict 键集（不含
+# 本地 `fetched_at` 默认时间列；由 repository.upsert_consensus_forecast_rows 刷新）。
+# 业务键 `(stock_code, as_of_date, target_fiscal_year)`；`net_profit_forecast_wan` 万元
+# （rawTable 元 ÷10000）、`yoy_pct` 百分数值原值；`query_version` 固定问句模板版本；
+# FY 年度映射（as_of 自然年=FY1、FY2=+1、FY3=+2）为推断、待官方确认。
+CONSENSUS_FORECAST_FIELDS = (
+    "stock_code",
+    "as_of_date",
+    "target_fiscal_year",
+    "net_profit_forecast_wan",
+    "yoy_pct",
+    "query_version",
+)
+
+# 个股主力资金流当日截面（issue #442 / T8，ADR 0037）：`stock_fund_flow` 行 dict 键集
+# （不含本地 `fetched_at` 默认时间列）。业务键 `(trade_date, stock_code)`；金额万元
+# （rawTable 元 ÷10000）；`as_of_ts` 为实时块分钟戳（>= 当日 15:00）；`reason` 为固定
+# 顺序逗号连接触发规则词表（new_in/new_in_streak/vol_surge/gain_top5/loss_top5）。
+STOCK_FUND_FLOW_FIELDS = (
+    "trade_date",
+    "stock_code",
+    "main_net_inflow_wan",
+    "super_large_net_inflow_wan",
+    "as_of_ts",
+    "reason",
+)

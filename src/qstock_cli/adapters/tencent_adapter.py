@@ -72,6 +72,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta
+from decimal import Decimal
+import time
 from time import sleep
 from typing import Sequence
 
@@ -80,6 +82,7 @@ from qstock_core.domain.indices import MAJOR_INDICES
 from ._daily_common import adjust_param, derive_change_fields
 from ._num import _int, _num
 from qstock_core.domain.errors import FetchError
+from qstock_core.domain.index_minute60 import normalize_tencent_bar_time
 
 log = logging.getLogger(__name__)
 
@@ -672,3 +675,123 @@ class TencentRankAdapter:
             deduped.append(r)
         deduped.sort(key=lambda r: r["stock_code"])
         return {"trade_date": None, "rows": deduped}
+
+
+# ---------------------------------------------------------------- 指数 60 分钟线（Spec #431 T11）
+
+# 2026-12-26 单轮探针（2 次 HTTP 200，经 proxy.finance.qq.com；web.ifzq.gtimg.cn
+# 当时 DNS 失败）：sh000001/sz399001 最近 4 日 4 根标准时刻 OHLC 与 index_daily
+# 精确一致，volume 为手（×100→股）Σ4 对日线在容差内，响应无 amount 字段。
+# 请求节奏默认串行相邻 ≥3.5s（探针条件）；长期限流/TPS、640 上限/分页与
+# 20:30 当日可得性仍待验证。
+TENCENT_INDEX_MINUTE60_URL = (
+    "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/kline/mkline"
+)
+TENCENT_INDEX_MINUTE60_COUNT = 640
+TENCENT_INDEX_MINUTE60_MIN_INTERVAL_S = 3.5
+TENCENT_INDEX_MINUTE60_TIMEOUT_S = 20
+
+
+def parse_tencent_index_minute60_payload(payload: object, symbol: str) -> list[dict]:
+    """解析腾讯 mkline m60 JSON（纯函数，供 fixture 测试）。
+
+    行结构 `[time, open, close, high, low, volume, {}, field7]`；注意列序是
+    open, close, high, low（非 OHLC）。field7 与 volume 固定比例、非成交额，
+    不读取；amount 恒 None（ADR 0039）。volume 单位为手（可两位小数），
+    Decimal×100 后必须为整数股。
+    """
+    if not isinstance(payload, dict) or payload.get("code") != 0:
+        raise FetchError(
+            f"腾讯指数 60m 返回错误：code={payload.get('code') if isinstance(payload, dict) else type(payload).__name__}"
+        )
+    node = (payload.get("data") or {}).get(symbol)
+    if not isinstance(node, dict):
+        raise FetchError(f"腾讯指数 60m 响应缺少 {symbol} 数据")
+    rows = node.get("m60")
+    if not isinstance(rows, list):
+        raise FetchError(f"腾讯指数 60m 响应缺少 {symbol}.m60 数组")
+    out: list[dict] = []
+    for row in rows:
+        if not isinstance(row, list) or len(row) < 6:
+            raise FetchError(f"腾讯指数 60m 行结构异常: {row!r}")
+        bar_time = normalize_tencent_bar_time(row[0])
+        if bar_time is None:
+            raise FetchError(f"腾讯指数 60m time 非法: {row[0]!r}")
+        try:
+            volume_hands = Decimal(str(row[5]))
+            volume_shares = volume_hands * Decimal(100)
+        except Exception as exc:  # noqa: BLE001 - 解析失败收敛为 FetchError
+            raise FetchError(f"腾讯指数 60m volume 非法: {row[5]!r}") from exc
+        if volume_shares != volume_shares.to_integral_value() or volume_shares < 0:
+            raise FetchError(f"腾讯指数 60m volume×100 非整数股: {row[5]!r}")
+        try:
+            out.append(
+                {
+                    "trade_date": bar_time[:8],
+                    "bar_time": bar_time,
+                    "open": float(Decimal(str(row[1]))),
+                    "close": float(Decimal(str(row[2]))),
+                    "high": float(Decimal(str(row[3]))),
+                    "low": float(Decimal(str(row[4]))),
+                    "volume": int(volume_shares),
+                    "amount": None,
+                }
+            )
+        except Exception as exc:  # noqa: BLE001 - 解析失败收敛为 FetchError
+            raise FetchError(f"腾讯指数 60m 价格非法: {row[:5]!r}") from exc
+    return out
+
+
+class TencentIndexMinute60Adapter:
+    """指数 60 分钟线次选（Spec #431 T11，ADR 0039）：`mkline m60` 直连。
+
+    只在 Sina 失败/空/校验不通过后由采集链显式回退；无 amount（amount=None）。
+    一次调用只发 1 次 HTTP，无重试；串行相邻 ≥3.5s（待验证长期稳定性）。
+    """
+
+    name = "tencent"
+
+    def __init__(
+        self,
+        *,
+        min_interval_s: float = TENCENT_INDEX_MINUTE60_MIN_INTERVAL_S,
+        timeout_s: float = TENCENT_INDEX_MINUTE60_TIMEOUT_S,
+        count: int = TENCENT_INDEX_MINUTE60_COUNT,
+    ) -> None:
+        self.min_interval_s = float(min_interval_s)
+        self.timeout_s = float(timeout_s)
+        self.count = int(count)
+        self._last_request_at: float | None = None
+
+    def _pace(self) -> None:
+        if self._last_request_at is not None and self.min_interval_s > 0:
+            wait = self.min_interval_s - (time.monotonic() - self._last_request_at)
+            if wait > 0:
+                sleep(wait)
+        self._last_request_at = time.monotonic()
+
+    def fetch_index_minute60(
+        self, index_code: str, start: str, end: str
+    ) -> list[dict]:
+        symbol = to_tx_index_code(index_code)
+        params = urllib.parse.urlencode(
+            {"param": f"{symbol},m60,,{self.count}"}
+        )
+        req = urllib.request.Request(
+            f"{TENCENT_INDEX_MINUTE60_URL}?{params}",
+            headers={"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"},
+        )
+        self._pace()
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                text = resp.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as exc:
+            raise FetchError(f"腾讯指数 60m HTTP 错误：status={exc.code}") from exc
+        except Exception as exc:  # noqa: BLE001 - 连接级异常由 fetch_failure_kind 分类
+            raise FetchError(f"腾讯指数 60m 传输错误：{exc}") from exc
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise FetchError(f"腾讯指数 60m 返回非法 JSON: {exc}") from exc
+        rows = parse_tencent_index_minute60_payload(payload, symbol)
+        return [row for row in rows if start <= row["trade_date"] <= end]

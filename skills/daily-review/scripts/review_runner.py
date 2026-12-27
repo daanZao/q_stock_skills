@@ -43,12 +43,14 @@ import importlib.util
 import io
 import json
 import re
+import statistics
 import shlex
 import sys
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
+from zoneinfo import ZoneInfo
 
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
@@ -147,25 +149,243 @@ _LEDGER_PARTIAL_ERROR_MARKER = "partial_error="
 DEFAULT_STEP_TIMEOUT_S = 60.0
 DEFAULT_TOTAL_TIMEOUT_S = 900.0
 
-# 收盘复盘核心输入槽位（ADR 0034 / #385，唯一登记处）：顺序即就绪台账展示顺序与
-# 「永久缺失」统计口径。`market_indices` 只作量比列可选值来源、`strong_stocks` 为
-# 非核心参考项，两者都不进本集合（不进核心探针、补采触发、中止线或永久缺失分子）。
-CORE_INPUT_SLOTS: tuple[str, ...] = (
-    "market_snapshot", "market_boards", "zt_pool", "index_daily",
+# 60 分钟线三层消费（Spec #431 T13 / ADR 0036 / ADR 0039）
+MINUTE60_WINDOW_START = "20260101"
+MINUTE60_GAP_TAGS = (
+    "minute60_not_backfilled",
+    "minute60_day_missing",
+    "minute60_incomplete",
+    "minute60_layer_not_ready",
 )
-# 就绪检查探针（close 模式唯一登记处）：表 → 台账 section 名、查询工具与参数工厂。
-# `index_daily` 核心槽位不在本表：它复用 step_index_history 已取回的 9 指数序列派生
-# （零额外 MCP 查询），见 `_index_daily_readiness`。`midday` 午市沿用既有探针清单
-# （`MIDDAY_EXTRA_PROBES` 追加 strong_stocks / market_indices），ADR 0034 只约束 close。
+MINUTE60_BAR_SUFFIXES = ("103000000", "113000000", "140000000", "150000000")
+MINUTE60_PRIOR_TRADING_DAYS = 20
+MINUTE60_NOTE = (
+    "60m 全部数字为描述性/探索性（口径未验证），仅作时段结构描述；"
+    "不得用尾盘/单根 60m 预测次日涨跌，不作买点或选股排序；"
+    "收盘 CLV 取自日线、不由 60m 反推；下影线=承接已被证伪；"
+    "未就绪层按层降级并回落日线 CLV，不跨层冒充"
+)
+
+# 收盘复盘核心输入 3 槽（ADR 0035 / #433 修订 ADR 0034）：`market_boards` /
+# `zt_pool` / `index_daily`；`market_snapshot` 已移出核心，缺失只记 data_gaps、
+# 不触发核心补采/中止，存在时仅作口径交叉披露。顺序即就绪台账展示顺序与「永久缺失」
+# 统计口径。
+CORE_INPUT_SLOTS: tuple[str, ...] = (
+    "market_boards", "zt_pool", "index_daily",
+)
+# 替代就绪判据的日线覆盖槽（ADR 0035 §1）：`query_collection_log(section='stock_daily')`
+# 为 ok 且 `query_amount_rank(trade_date, limit=top_n)` 当日回满 top_n 行；覆盖不足按
+# 台账既有归因（无台账=未采集、error=采集失败）计入核心缺失分子；台账 ok 但名单为空/
+# 骤降/未回满属异常缺口披露、不冒充就绪（不进永久缺失分子）。`market_indices` 仅量比
+# 可选来源、`strong_stocks` 非核心参考项，同样不进本集合。
+CORE_COVERAGE_SLOTS: tuple[str, ...] = ("stock_daily",)
+STOCK_DAILY_LEDGER_SECTION = "stock_daily"
+STOCK_DAILY_STEEP_DROP_RATIO = 0.8
+# 断档三指标（ADR 0035 §2）：成交额相对常态的前 5 交易日均额口径与中位数对照。
+DRAWDOWN_AMOUNT_LOOKBACK_DAYS = 5
+# 板块「放量贴地暴跌」探针（ADR 0035 §4 / #421）：仅申万官方
+# `market_boards.board_type='industry_l2'`；阈值为 2026-12-24 用户决策、未验证
+# （研究报告原标定为前 5 日均额 × 1.2），命中频次与次日表现待复核，不写成已验证结论。
+BOARD_CRASH_THRESHOLD_BASIS = (
+    "2026-12-24 #421 用户决策阈值（未验证；研究原标定为前 5 日均额×1.2；"
+    "命中频次与次日表现待复核）"
+)
+BOARD_CRASH_CHANGE_PCT = -5.0
+BOARD_CRASH_AMOUNT_LOOKBACK_DAYS = 10
+BOARD_CRASH_AMOUNT_RATIO = 1.5
+BOARD_CRASH_CLV_MAX = 0.1
+# 周线趋势成色标签（ADR 0035 §5 / #439）：runner 只经 MCP `query_weekly_qfq`
+# 只读消费，不直查 SQL、不重算/改写 `stock_weekly_qfq`。`aggregate="breadth"`
+# 取服务端规范周末日（ISO 周分组、当周行数 ≥1000 的最后一个交易日）；缺周不插值、
+# 不生成占位行。只作结构成色与风控阈值，**不作下周涨跌择时器**（周线广度与下周上证
+# 相关 ≈ 0）；阈值来自 #421 / ADR 0035 决策口径，不写成已验证择时结论。
+WEEKLY_MA_SHORT = 10
+WEEKLY_MA_LONG = 20
+WEEKLY_MA_SLOPE_WEEKS = 4
+WEEKLY_RET_WEEKS = 4
+WEEKLY_HISTORY_LIMIT = 260
+WEEKLY_MIN_CANONICAL_ROWS = 1000
+WEEKLY_BIAS_WARN_PCT = 15.0
+WEEKLY_BIAS_NO_CHASE_PCT = 20.0
+WEEKLY_BIAS_HIGH_RISK_PCT = 30.0
+WEEKLY_LABEL_DECLARATION = "周线标签只作结构成色与风控阈值，不作下周涨跌择时器"
+WEEKLY_LABEL_BASIS = (
+    "dist20 = close / MA20周 − 1（分层主口径）；"
+    "bias10 = close / MA10周 − 1 仅作乖离风控阈值（>15% 警戒、>20% 禁追买、>30% 高危）；"
+    "ret4 = 近 4 周涨幅（close / 4 周前 close − 1）及其自身历史分位；"
+    "w_bull = close > MA10周 且 MA10周相对 4 周前上行；"
+    "仅用规范周末日（ISO 周分组、当周行数 ≥1000 的最后一个交易日），缺周不插值；"
+    "不使用「高于 10 周线 +40%」旧口径；只作结构成色与风控阈值，不作下周涨跌择时器"
+)
+WEEKLY_OLD_BASIS_RETIRED = "不使用「高于 10 周线 +40%」旧口径"
+# 财报消费（ADR 0035 §8 / #439）：runner 只经 MCP `query_financials` 只读消费，
+# 不直查 SQL、不触发上游；只作排雷 + 一致预期兑现门槛，不作增速排名预测因子/
+# 选股排序因子/预测力声明。固定 `quarterly` 取 Q1–Q3 单季差分、`annual` 取 FY 去重；
+# 报告期披露只用法定披露截止日保守近似并显式声明 `report_date_ms` 不可信；
+# 金额单位万元（不换算）、`basic_eps` 元/股不套万元；银行 `operating_costs`/研发
+# 100% NULL，毛利率与研发强度只算非银、缺失保持 null 不补零、不编造；缺季/缺行
+# 返回空字段并披露、不伪造。
+FINANCIALS_LIMIT = 8
+FINANCIALS_AMOUNT_UNIT = "万元"
+FINANCIALS_QUARTERS = ("Q1", "Q2", "Q3")
+FINANCIALS_DECLARATION = (
+    "财报只作排雷与一致预期兑现门槛（如 Q4 环比门槛、低 PE 陷阱等按 Spec/研究界限表述），"
+    "不作增速排名预测因子、不作选股排序因子、不宣称预测力"
+    "（研究：单季增速对当日跌幅 R²≈0.01%）"
+)
+FINANCIALS_PIT_FALLBACK = {
+    "applied": True,
+    "as_of_date": None,
+    "rule": (
+        "历史时点过滤只用法定披露截止日保守近似："
+        "Q1(0331)→当年0430、H1(0630)→当年0831、Q3(0930)→当年1031、"
+        "FY(1231)→次年0430；仅截止日 ≤ as_of_date 的行可见"
+    ),
+    "report_date_ms_trusted": False,
+    "report_date_ms_used": False,
+    "declaration": (
+        "report_date_ms 为上游披露日毫秒戳原值，不可信、不作时点判据；"
+        "过滤仅按法定披露截止日保守近似，不等于真实披露时刻"
+    ),
+}
+FINANCIALS_BASIS = {
+    "quarterly": (
+        "固定取 Q1–Q3 单季：quarterly 是年累计，单季必须差分（Q1 取原值、"
+        "Q2=H1−Q1、Q3=Q3累计−H1；服务端差分）；Q4 单季不派生，FY 见 annual"
+    ),
+    "annual": (
+        "固定取 annual FY 并去重（同一 report_period 的 annual/quarterly 两类型"
+        "同值并存时保留 annual 行；仅 quarterly Q4(1231) 存在时回退并标 quarterly_q4_fy）"
+    ),
+    "amount_unit": (
+        "金额列为万元（ADR 0006；本次不换算）；basic_eps 为元/股不套万元；"
+        "上游 null 保持 null 不补零"
+    ),
+    "pit": (
+        "报告期披露只用法定披露截止日保守近似（Q1→当年0430、H1→当年0831、"
+        "Q3→当年1031、FY→次年0430）并显式声明：report_date_ms 不可信、不作时点判据"
+    ),
+    "bank_policy": (
+        "银行 operating_costs/研发 100% NULL：毛利率与研发强度只算非银，"
+        "缺失保持 null 不补零、不编造"
+    ),
+    "missing_policy": "缺季/缺行返回空字段并披露，不伪造、不补零；空结果 count=0 非错误",
+    "role": FINANCIALS_DECLARATION,
+}
+# 海外收盘锚点（ADR 0038 / #441）：runner 只经只读 MCP `query_overseas_daily`
+# 消费（零外部请求、不直查 SQL、不需要 baostock 租约）。非核心「海外先行变量」，
+# 缺失/滞后/错误只进 data_gaps 与披露段、不阻断核心复盘就绪，不进 A 股个股/板块
+# 隔夜荐股预测打分或排序。报告正文固定只展示 4 锚点（其余 19 只只落库/MCP 可查、
+# 不进正文默认表）。官方美股节假日与提前收盘日历未完整接入（待验证），保守披露
+# 时点/滞后，null/旧行不得说成已确认的昨夜新收盘。
+OVERSEAS_ANCHORS: tuple[str, ...] = ("SOX", "IXIC", "NVDA", "HXC")
+OVERSEAS_ANCHOR_NAMES = {
+    "SOX": "费城半导体",
+    "IXIC": "纳斯达克综指",
+    "NVDA": "英伟达",
+    "HXC": "纳斯达克中国金龙",
+}
+OVERSEAS_ANCHOR_LIMIT = 40
+OVERSEAS_ROLE = (
+    "非核心「海外先行变量」：只管开盘方向与外部情绪映射，"
+    "不进 A 股个股/板块隔夜荐股预测打分或排序"
+)
+OVERSEAS_DECLARATION = (
+    "非核心海外先行变量：只作开盘方向/外部情绪映射，"
+    "不进 A 股个股/板块隔夜荐股预测打分或排序；"
+    "缺失或滞后只披露，不阻断收盘复盘就绪；"
+    "其余 19 只只落库/MCP 可查、不进正文默认表"
+)
+OVERSEAS_NON_ANCHOR_POLICY = "其余 19 只只落库/MCP 可查，不进正文默认表"
+OVERSEAS_BASIS = (
+    "美股正式收盘原始事实（不复权原价/点位：股票美元、指数点位；volume 股、"
+    "amount 万美元；trade_date 为美股交易日自证）；"
+    "实际收盘时点以行内 quote_time 为准（提前收盘日照实存，不硬编码 16:00）；"
+    "daily_k 回补行 pre_close/change_percent/quote_time 恒 NULL，"
+    "不以相邻不复权收盘硬算；指数行 volume/amount 恒 NULL"
+)
+OVERSEAS_CALENDAR_DISCLOSURE = (
+    "官方美股节假日日历与提前收盘日历未完整接入（待验证）；"
+    "is_latest_expected 三态 true/false/null 按保守口径给出，"
+    "null/旧行不视为已确认的昨夜新收盘，不硬编码猜测美股节假日日期"
+)
+OVERSEAS_SOURCE = (
+    "query_overseas_daily（MCP 只读；零外部请求、不直查 SQL、不需要 baostock 租约）"
+)
+# 妙想窄池增强槽位（ADR 0037 / #444）：runner 只经 T9 只读 MCP
+# `query_consensus_forecast` / `query_stock_fund_flow` 与既有只读 `query_collection_log`
+# 消费（零外部请求、不直查 SQL、不触发 MX/上游、不写库）；两槽均为**非核心增强槽位、
+# 非预测因子**，只进「排雷 + 一致预期兑现门槛」与辅助交叉证据，不作独立买点、
+# 不进隔夜预测打分或选股排序；缺失/未采/MX 故障/TTL 过期/旧数据只记 data_gaps 与披露，
+# 不阻断收盘复盘核心就绪。
+MX_CONSENSUS_LEDGER_SECTION = "consensus_forecast"
+MX_FLOW_LEDGER_SECTION = "stock_fund_flow"
+MX_LEDGER_QUERY_LIMIT = 10
+# 窄池前 75 × 最多 3 个预测年度（FY1–FY3）= 225 行；limit 取 250 留余量（T9 上限 1000）。
+MX_CONSENSUS_LIMIT = 250
+# 资金流触发子集 ≤ 窄池前 75 行；limit 取 200 覆盖（T9 缺省 200、上限 1000）。
+MX_FLOW_LIMIT = 200
+# TTL=14 自然日（ADR 0037，上海自然日；按 fetched_at 与复盘日之差保守计，>=14 视为过期）。
+MX_CONSENSUS_TTL_DAYS = 14
+# 资金流无 TTL 定义（只落当日截面）；保守披露口径：fetched_at 所在上海自然日须等于
+# 复盘日（年龄 0），年龄 > 0 天视为旧数据只披露、不阻断。
+MX_FLOW_FETCHED_AT_MAX_AGE_DAYS = 0
+MX_SOURCE = (
+    "query_consensus_forecast/query_stock_fund_flow + query_collection_log"
+    "（MCP 只读；零外部请求、不直查 SQL、不触发 MX 上游、不写库）"
+)
+MX_CONSENSUS_ROLE = (
+    "非核心增强槽位、非预测因子：只进「排雷 + 一致预期兑现门槛」小节"
+    "（如 Q4 环比门槛、低 PE 陷阱等按 Spec/研究边界表述），不作独立买点、"
+    "不进隔夜预测打分或选股排序"
+)
+MX_FLOW_ROLE = (
+    "非核心增强槽位、非预测因子：个股主力资金流只作辅助交叉证据，"
+    "不作独立买点、不进隔夜预测打分或选股排序"
+)
+MX_CONSENSUS_DECLARATION = (
+    "非核心增强槽位、非预测因子：一致预期只进「排雷 + 一致预期兑现门槛」"
+    "（Q4 环比门槛、低 PE 陷阱等按 Spec/研究边界表述），不作独立买点、"
+    "不进隔夜预测打分或选股排序；缺失/未采/MX 故障/TTL 过期或 fetched_at 偏老"
+    "只记 data_gaps 与披露，不阻断收盘复盘核心就绪；历史 as-of 序列仅上线后"
+    "逐日积累，非 PIT、不回填"
+)
+MX_FLOW_DECLARATION = (
+    "非核心增强槽位、非预测因子：个股主力资金流只作辅助交叉证据，"
+    "不作独立买点、不宣称预测力、不进隔夜预测打分或选股排序；"
+    "缺失/未采/MX 故障/旧数据只记 data_gaps 与披露，不阻断收盘复盘核心就绪；"
+    "只落当日截面、不开放历史回填/p4；不是板块/概念资金流"
+)
+MX_CONSENSUS_BASIS = (
+    "机构一致预期：net_profit_forecast_wan 万元（ADR 0006）、yoy_pct 百分数值原值"
+    "（不除以 100）、target_fiscal_year 按 as_of_date 所在自然年 = FY1 滚动；"
+    "只经 T9 只读 MCP query_consensus_forecast 取数（缺省每只股票最新 as_of_date 行），"
+    "台账 detail 经只读 query_collection_log(section=\"consensus_forecast\") 解析；"
+    "TTL=14 自然日按 fetched_at 与复盘日（上海自然日）之差保守判断；"
+    "历史 as-of 序列非 PIT、不回填"
+)
+MX_FLOW_BASIS = (
+    "个股主力资金流：main_net_inflow_wan / super_large_net_inflow_wan 万元（ADR 0006）；"
+    "只经 T9 只读 MCP query_stock_fund_flow 取数（显式 trade_date=复盘日，只认当日截面），"
+    "台账 detail 经只读 query_collection_log(section=\"stock_fund_flow\") 解析；"
+    "reason 固定顺序词表 new_in,new_in_streak,vol_surge,gain_top5,loss_top5；"
+    "as_of_ts 为上游实时块分钟戳；ADR 0037 未定义资金流 TTL，fetched_at 年龄"
+    "按复盘日（上海自然日）保守披露（>0 天视为旧数据只披露）；不开放历史回填/p4"
+)
+# 就绪检查探针（close 模式）：表 → 台账 section 名、查询工具与参数工厂。
+# `index_daily` 核心槽位复用 step_index_history 已取回的 9 指数序列派生（零额外查询）；
+# `stock_daily` 覆盖槽由 query_amount_rank + 当日台账派生；`market_snapshot` 与
+# `lhb_basic` 均非核心（快照仅交叉披露、缺失只记 data_gaps）。midday 午市沿用
+# 既有探针顺序与旧核心集（ADR 0034 §1，行为不变）。
 READINESS_PROBES: tuple[
     tuple[str, str, str, Callable[[str], dict]], ...
 ] = (
-    ("market_snapshot", "market_snapshot", "query_snapshot",
-     lambda day: {"trade_date": day, "aggregate": "breadth,amount"}),
     ("market_boards", "boards", "query_board_data",
      lambda day: {"table": "market_boards", "trade_date": day}),
     ("zt_pool", "zt_pool", "query_board_data",
      lambda day: {"table": "zt_pool", "trade_date": day}),
+    ("market_snapshot", "market_snapshot", "query_snapshot",
+     lambda day: {"trade_date": day, "aggregate": "breadth,amount"}),
     ("lhb_basic", "lhb", "query_board_data",
      lambda day: {"table": "lhb_basic", "trade_date": day}),
 )
@@ -178,6 +398,19 @@ MIDDAY_EXTRA_PROBES: tuple[
     ("market_indices", "indices", "query_board_data",
      lambda day: {"table": "market_indices", "trade_date": day,
                   "code": MAJOR_INDICES[0]}),
+)
+MIDDAY_READINESS_PROBES: tuple[
+    tuple[str, str, str, Callable[[str], dict]], ...
+] = (
+    ("market_snapshot", "market_snapshot", "query_snapshot",
+     lambda day: {"trade_date": day, "aggregate": "breadth,amount"}),
+    ("market_boards", "boards", "query_board_data",
+     lambda day: {"table": "market_boards", "trade_date": day}),
+    ("zt_pool", "zt_pool", "query_board_data",
+     lambda day: {"table": "zt_pool", "trade_date": day}),
+    *MIDDAY_EXTRA_PROBES,
+    ("lhb_basic", "lhb", "query_board_data",
+     lambda day: {"table": "lhb_basic", "trade_date": day}),
 )
 MIDDAY_CORE_SLOTS: tuple[str, ...] = (
     "market_snapshot", "market_boards", "zt_pool", "strong_stocks", "market_indices",
@@ -337,6 +570,24 @@ class ReviewRunner:
         self.ledger_latest: dict[str, dict] = {}
         self.readiness: dict[str, dict] = {}
         self.snapshot_aggregates: dict | None = None
+        # #433 本地消费：query_amount_rank 提供的当日/历史全市场日线聚合
+        self.market_daily_by_date: dict[str, dict] = {}
+        self.market_daily_missing_days: list[str] = []
+        self.snapshot_cross: dict | None = None
+        self.daily_market_block: dict = {}
+        self.drawdown_indicators: dict = {}
+        self.board_crash_probe: dict = {}
+        # #439：周线趋势成色标签与财报排雷/兑现门槛消费块（只读 MCP；非核心）
+        self.weekly_labels: dict = {}
+        self.financials: dict = {}
+        # #441：海外收盘锚点（只读 MCP `query_overseas_daily`；非核心海外先行变量）
+        self.overseas_anchors: dict = {}
+        # #444：妙想窄池增强槽位（只读 MCP query_consensus_forecast / query_stock_fund_flow
+        # + 只读 query_collection_log；非核心、非预测因子）
+        self.mx_consensus: dict = {}
+        self.mx_flow: dict = {}
+        # #443：60 分钟线三层消费（指数 / 全市场个股聚合 / 窄池逐股明细，独立就绪）
+        self.minute60: dict = {}
         self.index_rows: dict[str, list[dict]] = {}
         self.index_names: dict[str, str] = {}
         self.market_indices: dict[str, dict] = {}
@@ -496,6 +747,55 @@ class ReviewRunner:
 
     # ------------------------------------------------------------ 步骤
 
+    def _call_optional(self, tool: str, params: dict, label: str) -> dict | None:
+        """非核心可选面查询：status!=ok 只记 data_gaps，不进 failures、不阻断核心。"""
+        payload = self.call(tool, params)
+        if payload.get("status") != "ok":
+            self.gap(
+                f"{label} 可选查询不可用（status={payload.get('status')}）："
+                f"{str(payload.get('error') or '无错误信息')[:200]}"
+            )
+            return None
+        return payload
+
+    def _remember_market_summary(self, day: str, payload: dict) -> None:
+        summary = payload.get("market_summary")
+        if isinstance(summary, dict):
+            self.market_daily_by_date[day] = summary
+        elif day not in self.market_daily_missing_days:
+            self.market_daily_missing_days.append(day)
+
+    @staticmethod
+    def _top_rows_from_amount_rank(payload: dict) -> list[dict]:
+        """query_amount_rank 响应 → runner 前 N 行（保留旧 top_rows 字段形状）。"""
+        details = {
+            str(item.get("stock_code")): item
+            for item in payload.get("details") or []
+            if isinstance(item, dict)
+        }
+        rows: list[dict] = []
+        for row in payload.get("rows") or []:
+            code = str(row.get("stock_code") or "")
+            if not code:
+                continue
+            detail = details.get(code) or {}
+            rows.append(
+                {
+                    "stock_code": code,
+                    "stock_name": detail.get("stock_name"),
+                    "amount": (
+                        row.get("amount")
+                        if row.get("amount") is not None
+                        else detail.get("amount")
+                    ),
+                    "change_percent": detail.get("change_percent"),
+                    "latest_price": detail.get("latest_price"),
+                    "high": detail.get("high"),
+                    "low": detail.get("low"),
+                }
+            )
+        return rows
+
     def step_readiness(self) -> None:
         day = self.trade_date
         ledger = self.call_ok(
@@ -507,13 +807,35 @@ class ReviewRunner:
             if section and section not in self.ledger_latest:
                 self.ledger_latest[section] = row
 
-        probes = READINESS_PROBES
-        if self.mode != "close":
-            # midday 午市保留旧探针顺序（strong_stocks / market_indices 在 lhb_basic 之前）
-            probes = (
-                *READINESS_PROBES[:3], *MIDDAY_EXTRA_PROBES, READINESS_PROBES[3],
-            )
+        probes = READINESS_PROBES if self.mode == "close" else MIDDAY_READINESS_PROBES
         for table, section, tool, params_for in probes:
+            if self.mode == "close" and table == "market_snapshot":
+                # ADR 0035 §1：快照已移出收盘复盘核心输入——只作交叉披露，缺失仅记
+                # data_gaps，不触发核心补采/中止、不进核心缺失分子。
+                payload = self._call_optional(
+                    tool, params_for(day), "market_snapshot 交叉披露"
+                )
+                count = 0
+                if payload is not None:
+                    aggregates = payload.get("aggregates") or {}
+                    self.snapshot_aggregates = aggregates or None
+                    total = (aggregates.get("breadth") or {}).get("total") or {}
+                    count = sum(
+                        int(total.get(key, 0) or 0) for key in ("up", "down", "flat")
+                    )
+                ledger_row = self.ledger_latest.get(section)
+                self.readiness[table] = {
+                    "rows": count,
+                    "verdict": self._verdict(count, ledger_row),
+                    "ledger": _ledger_summary(ledger_row),
+                    "role": "non_core_cross_check",
+                }
+                if count == 0:
+                    self.gap(
+                        "market_snapshot 非核心交叉披露缺失（只记 data_gaps，"
+                        "不阻断核心就绪、不触发补采）"
+                    )
+                continue
             payload = self.call_ok(tool, params_for(day))
             count = 0
             if payload is not None:
@@ -535,6 +857,57 @@ class ReviewRunner:
                 "verdict": self._verdict(count, ledger_row),
                 "ledger": _ledger_summary(ledger_row),
             }
+        if self.mode == "close":
+            self._stock_daily_coverage_readiness()
+
+    def _stock_daily_coverage_readiness(self) -> None:
+        """3 槽替代就绪判据（ADR 0035 §1）：stock_daily 台账 ok + 前 75 当日回满。"""
+        day = self.trade_date
+        payload = self.call_ok(
+            "query_amount_rank", {"trade_date": day, "limit": self.top_n}
+        )
+        ledger_row = self.ledger_latest.get(STOCK_DAILY_LEDGER_SECTION)
+        count = 0
+        if payload is not None:
+            rows = list(payload.get("rows") or [])
+            count = len(rows)
+            self.top_rows = self._top_rows_from_amount_rank(payload)
+            self._remember_market_summary(day, payload)
+        verdict = self._stock_daily_verdict(count, self.top_n, ledger_row)
+        self.readiness[STOCK_DAILY_LEDGER_SECTION] = {
+            "rows": count,
+            "required": self.top_n,
+            "verdict": verdict,
+            "ledger": _ledger_summary(ledger_row),
+        }
+        if verdict != "就绪":
+            self.gap(
+                f"stock_daily 覆盖 {count}/{self.top_n} 行（判定：{verdict}）"
+            )
+        if verdict.startswith("台账 ok"):
+            self.gap(
+                f"stock_daily 覆盖异常缺口披露：台账 ok 但 query_amount_rank "
+                f"回 {count}/{self.top_n} 行——不冒充就绪"
+            )
+
+    @staticmethod
+    def _stock_daily_verdict(
+        count: int, required: int, ledger_row: dict | None
+    ) -> str:
+        """日线覆盖就绪归因（ADR 0035 §1）：回满才就绪；台账 ok 但名单异常单独披露。"""
+        if count >= required and count > 0:
+            return "就绪"
+        if ledger_row is None:
+            return "未采集"
+        status = ledger_row.get("status")
+        if status == "ok":
+            if count <= 0:
+                return "台账 ok 但名单为空（异常缺口）"
+            ratio = count / required if required else 0.0
+            if ratio < STOCK_DAILY_STEEP_DROP_RATIO:
+                return "台账 ok 但名单骤降（异常缺口）"
+            return "台账 ok 但名单未回满（异常缺口）"
+        return _LEDGER_STATUS_VERDICT.get(status, f"未知台账状态:{status}")
 
     @staticmethod
     def _verdict(count: int, ledger_row: dict | None) -> str:
@@ -637,7 +1010,73 @@ class ReviewRunner:
             )
 
     def step_snapshot(self) -> None:
+        """主口径改为 stock_daily_qfq 日线聚合（ADR 0035 §2）。
+
+        前 N 名单与当日全市场汇总已在 step_readiness 由 query_amount_rank 取回，
+        本步不再从 market_snapshot 取主数据；快照存在时仅生成交叉披露块，缺失只记
+        data_gaps，不触发核心补采/中止。
+        """
         day = self.trade_date
+        if self.mode != "close":
+            # midday 午市行为不变（ADR 0034 §1）：仍经 query_snapshot 取广度与前 N
+            self._step_snapshot_midday(day)
+            return
+        if not self.top_rows:
+            self.gap("成交额前 75 名单为空（query_amount_rank 未返回行）")
+        if day not in self.market_daily_by_date:
+            self.gap(
+                "日线聚合 market_summary 缺失（query_amount_rank 未返回），"
+                "广度/量能主口径不可用"
+            )
+        snapshot_total = (
+            ((self.snapshot_aggregates or {}).get("breadth") or {}).get("total") or {}
+        )
+        snapshot_amount = (self.snapshot_aggregates or {}).get("amount") or {}
+        snapshot_available = bool(self.snapshot_aggregates) and (
+            sum(int(snapshot_total.get(key, 0) or 0)
+                for key in ("up", "down", "flat", "no_price")) > 0
+            or float(snapshot_amount.get("total_amount") or 0.0) > 0
+        )
+        if snapshot_available:
+            breadth = snapshot_total
+            amount = snapshot_amount
+            cross = {
+                "available": True,
+                "source": "market_snapshot",
+                "status": "cross_disclosure_only",
+                "basis": (
+                    "快照口径（最新价 vs 昨收 / change_percent 回退，含北交所），"
+                    "仅并列交叉披露、不混算"
+                ),
+                "up": int(breadth.get("up") or 0),
+                "down": int(breadth.get("down") or 0),
+                "flat": int(breadth.get("flat") or 0),
+                "no_price": int(breadth.get("no_price") or 0),
+                "amount_total": float(amount.get("total_amount") or 0.0),
+                "amount_unit": "万元",
+            }
+            daily = self.market_daily_by_date.get(day)
+            if daily:
+                cross["count_diff_vs_daily"] = {
+                    key: int(cross[key]) - int(daily.get(key) or 0)
+                    for key in ("up", "down", "flat")
+                }
+                cross["note"] = (
+                    "两口径家数差并列披露、不混算；差异归因（北交所/新股/停牌/退市）未验证"
+                )
+            self.snapshot_cross = cross
+        else:
+            self.snapshot_cross = {
+                "available": False,
+                "source": "market_snapshot",
+                "status": "data_gap",
+                "note": (
+                    "market_snapshot 非核心交叉披露缺失，仅记 data_gaps，不阻断复盘"
+                ),
+            }
+
+    def _step_snapshot_midday(self, day: str) -> None:
+        """midday 午市沿用既有快照主口径（ADR 0034 §1 行为不变）。"""
         if self.snapshot_aggregates is None:
             payload = self.call_ok(
                 "query_snapshot",
@@ -655,7 +1094,6 @@ class ReviewRunner:
         )
         rows = list((payload or {}).get("rows") or [])
         if not rows:
-            # 旧版 server 无 order_by/limit，或结果为空：整表查询后本地按成交额取前 N
             full = self.call_ok("query_snapshot", {"trade_date": day})
             rows = sorted(
                 (full or {}).get("rows") or [],
@@ -672,7 +1110,6 @@ class ReviewRunner:
         self.top_rows = rows
         if not rows:
             self.gap("成交额前 75 名单为空（market_snapshot 当日无行）")
-
         for back in range(1, PREV_DAY_MAX_LOOKBACK + 1):
             candidate = shift_date(day, -back)
             prev = self.call_ok(
@@ -796,6 +1233,18 @@ class ReviewRunner:
         zb_rate = _zb_rate_pct(counts["zt"], counts["zb"])
         if zb_rate is None:
             self.gap("zt_pool 当日涨停 + 炸板家数为 0，炸板率不可算（报告标「—」）")
+        is_st_counts: dict[str, dict[str, int]] = {}
+        for pool in POOL_TYPES:
+            st = non_st = unknown = 0
+            for row in by_pool[pool]:
+                flag = _is_st_flag(row)
+                if flag is True:
+                    st += 1
+                elif flag is False:
+                    non_st += 1
+                else:
+                    unknown += 1
+            is_st_counts[pool] = {"st": st, "non_st": non_st, "unknown": unknown}
         overview = {
             "counts": counts,
             "total": sum(counts.values()),
@@ -807,6 +1256,12 @@ class ReviewRunner:
                 distribution[0]["consecutive_boards"] if distribution else None
             ),
             "missing_consecutive_boards_rows": distribution_missing,
+            "is_st_counts": is_st_counts,
+            "st_basis": (
+                "ST 只读 zt_pool.is_st 原值（1 是 / 0 否 / null 未知；官方池含 ST）；"
+                "不使用 stock_daily_qfq.is_st（2026-12-02 起大面积 NULL），"
+                "不新增名称前缀过滤"
+            ),
             "registration_basis": (
                 "当日三池行数（zt/dt/zb 各自计数）；consecutive_boards 为 null 的涨停行"
                 "不计入分布与最高连板（不补 1）；连板梯队与晋级率以 limit_up.close 的"
@@ -1095,7 +1550,8 @@ class ReviewRunner:
         """今日前 75 的 30 日上榜次数（#294 M7/M8）：窗口 T-30..T-1（不含当日）逐日调
         `query_amount_rank(trade_date=日, limit=top_n)`（共 30 次），统计今日前 75 各只
         在过去 30 个交易日进入全市场成交额前 75 的天数。排序来源为 `stock_daily_qfq`
-        全市场逐日 `amount` 降序重排（`market_snapshot` 只有 3 天、实时语义不可回补）。
+        全市场逐日 `amount` 降序重排；#433 起同批响应另带 `market_summary`，缓存为
+        断档指标（前 5 日均额与两日广度累计）的日汇总，零额外请求。
         某日无行 → 记 gap，次数为可得日下界（不补 0）。
         """
         day = self.trade_date
@@ -1116,6 +1572,8 @@ class ReviewRunner:
                 "query_amount_rank",
                 {"trade_date": wday, "limit": self.top_n},
             )
+            if payload is not None:
+                self._remember_market_summary(wday, payload)
             rows = (payload or {}).get("rows") or []
             if not rows:
                 missing_days.append(wday)
@@ -1148,6 +1606,288 @@ class ReviewRunner:
             )
         ]
 
+    def step_minute60(self) -> None:
+        """60 分钟线三层消费（Spec #431 T13；只读 MCP，零外部取数）。
+
+        三层独立就绪/降级：指数层（9 指数）、全市场个股聚合层、窄池逐股明细层
+        （成交额前 75，核心池 100% 才出明细）。未就绪只记固定四标签 data_gaps，
+        正文照抄台账；midday 午市不取 60m。
+        """
+        if self.mode != "close":
+            self.minute60 = {
+                "status": "skipped",
+                "scope": "index+market+top75",
+                "ready": False,
+                "covered_symbols": 0,
+                "missing_symbols": 0,
+                "suspended_exempt": 0,
+                "gap_tags": [],
+                "data_gaps": [],
+                "reason": "midday 午市不做 60m 消费（ADR 0036；零 MCP 请求）",
+                "layers": {},
+                "note": MINUTE60_NOTE,
+            }
+            return
+        target = self.trade_date
+        if target < MINUTE60_WINDOW_START:
+            tags = ["minute60_not_backfilled", "minute60_layer_not_ready"]
+            for tag in tags:
+                self.gap(tag)
+            self.minute60 = {
+                "status": "not_applicable",
+                "scope": "index+market+top75",
+                "ready": False,
+                "covered_symbols": 0,
+                "missing_symbols": 0,
+                "suspended_exempt": 0,
+                "gap_tags": tags,
+                "data_gaps": tags,
+                "layers": {},
+                "note": f"目标日 {target} 早于 60m 窗口下界 {MINUTE60_WINDOW_START}；" + MINUTE60_NOTE,
+            }
+            return
+
+        prior_days = self._lookback_trading_days(target, MINUTE60_PRIOR_TRADING_DAYS)
+        start = prior_days[0] if prior_days else target
+
+        def _ordered_tags(tags: set[str]) -> list[str]:
+            return [tag for tag in MINUTE60_GAP_TAGS if tag in tags]
+
+        # ① 指数层：9 大指数，独立就绪
+        index_details: list[dict] = []
+        index_metrics: dict[str, dict] = {}
+        index_missing: list[str] = []
+        index_sources: dict[str, list[str]] = {}
+        index_gaps: set[str] = set()
+        for code in MAJOR_INDICES:
+            payload = self.call(
+                "query_index_minute60",
+                {"index_code": code, "start": start, "end": target, "limit": 1000},
+            )
+            ready = False
+            day_info: dict = {}
+            source: list[str] = []
+            amount_missing = False
+            metrics = None
+            if payload.get("status") == "ok":
+                readiness = payload.get("readiness") or {}
+                day_info = (readiness.get("days") or {}).get(target) or {}
+                ready = bool(day_info.get("ready"))
+                raw_source = day_info.get("source")
+                if isinstance(raw_source, list):
+                    source = sorted(str(item) for item in raw_source if item)
+                elif raw_source:
+                    source = [str(raw_source)]
+                amount_missing = bool(day_info.get("amount_missing"))
+                rows_by_day = _minute60_rows_by_day(payload.get("rows") or [])
+                daily_row = _index_daily_row(self.index_rows.get(code), target)
+                metrics = _minute60_metrics(
+                    rows_by_day, target, daily_row, prior_days
+                )
+                if metrics is not None and ready:
+                    index_metrics[code] = metrics
+                if not ready:
+                    if int(day_info.get("bar_count") or 0) == 0:
+                        index_gaps.add("minute60_day_missing")
+                    else:
+                        index_gaps.add("minute60_incomplete")
+            else:
+                index_gaps.add("minute60_incomplete")
+            if ready:
+                index_sources[code] = source
+            else:
+                index_missing.append(code)
+            index_details.append({
+                "index_code": code,
+                "ready": ready,
+                "source": source,
+                "amount_missing": amount_missing,
+                "metrics": metrics,
+                "bar_count": int(day_info.get("bar_count") or 0),
+                "missing_bar_times": day_info.get("missing_bar_times") or [],
+                "issues": day_info.get("issues") or [],
+            })
+        index_covered = len(MAJOR_INDICES) - len(index_missing)
+        index_ready = index_covered == len(MAJOR_INDICES)
+        if not index_ready:
+            index_gaps.add("minute60_layer_not_ready")
+        index_layer = {
+            "scope": "index",
+            "ready": index_ready,
+            "covered_symbols": index_covered,
+            "missing_symbols": len(index_missing),
+            "missing_codes": index_missing,
+            "suspended_exempt": 0,
+            "indices": index_details,
+            "metrics": index_metrics,
+            "sources": index_sources,
+            "data_gaps": _ordered_tags(index_gaps),
+        }
+
+        # ② 全市场个股聚合层：服务端聚合，不拉全市场分钟行
+        market_payload = self.call(
+            "query_minute60_qfq",
+            {"aggregate": "market", "trade_date": target},
+        )
+        market_gaps: set[str] = set()
+        if market_payload.get("status") == "ok":
+            market_readiness = market_payload.get("readiness") or {}
+            market_ready = bool(market_readiness.get("ready"))
+            market_covered = int(market_readiness.get("covered_symbols") or 0)
+            market_missing = int(market_readiness.get("missing_symbols") or 0)
+            market_suspended = int(market_readiness.get("suspended_exempt") or 0)
+            market_metrics = market_payload.get("metrics") or {}
+            for tag in market_payload.get("data_gaps") or []:
+                if tag in MINUTE60_GAP_TAGS:
+                    market_gaps.add(tag)
+            if not market_ready:
+                market_gaps.add("minute60_layer_not_ready")
+            market_layer = {
+                "scope": "market",
+                "ready": market_ready,
+                "covered_symbols": market_covered,
+                "missing_symbols": market_missing,
+                "suspended_exempt": market_suspended,
+                "coverage_ratio": market_readiness.get("coverage_ratio"),
+                "threshold": market_readiness.get("threshold"),
+                "threshold_note": market_readiness.get("threshold_note"),
+                "pending_symbols": market_readiness.get("pending_symbols", 0),
+                "pending_reasons": market_readiness.get("pending_reasons", []),
+                "metrics": market_metrics,
+                "metric_basis": market_payload.get("metric_basis") or {},
+                "data_gaps": _ordered_tags(market_gaps),
+            }
+        else:
+            market_ready = False
+            market_covered = 0
+            market_missing = 0
+            market_suspended = 0
+            market_gaps.update(
+                {"minute60_incomplete", "minute60_layer_not_ready"}
+            )
+            market_layer = {
+                "scope": "market",
+                "ready": False,
+                "covered_symbols": 0,
+                "missing_symbols": 0,
+                "suspended_exempt": 0,
+                "metrics": {},
+                "data_gaps": _ordered_tags(market_gaps),
+            }
+
+        # ③ 窄池逐股明细层（成交额前 75，核心池 100% 才出明细）
+        top_codes = [
+            str(row.get("stock_code"))
+            for row in self.top_rows
+            if row.get("stock_code")
+        ]
+        top_rows: list[dict] = []
+        top_missing: list[str] = []
+        top_suspended = 0
+        top_gaps: set[str] = set()
+        for code in top_codes:
+            payload = self.call(
+                "query_minute60_qfq",
+                {"stock_code": code, "start": start, "end": target, "limit": 1000},
+            )
+            ready = False
+            day_info: dict = {}
+            metrics = None
+            source: list[str] = []
+            amount_missing = False
+            suspended_exempt = False
+            if payload.get("status") == "ok":
+                readiness = payload.get("readiness") or {}
+                day_info = (readiness.get("days") or {}).get(target) or {}
+                ready = bool(day_info.get("ready"))
+                suspended_exempt = bool(day_info.get("suspended_exempt"))
+                if suspended_exempt:
+                    top_suspended += 1
+                    ready = True
+                rows_by_day = _minute60_rows_by_day(payload.get("rows") or [])
+                target_bars = rows_by_day.get(target) or []
+                source = sorted({
+                    str(row.get("source"))
+                    for row in target_bars
+                    if row.get("source")
+                })
+                amount_missing = bool(target_bars) and all(
+                    row.get("amount") is None for row in target_bars
+                )
+                daily_rows = self.daily.get(code) or []
+                daily_row = next(
+                    (r for r in daily_rows if str(r.get("trade_date")) == target),
+                    None,
+                )
+                if not suspended_exempt:
+                    metrics = _minute60_metrics(
+                        rows_by_day, target, daily_row, prior_days
+                    )
+                if not ready:
+                    if int(day_info.get("bar_count") or 0) == 0:
+                        top_gaps.add("minute60_day_missing")
+                    else:
+                        top_gaps.add("minute60_incomplete")
+            else:
+                top_gaps.add("minute60_incomplete")
+            if ready:
+                top_rows.append({
+                    "stock_code": code,
+                    "ready": True,
+                    "suspended_exempt": suspended_exempt,
+                    "source": source,
+                    "amount_missing": amount_missing,
+                    "metrics": metrics,
+                })
+            else:
+                top_missing.append(code)
+        top_expected = TOP_N
+        top_ready = bool(
+            top_codes
+            and len(top_codes) >= top_expected
+            and len(top_rows) == len(top_codes)
+        )
+        if not top_ready:
+            top_gaps.add("minute60_layer_not_ready")
+            if not top_codes:
+                top_gaps.add("minute60_not_backfilled")
+        top_layer = {
+            "scope": "top75",
+            "ready": top_ready,
+            "covered_symbols": len(top_rows),
+            "missing_symbols": len(top_missing),
+            "missing_codes": top_missing,
+            "suspended_exempt": top_suspended,
+            "core_pool_expected": top_expected,
+            "core_pool_complete": bool(top_codes and len(top_codes) >= top_expected),
+            "detail": top_rows if top_ready else [],
+            "data_gaps": _ordered_tags(top_gaps),
+        }
+
+        gaps = index_gaps | market_gaps | top_gaps
+        all_ready = index_ready and market_ready and top_ready
+        gap_tags = _ordered_tags(gaps)
+        for tag in gap_tags:
+            self.gap(tag)
+        covered_total = index_covered + market_covered + len(top_rows)
+        missing_total = len(index_missing) + market_missing + len(top_missing)
+        self.minute60 = {
+            "status": "ok" if all_ready else "degraded",
+            "scope": "index+market+top75",
+            "ready": all_ready,
+            "covered_symbols": covered_total,
+            "missing_symbols": missing_total,
+            "suspended_exempt": market_suspended + top_suspended,
+            "gap_tags": gap_tags,
+            "data_gaps": gap_tags,
+            "layers": {
+                "index": index_layer,
+                "market": market_layer,
+                "top75": top_layer,
+            },
+            "note": MINUTE60_NOTE,
+        }
+
     def step_indicators(self) -> None:
         self._index_metrics()
         self._index_corr()
@@ -1157,8 +1897,1539 @@ class ReviewRunner:
         self._board_chg()
         self._board_rotation()
         self._board_rs()
+        # #433 本地消费派生（全部进程内计算，零新增 MCP 请求）
+        self._finalize_market_daily()
+        self._drawdown_indicators()
+        self._board_crash_probe()
         self._technical_states()
 
+    # ------------------------------------------------------------ 周线标签 / 财报（#439）
+
+    def step_weekly_labels(self) -> None:
+        if self.mode != "close":
+            self.weekly_labels = {
+                "status": "skipped",
+                "reason": "midday 午市不做周线标签消费（ADR 0035 close 模式口径）",
+                "role": "结构成色与风控阈值（不作下周涨跌择时器）",
+                "declaration": WEEKLY_LABEL_DECLARATION,
+                "basis": WEEKLY_LABEL_BASIS,
+                "old_basis_retired": WEEKLY_OLD_BASIS_RETIRED,
+                "thresholds": {
+                    "bias10_warn_pct": WEEKLY_BIAS_WARN_PCT,
+                    "bias10_no_chase_pct": WEEKLY_BIAS_NO_CHASE_PCT,
+                    "bias10_high_risk_pct": WEEKLY_BIAS_HIGH_RISK_PCT,
+                },
+                "rows": [],
+            }
+            return
+        self.weekly_labels = self._collect_weekly_labels()
+
+    def _weekly_empty_entry(self, row: dict, status: str) -> dict:
+        return {
+            "stock_code": str(row.get("stock_code") or ""),
+            "stock_name": row.get("stock_name"),
+            **_weekly_empty_labels(status),
+        }
+
+    def _collect_weekly_labels(self) -> dict:
+        """周线四项标签（ADR 0035 §5）：只经 MCP `query_weekly_qfq` 只读消费。"""
+        day = self.trade_date
+        block: dict[str, Any] = {
+            "status": "ok",
+            "role": "结构成色与风控阈值（不作下周涨跌择时器）",
+            "declaration": WEEKLY_LABEL_DECLARATION,
+            "basis": WEEKLY_LABEL_BASIS,
+            "old_basis_retired": WEEKLY_OLD_BASIS_RETIRED,
+            "source": (
+                "query_weekly_qfq（MCP 只读；不直查 SQL、不重算/改写 stock_weekly_qfq）"
+            ),
+            "as_of_trade_date": day,
+            "min_canonical_rows": WEEKLY_MIN_CANONICAL_ROWS,
+            "thresholds": {
+                "bias10_warn_pct": WEEKLY_BIAS_WARN_PCT,
+                "bias10_no_chase_pct": WEEKLY_BIAS_NO_CHASE_PCT,
+                "bias10_high_risk_pct": WEEKLY_BIAS_HIGH_RISK_PCT,
+            },
+            "ma_windows": {
+                "short": WEEKLY_MA_SHORT,
+                "long": WEEKLY_MA_LONG,
+                "slope_weeks": WEEKLY_MA_SLOPE_WEEKS,
+                "ret_weeks": WEEKLY_RET_WEEKS,
+            },
+            "canonical_week_basis": {
+                "min_rows": WEEKLY_MIN_CANONICAL_ROWS,
+                "rule": (
+                    "按 ISO 周分组，取当周 stock_weekly_qfq 行数 ≥ "
+                    f"{WEEKLY_MIN_CANONICAL_ROWS} 的最后一个交易日作为规范周末日"
+                ),
+                "missing_week_policy": "缺周不插值、不生成占位行；非规范周不参与任何周线标签",
+            },
+            "canonical_weeks": {
+                "count": 0,
+                "first_trade_date": None,
+                "last_trade_date": None,
+                "last_iso_year": None,
+                "last_iso_week": None,
+            },
+            "excluded_weeks": [],
+            "rows": [],
+        }
+        top_rows = list(self.top_rows or [])
+        breadth = self.call_ok(
+            "query_weekly_qfq",
+            {
+                "aggregate": "breadth",
+                "end": day,
+                "limit": WEEKLY_HISTORY_LIMIT,
+            },
+        )
+        if breadth is None:
+            block["status"] = "degraded"
+            self.gap(
+                "周线标签：query_weekly_qfq(aggregate='breadth') 规范周末日聚合不可用，"
+                "全部标签留 null（不阻断核心复盘）"
+            )
+            block["rows"] = [
+                self._weekly_empty_entry(row, "weekly_basis_unavailable")
+                for row in top_rows
+            ]
+            return block
+        basis_raw = breadth.get("canonical_week_basis")
+        if isinstance(basis_raw, dict):
+            if basis_raw.get("min_rows") is not None:
+                block["canonical_week_basis"]["min_rows"] = int(
+                    basis_raw.get("min_rows") or WEEKLY_MIN_CANONICAL_ROWS
+                )
+            if basis_raw.get("rule"):
+                block["canonical_week_basis"]["rule"] = basis_raw["rule"]
+            if basis_raw.get("missing_week_policy"):
+                block["canonical_week_basis"]["missing_week_policy"] = basis_raw[
+                    "missing_week_policy"
+                ]
+        canonical: list[dict] = []
+        for item in breadth.get("weeks") or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                canonical.append(
+                    {
+                        "iso_year": int(item["iso_year"]),
+                        "iso_week": int(item["iso_week"]),
+                        "trade_date": str(item["trade_date"]),
+                    }
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+        canonical.sort(
+            key=lambda item: (
+                item["iso_year"],
+                item["iso_week"],
+                item["trade_date"],
+            )
+        )
+        canonical_keys = {
+            (item["iso_year"], item["iso_week"]) for item in canonical
+        }
+        excluded: list[dict] = []
+        for item in breadth.get("excluded_weeks") or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                excluded.append(
+                    {
+                        "iso_year": int(item["iso_year"]),
+                        "iso_week": int(item["iso_week"]),
+                        "last_trade_date": str(item["last_trade_date"]),
+                        "week_rows": int(item["week_rows"]),
+                        "reason": str(item.get("reason") or "week_rows_below_min"),
+                    }
+                )
+            except (KeyError, TypeError, ValueError):
+                continue
+        block["excluded_weeks"] = excluded
+        if excluded:
+            labels = [
+                f"{item['iso_year']}-W{item['iso_week']:02d}"
+                f"({item['last_trade_date']},rows={item['week_rows']})"
+                for item in excluded
+            ]
+            self.gap(
+                f"周线标签：规范周末日排除 {len(excluded)} 个非规范周"
+                f"（当周行数 < {WEEKLY_MIN_CANONICAL_ROWS}，不参与任何周线标签、不插值）："
+                + ", ".join(labels)
+            )
+        if not canonical:
+            block["status"] = "degraded"
+            self.gap(
+                "周线标签：所选范围内无规范周末日（缺周不插值）；标签留 null、不阻断核心复盘"
+            )
+            block["rows"] = [
+                self._weekly_empty_entry(row, "no_canonical_weeks")
+                for row in top_rows
+            ]
+            return block
+        last_week = canonical[-1]
+        block["canonical_weeks"] = {
+            "count": len(canonical),
+            "first_trade_date": canonical[0]["trade_date"],
+            "last_trade_date": last_week["trade_date"],
+            "last_iso_year": last_week["iso_year"],
+            "last_iso_week": last_week["iso_week"],
+            "history_limit": WEEKLY_HISTORY_LIMIT,
+        }
+        rows_out: list[dict] = []
+        for row in top_rows:
+            code = str(row.get("stock_code") or "")
+            if not code:
+                continue
+            payload = self.call_ok(
+                "query_weekly_qfq",
+                {
+                    "stock_code": code,
+                    "end": day,
+                    "limit": WEEKLY_HISTORY_LIMIT,
+                },
+            )
+            if payload is None:
+                self.gap(
+                    f"周线标签：{code} query_weekly_qfq 失败，标签留 null 并按数据缺口"
+                    "披露（不阻断核心复盘）"
+                )
+                rows_out.append(self._weekly_empty_entry(row, "error"))
+                continue
+            raw_rows = payload.get("rows") or []
+            if not raw_rows:
+                self.gap(
+                    f"周线标签：{code} 周线空结果（count=0），标签留 null、不插值"
+                    "（不阻断核心复盘）"
+                )
+                rows_out.append(self._weekly_empty_entry(row, "no_data"))
+                continue
+            close_by_iso: dict[tuple[int, int], float] = {}
+            for item in raw_rows:
+                if not isinstance(item, dict):
+                    continue
+                td = str(item.get("trade_date") or "")
+                if not td or td > day:
+                    continue
+                try:
+                    parsed = parse_date(td)
+                except ValueError:
+                    continue
+                iso = parsed.isocalendar()
+                key = (int(iso[0]), int(iso[1]))
+                if key not in canonical_keys:
+                    continue  # 非规范周行不参与任何周线标签
+                close = _as_float(item.get("close"))
+                if close is None:
+                    continue
+                if key not in close_by_iso:
+                    close_by_iso[key] = close
+            labels = _weekly_labels_from_canonical(canonical, close_by_iso)
+            entry = {"stock_code": code, "stock_name": row.get("stock_name"), **labels}
+            missing = labels.get("missing_weeks") or []
+            if missing:
+                self.gap(
+                    f"周线标签：{code} 规范周缺周 {', '.join(missing)}"
+                    "（不插值，相关 MA/标签留 null）"
+                )
+            rows_out.append(entry)
+        block["rows"] = rows_out
+        return block
+
+    def step_financials(self) -> None:
+        if self.mode != "close":
+            self.financials = {
+                "status": "skipped",
+                "reason": "midday 午市不做财报消费（ADR 0035 close 模式口径）",
+                "role": FINANCIALS_DECLARATION,
+                "declaration": FINANCIALS_DECLARATION,
+                "amount_unit": FINANCIALS_AMOUNT_UNIT,
+                "basis": dict(FINANCIALS_BASIS),
+                "rows": [],
+            }
+            return
+        self.financials = self._collect_financials()
+
+    def _financial_pit_basis(self, source: dict | None, day: str) -> dict:
+        """PIT 声明：只用服务端声明的法定披露截止日保守近似；report_date_ms 不可信。"""
+        out = dict(FINANCIALS_PIT_FALLBACK)
+        if isinstance(source, dict):
+            for key in (
+                "rule",
+                "declaration",
+                "as_of_date",
+            ):
+                if source.get(key) is not None:
+                    out[key] = source[key]
+        out["applied"] = True
+        out["as_of_date"] = out.get("as_of_date") or day
+        out["report_date_ms_trusted"] = False
+        out["report_date_ms_used"] = False
+        return out
+
+    def _collect_financials(self) -> dict:
+        """财报排雷/一致预期兑现门槛（ADR 0035 §8）：只经 MCP `query_financials`。"""
+        day = self.trade_date
+        block: dict[str, Any] = {
+            "status": "ok",
+            "role": FINANCIALS_DECLARATION,
+            "declaration": FINANCIALS_DECLARATION,
+            "source": (
+                "query_financials（MCP 只读；不直查 SQL、不触发上游、不换算金额单位）"
+            ),
+            "as_of_trade_date": day,
+            "amount_unit": FINANCIALS_AMOUNT_UNIT,
+            "basis": dict(FINANCIALS_BASIS),
+            "series_basis": {},
+            "pit_basis": self._financial_pit_basis(None, day),
+            "rows": [],
+        }
+        top_rows = list(self.top_rows or [])
+        if not top_rows:
+            block["status"] = "degraded"
+            self.gap("财报消费：前 75 名单为空，财报字段留 null（不阻断核心复盘）")
+            return block
+        rows_out: list[dict] = []
+        pit_source: dict | None = None
+        series_source: dict | None = None
+        for row in top_rows:
+            code = str(row.get("stock_code") or "")
+            if not code:
+                continue
+            name = row.get("stock_name")
+            payload = self.call_ok(
+                "query_financials",
+                {
+                    "stock_code": code,
+                    "statement": "income",
+                    "as_of_date": day,
+                    "limit": FINANCIALS_LIMIT,
+                },
+            )
+            if payload is None:
+                self.gap(
+                    f"财报消费：{code} query_financials 失败，空字段并披露"
+                    "（不阻断核心复盘、不伪造）"
+                )
+                entry = _financial_entry_base(code, name, "error")
+                entry["risk_flags"].append("财报查询失败（空字段披露，不伪造）")
+                rows_out.append(entry)
+                continue
+            if pit_source is None and isinstance(payload.get("pit_basis"), dict):
+                pit_source = payload["pit_basis"]
+            if series_source is None and isinstance(payload.get("basis"), dict):
+                series_source = payload["basis"]
+            statements = payload.get("statements")
+            statements = statements if isinstance(statements, dict) else {}
+            income = statements.get("income")
+            income = income if isinstance(income, dict) else {}
+            annual_block = income.get("annual")
+            annual_block = annual_block if isinstance(annual_block, dict) else {}
+            quarterly_block = income.get("quarterly")
+            quarterly_block = (
+                quarterly_block if isinstance(quarterly_block, dict) else {}
+            )
+            annual_rows = [
+                item
+                for item in (annual_block.get("rows") or [])
+                if isinstance(item, dict)
+            ]
+            # 固定 quarterly 取 Q1–Q3 单季（服务端已差分；此处再约束季度范围）
+            quarterly_rows = [
+                item
+                for item in (quarterly_block.get("rows") or [])
+                if isinstance(item, dict)
+                and str(item.get("fiscal_quarter") or "") in FINANCIALS_QUARTERS
+            ]
+            server_gaps = [
+                gap for gap in (income.get("data_gaps") or []) if isinstance(gap, dict)
+            ]
+            latest_annual = _latest_period_row(annual_rows)
+            latest_quarter = _latest_period_row(quarterly_rows)
+            entry = _financial_entry_base(code, name, "ok")
+            entry["amount_unit"] = (
+                payload.get("amount_unit") or FINANCIALS_AMOUNT_UNIT
+            )
+            entry["as_of_date"] = payload.get("as_of_date") or day
+            entry["data_gaps"] = server_gaps
+            entry["deduped_report_periods"] = list(
+                annual_block.get("deduped_report_periods") or []
+            )
+            if latest_annual is not None:
+                entry["annual"] = _fin_selected_row(latest_annual)
+            if latest_quarter is not None:
+                entry["quarterly"] = _fin_selected_row(latest_quarter, quarterly=True)
+            if not annual_rows and not quarterly_rows:
+                entry["status"] = "no_data"
+            if latest_annual is None:
+                self.gap(f"财报消费：{code} 无年度 FY 行（缺行披露，不伪造）")
+                entry["risk_flags"].append("缺年度 FY 行（空字段不伪造）")
+            if latest_quarter is None:
+                self.gap(f"财报消费：{code} 无单季 Q1–Q3 行（缺季披露，不伪造）")
+                entry["risk_flags"].append("缺单季 Q1–Q3 行（空字段不伪造）")
+            if server_gaps:
+                kinds = sorted(
+                    {
+                        str(gap.get("kind"))
+                        for gap in server_gaps
+                        if gap.get("kind")
+                    }
+                )
+                self.gap(
+                    f"财报消费：{code} 服务端披露缺口 {', '.join(kinds)}"
+                    "（字段留 null 不伪造）"
+                )
+            if (
+                latest_quarter is not None
+                and latest_quarter.get("basis") == "missing_prior_cumulative"
+            ):
+                entry["risk_flags"].append("单季差分基期缺失（null 不伪造）")
+            # 银行判定：申万一级 industry 归属（point-in-time，非银才计算毛利率/研发强度）
+            industry = self.industry.get(code)
+            industry = industry if isinstance(industry, dict) else {}
+            is_bank: bool | None
+            if industry:
+                level1_code = str(industry.get("level1_code") or "")
+                level1_name = str(industry.get("level1_name") or "")
+                is_bank = level1_code == "480000" or "银行" in level1_name
+            else:
+                is_bank = None
+            if is_bank is True:
+                entry["bank_excluded"] = True
+                entry["margin_note"] = (
+                    "银行：operating_costs/研发 100% NULL，"
+                    "毛利率/研发强度只算非银、不计算不补零"
+                )
+            else:
+                entry["bank_excluded"] = False if is_bank is False else None
+                if latest_quarter is None:
+                    entry["gross_margin_pct"] = None
+                    entry["rd_intensity_pct"] = None
+                else:
+                    oi = _as_float(latest_quarter.get("operating_income"))
+                    oc = _as_float(latest_quarter.get("operating_costs"))
+                    rd = _as_float(
+                        latest_quarter.get("research_and_development_expenses")
+                    )
+                    entry["margin_basis_period"] = latest_quarter.get("report_period")
+                    if oi is not None and oi != 0 and oc is not None:
+                        entry["gross_margin_pct"] = round(
+                            (oi - oc) / oi * 100, 4
+                        )
+                    else:
+                        entry["gross_margin_pct"] = None
+                        if is_bank is False:
+                            entry["risk_flags"].append(
+                                "非银营业成本缺失（null 不补零）"
+                            )
+                            self.gap(
+                                f"财报消费：{code} 非银营业成本/营收缺失，"
+                                "毛利率留 null（不补零）"
+                            )
+                        else:
+                            entry["margin_note"] = (
+                                "行业归属未确认或营业成本/营收缺失，"
+                                "毛利率留 null（不补零）"
+                            )
+                    if oi is not None and oi != 0 and rd is not None:
+                        entry["rd_intensity_pct"] = round(rd / oi * 100, 4)
+                    else:
+                        entry["rd_intensity_pct"] = None
+                        if is_bank is False:
+                            entry["risk_flags"].append(
+                                "非银研发费用缺失（null 不补零）"
+                            )
+                            self.gap(
+                                f"财报消费：{code} 非银研发费用缺失，"
+                                "研发强度留 null（不补零）"
+                            )
+                        elif is_bank is None:
+                            entry["margin_note"] = (
+                                "行业归属未确认且研发费用缺失，"
+                                "研发强度留 null（不补零）"
+                            )
+            quarterly_net = _as_float(
+                (entry.get("quarterly") or {}).get("net_profit")
+            )
+            annual_net = _as_float((entry.get("annual") or {}).get("net_profit"))
+            if quarterly_net is not None and quarterly_net < 0:
+                entry["risk_flags"].append("最新单季净利润为负（排雷）")
+            if annual_net is not None and annual_net < 0:
+                entry["risk_flags"].append("最新年报净利润为负（排雷）")
+            rows_out.append(entry)
+        if isinstance(series_source, dict):
+            block["series_basis"] = dict(series_source)
+        block["pit_basis"] = self._financial_pit_basis(pit_source, day)
+        if pit_source is None:
+            self.gap(
+                "财报消费：未取得服务端 PIT 声明，使用本地保守声明"
+                "（仅法定披露截止日近似、report_date_ms 不可信）"
+            )
+        block["rows"] = rows_out
+        return block
+
+    # ------------------------------------------------------------ 海外收盘锚点（#441）
+
+    def step_overseas_anchors(self) -> None:
+        if self.mode != "close":
+            self.overseas_anchors = {
+                "status": "skipped",
+                "reason": (
+                    "midday 午市不做海外收盘锚点消费（ADR 0038 close 模式口径；零 MCP 请求）"
+                ),
+                "role": OVERSEAS_ROLE,
+                "declaration": OVERSEAS_DECLARATION,
+                "basis": OVERSEAS_BASIS,
+                "source": OVERSEAS_SOURCE,
+                "non_core": True,
+                "overnight_scoring": False,
+                "body_anchor_codes": list(OVERSEAS_ANCHORS),
+                "non_anchor_policy": OVERSEAS_NON_ANCHOR_POLICY,
+                "latest_trade_date": None,
+                "is_latest_expected": None,
+                "is_latest_expected_label": "—",
+                "lag_note": None,
+                "date_basis": None,
+                "calendar_disclosure": OVERSEAS_CALENDAR_DISCLOSURE,
+                "rows": [],
+                "missing_codes": [],
+                "error": None,
+                "data_gaps": [],
+            }
+            return
+        self.overseas_anchors = self._collect_overseas_anchors()
+
+    def _collect_overseas_anchors(self) -> dict:
+        """海外收盘 4 锚点（ADR 0038）：只经 MCP `query_overseas_daily` 只读消费。"""
+        block: dict[str, Any] = {
+            "status": "ok",
+            "role": OVERSEAS_ROLE,
+            "declaration": OVERSEAS_DECLARATION,
+            "basis": OVERSEAS_BASIS,
+            "source": OVERSEAS_SOURCE,
+            "non_core": True,
+            "overnight_scoring": False,
+            "body_anchor_codes": list(OVERSEAS_ANCHORS),
+            "non_anchor_policy": OVERSEAS_NON_ANCHOR_POLICY,
+            "latest_trade_date": None,
+            "is_latest_expected": None,
+            "is_latest_expected_label": "—",
+            "lag_note": None,
+            "date_basis": None,
+            "calendar_disclosure": OVERSEAS_CALENDAR_DISCLOSURE,
+            "rows": [_overseas_empty_row(code) for code in OVERSEAS_ANCHORS],
+            "missing_codes": list(OVERSEAS_ANCHORS),
+            "error": None,
+            "data_gaps": [],
+        }
+        gaps: list[str] = block["data_gaps"]
+
+        def add_gap(message: str) -> None:
+            gaps.append(message)
+            self.gap(message)
+
+        payload = self.call(
+            "query_overseas_daily",
+            {
+                "codes": list(OVERSEAS_ANCHORS),
+                "limit": OVERSEAS_ANCHOR_LIMIT,
+            },
+        )
+        if payload.get("status") != "ok":
+            error = str(
+                payload.get("error") or payload.get("status") or "无错误信息"
+            )[:200]
+            block["status"] = "degraded"
+            block["error"] = error
+            block["lag_note"] = (
+                "query_overseas_daily 不可用，4 锚点缺失（不伪造；"
+                "不视作已确认的昨夜新收盘）"
+            )
+            add_gap(
+                "海外收盘锚点：query_overseas_daily 不可用"
+                f"（status={payload.get('status')}）：{error}；"
+                "4 锚点缺失只记 data_gaps/披露、不阻断核心复盘（不补采、不换源、不伪造）"
+            )
+            return block
+        raw_rows = [
+            row
+            for row in (payload.get("rows") or [])
+            if isinstance(row, dict)
+        ]
+        latest_by_code: dict[str, dict] = {}
+        for row in raw_rows:
+            code = str(row.get("instrument_code") or "").strip().upper()
+            if code not in OVERSEAS_ANCHORS:
+                continue  # 严格过滤：其余 19 只不进正文默认表/汇总锚点
+            trade_date = str(row.get("trade_date") or "")
+            if not trade_date:
+                continue
+            prev = latest_by_code.get(code)
+            if prev is None or trade_date > str(prev.get("trade_date") or ""):
+                latest_by_code[code] = row
+        rows_out: list[dict] = []
+        missing: list[str] = []
+        for code in OVERSEAS_ANCHORS:
+            row = latest_by_code.get(code)
+            if row is None:
+                missing.append(code)
+                rows_out.append(_overseas_empty_row(code))
+            else:
+                rows_out.append(_overseas_row_entry(code, row))
+        block["rows"] = rows_out
+        block["missing_codes"] = missing
+        latest = payload.get("latest_trade_date")
+        block["latest_trade_date"] = (
+            str(latest) if latest is not None else None
+        )
+        expected = payload.get("is_latest_expected")
+        if expected is not None and not isinstance(expected, bool):
+            expected = None
+        block["is_latest_expected"] = expected
+        block["is_latest_expected_label"] = _overseas_latest_label(expected)
+        lag_note = payload.get("lag_note")
+        block["lag_note"] = (
+            str(lag_note)
+            if lag_note
+            else "库内响应未提供 lag_note（待确认；保守不视为已确认的昨夜新收盘）"
+        )
+        date_basis = payload.get("date_basis")
+        if isinstance(date_basis, dict):
+            block["date_basis"] = date_basis
+        if not raw_rows or not latest_by_code:
+            block["status"] = "degraded"
+            add_gap(
+                "海外收盘锚点：query_overseas_daily 空结果（count=0，4 锚点无行）；"
+                f"时点/滞后：{block['lag_note']}（不猜测最近交易日、不把旧行当"
+                "昨夜新收盘；不阻断核心复盘、不补采）"
+            )
+            return block
+        if missing:
+            block["status"] = "degraded"
+            add_gap(
+                f"海外收盘锚点：锚点缺失 {', '.join(missing)}（无行不伪造）；"
+                "缺失只记披露、不阻断核心复盘（其余锚点照常展示）"
+            )
+        if expected is not True:
+            if expected is False:
+                add_gap(
+                    f"海外收盘锚点：最新美股交易日 {block['latest_trade_date'] or '—'} "
+                    f"非最新/旧数据滞后（is_latest_expected=false）；{block['lag_note']}"
+                    "（不当作昨夜新收盘；不阻断核心复盘）"
+                )
+            else:
+                add_gap(
+                    f"海外收盘锚点：最新美股交易日 {block['latest_trade_date'] or '—'} "
+                    "是否昨夜新收盘待确认（is_latest_expected=null，可能休市/提前收盘/"
+                    f"采集滞后）；{block['lag_note']}"
+                    "（不视为已确认的昨夜新收盘；不阻断核心复盘）"
+                )
+        return block
+
+    # ------------------------------------------------------------ 妙想增强槽位（#444）
+
+    def _mx_ledger(
+        self, section: str, day: str, add_gap: Callable[[str], None]
+    ) -> tuple[dict | None, dict | None, dict]:
+        """只读 `query_collection_log` 取该 section 当日最新台账行并解析 detail。"""
+        payload = self.call(
+            "query_collection_log",
+            {"trade_date": day, "section": section, "limit": MX_LEDGER_QUERY_LIMIT},
+        )
+        parsed = _mx_parse_ledger_detail(None)
+        if payload.get("status") != "ok":
+            error = str(
+                payload.get("error") or payload.get("status") or "无错误信息"
+            )[:200]
+            add_gap(
+                f"MX 槽位：query_collection_log(section={section}) 不可用"
+                f"（status={payload.get('status')}）：{error}；台账 detail 缺失只披露、"
+                "不阻断核心复盘"
+            )
+            return None, {
+                "status": payload.get("status"),
+                "error": error,
+                "query_error": True,
+            }, parsed
+        rows = [
+            row
+            for row in (payload.get("rows") or [])
+            if isinstance(row, dict)
+            and str(row.get("section") or "") == section
+            and str(row.get("trade_date") or "") == day
+        ]
+        if not rows:
+            add_gap(
+                f"MX 槽位：无 {section} 台账行（未采集/台账启用前或未跑该 section）；"
+                "只披露、不阻断核心复盘"
+            )
+            return None, None, parsed
+        row = rows[0]  # 完成时间倒序 → 首行最新
+        detail_raw = row.get("detail")
+        detail_text = str(detail_raw) if detail_raw is not None else None
+        parsed = _mx_parse_ledger_detail(detail_raw)
+        ledger_block = {
+            "status": row.get("status"),
+            "source": row.get("source"),
+            "rows": row.get("rows"),
+            "error_kind": row.get("error_kind"),
+            "detail": detail_text,
+        }
+        return row, ledger_block, parsed
+
+    def step_mx_consensus(self) -> None:
+        if self.mode != "close":
+            self.mx_consensus = {
+                "status": "skipped",
+                "reason": (
+                    "midday 午市不做妙想一致预期消费（ADR 0037 close 模式口径；"
+                    "零 MCP 请求）"
+                ),
+                "role": MX_CONSENSUS_ROLE,
+                "declaration": MX_CONSENSUS_DECLARATION,
+                "basis": MX_CONSENSUS_BASIS,
+                "source": MX_SOURCE,
+                "non_core": True,
+                "overnight_scoring": False,
+                "predictive_factor": False,
+                "independent_buy_point": False,
+                "ttl_days": MX_CONSENSUS_TTL_DAYS,
+                "collect_day": self.trade_date,
+                "pool_date": None,
+                "pool_fallback": None,
+                "deferred_codes": None,
+                "missing_codes": [],
+                "unexpected_entities": [],
+                "partial_error": None,
+                "sample_stocks": 0,
+                "sample_rows": 0,
+                "as_of_dates": [],
+                "fetched_at_age_days_max": None,
+                "fetched_at_age_days_min": None,
+                "ttl_expired": False,
+                "ttl_expired_codes": [],
+                "ttl_expired_row_count": 0,
+                "ledger": None,
+                "rows": [],
+                "data_gaps": [],
+                "error": None,
+            }
+            return
+        self.mx_consensus = self._collect_mx_consensus()
+
+    def _collect_mx_consensus(self) -> dict:
+        """一致预期只读消费（ADR 0037）：只进排雷 + 一致预期兑现门槛小节。"""
+        day = self.trade_date
+        block: dict[str, Any] = {
+            "status": "ok",
+            "role": MX_CONSENSUS_ROLE,
+            "declaration": MX_CONSENSUS_DECLARATION,
+            "basis": MX_CONSENSUS_BASIS,
+            "source": MX_SOURCE,
+            "non_core": True,
+            "overnight_scoring": False,
+            "predictive_factor": False,
+            "independent_buy_point": False,
+            "ttl_days": MX_CONSENSUS_TTL_DAYS,
+            "collect_day": day,
+            "pool_date": None,
+            "pool_fallback": None,
+            "deferred_codes": None,
+            "missing_codes": [],
+            "unexpected_entities": [],
+            "partial_error": None,
+            "ignored_codes": [],
+            "ledger": None,
+            "selection": None,
+            "query_limit": MX_CONSENSUS_LIMIT,
+            "sample_stocks": 0,
+            "sample_rows": 0,
+            "as_of_dates": [],
+            "fetched_at_age_days_max": None,
+            "fetched_at_age_days_min": None,
+            "fetched_at_age_basis": (
+                "按 Asia/Shanghai 自然日：复盘日 − fetched_at 所在上海自然日（天；"
+                ">=0 表示早于复盘日），>=14 自然日视为 TTL 过期（ADR 0037 保守口径）"
+            ),
+            "ttl_expired": False,
+            "ttl_expired_codes": [],
+            "ttl_expired_row_count": 0,
+            "rows": [],
+            "data_gaps": [],
+            "error": None,
+        }
+        gaps: list[str] = block["data_gaps"]
+        degraded = False
+
+        def add_gap(message: str) -> None:
+            if message not in gaps:
+                gaps.append(message)
+            self.gap(message)
+
+        _, ledger_block, parsed = self._mx_ledger(
+            MX_CONSENSUS_LEDGER_SECTION, day, add_gap
+        )
+        block["ledger"] = ledger_block
+        block["pool_date"] = parsed["pool_date"]
+        block["pool_fallback"] = parsed["pool_fallback"]
+        block["deferred_codes"] = parsed["deferred_codes"]
+        block["missing_codes"] = parsed["missing_codes"]
+        block["unexpected_entities"] = parsed["unexpected_entities"]
+        block["partial_error"] = parsed["partial_error"]
+        block["ignored_codes"] = parsed["ignored_codes"]
+        if ledger_block:
+            ledger_status = ledger_block.get("status")
+            if ledger_block.get("query_error"):
+                degraded = True
+            elif ledger_status == "error":
+                degraded = True
+                add_gap(
+                    "MX 一致预期：consensus_forecast 台账 status=error"
+                    f"（error_kind={ledger_block.get('error_kind')}；"
+                    f"detail={ledger_block.get('detail')}）；采集失败/池不可用只披露、"
+                    "不阻断核心复盘（不补采、不直查 SQL）"
+                )
+            elif ledger_status == "empty":
+                degraded = True
+                add_gap(
+                    "MX 一致预期：consensus_forecast 台账 status=empty"
+                    f"（无待采/无待刷新 no_due；detail={ledger_block.get('detail')}）；"
+                    "上游确认无数据/无待刷新只披露、不阻断核心复盘"
+                )
+            elif ledger_status == "planned_absent":
+                degraded = True
+                add_gap(
+                    "MX 一致预期：consensus_forecast 台账 status=planned_absent"
+                    "（计划缺席，非故障）；只披露、不阻断核心复盘"
+                )
+        if (
+            parsed["partial_error"]
+            or parsed["missing_codes"]
+            or parsed["unexpected_entities"]
+        ):
+            degraded = True
+            add_gap(
+                "MX 一致预期：partial_error 披露"
+                f"（{parsed['partial_error'] or '细节见台账 detail'}）；"
+                f"missing_codes={','.join(parsed['missing_codes']) or '无'}；"
+                f"unexpected_entities="
+                f"{','.join(parsed['unexpected_entities']) or '无'}；"
+                "已校验通过行照落、缺失/多塞只披露、不阻断核心复盘"
+            )
+        if parsed["deferred_codes"]:
+            degraded = True
+            add_gap(
+                f"MX 一致预期：deferred_codes={parsed['deferred_codes']}"
+                "（超出每日 25 只预算顺延次日；台账 detail 只记计数，"
+                "逐码名单在 CLI 响应）；顺延只披露、不阻断核心复盘"
+            )
+        if parsed["pool_fallback"] is True or (
+            parsed["pool_date"] and parsed["pool_date"] != day
+        ):
+            degraded = True
+            add_gap(
+                f"MX 一致预期：pool_date={parsed['pool_date'] or '—'}"
+                f"（pool_fallback={parsed['pool_fallback']}）；"
+                "池日期非复盘日/回退最近有 qfq 行交易日，只披露、不阻断核心复盘"
+            )
+
+        payload = self.call(
+            "query_consensus_forecast", {"limit": MX_CONSENSUS_LIMIT}
+        )
+        if payload.get("status") != "ok":
+            error = str(
+                payload.get("error") or payload.get("status") or "无错误信息"
+            )[:200]
+            block["status"] = "degraded"
+            block["error"] = error
+            add_gap(
+                "MX 一致预期：query_consensus_forecast 不可用"
+                f"（status={payload.get('status')}）：{error}；只披露、不阻断核心复盘"
+                "（不补采、不直查 SQL、不换源）"
+            )
+            return block
+
+        block["selection"] = payload.get("selection")
+        raw_rows = [
+            row
+            for row in (payload.get("rows") or [])
+            if isinstance(row, dict) and row.get("stock_code")
+        ]
+        if not raw_rows:
+            block["status"] = "degraded"
+            add_gap(
+                "MX 一致预期：query_consensus_forecast 空结果（count=0）；"
+                "无一致预期行只披露、不阻断核心复盘（不补采、不伪造）"
+            )
+            return block
+        names = {
+            str(row.get("stock_code")): row.get("stock_name")
+            for row in (self.top_rows or [])
+            if isinstance(row, dict) and row.get("stock_code")
+        }
+        rows_out: list[dict] = []
+        ages: list[int] = []
+        expired_codes: set[str] = set()
+        expired_rows = 0
+        missing_age = 0
+        for row in raw_rows:
+            code = str(row.get("stock_code"))
+            fetched_at = row.get("fetched_at")
+            age = _mx_fetched_at_age_days(fetched_at, day)
+            if age is None:
+                missing_age += 1
+            else:
+                ages.append(age)
+            expired = age is not None and age >= MX_CONSENSUS_TTL_DAYS
+            if expired:
+                expired_rows += 1
+                expired_codes.add(code)
+            entry = {
+                "stock_code": code,
+                "stock_name": names.get(code),
+                "as_of_date": row.get("as_of_date"),
+                "target_fiscal_year": row.get("target_fiscal_year"),
+                "net_profit_forecast_wan": _as_float(
+                    row.get("net_profit_forecast_wan")
+                ),
+                "yoy_pct": _as_float(row.get("yoy_pct")),
+                "fetched_at": fetched_at,
+                "fetched_at_age_days": age,
+                "ttl_expired": expired,
+                "query_version": row.get("query_version"),
+            }
+            rows_out.append(entry)
+        block["rows"] = rows_out
+        block["sample_rows"] = len(rows_out)
+        block["sample_stocks"] = len(
+            {str(row.get("stock_code")) for row in rows_out}
+        )
+        block["as_of_dates"] = sorted(
+            {
+                str(row.get("as_of_date"))
+                for row in rows_out
+                if row.get("as_of_date")
+            }
+        )
+        block["fetched_at_age_days_max"] = max(ages) if ages else None
+        block["fetched_at_age_days_min"] = min(ages) if ages else None
+        block["ttl_expired"] = bool(expired_codes)
+        block["ttl_expired_codes"] = sorted(expired_codes)
+        block["ttl_expired_row_count"] = expired_rows
+        if missing_age:
+            degraded = True
+            add_gap(
+                f"MX 一致预期：{missing_age} 行 fetched_at 缺失或不可解析，"
+                "年龄留 null 保守披露（不阻断核心复盘）"
+            )
+        if expired_rows:
+            degraded = True
+            add_gap(
+                f"MX 一致预期：{expired_rows} 行 fetched_at 年龄 >= TTL "
+                f"{MX_CONSENSUS_TTL_DAYS} 自然日（最老 {max(ages)} 天；"
+                "TTL 过期只披露、不补采、不阻断核心复盘）"
+            )
+        block["status"] = "degraded" if degraded else "ok"
+        return block
+
+    def step_mx_flow(self) -> None:
+        if self.mode != "close":
+            self.mx_flow = {
+                "status": "skipped",
+                "reason": (
+                    "midday 午市不做妙想个股主力资金流消费（ADR 0037 close 模式口径；"
+                    "零 MCP 请求）"
+                ),
+                "role": MX_FLOW_ROLE,
+                "declaration": MX_FLOW_DECLARATION,
+                "basis": MX_FLOW_BASIS,
+                "source": MX_SOURCE,
+                "non_core": True,
+                "overnight_scoring": False,
+                "predictive_factor": False,
+                "independent_buy_point": False,
+                "ttl_days": None,
+                "collect_day": self.trade_date,
+                "pool_date": None,
+                "pool_size": None,
+                "trigger_count": None,
+                "deferred_codes": None,
+                "missing_codes": [],
+                "unexpected_entities": [],
+                "partial_error": None,
+                "sample_stocks": 0,
+                "sample_rows": 0,
+                "fetched_at_age_days_max": None,
+                "fetched_at_age_days_min": None,
+                "fetched_at_stale": False,
+                "fetched_at_stale_codes": [],
+                "ledger": None,
+                "rows": [],
+                "data_gaps": [],
+                "error": None,
+            }
+            return
+        self.mx_flow = self._collect_mx_flow()
+
+    def _collect_mx_flow(self) -> dict:
+        """个股主力资金流只读消费（ADR 0037）：只作辅助交叉证据。"""
+        day = self.trade_date
+        block: dict[str, Any] = {
+            "status": "ok",
+            "role": MX_FLOW_ROLE,
+            "declaration": MX_FLOW_DECLARATION,
+            "basis": MX_FLOW_BASIS,
+            "source": MX_SOURCE,
+            "non_core": True,
+            "overnight_scoring": False,
+            "predictive_factor": False,
+            "independent_buy_point": False,
+            "ttl_days": None,
+            "ttl_note": (
+                "ADR 0037 未定义资金流 TTL（仅当日截面）；fetched_at 年龄按复盘日"
+                "（上海自然日）保守披露，>0 天视为旧数据只披露"
+            ),
+            "collect_day": day,
+            "pool_date": None,
+            "pool_size": None,
+            "trigger_count": None,
+            "deferred_codes": None,
+            "deferred_note": (
+                "ADR 0037 资金流触发子集不截断、无每日顺延（台账 detail 无 "
+                "deferred_codes 字段）"
+            ),
+            "missing_codes": [],
+            "unexpected_entities": [],
+            "partial_error": None,
+            "ignored_codes": [],
+            "ledger": None,
+            "query_limit": MX_FLOW_LIMIT,
+            "reason_vocabulary": None,
+            "sample_stocks": 0,
+            "sample_rows": 0,
+            "fetched_at_age_days_max": None,
+            "fetched_at_age_days_min": None,
+            "fetched_at_age_basis": (
+                "按 Asia/Shanghai 自然日：复盘日 − fetched_at 所在上海自然日（天；"
+                ">=0 表示早于复盘日），>0 天视为旧数据只披露（资金流无 TTL 定义）"
+            ),
+            "fetched_at_stale": False,
+            "fetched_at_stale_codes": [],
+            "rows": [],
+            "data_gaps": [],
+            "error": None,
+        }
+        gaps: list[str] = block["data_gaps"]
+        degraded = False
+
+        def add_gap(message: str) -> None:
+            if message not in gaps:
+                gaps.append(message)
+            self.gap(message)
+
+        _, ledger_block, parsed = self._mx_ledger(
+            MX_FLOW_LEDGER_SECTION, day, add_gap
+        )
+        block["ledger"] = ledger_block
+        block["pool_date"] = parsed["pool_date"]
+        block["pool_size"] = parsed["pool_size"]
+        block["trigger_count"] = parsed["trigger_count"]
+        block["missing_codes"] = parsed["missing_codes"]
+        block["unexpected_entities"] = parsed["unexpected_entities"]
+        block["partial_error"] = parsed["partial_error"]
+        block["ignored_codes"] = parsed["ignored_codes"]
+        if parsed["deferred_codes"] is not None:
+            block["deferred_codes"] = parsed["deferred_codes"]
+        if ledger_block:
+            ledger_status = ledger_block.get("status")
+            if ledger_block.get("query_error"):
+                degraded = True
+            elif ledger_status == "error":
+                degraded = True
+                add_gap(
+                    "MX 个股主力资金流：stock_fund_flow 台账 status=error"
+                    f"（error_kind={ledger_block.get('error_kind')}；"
+                    f"detail={ledger_block.get('detail')}）；采集失败/当日窄池不可用"
+                    "只披露、不阻断核心复盘（不补采、不直查 SQL；资金流只认当日、"
+                    "不沿用一致预期 pool_date 回退）"
+                )
+            elif ledger_status == "empty":
+                degraded = True
+                add_gap(
+                    "MX 个股主力资金流：stock_fund_flow 台账 status=empty"
+                    f"（no_trigger 触发子集为空/零请求；"
+                    f"detail={ledger_block.get('detail')}）；只披露、不阻断核心复盘"
+                )
+            elif ledger_status == "planned_absent":
+                degraded = True
+                add_gap(
+                    "MX 个股主力资金流：stock_fund_flow 台账 status=planned_absent"
+                    "（计划缺席，非故障）；只披露、不阻断核心复盘"
+                )
+        if (
+            parsed["partial_error"]
+            or parsed["missing_codes"]
+            or parsed["unexpected_entities"]
+        ):
+            degraded = True
+            add_gap(
+                "MX 个股主力资金流：partial_error 披露"
+                f"（{parsed['partial_error'] or '细节见台账 detail'}）；"
+                f"missing_codes={','.join(parsed['missing_codes']) or '无'}；"
+                f"unexpected_entities="
+                f"{','.join(parsed['unexpected_entities']) or '无'}；"
+                "已校验通过行照落、缺失/多塞只披露、不阻断核心复盘"
+            )
+        if parsed["pool_date"] and parsed["pool_date"] != day:
+            degraded = True
+            add_gap(
+                f"MX 个股主力资金流：pool_date={parsed['pool_date']}"
+                "（资金流只认当日 trade_date、不沿用一致预期 pool_date 回退）；"
+                "只披露、不阻断核心复盘"
+            )
+
+        payload = self.call(
+            "query_stock_fund_flow",
+            {"trade_date": day, "limit": MX_FLOW_LIMIT},
+        )
+        if payload.get("status") != "ok":
+            error = str(
+                payload.get("error") or payload.get("status") or "无错误信息"
+            )[:200]
+            block["status"] = "degraded"
+            block["error"] = error
+            add_gap(
+                "MX 个股主力资金流：query_stock_fund_flow 不可用"
+                f"（status={payload.get('status')}）：{error}；只披露、不阻断核心复盘"
+                "（不补采、不直查 SQL、不换源）"
+            )
+            return block
+
+        vocab = payload.get("reason_vocabulary")
+        if isinstance(vocab, list):
+            block["reason_vocabulary"] = [str(item) for item in vocab]
+        raw_rows = [
+            row
+            for row in (payload.get("rows") or [])
+            if isinstance(row, dict) and row.get("stock_code")
+        ]
+        if not raw_rows:
+            block["status"] = "degraded"
+            add_gap(
+                "MX 个股主力资金流：query_stock_fund_flow 空结果（count=0）；"
+                "无资金流行只披露、不阻断核心复盘（不补采、不伪造）"
+            )
+            return block
+        names = {
+            str(row.get("stock_code")): row.get("stock_name")
+            for row in (self.top_rows or [])
+            if isinstance(row, dict) and row.get("stock_code")
+        }
+        rows_out: list[dict] = []
+        ages: list[int] = []
+        stale_codes: set[str] = set()
+        stale_rows = 0
+        missing_age = 0
+        for row in raw_rows:
+            code = str(row.get("stock_code"))
+            fetched_at = row.get("fetched_at")
+            age = _mx_fetched_at_age_days(fetched_at, day)
+            if age is None:
+                missing_age += 1
+            else:
+                ages.append(age)
+            stale = age is None or age > MX_FLOW_FETCHED_AT_MAX_AGE_DAYS
+            if stale:
+                stale_rows += 1
+                stale_codes.add(code)
+            entry = {
+                "stock_code": code,
+                "stock_name": names.get(code),
+                "trade_date": row.get("trade_date"),
+                "main_net_inflow_wan": _as_float(
+                    row.get("main_net_inflow_wan")
+                ),
+                "super_large_net_inflow_wan": _as_float(
+                    row.get("super_large_net_inflow_wan")
+                ),
+                "as_of_ts": row.get("as_of_ts"),
+                "reason": row.get("reason"),
+                "fetched_at": fetched_at,
+                "fetched_at_age_days": age,
+                "stale": stale,
+            }
+            rows_out.append(entry)
+        block["rows"] = rows_out
+        block["sample_rows"] = len(rows_out)
+        block["sample_stocks"] = len(
+            {str(row.get("stock_code")) for row in rows_out}
+        )
+        block["fetched_at_age_days_max"] = max(ages) if ages else None
+        block["fetched_at_age_days_min"] = min(ages) if ages else None
+        block["fetched_at_stale"] = bool(stale_codes)
+        block["fetched_at_stale_codes"] = sorted(stale_codes)
+        if missing_age:
+            degraded = True
+            add_gap(
+                f"MX 个股主力资金流：{missing_age} 行 fetched_at 缺失或不可解析，"
+                "年龄留 null 并标旧数据披露（不阻断核心复盘）"
+            )
+        if stale_rows and ages and max(ages) > MX_FLOW_FETCHED_AT_MAX_AGE_DAYS:
+            degraded = True
+            add_gap(
+                f"MX 个股主力资金流：{stale_rows} 行 fetched_at 早于复盘日"
+                f"（年龄最老 {max(ages)} 天；旧数据只披露、不补采、不阻断核心复盘）"
+            )
+        block["status"] = "degraded" if degraded else "ok"
+        return block
+
+    def _finalize_market_daily(self) -> None:
+        """汇总主口径日线聚合块（ADR 0035 §2）并挂快照交叉披露。"""
+        day = self.trade_date
+        current = self.market_daily_by_date.get(day)
+        window = self.top75_30d_meta.get("window") or []
+        prev_day = window[-1] if window else None
+        self.prev_trade_date = prev_day
+        prev = self.market_daily_by_date.get(prev_day) if prev_day else None
+        block: dict[str, Any] = {
+            "trade_date": day,
+            "source": "stock_daily_qfq",
+            "basis": (
+                "stock_daily_qfq 当日全市场（排除北交所）change_percent/amount 聚合"
+            ),
+            "excludes_bse": True,
+            "amount_unit": "万元",
+        }
+        for key in (
+            "total_rows", "up", "down", "flat", "no_change",
+            "equal_weight_return_pct", "amount_total",
+            "pending_count", "pending_codes",
+            "quarantined_count", "quarantined_codes",
+        ):
+            block[key] = current.get(key) if current else None
+        block["prev_trade_date"] = prev_day
+        block["prev_amount_total"] = prev.get("amount_total") if prev else None
+        block["prev_equal_weight_return_pct"] = (
+            prev.get("equal_weight_return_pct") if prev else None
+        )
+        block["amount_chg_pct"] = _amount_pct_change(
+            prev.get("amount_total") if prev else None,
+            current.get("amount_total") if current else None,
+        )
+        if prev_day is None:
+            self.gap("日线聚合前一交易日缺失（交易日历不足），成交额环比不可算")
+        elif prev is None:
+            self.gap(
+                f"日线聚合前一交易日 {prev_day} market_summary 缺失，成交额环比不可算"
+            )
+        block["snapshot_cross"] = self.snapshot_cross
+        self.daily_market_block = block
+
+    def _drawdown_indicators(self) -> None:
+        """断档三指标（ADR 0035 §2）：连续下跌天数、两日累计跌幅、成交额相对常态。"""
+        day = self.trade_date
+        calendar = _trading_calendar(self.index_rows)
+        # ① 上证连续下跌天数 = index_daily 上证收盘连跌交易日数
+        down_days: int | None = None
+        rows_000001 = sorted(
+            self.index_rows.get("000001") or [],
+            key=lambda row: str(row.get("trade_date")),
+        )
+        if not rows_000001 or str(rows_000001[-1].get("trade_date")) != day:
+            self.gap(
+                "断档指标·连续下跌天数：上证 index_daily 缺复盘日行，值记 null"
+            )
+        else:
+            closes = [_as_float(row.get("close")) for row in rows_000001]
+            if len(closes) < 2:
+                self.gap(
+                    "断档指标·连续下跌天数：上证 index_daily 不足 2 根，值记 null"
+                )
+            else:
+                down_days = 0
+                for index in range(len(closes) - 1, 0, -1):
+                    cur, prev = closes[index], closes[index - 1]
+                    if cur is None or prev is None:
+                        down_days = None
+                        self.gap(
+                            "断档指标·连续下跌天数：上证 index_daily 收盘缺失，值记 null"
+                        )
+                        break
+                    if cur < prev:
+                        down_days += 1
+                    else:
+                        break
+        # ② 两日累计跌幅：指数与日线聚合广度分列不混
+        index_pct: float | None = None
+        base_date: str | None = None
+        if day not in calendar or calendar.index(day) < 2:
+            self.gap(
+                "断档指标·两日累计跌幅（指数）：交易日历不足 3 日或复盘日缺失，"
+                "值记 null"
+            )
+        else:
+            pos = calendar.index(day)
+            base_date = calendar[pos - 2]
+            close_by_day = {
+                str(row.get("trade_date")): _as_float(row.get("close"))
+                for row in rows_000001
+            }
+            cur_close = close_by_day.get(day)
+            base_close = close_by_day.get(base_date)
+            if cur_close is None or base_close is None or base_close == 0:
+                self.gap(
+                    f"断档指标·两日累计跌幅（指数）：缺 {base_date} 或 {day} 收盘，"
+                    "值记 null"
+                )
+            else:
+                index_pct = round((cur_close / base_close - 1) * 100, 4)
+        window = self.top75_30d_meta.get("window") or []
+        prev_day = window[-1] if window else None
+        current = self.market_daily_by_date.get(day)
+        prev = self.market_daily_by_date.get(prev_day) if prev_day else None
+        breadth_daily: list[dict] = []
+        missing_breadth: list[str] = []
+        for label_day, summary in ((prev_day, prev), (day, current)):
+            value = (
+                summary.get("equal_weight_return_pct")
+                if isinstance(summary, dict) else None
+            )
+            if not label_day or value is None:
+                missing_breadth.append(str(label_day or "?"))
+            else:
+                breadth_daily.append(
+                    {
+                        "trade_date": label_day,
+                        "equal_weight_return_pct": value,
+                    }
+                )
+        breadth_pct: float | None = None
+        if len(breadth_daily) == 2:
+            r_prev = float(breadth_daily[0]["equal_weight_return_pct"]) / 100.0
+            r_cur = float(breadth_daily[1]["equal_weight_return_pct"]) / 100.0
+            breadth_pct = round(((1 + r_prev) * (1 + r_cur) - 1) * 100, 4)
+        else:
+            self.gap(
+                f"断档指标·两日累计跌幅（广度）：缺 "
+                f"{', '.join(missing_breadth)} 日线等权收益，值记 null"
+            )
+        # ③ 成交额相对常态 = 当日 ÷ 前 5 交易日（不含当日）均额 − 1，附中位数对照
+        prev5 = window[-DRAWDOWN_AMOUNT_LOOKBACK_DAYS:]
+        prev5_amounts: list[float | None] = []
+        missing_amount_days: list[str] = []
+        if len(prev5) < DRAWDOWN_AMOUNT_LOOKBACK_DAYS:
+            self.gap(
+                f"断档指标·成交额相对常态：前 {DRAWDOWN_AMOUNT_LOOKBACK_DAYS} "
+                f"交易日窗口不足（仅 {len(prev5)} 日），值记 null"
+            )
+        for prior_day in prev5:
+            summary = self.market_daily_by_date.get(prior_day)
+            amount = summary.get("amount_total") if isinstance(summary, dict) else None
+            if amount is None or float(amount) <= 0:
+                missing_amount_days.append(prior_day)
+                prev5_amounts.append(None)
+            else:
+                prev5_amounts.append(float(amount))
+        today_amount = (
+            current.get("amount_total") if isinstance(current, dict) else None
+        )
+        if today_amount is None or float(today_amount) <= 0:
+            missing_amount_days.append(day)
+        amount_block: dict[str, Any] = {
+            "today_amount_total": _as_float(today_amount),
+            "prev5_dates": prev5,
+            "prev5_amounts": prev5_amounts,
+            "prev5_mean_amount": None,
+            "prev5_median_amount": None,
+            "ratio_vs_mean": None,
+            "pct_vs_mean": None,
+            "ratio_vs_median": None,
+            "basis": (
+                "当日全市场（剔北交所）stock_daily_qfq amount 合计 ÷ 前 5 个交易日"
+                "（不含当日）均额 − 1，另附前 5 日中位数对照；缺任一交易日该项 null"
+            ),
+        }
+        if missing_amount_days or len(prev5) < DRAWDOWN_AMOUNT_LOOKBACK_DAYS:
+            self.gap(
+                "断档指标·成交额相对常态：缺交易日 "
+                f"{', '.join(sorted(set(missing_amount_days)))}，值记 null"
+            )
+        elif today_amount is not None:
+            amounts = [float(value) for value in prev5_amounts if value is not None]
+            mean_amount = sum(amounts) / len(amounts)
+            median_amount = float(statistics.median(amounts))
+            today_value = float(today_amount)
+            if mean_amount > 0:
+                ratio = today_value / mean_amount
+                amount_block["prev5_mean_amount"] = round(mean_amount, 4)
+                amount_block["prev5_median_amount"] = round(median_amount, 4)
+                amount_block["ratio_vs_mean"] = round(ratio, 6)
+                amount_block["pct_vs_mean"] = round((ratio - 1) * 100, 4)
+                if median_amount > 0:
+                    amount_block["ratio_vs_median"] = round(
+                        today_value / median_amount, 6
+                    )
+        self.drawdown_indicators = {
+            "basis": (
+                "① 上证连续下跌天数 = index_daily 上证(000001)收盘连跌交易日数；"
+                "② 两日累计跌幅 = 上证 close/close_{T-2}−1 与日线聚合等权收益两日累计"
+                "（(1+r_{T-1})(1+r_T)−1，分列不混）；③ 成交额相对常态 = 当日全市场"
+                "（剔北交所）amount 合计 ÷ 前 5 交易日均额 − 1，附前 5 日中位数对照"
+            ),
+            "consecutive_down_days": {
+                "value": down_days,
+                "source": "index_daily 上证(000001) close",
+                "trade_date": day,
+            },
+            "two_day_drop": {
+                "index_pct": index_pct,
+                "index_base_trade_date": base_date,
+                "breadth_pct": breadth_pct,
+                "breadth_daily": breadth_daily,
+                "basis": (
+                    "指数：上证 index_daily close/close_{T-2}−1；广度：日线聚合等权"
+                    "收益两日累计 ((1+r_{T-1})(1+r_T)−1)×100；分列不混"
+                ),
+            },
+            "amount_vs_normal": amount_block,
+        }
+
+    def _board_crash_probe(self) -> None:
+        """板块放量贴地暴跌探针（ADR 0035 §4，用户决策阈值未验证）。
+
+        仅申万官方 `market_boards.board_type='industry_l2'`；当日 change_percent
+        ≤ -5.0、当日 amount ≥ 前 10 个交易日（不含当日）均额 × 1.5、且 CLV ≤ 0.1。
+        `high == low` 一字不触发，仅旁注。current/trend 行同公式同口径。
+        """
+        day = self.trade_date
+        calendar = _trading_calendar(self.index_rows)
+        prior10: list[str] = []
+        if day in calendar:
+            pos = calendar.index(day)
+            prior10 = calendar[max(0, pos - BOARD_CRASH_AMOUNT_LOOKBACK_DAYS):pos]
+        if len(prior10) < BOARD_CRASH_AMOUNT_LOOKBACK_DAYS:
+            self.gap(
+                f"板块放量贴地暴跌探针：交易日历不足前 "
+                f"{BOARD_CRASH_AMOUNT_LOOKBACK_DAYS} 个交易日，前 10 日均额不可算"
+            )
+        current_rows = [
+            row
+            for row in self.board_window.get(day, [])
+            if str(row.get("board_type")) == "industry_l2"
+        ]
+        triggered: list[dict] = []
+        excluded_one_word: list[dict] = []
+        insufficient: list[dict] = []
+        missing_days: set[str] = set()
+        for row in current_rows:
+            change_pct = _as_float(row.get("change_percent"))
+            if change_pct is None or change_pct > BOARD_CRASH_CHANGE_PCT:
+                continue
+            board_code = str(row.get("board_code") or "")
+            board_name = row.get("board_name")
+            clv, clv_label = _clv_values(
+                row.get("latest_price"), row.get("high"), row.get("low")
+            )
+            if clv_label == "一字":
+                excluded_one_word.append(
+                    {
+                        "board_code": board_code,
+                        "board_name": board_name,
+                        "trade_date": day,
+                        "change_percent": change_pct,
+                        "amount": _as_float(row.get("amount")),
+                        "clv_label": clv_label,
+                        "note": "high==low（一字）不触发，仅旁注",
+                    }
+                )
+                continue
+            if clv is None or clv > BOARD_CRASH_CLV_MAX:
+                continue
+            if len(prior10) < BOARD_CRASH_AMOUNT_LOOKBACK_DAYS:
+                insufficient.append(
+                    {
+                        "board_code": board_code,
+                        "board_name": board_name,
+                        "missing_days": prior10,
+                    }
+                )
+                continue
+            prior_amounts: list[float] = []
+            board_missing: list[str] = []
+            for prior_day in prior10:
+                prior_row = next(
+                    (
+                        item for item in self.board_window.get(prior_day, [])
+                        if str(item.get("board_type")) == "industry_l2"
+                        and str(item.get("board_code") or "") == board_code
+                    ),
+                    None,
+                )
+                amount = (
+                    _as_float(prior_row.get("amount")) if prior_row else None
+                )
+                if amount is None or amount <= 0:
+                    board_missing.append(prior_day)
+                else:
+                    prior_amounts.append(amount)
+            if board_missing:
+                missing_days.update(board_missing)
+                insufficient.append(
+                    {
+                        "board_code": board_code,
+                        "board_name": board_name,
+                        "missing_days": sorted(board_missing),
+                        "note": "前 10 交易日缺额，探针不触发、不代填",
+                    }
+                )
+                continue
+            avg_amount = sum(prior_amounts) / len(prior_amounts)
+            today_amount = _as_float(row.get("amount"))
+            if avg_amount <= 0 or today_amount is None:
+                continue
+            if today_amount < avg_amount * BOARD_CRASH_AMOUNT_RATIO:
+                continue
+            triggered.append(
+                {
+                    "board_code": board_code,
+                    "board_name": board_name,
+                    "trade_date": day,
+                    "change_percent": change_pct,
+                    "amount": today_amount,
+                    "prev10_avg_amount": round(avg_amount, 4),
+                    "amount_ratio": round(today_amount / avg_amount, 4),
+                    "clv": clv,
+                    "clv_label": None,
+                    "high": _as_float(row.get("high")),
+                    "low": _as_float(row.get("low")),
+                    "latest_price": _as_float(row.get("latest_price")),
+                    "source": row.get("source"),
+                }
+            )
+        if missing_days:
+            self.gap(
+                "板块放量贴地暴跌探针：前 10 交易日均额缺交易日 "
+                f"{', '.join(sorted(missing_days))}（不代填、不触发）"
+            )
+        self.board_crash_probe = {
+            "thresholds": {
+                "change_percent_max": BOARD_CRASH_CHANGE_PCT,
+                "amount_lookback_days": BOARD_CRASH_AMOUNT_LOOKBACK_DAYS,
+                "amount_ratio_min": BOARD_CRASH_AMOUNT_RATIO,
+                "clv_max": BOARD_CRASH_CLV_MAX,
+            },
+            "threshold_basis": BOARD_CRASH_THRESHOLD_BASIS,
+            "scope": "market_boards.board_type='industry_l2'（申万官方；不含退役 industry/concept、不用自算 sw_amount_weighted）",
+            "basis": (
+                "当日 change_percent ≤ -5.0 且 当日 amount ≥ 前 10 个交易日"
+                "（不含当日）均额 × 1.5 且 CLV ≤ 0.1；high==low 一字不触发仅旁注"
+            ),
+            "triggered": triggered,
+            "excluded_one_word": excluded_one_word,
+            "not_triggered_missing_history": insufficient,
+            "missing_days": sorted(missing_days),
+        }
     # ------------------------------------------------------------ 指标细节
 
     def _index_metrics(self) -> None:
@@ -1498,6 +3769,9 @@ class ReviewRunner:
         self.board_series = series_by_board
         for row in today_rows:
             key = (str(row.get("board_type")), str(row.get("board_name")))
+            clv, clv_label = _clv_values(
+                row.get("latest_price"), row.get("high"), row.get("low")
+            )
             metrics: dict[str, Any] = {
                 "board_type": key[0],
                 "board_name": key[1],
@@ -1505,6 +3779,10 @@ class ReviewRunner:
                 "change_percent": row.get("change_percent"),
                 "amount": row.get("amount"),
                 "latest_price": row.get("latest_price"),
+                "high": row.get("high"),
+                "low": row.get("low"),
+                "clv": clv,
+                "clv_label": clv_label,
                 "source": row.get("source"),
             }
             series = sorted(
@@ -1938,6 +4216,12 @@ class ReviewRunner:
             ("top_industry", self.step_top_industry),
             ("amount_rank", self.step_amount_rank),
             ("indicators", self.step_indicators),
+            ("weekly_labels", self.step_weekly_labels),
+            ("financials", self.step_financials),
+            ("overseas_anchors", self.step_overseas_anchors),
+            ("mx_consensus", self.step_mx_consensus),
+            ("mx_flow", self.step_mx_flow),
+            ("minute60", self.step_minute60),
         )
         status = "ok"
         try:
@@ -1964,9 +4248,10 @@ class ReviewRunner:
 
     def summary(self, status: str) -> dict:
         if self.mode == "close":
+            core_order = (*CORE_INPUT_SLOTS, *CORE_COVERAGE_SLOTS)
             readiness = {
                 slot: self.readiness[slot]
-                for slot in CORE_INPUT_SLOTS
+                for slot in core_order
                 if slot in self.readiness
             }
             readiness.update(
@@ -1976,11 +4261,29 @@ class ReviewRunner:
                     if table not in readiness
                 }
             )
-            core_slots = CORE_INPUT_SLOTS
+            core_slots = core_order
         else:
             # midday 午市维持既有就绪台账顺序与旧核心集（ADR 0034 §1）
             readiness = dict(self.readiness)
             core_slots = MIDDAY_CORE_SLOTS
+        snapshot_block = {
+            "role": (
+                "non_core_cross_check" if self.mode == "close" else "midday_primary"
+            ),
+            "available": bool(
+                self.snapshot_cross and self.snapshot_cross.get("available")
+            ),
+            "aggregates": self.snapshot_aggregates,
+            "prev_trade_date": self.prev_trade_date,
+            "prev_aggregates": self.prev_aggregates,
+            "amount_chg_pct": (
+                self.daily_market_block.get("amount_chg_pct")
+                if self.mode == "close" and self.daily_market_block
+                else _amount_chg_pct(self.snapshot_aggregates, self.prev_aggregates)
+            ),
+            "top_count": len(self.top_rows),
+            "cross": self.snapshot_cross,
+        }
         return {
             "status": status,
             "tool": "review_runner",
@@ -2005,15 +4308,10 @@ class ReviewRunner:
                 if (self.readiness.get(slot) or {}).get("verdict")
                 in ("未采集", "采集失败")
             ],
-            "snapshot": {
-                "aggregates": self.snapshot_aggregates,
-                "prev_trade_date": self.prev_trade_date,
-                "prev_aggregates": self.prev_aggregates,
-                "amount_chg_pct": _amount_chg_pct(
-                    self.snapshot_aggregates, self.prev_aggregates
-                ),
-                "top_count": len(self.top_rows),
-            },
+            "snapshot": snapshot_block,
+            "market_daily": self.daily_market_block,
+            "drawdown_indicators": self.drawdown_indicators,
+            "board_crash_probe": self.board_crash_probe,
             "indices": [
                 {
                     "index_code": code,
@@ -2023,6 +4321,8 @@ class ReviewRunner:
                     # 三表字段（D11）：daily / ma5 / ma20 / ma20_amount / ma_order /
                     # ma20_spread_pct / last5_change_pct，close 模式外键恒在、值 null
                     **(self.index_tables.get(code) or _empty_index_table()),
+                    "clv": self._index_clv_fields(code)[0],
+                    "clv_label": self._index_clv_fields(code)[1],
                     "history": self.index_metrics.get(code, {}),
                 }
                 for code in MAJOR_INDICES
@@ -2041,6 +4341,16 @@ class ReviewRunner:
             "board_rs": self.board_rs,
             # v4 技术状态（#338）：两个组合管道结果；midday status=skipped。
             "technical": self.technical,
+            # 周线趋势成色标签与财报排雷/兑现门槛（#439，ADR 0035 §5/§8）；midday skipped
+            "weekly_labels": self.weekly_labels,
+            "financials": self.financials,
+            # 海外收盘锚点 4 锚点与非核心披露（#441，ADR 0038）；midday skipped
+            "overseas_anchors": self.overseas_anchors,
+            # 妙想窄池增强槽位（#444，ADR 0037；非核心、非预测因子）；midday skipped
+            "mx_consensus": self.mx_consensus,
+            "mx_flow": self.mx_flow,
+            # 60 分钟线三层消费（Spec #431 T13 / ADR 0036 / ADR 0039；midday skipped）
+            "minute60": self.minute60,
             # 三池（#291 L1–L7）：当日概览 + 当日板块分布（申万一级）+ 10 日回溯（不含当日）
             "zt_pool": self.pool_section,
             "lhb": {
@@ -2065,16 +4375,47 @@ class ReviewRunner:
             "failures": self.failures,
         }
 
+    def _index_clv_fields(
+        self, code: str
+    ) -> tuple[float | None, str | None]:
+        row = next(
+            (
+                item for item in self.index_rows.get(code) or []
+                if str(item.get("trade_date")) == self.trade_date
+            ),
+            None,
+        )
+        if not row:
+            return None, None
+        return _clv_values(row.get("close"), row.get("high"), row.get("low"))
+
+    def _top_clv_fields(
+        self, code: str
+    ) -> tuple[float | None, str | None]:
+        row = next(
+            (
+                item for item in self.daily.get(code) or []
+                if str(item.get("trade_date")) == self.trade_date
+            ),
+            None,
+        )
+        if not row:
+            return None, None
+        return _clv_values(row.get("close"), row.get("high"), row.get("low"))
+
     def _top_entry(self, row: dict) -> dict:
         code = str(row.get("stock_code") or "")
         industry = self.industry.get(code)
         metrics = self.top_metrics.get(code, {})
+        clv, clv_label = self._top_clv_fields(code)
         entry = {
             "stock_code": code,
             "stock_name": row.get("stock_name"),
             "amount": row.get("amount"),
             "change_percent": row.get("change_percent"),
             "latest_price": row.get("latest_price"),
+            "clv": clv,
+            "clv_label": clv_label,
             "industry": None,
             "industry_query_failed": code in self.industry_failed,
             "industry_effective_date": None,
@@ -2212,6 +4553,121 @@ def _ledger_summary(row: dict | None) -> dict | None:
     if detail:
         out["detail"] = str(detail)[:200]
     return out
+
+
+_MX_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
+_MX_LEDGER_INT_KEYS = (
+    "ttl_days",
+    "budget",
+    "due",
+    "batches",
+    "pool_size",
+    "trigger_count",
+    "requests",
+    "rows",
+    "deferred_codes",
+    "unfinished_codes",
+)
+
+
+def _mx_parse_ledger_detail(detail: Any) -> dict:
+    """解析妙想两槽台账 detail（半结构化 `k=v; ...; partial_error: ...`）。
+
+    披露字段只从只读台账 detail 提取；缺失保持 None/空列表，不猜不补。
+    """
+    text = str(detail).strip() if detail is not None else ""
+    out: dict[str, Any] = {
+        "raw": text or None,
+        "pool_date": None,
+        "pool_fallback": None,
+        "ttl_days": None,
+        "budget": None,
+        "due": None,
+        "batches": None,
+        "pool_size": None,
+        "trigger_count": None,
+        "requests": None,
+        "rows": None,
+        "deferred_codes": None,
+        "unfinished_codes": None,
+        "ignored_codes": [],
+        "missing_codes": [],
+        "unexpected_entities": [],
+        "partial_error": None,
+        "no_due": False,
+        "no_trigger": False,
+        "pool_unavailable": "pool_unavailable" in text,
+        "config_error": "config_error" in text,
+        "quota_exhausted": "quota_exhausted" in text,
+    }
+
+    def _assign(key: str, value: str) -> None:
+        value = value.strip()
+        if key == "pool_date":
+            out["pool_date"] = value or None
+        elif key == "pool_fallback":
+            lowered = value.lower()
+            out["pool_fallback"] = (
+                True if lowered == "true" else (False if lowered == "false" else None)
+            )
+        elif key in _MX_LEDGER_INT_KEYS:
+            try:
+                out[key] = int(value)
+            except ValueError:
+                out[key] = None
+        elif key in ("ignored_codes", "missing_codes", "unexpected_entities"):
+            items = [item.strip() for item in value.split(",") if item.strip()]
+            out[key] = sorted(set(out[key]) | set(items))
+
+    def _parse_segment(segment: str) -> None:
+        if segment == "no_due":
+            out["no_due"] = True
+            return
+        if segment == "no_trigger":
+            out["no_trigger"] = True
+            return
+        if "=" not in segment:
+            return
+        key, value = segment.split("=", 1)
+        _assign(key.strip(), value)
+
+    tail: str | None = None
+    for marker in ("partial_error:", "partial_error="):
+        index = text.find(marker)
+        if index != -1:
+            tail = text[index + len(marker):].strip()
+            break
+    if tail is not None:
+        out["partial_error"] = tail or None
+    for segment in [part.strip() for part in text.split(";") if part.strip()]:
+        if segment.startswith("partial_error"):
+            continue
+        _parse_segment(segment)
+    if tail:
+        for segment in [part.strip() for part in tail.split(";") if part.strip()]:
+            _parse_segment(segment)
+    return out
+
+
+def _mx_fetched_at_age_days(fetched_at: Any, trade_date: str) -> int | None:
+    """fetched_at（UTC ISO）所在上海自然日与复盘日之差（天；>=0 早于复盘日）。"""
+    if not fetched_at:
+        return None
+    try:
+        day = parse_date(str(trade_date))
+    except (TypeError, ValueError):
+        return None
+    text = str(fetched_at).strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    local_day = moment.astimezone(_MX_SHANGHAI_TZ).date()
+    return (day - local_day).days
 
 
 _INDEX_DAILY_ROW_KEYS = ("trade_date", "close", "change_percent", "amplitude", "amount")
@@ -2359,6 +4815,23 @@ def _rank_board_rows(
         }
         for index, row in enumerate(ordered)
     ]
+
+
+def _is_st_flag(row: dict) -> bool | None:
+    """`zt_pool.is_st` 原值归一：1/True→True，0/False→False，缺失/other→None。"""
+    value = row.get("is_st")
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    text = str(value).strip().lower()
+    if text in ("1", "true", "t", "yes", "是"):
+        return True
+    if text in ("0", "false", "f", "no", "否"):
+        return False
+    return None
 
 
 def _pool_row_entry(row: dict) -> dict:
@@ -2525,9 +4998,9 @@ def _render_index_tables(summary: dict) -> list[str]:
     lines.append("")
     lines.append(
         "| 指数 | 收盘 | 涨跌幅% | 振幅% | 量比 | 成交额(亿元) | 20日均额(亿元) "
-        "| 20日涨跌% | 20日区间位置% | 20日区间(低~高) |"
+        "| 20日涨跌% | 20日区间位置% | 20日区间(低~高) | CLV |"
     )
-    lines.append("|---|---|---|---|---|---|---|---|---|---|")
+    lines.append("|---|---|---|---|---|---|---|---|---|---|---|")
     for item in items:
         daily = item.get("daily") or {}
         market = item.get("market") or {}
@@ -2544,8 +5017,10 @@ def _render_index_tables(summary: dict) -> list[str]:
             f"| {_fmt_wan_to_yi(item.get('ma20_amount'))} "
             f"| {_fmt(history.get('chg20'))} "
             f"| {_fmt(history.get('range_position_pct'))} "
-            f"| {span} |"
+            f"| {span} | {_clv_text(item)} |"
         )
+    lines.append("")
+    lines.append("- CLV = (close − low)/(high − low)，high==low 标「一字」；只作承接证伪，CLV ≤ 0.1 不作买点、不进选股排序。")
     lines.append("")
     lines.append("### 表 2 · 均线关系")
     lines.append("")
@@ -2587,6 +5062,14 @@ def _fmt_signed(value: Any, digits: int = 2) -> str:
     if number is None:
         return "—"
     return f"{number:+.{digits}f}"
+
+def _clv_text(row: dict) -> str:
+    """CLV 展示：一字优先、缺值「—」、其余 4 位小数。"""
+    label = row.get("clv_label")
+    if label:
+        return str(label)
+    value = _as_float(row.get("clv"))
+    return "—" if value is None else f"{value:.4f}"
 
 
 def _render_board_rotation(summary: dict) -> list[str]:
@@ -2698,7 +5181,8 @@ def _render_pool_section(summary: dict) -> list[str]:
     lines.append(
         "- 口径：跌停只给家数 + 明细（不做连板跌停、不做跌停题材归因——dt 行无 "
         "`consecutive_boards`/`reason_type`）；炸板给家数 + `zb_info` 原值；"
-        "`is_st`/`is_new` 等 #270 六列等 prod 迁移后再补规则。"
+        "ST 只读 `zt_pool.is_st` 原值（1 是 / 0 否 / null 未知；官方池含 ST），"
+        "不使用 `stock_daily_qfq.is_st`，不新增名称前缀过滤。"
     )
     lines.append("")
 
@@ -3063,6 +5547,540 @@ def _render_technical(summary: dict) -> list[str]:
     return lines
 
 
+def _render_weekly_labels(summary: dict) -> list[str]:
+    block = summary.get("weekly_labels") or {}
+    lines = ["## 附：周线趋势成色标签（只作结构成色与风控阈值）", ""]
+    lines.append(
+        f"- 声明：{block.get('declaration') or WEEKLY_LABEL_DECLARATION}"
+    )
+    lines.append(f"- 口径：{block.get('basis') or WEEKLY_LABEL_BASIS}")
+    lines.append(
+        f"- 旧口径：{block.get('old_basis_retired') or WEEKLY_OLD_BASIS_RETIRED}"
+    )
+    if block.get("status") == "skipped":
+        lines.append("- 状态：midday 午市跳过（仅 close 模式消费）")
+        lines.append("")
+        return lines
+    cw = block.get("canonical_weeks") or {}
+    if cw:
+        lines.append(
+            f"- 规范周末日：最近 {cw.get('last_trade_date') or '—'}"
+            f"（ISO {cw.get('last_iso_year') or '—'}-W{cw.get('last_iso_week') or '—'}），"
+            f"窗口 {cw.get('count')} 个规范周；缺周不插值、非规范周不参与任何标签"
+        )
+    excluded = block.get("excluded_weeks") or []
+    if excluded:
+        text = "、".join(
+            f"{item.get('iso_year')}-W{int(item.get('iso_week') or 0):02d}"
+            f"({item.get('last_trade_date')},rows={item.get('week_rows')})"
+            for item in excluded
+        )
+        lines.append(
+            f"- 排除非规范周：{len(excluded)} 个（当周行数 < "
+            f"{block.get('min_canonical_rows') or WEEKLY_MIN_CANONICAL_ROWS}，"
+            f"不参与任何标签）：{text}"
+        )
+    rows = block.get("rows") or []
+    if not rows:
+        lines.append("- 无周线标签行")
+        lines.append("")
+        return lines
+    lines.append(
+        "| 代码 | 名称 | 规范周末日 | 收盘 | dist20% | bias10% | 乖离档位 "
+        "| ret4% | ret4历史分位% | w_bull | 说明 |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|---|---|")
+    for row in rows:
+        w_bull = row.get("w_bull")
+        w_text = "是" if w_bull is True else ("否" if w_bull is False else "—")
+        notes: list[str] = []
+        if row.get("status") != "ok":
+            notes.append(str(row.get("status") or "—"))
+        if row.get("missing_weeks"):
+            notes.append("缺周不插值:" + ",".join(row["missing_weeks"]))
+        lines.append(
+            f"| {row.get('stock_code')} | {row.get('stock_name') or '—'} "
+            f"| {row.get('week_trade_date') or '—'} | {_fmt(row.get('close'))} "
+            f"| {_fmt(row.get('dist20_pct'))} | {_fmt(row.get('bias10_pct'))} "
+            f"| {row.get('bias10_level') or '—'} | {_fmt(row.get('ret4_pct'))} "
+            f"| {_fmt(row.get('ret4_pct_rank'))} | {w_text} "
+            f"| {'；'.join(notes) or '—'} |"
+        )
+    lines.append("")
+    lines.append(
+        "- 周线标签只作结构成色与风控阈值，不作下周涨跌择时器"
+        "（周线广度与下周上证相关 ≈ 0）。"
+    )
+    lines.append("")
+    return lines
+
+
+def _render_financials_section(summary: dict) -> list[str]:
+    block = summary.get("financials") or {}
+    lines = ["## 附：财报排雷与一致预期兑现门槛（非预测因子）", ""]
+    lines.append(
+        f"- 声明：{block.get('role') or block.get('declaration') or FINANCIALS_DECLARATION}"
+    )
+    lines.append(
+        f"- 金额单位：{block.get('amount_unit') or FINANCIALS_AMOUNT_UNIT}"
+        "（本次不换算；basic_eps 为元/股不套万元）"
+    )
+    basis = block.get("basis") or FINANCIALS_BASIS
+    if isinstance(basis, dict):
+        lines.append(f"- 季度口径：{basis.get('quarterly') or '—'}")
+        lines.append(f"- 年度口径：{basis.get('annual') or '—'}")
+        lines.append(f"- 银行口径：{basis.get('bank_policy') or '—'}")
+        lines.append(f"- 缺口口径：{basis.get('missing_policy') or '—'}")
+    if block.get("status") == "skipped":
+        lines.append("- 状态：midday 午市跳过（仅 close 模式消费）")
+        lines.append("")
+        return lines
+    pit = block.get("pit_basis") or {}
+    if pit:
+        lines.append(
+            f"- PIT 口径：{pit.get('rule') or '—'}；"
+            f"report_date_ms_trusted={pit.get('report_date_ms_trusted')}、"
+            f"report_date_ms_used={pit.get('report_date_ms_used')}；"
+            f"{pit.get('declaration') or '—'}"
+        )
+    rows = block.get("rows") or []
+    if not rows:
+        lines.append("- 无财报消费行")
+        lines.append("")
+        return lines
+    lines.append(
+        "| 代码 | 名称 | 最新单季 | 单季营收(万元) | 单季净利(万元) | 最新年报 "
+        "| 年报净利(万元) | 毛利率%(非银) | 研发强度%(非银) | 风险标记/说明 |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|---|")
+    for row in rows:
+        quarter = row.get("quarterly") or {}
+        annual = row.get("annual") or {}
+        if row.get("bank_excluded") is True:
+            margin_text = "银行不适用"
+            rd_text = "银行不适用"
+        else:
+            margin_text = _fmt(row.get("gross_margin_pct"))
+            rd_text = _fmt(row.get("rd_intensity_pct"))
+        notes = [str(flag) for flag in (row.get("risk_flags") or [])]
+        if row.get("margin_note"):
+            notes.append(str(row["margin_note"]))
+        if row.get("status") != "ok":
+            notes.append(str(row.get("status")))
+        lines.append(
+            f"| {row.get('stock_code')} | {row.get('stock_name') or '—'} "
+            f"| {quarter.get('report_period') or '—'}"
+            f"({quarter.get('fiscal_quarter') or '—'}/{quarter.get('basis') or '—'}) "
+            f"| {_fmt(quarter.get('operating_income'))} "
+            f"| {_fmt(quarter.get('net_profit'))} "
+            f"| {annual.get('report_period') or '—'}"
+            f"({annual.get('basis') or '—'}) "
+            f"| {_fmt(annual.get('net_profit'))} "
+            f"| {margin_text} | {rd_text} | {'；'.join(notes) or '—'} |"
+        )
+    lines.append("")
+    lines.append(
+        "- 财报只作排雷与一致预期兑现门槛，不作增速排名预测因子、"
+        "不作选股排序因子、不宣称预测力。"
+    )
+    lines.append("")
+    return lines
+
+
+def _overseas_empty_row(code: str, note: str = "缺失（无行，不伪造）") -> dict:
+    return {
+        "instrument_code": code,
+        "name": OVERSEAS_ANCHOR_NAMES.get(code),
+        "asset_type": None,
+        "trade_date": None,
+        "open": None,
+        "high": None,
+        "low": None,
+        "close": None,
+        "pre_close": None,
+        "change_percent": None,
+        "volume": None,
+        "amount": None,
+        "quote_time": None,
+        "source": None,
+        "fetch_method": None,
+        "fetched_at": None,
+        "status": "missing",
+        "note": note,
+    }
+
+
+def _overseas_row_entry(code: str, row: dict) -> dict:
+    fetch_method = row.get("fetch_method")
+    if fetch_method == "quote":
+        note = "报价行（官方昨收/涨跌幅/实际收盘时刻）"
+    elif fetch_method == "daily_k":
+        note = "日K回补（无官方昨收/涨跌幅/时刻，NULL 不硬算）"
+    else:
+        note = "—"
+    volume_raw = row.get("volume")
+    if volume_raw is None:
+        volume = None
+    else:
+        try:
+            volume = int(volume_raw)
+        except (TypeError, ValueError):
+            volume = None
+    return {
+        "instrument_code": code,
+        "name": OVERSEAS_ANCHOR_NAMES.get(code),
+        "asset_type": row.get("asset_type"),
+        "trade_date": row.get("trade_date"),
+        "open": _as_float(row.get("open")),
+        "high": _as_float(row.get("high")),
+        "low": _as_float(row.get("low")),
+        "close": _as_float(row.get("close")),
+        "pre_close": _as_float(row.get("pre_close")),
+        "change_percent": _as_float(row.get("change_percent")),
+        "volume": volume,
+        "amount": _as_float(row.get("amount")),
+        "quote_time": row.get("quote_time"),
+        "source": row.get("source"),
+        "fetch_method": fetch_method,
+        "fetched_at": row.get("fetched_at"),
+        "status": "ok",
+        "note": note,
+    }
+
+
+def _overseas_latest_label(value: Any) -> str:
+    if value is True:
+        return (
+            "是（最近已收盘美股交易日；仍按保守口径，"
+            "官方节假日与提前收盘日历未完整接入待验证）"
+        )
+    if value is False:
+        return "否（非昨夜新收盘/旧数据滞后）"
+    return "待确认（不视为已确认的昨夜新收盘；可能休市/提前收盘/采集滞后）"
+
+
+def _overseas_latest_raw(value: Any) -> str:
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    return "null"
+
+
+def _render_overseas_anchors(summary: dict) -> list[str]:
+    block = summary.get("overseas_anchors") or {}
+    lines = ["## 附：海外收盘锚点（非核心海外先行变量，正文固定 4 锚点）", ""]
+    lines.append(
+        f"- 声明：{block.get('declaration') or OVERSEAS_DECLARATION}"
+    )
+    lines.append(f"- 口径：{block.get('basis') or OVERSEAS_BASIS}")
+    anchors = (
+        block.get("body_anchor_codes") or list(OVERSEAS_ANCHORS)
+    )
+    anchors_text = "、".join(
+        f"{code}（{OVERSEAS_ANCHOR_NAMES.get(code, code)}）" for code in anchors
+    )
+    lines.append(
+        f"- 正文固定 4 锚点：{anchors_text}；"
+        f"{block.get('non_anchor_policy') or OVERSEAS_NON_ANCHOR_POLICY}"
+    )
+    lines.append(
+        "- 日历保守披露："
+        f"{block.get('calendar_disclosure') or OVERSEAS_CALENDAR_DISCLOSURE}"
+    )
+    if block.get("status") == "skipped":
+        lines.append(
+            f"- 状态：midday 午市跳过（{block.get('reason') or '仅 close 模式消费'}）；"
+            "非核心、不阻断核心复盘"
+        )
+        lines.append("")
+        return lines
+    expected = block.get("is_latest_expected")
+    lines.append(
+        f"- 最近已收盘美股交易日（latest_trade_date）：{block.get('latest_trade_date') or '—'}；"
+        f"是否昨夜新收盘（is_latest_expected={_overseas_latest_raw(expected)}）："
+        f"{block.get('is_latest_expected_label') or _overseas_latest_label(expected)}"
+    )
+    lines.append(f"- 时点/滞后说明：{block.get('lag_note') or '—'}")
+    if block.get("status") == "degraded":
+        detail = block.get("error") or block.get("lag_note") or "缺失/不可用"
+        lines.append(
+            f"- 状态：降级（{detail}；缺失/错误只披露，不补采、不换源、"
+            "不阻断核心复盘；缺失行不伪造）"
+        )
+    else:
+        lines.append(
+            "- 状态：ok（非核心海外先行变量，不进 A 股个股/板块隔夜荐股预测打分或排序）"
+        )
+    lines.append("")
+    lines.append(
+        "| 锚点 | 名称 | 交易日 | 收盘 | 涨跌幅% | 昨收 | 开盘 | 最高 | 最低 "
+        "| 成交量(股) | 成交额(万美元) | 收盘时点(UTC) | 取数方式 | 说明 |"
+    )
+    lines.append("|" + "---|" * 14)
+    for row in block.get("rows") or []:
+        code = row.get("instrument_code")
+        if row.get("status") != "ok":
+            fields = [str(code), str(row.get("name") or "—")] + ["—"] * 11 + [
+                str(row.get("note") or "缺失（未落库该锚点，不伪造）")
+            ]
+            lines.append("| " + " | ".join(fields) + " |")
+            continue
+        quote = row.get("quote_time")
+        if quote:
+            quote_text = str(quote)
+        elif row.get("fetch_method") == "daily_k":
+            quote_text = "—（日K回补无时刻）"
+        else:
+            quote_text = "—"
+        fields = [
+            str(code),
+            str(row.get("name") or "—"),
+            str(row.get("trade_date") or "—"),
+            _fmt(row.get("close"), 4),
+            _fmt(row.get("change_percent"), 2),
+            _fmt(row.get("pre_close"), 4),
+            _fmt(row.get("open"), 4),
+            _fmt(row.get("high"), 4),
+            _fmt(row.get("low"), 4),
+            _fmt(row.get("volume"), 0),
+            _fmt(row.get("amount"), 4),
+            quote_text,
+            str(row.get("fetch_method") or "—"),
+            str(row.get("note") or "—"),
+        ]
+        lines.append("| " + " | ".join(fields) + " |")
+    lines.append("")
+    lines.append(
+        "- 说明：实际收盘时点以行内 quote_time 为准（提前收盘日照实存，不硬编码 16:00）；"
+        "daily_k 回补行 pre_close/change_percent/quote_time 恒 NULL、不用相邻不复权收盘硬算；"
+        "指数行 volume/amount 恒 NULL；价格保留美元/点位原始不复权价，"
+        "amount 为万美元（不换算人民币）。"
+    )
+    if block.get("missing_codes"):
+        lines.append(
+            f"- 缺失锚点：{', '.join(block['missing_codes'])}"
+            "（已记 data_gaps，不伪造；不阻断核心复盘）"
+        )
+    lines.append("")
+    return lines
+
+
+def _render_mx_consensus(summary: dict) -> list[str]:
+    block = summary.get("mx_consensus") or {}
+    lines = [
+        "## 附：机构一致预期（排雷 + 一致预期兑现门槛；非核心、非预测因子）",
+        "",
+    ]
+    lines.append(f"- 定位：{block.get('role') or MX_CONSENSUS_ROLE}")
+    lines.append(f"- 声明：{block.get('declaration') or MX_CONSENSUS_DECLARATION}")
+    lines.append(f"- 口径：{block.get('basis') or MX_CONSENSUS_BASIS}")
+    lines.append(f"- 来源：{block.get('source') or MX_SOURCE}")
+    if block.get("status") == "skipped":
+        lines.append(
+            f"- 状态：midday 午市跳过（{block.get('reason') or '仅 close 模式消费'}）；"
+            "非核心、不阻断核心复盘"
+        )
+        lines.append("")
+        return lines
+    ledger = block.get("ledger") or {}
+    if ledger.get("query_error"):
+        ledger_text = (
+            f"query_error status={ledger.get('status')} "
+            f"error={ledger.get('error')}（台账 detail 缺失只披露）"
+        )
+    else:
+        ledger_text = (
+            f"status={ledger.get('status')} source={ledger.get('source')} "
+            f"rows={ledger.get('rows')} error_kind={ledger.get('error_kind')}"
+            if ledger
+            else "无台账行（未采集/台账启用前）"
+        )
+    lines.append(f"- 采集台账（consensus_forecast）：{ledger_text}")
+    age_max = block.get("fetched_at_age_days_max")
+    age_min = block.get("fetched_at_age_days_min")
+    lines.append(
+        f"- 池日期 pool_date：{block.get('pool_date') or '—'}；"
+        f"回退 pool_fallback={block.get('pool_fallback')}；"
+        f"样本数：{block.get('sample_stocks', 0)} 只 / "
+        f"{block.get('sample_rows', 0)} 行；"
+        f"TTL={block.get('ttl_days', MX_CONSENSUS_TTL_DAYS)} 自然日"
+    )
+    deferred = block.get("deferred_codes")
+    lines.append(
+        f"- 顺延 deferred_codes：{deferred if deferred is not None else '—'}"
+        "（台账 detail 只记计数，逐码名单在 CLI 响应）"
+    )
+    lines.append(
+        f"- 披露：partial_error={block.get('partial_error') or '无'}；"
+        f"missing_codes={', '.join(block.get('missing_codes') or []) or '无'}；"
+        f"unexpected_entities="
+        f"{', '.join(block.get('unexpected_entities') or []) or '无'}"
+    )
+    lines.append(
+        f"- fetched_at 年龄：最老 {age_max if age_max is not None else '—'} 天 / "
+        f"最新 {age_min if age_min is not None else '—'} 天；"
+        f"TTL 过期={block.get('ttl_expired')}（过期行 "
+        f"{block.get('ttl_expired_row_count', 0)}，代码："
+        f"{', '.join(block.get('ttl_expired_codes') or []) or '无'}）；"
+        f"as_of_date：{', '.join(block.get('as_of_dates') or []) or '—'}"
+    )
+    if block.get("status") == "degraded":
+        detail = block.get("error") or (
+            "缺失/未采/partial_error/顺延/过期/旧数据（见 data_gaps）"
+        )
+        lines.append(
+            f"- 状态：降级（{detail}；只披露、不补采、不直查 SQL、不阻断核心复盘）"
+        )
+    else:
+        lines.append(
+            "- 状态：ok（非核心增强槽位、非预测因子；"
+            "不作独立买点、不进隔夜预测打分或选股排序）"
+        )
+    rows = block.get("rows") or []
+    if not rows:
+        lines.append("- 无一致预期行（缺失只披露、不伪造、不阻断核心复盘）")
+        lines.append("")
+        return lines
+    lines.append(
+        "| 代码 | 名称 | as_of_date | 预测年度 | 预测净利润(万元) | 同比%(原值) "
+        "| fetched_at | fetched_at 年龄(天) | TTL | query_version |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|---|")
+    for row in rows:
+        age = row.get("fetched_at_age_days")
+        ttl_text = (
+            "过期"
+            if row.get("ttl_expired")
+            else ("—" if age is None else "正常")
+        )
+        lines.append(
+            f"| {row.get('stock_code')} | {row.get('stock_name') or '—'} "
+            f"| {row.get('as_of_date') or '—'} "
+            f"| {row.get('target_fiscal_year') or '—'} "
+            f"| {_fmt(row.get('net_profit_forecast_wan'))} "
+            f"| {_fmt(row.get('yoy_pct'))} "
+            f"| {row.get('fetched_at') or '—'} "
+            f"| {age if age is not None else '—'} "
+            f"| {ttl_text} | {row.get('query_version') or '—'} |"
+        )
+    lines.append("")
+    lines.append(
+        "- 边界：一致预期只进「排雷 + 一致预期兑现门槛」（Q4 环比门槛、"
+        "低 PE 陷阱等按 Spec/研究边界表述），非预测因子、非核心增强槽位、"
+        "不作独立买点、不进隔夜预测打分或选股排序；历史 as-of 序列非 PIT、不回填。"
+    )
+    lines.append("")
+    return lines
+
+
+def _render_mx_flow(summary: dict) -> list[str]:
+    block = summary.get("mx_flow") or {}
+    lines = [
+        "## 附：个股主力资金流（辅助交叉证据；非核心、非预测因子）",
+        "",
+    ]
+    lines.append(f"- 定位：{block.get('role') or MX_FLOW_ROLE}")
+    lines.append(f"- 声明：{block.get('declaration') or MX_FLOW_DECLARATION}")
+    lines.append(f"- 口径：{block.get('basis') or MX_FLOW_BASIS}")
+    lines.append(f"- 来源：{block.get('source') or MX_SOURCE}")
+    if block.get("status") == "skipped":
+        lines.append(
+            f"- 状态：midday 午市跳过（{block.get('reason') or '仅 close 模式消费'}）；"
+            "非核心、不阻断核心复盘"
+        )
+        lines.append("")
+        return lines
+    ledger = block.get("ledger") or {}
+    if ledger.get("query_error"):
+        ledger_text = (
+            f"query_error status={ledger.get('status')} "
+            f"error={ledger.get('error')}（台账 detail 缺失只披露）"
+        )
+    else:
+        ledger_text = (
+            f"status={ledger.get('status')} source={ledger.get('source')} "
+            f"rows={ledger.get('rows')} error_kind={ledger.get('error_kind')}"
+            if ledger
+            else "无台账行（未采集/台账启用前）"
+        )
+    lines.append(f"- 采集台账（stock_fund_flow）：{ledger_text}")
+    lines.append(
+        f"- 池日期 pool_date：{block.get('pool_date') or '—'}；"
+        f"pool_size={block.get('pool_size') if block.get('pool_size') is not None else '—'}；"
+        f"trigger_count="
+        f"{block.get('trigger_count') if block.get('trigger_count') is not None else '—'}；"
+        f"样本数：{block.get('sample_stocks', 0)} 只 / "
+        f"{block.get('sample_rows', 0)} 行"
+    )
+    lines.append(
+        f"- TTL：{block.get('ttl_days') if block.get('ttl_days') is not None else '—'}"
+        f"（{block.get('ttl_note') or 'ADR 0037 未定义资金流 TTL'}）"
+    )
+    deferred = block.get("deferred_codes")
+    lines.append(
+        f"- 顺延 deferred_codes：{deferred if deferred is not None else '—'}"
+        f"（{block.get('deferred_note') or 'ADR 0037 资金流不截断、无每日顺延'}）"
+    )
+    lines.append(
+        f"- 披露：partial_error={block.get('partial_error') or '无'}；"
+        f"missing_codes={', '.join(block.get('missing_codes') or []) or '无'}；"
+        f"unexpected_entities="
+        f"{', '.join(block.get('unexpected_entities') or []) or '无'}"
+    )
+    age_max = block.get("fetched_at_age_days_max")
+    age_min = block.get("fetched_at_age_days_min")
+    lines.append(
+        f"- fetched_at 年龄：最老 {age_max if age_max is not None else '—'} 天 / "
+        f"最新 {age_min if age_min is not None else '—'} 天；"
+        f"旧数据={block.get('fetched_at_stale')}（代码："
+        f"{', '.join(block.get('fetched_at_stale_codes') or []) or '无'}）"
+    )
+    if block.get("status") == "degraded":
+        detail = block.get("error") or (
+            "缺失/未采/partial_error/旧数据（见 data_gaps）"
+        )
+        lines.append(
+            f"- 状态：降级（{detail}；只披露、不补采、不直查 SQL、不阻断核心复盘）"
+        )
+    else:
+        lines.append(
+            "- 状态：ok（非核心增强槽位、非预测因子；只作辅助交叉证据，"
+            "不作独立买点、不进隔夜预测打分或选股排序）"
+        )
+    rows = block.get("rows") or []
+    if not rows:
+        lines.append("- 无个股主力资金流行（缺失只披露、不伪造、不阻断核心复盘）")
+        lines.append("")
+        return lines
+    lines.append(
+        "| 代码 | 名称 | 交易日 | 主力净流入(万元) | 超大单净流入(万元) | reason "
+        "| as_of_ts | fetched_at | fetched_at 年龄(天) | 旧数据 |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|---|")
+    for row in rows:
+        age = row.get("fetched_at_age_days")
+        lines.append(
+            f"| {row.get('stock_code')} | {row.get('stock_name') or '—'} "
+            f"| {row.get('trade_date') or '—'} "
+            f"| {_fmt(row.get('main_net_inflow_wan'))} "
+            f"| {_fmt(row.get('super_large_net_inflow_wan'))} "
+            f"| {row.get('reason') or '—'} "
+            f"| {row.get('as_of_ts') or '—'} "
+            f"| {row.get('fetched_at') or '—'} "
+            f"| {age if age is not None else '—'} "
+            f"| {'是' if row.get('stale') else '否'} |"
+        )
+    lines.append("")
+    lines.append(
+        "- 边界：个股主力资金流只作辅助交叉证据，非预测因子、非核心增强槽位、"
+        "不作独立买点、不进隔夜预测打分或选股排序；不是板块/概念资金流；"
+        "只落当日截面、不开放历史回填/p4。"
+    )
+    lines.append("")
+    return lines
+
+
 def render_markdown(summary: dict) -> str:
     lines: list[str] = []
     day = summary["trade_date"]
@@ -3112,25 +6130,78 @@ def render_markdown(summary: dict) -> str:
                 f"| {history.get('history_rows', 0)} |"
             )
     snapshot = summary["snapshot"]
-    breadth = ((snapshot.get("aggregates") or {}).get("breadth") or {}).get("total") or {}
-    lines.append("")
-    lines.append(
-        f"- 涨跌家数（全市场）：上涨 {breadth.get('up', '—')} / 下跌 {breadth.get('down', '—')} "
-        f"/ 平盘 {breadth.get('flat', '—')} / 无价 {breadth.get('no_price', '—')}"
-    )
-    lines.append(
-        f"- 两市成交额（万元）：{_fmt((((snapshot.get('aggregates') or {}).get('amount') or {}).get('total_amount')))}"
-        f"，前一日 {snapshot.get('prev_trade_date') or '—'}，环比 {_fmt(snapshot.get('amount_chg_pct'))}%"
-    )
-    lines.append("")
+    if summary.get("mode") == "close":
+        daily = summary.get("market_daily") or {}
+        cross = daily.get("snapshot_cross") or (snapshot.get("cross") or {})
+        lines.append("")
+        lines.append(
+            f"- 涨跌家数（主口径：stock_daily_qfq 全市场，剔北交所）：上涨 {daily.get('up', '—')} "
+            f"/ 下跌 {daily.get('down', '—')} / 平盘 {daily.get('flat', '—')} "
+            f"/ 无涨跌幅 {daily.get('no_change', '—')}（样本 {daily.get('total_rows', '—')} 行）"
+        )
+        lines.append(
+            f"- 等权收益（主口径）：{_fmt(_as_float(daily.get('equal_weight_return_pct')))}%"
+        )
+        lines.append(
+            f"- 成交额（主口径，万元）：{_fmt(_as_float(daily.get('amount_total')))} 万元"
+            f"（{_fmt_wan_to_yi(daily.get('amount_total'))} 亿元），"
+            f"前一日 {daily.get('prev_trade_date') or '—'}，环比 {_fmt(daily.get('amount_chg_pct'))}%"
+        )
+        if cross.get("available"):
+            diff = cross.get("count_diff_vs_daily") or {}
+            lines.append(
+                f"- 交叉披露（market_snapshot 快照口径，仅并列不混算）：上涨 {cross.get('up', '—')} "
+                f"/ 下跌 {cross.get('down', '—')} / 平盘 {cross.get('flat', '—')} "
+                f"/ 无价 {cross.get('no_price', '—')}；两口径家数差：上涨 {diff.get('up', '—')} "
+                f"/ 下跌 {diff.get('down', '—')} / 平盘 {diff.get('flat', '—')}"
+            )
+        else:
+            lines.append(
+                f"- 交叉披露（market_snapshot 快照口径）：缺失（{cross.get('note') or '仅记 data_gaps'}）"
+            )
+        dd = summary.get("drawdown_indicators") or {}
+        lines.append("")
+        lines.append("### 断档指标")
+        lines.append("")
+        down = dd.get("consecutive_down_days") or {}
+        lines.append(
+            f"- 上证连续下跌天数：{down.get('value', '—')} 个交易日（index_daily 上证收盘连跌）"
+        )
+        two = dd.get("two_day_drop") or {}
+        lines.append(
+            f"- 两日累计跌幅：指数（上证 close/close_{{T-2}}−1，基准 "
+            f"{two.get('index_base_trade_date') or '—'}）{_fmt(two.get('index_pct'))}%；"
+            f"日线聚合等权收益两日累计 {_fmt(two.get('breadth_pct'))}%（分列不混）"
+        )
+        amount = dd.get("amount_vs_normal") or {}
+        lines.append(
+            f"- 成交额相对常态：当日 {_fmt(amount.get('today_amount_total'))} 万元 ÷ 前 5 日均额 "
+            f"{_fmt(amount.get('prev5_mean_amount'))} 万元 − 1 = {_fmt(amount.get('pct_vs_mean'))}%"
+            f"（前 5 日中位数 {_fmt(amount.get('prev5_median_amount'))} 万元，对照倍数 "
+            f"{_fmt(amount.get('ratio_vs_median'))}）；缺任一日 null"
+        )
+    else:
+        breadth = (
+            ((snapshot.get("aggregates") or {}).get("breadth") or {}).get("total")
+            or {}
+        )
+        lines.append("")
+        lines.append(
+            f"- 涨跌家数（全市场）：上涨 {breadth.get('up', '—')} / 下跌 {breadth.get('down', '—')} "
+            f"/ 平盘 {breadth.get('flat', '—')} / 无价 {breadth.get('no_price', '—')}"
+        )
+        lines.append(
+            f"- 两市成交额（万元）：{_fmt((((snapshot.get('aggregates') or {}).get('amount') or {}).get('total_amount')))}"
+            f"，前一日 {snapshot.get('prev_trade_date') or '—'}，环比 {_fmt(snapshot.get('amount_chg_pct'))}%"
+        )
 
     lines.append("## 二、板块轮动（申万官网 industry_l1/l2）")
     lines.append("")
     boards = summary["boards"]
     lines.append(f"- 窗口交易日：{', '.join(boards['window_days']) or '—'}")
     lines.append("")
-    lines.append("| 板块 | 类型 | 当日涨跌% | 5日% | 10日% | 成交额(万元) |")
-    lines.append("|---|---|---|---|---|---|")
+    lines.append("| 板块 | 类型 | 当日涨跌% | 5日% | 10日% | 成交额(万元) | CLV |")
+    lines.append("|---|---|---|---|---|---|---|")
     for row in sorted(
         boards["rows"],
         key=lambda r: -(float(r.get("change_percent") or 0.0)),
@@ -3138,7 +6209,8 @@ def render_markdown(summary: dict) -> str:
         lines.append(
             f"| {row.get('board_name')} | {row.get('board_type')} "
             f"| {_fmt(row.get('change_percent'))} | {_fmt(row.get('chg5'))} "
-            f"| {_fmt(row.get('chg10'))} | {_fmt(row.get('amount'))} |"
+            f"| {_fmt(row.get('chg10'))} | {_fmt(row.get('amount'))} "
+            f"| {_clv_text(row)} |"
         )
     lines.append("")
     lines.append("")
@@ -3148,8 +6220,35 @@ def render_markdown(summary: dict) -> str:
     lines.append("")
     lines.append(
         "口径（本表）：当日涨跌取申万官网 current；5/10 日列为 chg 管道末点（不同源，"
-        "缺日标「—」）。"
+        "缺日标「—」）；CLV 只作承接证伪，不出买点、不进选股排序。"
     )
+    lines.append("")
+    probe = summary.get("board_crash_probe") or {}
+    lines.append("### 板块放量贴地暴跌探针（申万官方 industry_l2）")
+    lines.append("")
+    lines.append(f"- 阈值：{probe.get('threshold_basis') or '—'}")
+    lines.append(f"- 口径：{probe.get('basis') or '—'}")
+    triggered = probe.get("triggered") or []
+    if triggered:
+        lines.append("| 板块 | 涨跌幅% | 成交额(万元) | 前10日均额(万元) | 倍数 | CLV |")
+        lines.append("|---|---|---|---|---|---|")
+        for item in triggered:
+            lines.append(
+                f"| {item.get('board_name')} | {_fmt(item.get('change_percent'))} "
+                f"| {_fmt(item.get('amount'))} | {_fmt(item.get('prev10_avg_amount'))} "
+                f"| {_fmt(item.get('amount_ratio'))} | {_fmt(item.get('clv'), 4)} |"
+            )
+    else:
+        lines.append("- 命中：无")
+    excluded = probe.get("excluded_one_word") or []
+    if excluded:
+        lines.append(
+            "- 一字排除（high==low，不触发仅旁注）："
+            + "、".join(
+                f"{item.get('board_name')}（{_fmt(item.get('change_percent'))}%）"
+                for item in excluded
+            )
+        )
     lines.append("")
     lines.extend(_render_board_rotation(summary))
     lines.append("## 三、涨停/连板（三池 zt/dt/zb）")
@@ -3173,9 +6272,9 @@ def render_markdown(summary: dict) -> str:
     lines.append("## 四、成交额前 75")
     lines.append("")
     lines.append(
-        "| 代码 | 名称 | 成交额(万元) | 涨跌幅% | 一级行业 | 二级行业 | 生效日 | 所属指数 | 20日相关 | 额环比% | 量价 | 异常放量 |"
+        "| 代码 | 名称 | 成交额(万元) | 涨跌幅% | 一级行业 | 二级行业 | 生效日 | 所属指数 | 20日相关 | 额环比% | 量价 | 异常放量 | CLV |"
     )
-    lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|")
+    lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for row in summary["top75"]:
         industry = row.get("industry") or {}
         benchmark = row.get("benchmark")
@@ -3186,8 +6285,14 @@ def render_markdown(summary: dict) -> str:
             f"| {row.get('industry_effective_date') or '—'} "
             f"| {index_labels.get(benchmark, benchmark) or '—'} "
             f"| {_fmt(row.get('corr_20'), 4)} | {_fmt(row.get('amount_chg'))} "
-            f"| {row.get('vol_price') or '—'} | {'是' if row.get('abnormal_amount') else '否'} |"
+            f"| {row.get('vol_price') or '—'} | {'是' if row.get('abnormal_amount') else '否'} "
+            f"| {_clv_text(row)} |"
         )
+    lines.append("")
+    lines.append(
+        "- 前 75 来源：query_amount_rank（stock_daily_qfq 当日 amount 降序）；"
+        "CLV 只作承接证伪，CLV ≤ 0.1 不作买点、不进选股排序。"
+    )
     lines.append("")
     lines.extend(_render_top75_52w(summary))
 
@@ -3227,6 +6332,12 @@ def render_markdown(summary: dict) -> str:
 
     lines.extend(_render_technical(summary))
     lines.extend(_render_board_rs_appendix(summary))
+    lines.extend(_render_weekly_labels(summary))
+    lines.extend(_render_financials_section(summary))
+    lines.extend(_render_overseas_anchors(summary))
+    lines.extend(_render_mx_consensus(summary))
+    lines.extend(_render_mx_flow(summary))
+    lines.extend(_render_minute60(summary))
     lines.append("## 数据缺口")
     lines.append("")
     if summary["data_gaps"]:
@@ -3246,6 +6357,208 @@ def render_markdown(summary: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _bias10_level(pct: float | None) -> str | None:
+    """bias10 仅作乖离风控阈值（严格 >，ADR 0035 §5）。"""
+    if pct is None:
+        return None
+    if pct > WEEKLY_BIAS_HIGH_RISK_PCT:
+        return "高危（>30%）"
+    if pct > WEEKLY_BIAS_NO_CHASE_PCT:
+        return "禁追买（>20%）"
+    if pct > WEEKLY_BIAS_WARN_PCT:
+        return "警戒（>15%）"
+    return "正常"
+
+
+def _weekly_empty_labels(status: str) -> dict:
+    return {
+        "status": status,
+        "week_trade_date": None,
+        "iso_year": None,
+        "iso_week": None,
+        "close": None,
+        "ma20": None,
+        "dist20": None,
+        "dist20_pct": None,
+        "ma10": None,
+        "bias10": None,
+        "bias10_pct": None,
+        "bias10_level": None,
+        "ma10_4w_ago": None,
+        "ret4": None,
+        "ret4_pct": None,
+        "ret4_pct_rank": None,
+        "ret4_history_samples": 0,
+        "w_bull": None,
+        "missing_weeks": [],
+    }
+
+
+def _weekly_mean(values: list[float | None]) -> float | None:
+    """窗口均值：任一缺失即 None（缺周不插值、不以相邻周补造）。"""
+    if not values or any(value is None for value in values):
+        return None
+    nums = [float(value) for value in values if value is not None]
+    return sum(nums) / len(nums)
+
+
+def _weekly_labels_from_canonical(
+    canonical: list[dict], close_by_iso: dict[tuple[int, int], float]
+) -> dict:
+    """按规范周末日轴计算周线四项标签（ADR 0035 §5）。
+
+    - `dist20 = close / MA20周 − 1`（分层主口径）
+    - `bias10 = close / MA10周 − 1`（仅乖离风控阈值）
+    - `ret4` = 近 4 周涨幅（close/4 周前 close − 1）及自身历史分位
+    - `w_bull` = close > MA10周 且 MA10周相对 4 周前上行
+    仅消费规范周轴；缺周不插值（窗口内有缺周时该 MA 及依赖标签留 null）。
+    """
+    out = _weekly_empty_labels("no_canonical_weeks")
+    if not canonical:
+        return out
+    weeks = sorted(
+        canonical,
+        key=lambda item: (
+            int(item["iso_year"]),
+            int(item["iso_week"]),
+            str(item["trade_date"]),
+        ),
+    )
+    last = weeks[-1]
+    last_key = (int(last["iso_year"]), int(last["iso_week"]))
+    out["week_trade_date"] = str(last["trade_date"])
+    out["iso_year"] = last_key[0]
+    out["iso_week"] = last_key[1]
+    keys = [(int(item["iso_year"]), int(item["iso_week"])) for item in weeks]
+    present: list[float | None] = [close_by_iso.get(key) for key in keys]
+    recent_start = max(0, len(weeks) - WEEKLY_MA_LONG)
+    out["missing_weeks"] = [
+        str(weeks[idx]["trade_date"])
+        for idx in range(recent_start, len(weeks))
+        if present[idx] is None
+    ]
+    history: list[float] = []
+    for idx in range(WEEKLY_RET_WEEKS, len(present)):
+        prior = present[idx - WEEKLY_RET_WEEKS]
+        current = present[idx]
+        if prior is None or current is None or prior == 0:
+            continue
+        history.append(current / prior - 1.0)
+    out["ret4_history_samples"] = len(history)
+    if last_key not in close_by_iso or present[-1] is None:
+        out["status"] = "no_latest_week" if len(weeks) else "no_canonical_weeks"
+        return out
+    latest = float(present[-1])
+    out["close"] = round(latest, 6)
+    ma20 = (
+        _weekly_mean(present[-WEEKLY_MA_LONG:])
+        if len(present) >= WEEKLY_MA_LONG
+        else None
+    )
+    if ma20 is not None and ma20 > 0:
+        dist20 = latest / ma20 - 1.0
+        out["ma20"] = round(ma20, 6)
+        out["dist20"] = round(dist20, 6)
+        out["dist20_pct"] = round(dist20 * 100, 4)
+    ma10 = (
+        _weekly_mean(present[-WEEKLY_MA_SHORT:])
+        if len(present) >= WEEKLY_MA_SHORT
+        else None
+    )
+    if ma10 is not None and ma10 > 0:
+        bias10 = latest / ma10 - 1.0
+        bias10_pct = round(bias10 * 100, 4)
+        out["ma10"] = round(ma10, 6)
+        out["bias10"] = round(bias10, 6)
+        out["bias10_pct"] = bias10_pct
+        out["bias10_level"] = _bias10_level(bias10_pct)
+    ma10_prev: float | None = None
+    if len(present) >= WEEKLY_MA_SHORT + WEEKLY_MA_SLOPE_WEEKS:
+        ma10_prev = _weekly_mean(
+            present[
+                -(WEEKLY_MA_SHORT + WEEKLY_MA_SLOPE_WEEKS):
+                -WEEKLY_MA_SLOPE_WEEKS
+            ]
+        )
+        if ma10_prev is not None:
+            out["ma10_4w_ago"] = round(ma10_prev, 6)
+    if ma10 is not None and ma10_prev is not None:
+        out["w_bull"] = bool(latest > ma10 and ma10 > ma10_prev)
+    if len(present) >= WEEKLY_RET_WEEKS + 1:
+        base = present[-1 - WEEKLY_RET_WEEKS]
+        if base is not None and base != 0:
+            ret4 = latest / base - 1.0
+            out["ret4"] = round(ret4, 6)
+            out["ret4_pct"] = round(ret4 * 100, 4)
+            if history:
+                out["ret4_pct_rank"] = round(
+                    sum(1 for value in history if value <= ret4)
+                    / len(history)
+                    * 100,
+                    4,
+                )
+    if any(
+        out[field] is not None
+        for field in ("dist20", "bias10", "ret4", "w_bull")
+    ):
+        out["status"] = "ok"
+    else:
+        out["status"] = "insufficient_history"
+    return out
+
+
+def _latest_period_row(rows: list[dict]) -> dict | None:
+    if not rows:
+        return None
+    return max(rows, key=lambda item: str(item.get("report_period") or ""))
+
+
+def _fin_selected_row(row: dict, *, quarterly: bool = False) -> dict:
+    """财报单行摘要：字段原值照搬（万元，不换算、不补零）。"""
+    out = {
+        "report_period": row.get("report_period"),
+        "report_type": row.get("report_type"),
+        "fiscal_period": row.get("fiscal_period"),
+        "basis": row.get("basis"),
+        "operating_income": row.get("operating_income"),
+        "operating_costs": row.get("operating_costs"),
+        "research_and_development_expenses": row.get(
+            "research_and_development_expenses"
+        ),
+        "net_profit": row.get("net_profit"),
+        "parent_holder_net_profit": row.get("parent_holder_net_profit"),
+        "basic_eps": row.get("basic_eps"),
+    }
+    if quarterly:
+        out["fiscal_quarter"] = row.get("fiscal_quarter")
+    if row.get("missing_report_periods") is not None:
+        out["missing_report_periods"] = list(
+            row.get("missing_report_periods") or []
+        )
+    return out
+
+
+def _financial_entry_base(code: str, name: Any, status: str) -> dict:
+    return {
+        "stock_code": code,
+        "stock_name": name,
+        "status": status,
+        "role": FINANCIALS_DECLARATION,
+        "amount_unit": FINANCIALS_AMOUNT_UNIT,
+        "as_of_date": None,
+        "bank_excluded": None,
+        "gross_margin_pct": None,
+        "rd_intensity_pct": None,
+        "margin_basis_period": None,
+        "margin_note": None,
+        "annual": None,
+        "quarterly": None,
+        "deduped_report_periods": [],
+        "risk_flags": [],
+        "data_gaps": [],
+    }
+
+
 def _as_float(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
@@ -3255,6 +6568,272 @@ def _as_float(value: Any) -> float | None:
         return float(str(value))
     except ValueError:
         return None
+
+def _minute60_rows_by_day(rows: list[dict]) -> dict[str, list[dict]]:
+    by_day: dict[str, list[dict]] = {}
+    for row in rows:
+        day = str(row.get("trade_date") or "")
+        if day:
+            by_day.setdefault(day, []).append(row)
+    return by_day
+
+
+def _minute60_valid_bars(by_day: dict[str, list[dict]], day: str) -> list[dict] | None:
+    bars = sorted(
+        by_day.get(day) or [], key=lambda row: str(row.get("bar_time") or "")
+    )
+    if len(bars) != 4:
+        return None
+    suffixes = []
+    for bar in bars:
+        bar_time = str(bar.get("bar_time") or "")
+        if len(bar_time) != 17 or not bar_time.isdigit():
+            return None
+        if bar_time[:8] != day:
+            return None
+        suffixes.append(bar_time[8:])
+    if set(suffixes) != set(MINUTE60_BAR_SUFFIXES):
+        return None
+    for bar in bars:
+        for field in ("open", "high", "low", "close"):
+            if _as_float(bar.get(field)) is None:
+                return None
+    return bars
+
+
+def _minute60_tail_ratio(bars: list[dict] | None) -> float | None:
+    if bars is None:
+        return None
+    volumes = [_as_float(bar.get("volume")) for bar in bars]
+    if any(v is None for v in volumes):
+        return None
+    total = sum(v for v in volumes if v is not None)
+    if total <= 0:
+        return None
+    return volumes[-1] / total
+
+
+def _minute60_metrics(
+    by_day: dict[str, list[dict]],
+    target: str,
+    daily_row: dict | None,
+    prior_days: list[str],
+) -> dict | None:
+    bars = _minute60_valid_bars(by_day, target)
+    if bars is None:
+        return None
+    opens = [_as_float(bar.get("open")) for bar in bars]
+    closes = [_as_float(bar.get("close")) for bar in bars]
+    if any(v is None for v in opens + closes) or opens[0] <= 0:
+        return None
+    tail_ratio = _minute60_tail_ratio(bars)
+    clv, clv_label = (None, None)
+    if daily_row is not None:
+        clv, clv_label = _clv_values(
+            daily_row.get("close"),
+            daily_row.get("high"),
+            daily_row.get("low"),
+        )
+    tail_mean = None
+    tail_vs_20d = None
+    if len(prior_days) >= MINUTE60_PRIOR_TRADING_DAYS:
+        prior_ratios = []
+        for day in prior_days[-MINUTE60_PRIOR_TRADING_DAYS:]:
+            ratio = _minute60_tail_ratio(_minute60_valid_bars(by_day, day))
+            if ratio is None:
+                prior_ratios = []
+                break
+            prior_ratios.append(ratio)
+        if len(prior_ratios) == MINUTE60_PRIOR_TRADING_DAYS:
+            tail_mean = statistics.mean(prior_ratios)
+            if tail_ratio is not None and tail_mean > 0:
+                tail_vs_20d = tail_ratio / tail_mean
+
+    def _ret(num, den):
+        if num is None or den is None or den == 0:
+            return None
+        return round(num / den - 1.0, 8)
+
+    return {
+        "first_hour_return": _ret(closes[0], opens[0]),
+        "return_1030_1130": _ret(closes[1], closes[0]),
+        "return_1130_1400": _ret(closes[2], closes[1]),
+        "return_1400_1500": _ret(closes[3], closes[2]),
+        "tail_volume_ratio": round(tail_ratio, 8) if tail_ratio is not None else None,
+        "tail_volume_ratio_20d_mean": (
+            round(tail_mean, 8) if tail_mean is not None else None
+        ),
+        "tail_volume_ratio_vs_20d": (
+            round(tail_vs_20d, 8) if tail_vs_20d is not None else None
+        ),
+        "close_clv": clv,
+        "close_clv_label": clv_label,
+    }
+
+
+def _minute60_pct(value: Any) -> str:
+    number = _as_float(value)
+    if number is None:
+        return "—"
+    return _fmt_signed(number * 100.0, 2) + "%"
+
+
+def _minute60_ratio(value: Any) -> str:
+    number = _as_float(value)
+    if number is None:
+        return "—"
+    return f"{number:.2f}x"
+
+
+def _render_minute60(summary: dict) -> list[str]:
+    block = summary.get("minute60") or {}
+    lines = ["## 60 分钟线（探索性/描述性，不进选股排序）", ""]
+    if summary.get("mode") != "close" or block.get("status") == "skipped":
+        lines.append(
+            f"- 状态：midday 午市跳过（{block.get('reason') or '仅 close 模式消费'}）"
+        )
+        lines.append("")
+        return lines
+    if not block:
+        lines.append("- 状态：未产出 60m 台账")
+        lines.append("")
+        return lines
+    lines.append(
+        f"- 台账：status={block.get('status')} scope={block.get('scope')} "
+        f"ready={block.get('ready')} covered_symbols={block.get('covered_symbols')} "
+        f"missing_symbols={block.get('missing_symbols')} "
+        f"suspended_exempt={block.get('suspended_exempt')} "
+        f"gap_tags={','.join(block.get('gap_tags') or []) or '无'}"
+    )
+    lines.append(
+        "- 口径：60m 数字仅描述性/探索性（口径未验证）；未就绪层按层降级并回落日线 CLV；"
+        "不得用尾盘/单根 60m 预测次日涨跌，不作买点；收盘 CLV 取自日线、不由 60m 反推；"
+        "下影线=承接已被证伪。"
+    )
+    layers = block.get("layers") or {}
+    index_layer = layers.get("index") or {}
+    if index_layer:
+        lines.append("")
+        lines.append(
+            f"### 指数层（ready={index_layer.get('ready')}，"
+            f"covered={index_layer.get('covered_symbols')}/9）"
+        )
+        if not index_layer.get("ready"):
+            lines.append(
+                "- 未就绪：本层降级；指数段沿用日线 CLV，不以未就绪 60m 补齐或冒充。"
+            )
+        rows = index_layer.get("indices") or []
+        if rows:
+            lines.append(
+                "| 指数 | 就绪 | 首小时 | 10:30–11:30 | 11:30–14:00 | 14:00–15:00 "
+                "| 尾盘量占比 | 20日量比 | CLV |"
+            )
+            lines.append("|---|---|---|---|---|---|---|---|---|")
+            for item in rows:
+                metrics = item.get("metrics") or {}
+                lines.append(
+                    f"| {_index_name_map(summary).get(item.get('index_code'), item.get('index_code'))} "
+                    f"| {'是' if item.get('ready') else '否'} "
+                    f"| {_minute60_pct(metrics.get('first_hour_return'))} "
+                    f"| {_minute60_pct(metrics.get('return_1030_1130'))} "
+                    f"| {_minute60_pct(metrics.get('return_1130_1400'))} "
+                    f"| {_minute60_pct(metrics.get('return_1400_1500'))} "
+                    f"| {_minute60_pct(metrics.get('tail_volume_ratio'))} "
+                    f"| {_minute60_ratio(metrics.get('tail_volume_ratio_vs_20d'))} "
+                    f"| {_fmt(metrics.get('close_clv'), 4)} |"
+                )
+    market_layer = layers.get("market") or {}
+    if market_layer:
+        lines.append("")
+        lines.append(
+            f"### 全市场个股聚合层（ready={market_layer.get('ready')}，"
+            f"covered={market_layer.get('covered_symbols')} "
+            f"missing={market_layer.get('missing_symbols')} "
+            f"suspended_exempt={market_layer.get('suspended_exempt')} "
+            f"coverage={_fmt(market_layer.get('coverage_ratio'), 4)}）"
+        )
+        if not market_layer.get("ready"):
+            lines.append("- 未就绪：整层降级，不用覆盖子集出「全市场」数字。")
+        metrics = market_layer.get("metrics") or {}
+        if metrics:
+            first = metrics.get("first_hour_return") or {}
+            lines.append(
+                f"- 首小时涨跌均值 {_minute60_pct(first.get('mean'))}"
+                f"（样本 {first.get('sample_count', 0)}）；"
+                f"10:30–11:30 均值 {_minute60_pct((metrics.get('return_1030_1130') or {}).get('mean'))}；"
+                f"11:30–14:00 均值 {_minute60_pct((metrics.get('return_1130_1400') or {}).get('mean'))}；"
+                f"14:00–15:00 均值 {_minute60_pct((metrics.get('return_1400_1500') or {}).get('mean'))}"
+            )
+            tail = metrics.get("tail_volume_ratio") or {}
+            clv = metrics.get("close_clv") or {}
+            lines.append(
+                f"- 尾盘量占比均值 {_minute60_pct(tail.get('mean'))}"
+                f"（20日量比 {_minute60_ratio(tail.get('mean_ratio_vs_20d'))}，"
+                f"样本 {tail.get('vs_20d_sample_count', 0)}）；"
+                f"收盘 CLV 均值 {_fmt(clv.get('mean'), 4)}"
+                f"（一字/缺失 {clv.get('null_count', 0)}）"
+            )
+    top_layer = layers.get("top75") or {}
+    if top_layer:
+        lines.append("")
+        lines.append(
+            f"### 窄池逐股明细层（ready={top_layer.get('ready')}，"
+            f"covered={top_layer.get('covered_symbols')}/"
+            f"{top_layer.get('core_pool_expected')}，"
+            f"missing={top_layer.get('missing_symbols')}）"
+        )
+        if not top_layer.get("ready"):
+            lines.append("- 未就绪：核心池未达 100%，不出逐股明细（不截断/不冒充）。")
+        detail = top_layer.get("detail") or [] if top_layer.get("ready") else []
+        if detail:
+            lines.append(
+                "| 代码 | 首小时 | 10:30–11:30 | 11:30–14:00 | 14:00–15:00 "
+                "| 尾盘量占比 | 20日量比 | CLV |"
+            )
+            lines.append("|---|---|---|---|---|---|---|---|")
+            for row in detail[:20]:
+                metrics = row.get("metrics") or {}
+                lines.append(
+                    f"| {row.get('stock_code')} "
+                    f"| {_minute60_pct(metrics.get('first_hour_return'))} "
+                    f"| {_minute60_pct(metrics.get('return_1030_1130'))} "
+                    f"| {_minute60_pct(metrics.get('return_1130_1400'))} "
+                    f"| {_minute60_pct(metrics.get('return_1400_1500'))} "
+                    f"| {_minute60_pct(metrics.get('tail_volume_ratio'))} "
+                    f"| {_minute60_ratio(metrics.get('tail_volume_ratio_vs_20d'))} "
+                    f"| {_fmt(metrics.get('close_clv'), 4)} |"
+                )
+            if len(detail) > 20:
+                lines.append(f"- 明细共 {len(detail)} 只；正文前 20 只，完整见 summary.json")
+    lines.append("")
+    return lines
+
+
+def _clv_values(
+    close: Any, high: Any, low: Any
+) -> tuple[float | None, str | None]:
+    """收盘位置 CLV = (close − low) / (high − low)（#421 / ADR 0035 §3）。
+
+    `high == low`（一字/无振幅）→ `(None, "一字")`，不以 0 或 1 代替；
+    缺任一值或 high < low → (None, None)。只作承接证伪，`CLV ≤ 0.1` 不作买点、
+    不进选股排序。
+    """
+    c, h, l = _as_float(close), _as_float(high), _as_float(low)
+    if c is None or h is None or l is None:
+        return None, None
+    if h == l:
+        return None, "一字"
+    if h < l:
+        return None, None
+    return round((c - l) / (h - l), 4), None
+
+
+def _amount_pct_change(prev_value: Any, current_value: Any) -> float | None:
+    """成交额环比%（当前/前值 − 1 × 100）；缺值或前值 ≤0 → None。"""
+    prev, current = _as_float(prev_value), _as_float(current_value)
+    if prev is None or current is None or prev <= 0:
+        return None
+    return round((current / prev - 1) * 100, 4)
 
 
 # ---------------------------------------------------------------- CLI

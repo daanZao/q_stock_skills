@@ -42,9 +42,10 @@ from .fuyao_fallback import (
 )
 from .ledger import record_collection, summarize_attempted
 from qstock_core.read_model.repository import select_index_daily
-from qstock_cli.repository import upsert_index_daily
+from qstock_cli.repository import upsert_index_daily, upsert_index_minute60
 from qstock_core.runtime.baostock_lock import baostock_error
 from qstock_core.domain.indices import MAJOR_INDICES
+from qstock_core.domain.index_minute60 import validate_index_minute60_day
 
 log = logging.getLogger(__name__)
 
@@ -319,3 +320,288 @@ def verify_index_coverage(
         "calendar_days": len(calendar),
         "indices": indices,
     }
+
+
+# ---------------------------------------------------------------- 指数 60 分钟线（Spec #431 T11，ADR 0039）
+
+INDEX_MINUTE60_SOURCE_PRIORITY = ("sina", "tencent")
+INDEX_MINUTE60_CIRCUIT_BREAKER_FAILURES = 3
+
+
+def _minute60_reference_map(
+    conn, index_code: str, start: str, end: str
+) -> dict[str, dict]:
+    """读取 index_daily 作为写前对拍参考（只读；缺参考的日期不落行）。"""
+    return {
+        row["trade_date"]: row
+        for row in select_index_daily(conn, index_code, start, end)
+    }
+
+
+def _validate_minute60_candidate(
+    rows: list[dict],
+    daily_by_date: dict[str, dict],
+    source: str,
+) -> tuple[list[dict], dict[str, dict], list[str]]:
+    """按交易日分组校验候选源；任一日失败则整源候选拒收（不跨源拼 bar）。"""
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(str(row["trade_date"]), []).append(row)
+    reports: dict[str, dict] = {}
+    issues: list[str] = []
+    for day in sorted(grouped):
+        report = validate_index_minute60_day(
+            day, grouped[day], daily_by_date.get(day), source=source
+        )
+        reports[day] = report
+        if not report["ok"]:
+            issues.append(f"{day}:{'+'.join(report['issues']) or 'invalid'}")
+    return (rows if rows and not issues else []), reports, issues
+
+
+def fetch_index_minute60(
+    codes: Sequence[str] | str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    adapters: Sequence | None = None,
+    now=None,
+) -> dict:
+    """指数 60 分钟线区间抓取落库（Spec #431 T11，ADR 0039）。
+
+    源优先级 Sina → Tencent（Eastmoney 末选待验证未启用）；逐指数按链尝试，
+    Sina 失败/空/校验不通过时显式回退 Tencent 并把实际 source 写入响应、
+    台账与行；Tencent 无 amount 时允许 NULL 并披露。写前校验以
+    `index_minute60` 与 `index_daily` 对拍；缺日线参考的日期不落行。
+    串行；连续 3 个连接级失败熔断停轮；不重试、不并发、不占 baostock 租约。
+    """
+    tool = "fetch_index_minute60"
+    params = {"codes": codes, "start": start, "end": end}
+    today = today_str(now)
+    try:
+        start_n = normalize_date(start) if start else today
+        end_n = normalize_date(end) if end else today
+    except ValueError as exc:
+        return {"status": "error", "tool": tool, "params": params, "error": str(exc)}
+    if start_n > end_n:
+        return {
+            "status": "error",
+            "tool": tool,
+            "params": params,
+            "error": f"start({start_n}) 晚于 end({end_n})",
+        }
+    window_start = "20260101"
+    if end_n < window_start:
+        return {
+            "status": "error",
+            "tool": tool,
+            "params": params,
+            "error": f"index_minute60 窗口下界为 {window_start}，end({end_n}) 早于窗口",
+        }
+    if start_n < window_start:
+        start_n = window_start
+    selected = _codes_or_default(codes)
+    if not selected:
+        return {"status": "error", "tool": tool, "params": params, "error": "无指数代码"}
+    if adapters is None:
+        from .adapters import default_index_minute60_adapters
+
+        adapters = default_index_minute60_adapters()
+    conn, err = connect()
+    if err:
+        return {"status": "error", "tool": tool, "params": params, "error": err}
+    indices: list[dict] = []
+    requests = 0
+    consecutive_connection_failures = 0
+    aborted = False
+    abort_reason: str | None = None
+    try:
+        for code in selected:
+            if aborted:
+                indices.append(
+                    {
+                        "index_code": code,
+                        "status": "error",
+                        "error": "round_aborted",
+                        "error_kind": "upstream_unreachable",
+                        "attempted_sources": [],
+                    }
+                )
+                continue
+            started = datetime.now(timezone.utc)
+            daily_by_date = _minute60_reference_map(conn, code, start_n, end_n)
+            attempted: list[dict] = []
+            accepted_rows: list[dict] = []
+            accepted_source: str | None = None
+            day_reports: dict[str, dict] = {}
+            only_empty = True
+            for idx, adapter in enumerate(adapters):
+                source_name = str(getattr(adapter, "name", "unknown"))
+                requests += 1
+                try:
+                    raw_rows = adapter.fetch_index_minute60(code, start_n, end_n)
+                except Exception as exc:  # noqa: BLE001 - 逐源失败结构化，不静默
+                    from qstock_core.domain.errors import fetch_failure_kind
+
+                    kind = fetch_failure_kind(exc)
+                    attempted.append(
+                        {
+                            "source": source_name,
+                            "status": "error",
+                            "error": str(exc),
+                            "failure_kind": kind,
+                        }
+                    )
+                    only_empty = False
+                    if kind == "connection":
+                        consecutive_connection_failures += 1
+                        if (
+                            consecutive_connection_failures
+                            >= INDEX_MINUTE60_CIRCUIT_BREAKER_FAILURES
+                        ):
+                            aborted = True
+                            abort_reason = "consecutive_connection_failures"
+                            break
+                    else:
+                        # 已收到响应/配置或校验错误不计入连接级连续失败
+                        consecutive_connection_failures = 0
+                    continue
+                # 收到响应即重置连接连续失败计数
+                consecutive_connection_failures = 0
+                rows = [
+                    row
+                    for row in (raw_rows or [])
+                    if start_n <= str(row.get("trade_date")) <= end_n
+                ]
+                if not rows:
+                    attempted.append(
+                        {"source": source_name, "status": "empty", "rows": 0}
+                    )
+                    continue
+                only_empty = False
+                valid_rows, reports, issues = _validate_minute60_candidate(
+                    rows, daily_by_date, source_name
+                )
+                if not valid_rows:
+                    attempted.append(
+                        {
+                            "source": source_name,
+                            "status": "rejected",
+                            "rows": len(rows),
+                            "issues": issues[:20],
+                            "failure_kind": "validation",
+                        }
+                    )
+                    continue
+                attempted.append(
+                    {
+                        "source": source_name,
+                        "status": "ok",
+                        "rows": len(valid_rows),
+                        "days": len(reports),
+                    }
+                )
+                accepted_rows = valid_rows
+                accepted_source = source_name
+                day_reports = reports
+                break
+            if accepted_rows and accepted_source:
+                n = upsert_index_minute60(conn, code, accepted_rows, accepted_source)
+                amount_missing = any(
+                    report.get("amount_missing") for report in day_reports.values()
+                )
+                fallback = bool(attempted) and accepted_source != attempted[0]["source"]
+                detail = f"index_minute60 {code} {start_n}~{end_n} source={accepted_source}"
+                if fallback:
+                    detail += f" fallback_from={attempted[0]['source']} attempted={attempted}"
+                if amount_missing:
+                    detail += " amount_missing=true"
+                record_collection(
+                    conn,
+                    trade_date=end_n,
+                    section="index_minute60",
+                    status="ok",
+                    source=accepted_source,
+                    rows=n,
+                    detail=detail,
+                    started_at=started,
+                )
+                entry: dict = {
+                    "index_code": code,
+                    "status": "ok",
+                    "rows": n,
+                    "source": accepted_source,
+                    "attempted_sources": attempted,
+                    "days": len(day_reports),
+                }
+                if fallback:
+                    entry["fallback"] = True
+                    entry["fallback_from"] = attempted[0]["source"]
+                if amount_missing:
+                    entry["amount_missing"] = True
+                indices.append(entry)
+                continue
+            # 未接受任何源：全部为空且无错误 → empty；否则 error
+            failure_kinds = [
+                item.get("failure_kind")
+                for item in attempted
+                if item.get("status") in ("error", "rejected")
+            ]
+            is_error = bool(failure_kinds) or not only_empty
+            error_kind = None
+            if is_error:
+                error_kind = (
+                    "upstream_unreachable"
+                    if "connection" in failure_kinds
+                    else "fetch_failed"
+                )
+            status = "error" if is_error else "empty"
+            detail = (
+                f"index_minute60 {code} {start_n}~{end_n} "
+                f"attempted={attempted}"
+            )
+            record_collection(
+                conn,
+                trade_date=end_n,
+                section="index_minute60",
+                status=status,
+                source=None,
+                rows=0,
+                error_kind=error_kind if is_error else "no_data_for_date",
+                detail=detail,
+                started_at=started,
+            )
+            entry = {
+                "index_code": code,
+                "status": status,
+                "rows": 0,
+                "source": None,
+                "attempted_sources": attempted,
+            }
+            if is_error:
+                entry["error_kind"] = error_kind
+                entry["error"] = "指数 60m 全部源失败/未通过校验"
+            else:
+                entry["empty_kind"] = "no_data_for_date"
+            indices.append(entry)
+    finally:
+        conn.close()
+    failed = [item for item in indices if item["status"] == "error"]
+    if not failed:
+        status = "ok"
+    elif len(failed) == len(indices):
+        status = "error"
+    else:
+        status = "partial_error"
+    payload: dict = {
+        "status": status,
+        "tool": tool,
+        "params": params,
+        "range": {"start": start_n, "end": end_n},
+        "indices": indices,
+        "requests": requests,
+        "source_priority": list(INDEX_MINUTE60_SOURCE_PRIORITY),
+    }
+    if aborted:
+        payload["aborted"] = True
+        payload["abort_reason"] = abort_reason
+    return payload

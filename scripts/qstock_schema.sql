@@ -162,6 +162,15 @@ CREATE SEQUENCE public.conclusions_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.conclusions_id_seq OWNED BY public.conclusions.id;
+CREATE TABLE public.consensus_forecast (
+    stock_code text NOT NULL,
+    as_of_date text NOT NULL,
+    target_fiscal_year integer NOT NULL,
+    net_profit_forecast_wan numeric(20,4),
+    yoy_pct numeric(12,4),
+    fetched_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    query_version text NOT NULL
+);
 CREATE TABLE public.hot_pool (
     id bigint NOT NULL,
     snap_date text NOT NULL,
@@ -240,6 +249,19 @@ CREATE SEQUENCE public.index_daily_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.index_daily_id_seq OWNED BY public.index_daily.id;
+CREATE TABLE public.index_minute60 (
+    index_code text NOT NULL,
+    trade_date text NOT NULL,
+    bar_time text NOT NULL,
+    open double precision,
+    high double precision,
+    low double precision,
+    close double precision,
+    volume bigint,
+    amount double precision,
+    source text NOT NULL,
+    updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
 CREATE TABLE public.ipo_calendar (
     id bigint NOT NULL,
     market text NOT NULL,
@@ -479,6 +501,26 @@ CREATE SEQUENCE public.news_items_id_seq
     NO MAXVALUE
     CACHE 1;
 ALTER SEQUENCE public.news_items_id_seq OWNED BY public.news_items.id;
+CREATE TABLE public.overseas_daily (
+    instrument_code text NOT NULL,
+    asset_type text NOT NULL,
+    trade_date text NOT NULL,
+    open numeric(18,6),
+    high numeric(18,6),
+    low numeric(18,6),
+    close numeric(18,6),
+    pre_close numeric(18,6),
+    change_percent numeric(12,4),
+    volume bigint,
+    amount numeric(24,4),
+    quote_time timestamp with time zone,
+    source text DEFAULT 'sina'::text NOT NULL,
+    fetch_method text NOT NULL,
+    fetched_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT overseas_daily_asset_type CHECK ((asset_type = ANY (ARRAY['index'::text, 'etf'::text, 'stock'::text]))),
+    CONSTRAINT overseas_daily_daily_k_null CHECK (((fetch_method = 'quote'::text) OR ((pre_close IS NULL) AND (change_percent IS NULL) AND (quote_time IS NULL)))),
+    CONSTRAINT overseas_daily_fetch_method CHECK ((fetch_method = ANY (ARRAY['quote'::text, 'daily_k'::text])))
+);
 CREATE TABLE public.qfq_backfill_commit (
     run_id text NOT NULL,
     stock_code text NOT NULL,
@@ -536,6 +578,15 @@ CREATE TABLE public.stock_daily_raw (
     tradestatus smallint,
     source text NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+CREATE TABLE public.stock_fund_flow (
+    trade_date text NOT NULL,
+    stock_code text NOT NULL,
+    main_net_inflow_wan numeric(20,4),
+    super_large_net_inflow_wan numeric(20,4),
+    as_of_ts timestamp with time zone NOT NULL,
+    reason text NOT NULL,
+    fetched_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 CREATE TABLE public.stock_list (
     stock_code text NOT NULL,
@@ -799,6 +850,8 @@ ALTER TABLE ONLY public.conclusions
     ADD CONSTRAINT conclusions_business_key UNIQUE (subject_type, subject_code, trade_date, conclusion_type);
 ALTER TABLE ONLY public.conclusions
     ADD CONSTRAINT conclusions_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.consensus_forecast
+    ADD CONSTRAINT consensus_forecast_pkey PRIMARY KEY (stock_code, as_of_date, target_fiscal_year);
 ALTER TABLE ONLY public.hot_pool
     ADD CONSTRAINT hot_pool_date_type_code_key UNIQUE (snap_date, list_type, stock_code);
 ALTER TABLE ONLY public.hot_pool
@@ -811,6 +864,8 @@ ALTER TABLE ONLY public.index_daily
     ADD CONSTRAINT index_daily_code_date_key UNIQUE (index_code, trade_date);
 ALTER TABLE ONLY public.index_daily
     ADD CONSTRAINT index_daily_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.index_minute60
+    ADD CONSTRAINT index_minute60_pkey PRIMARY KEY (index_code, trade_date, bar_time);
 ALTER TABLE ONLY public.ipo_calendar
     ADD CONSTRAINT ipo_calendar_key UNIQUE (market, thscode, subscription_date);
 ALTER TABLE ONLY public.ipo_calendar
@@ -849,12 +904,16 @@ ALTER TABLE ONLY public.news_items
     ADD CONSTRAINT news_items_business_key UNIQUE (news_code, subject_type, subject_code);
 ALTER TABLE ONLY public.news_items
     ADD CONSTRAINT news_items_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.overseas_daily
+    ADD CONSTRAINT overseas_daily_pkey PRIMARY KEY (instrument_code, trade_date);
 ALTER TABLE ONLY public.qfq_backfill_commit
     ADD CONSTRAINT qfq_backfill_commit_pkey PRIMARY KEY (run_id, stock_code, frequency);
 ALTER TABLE ONLY public.stock_daily_qfq
     ADD CONSTRAINT stock_daily_qfq_pkey PRIMARY KEY (stock_code, trade_date);
 ALTER TABLE ONLY public.stock_daily_raw
     ADD CONSTRAINT stock_daily_raw_pkey PRIMARY KEY (stock_code, trade_date);
+ALTER TABLE ONLY public.stock_fund_flow
+    ADD CONSTRAINT stock_fund_flow_pkey PRIMARY KEY (trade_date, stock_code);
 ALTER TABLE ONLY public.stock_list
     ADD CONSTRAINT stock_list_pkey PRIMARY KEY (stock_code);
 ALTER TABLE ONLY public.stock_minute60_qfq
@@ -907,6 +966,7 @@ CREATE INDEX idx_collection_log_status ON public.collection_log USING btree (sta
 CREATE INDEX idx_conclusions_date ON public.conclusions USING btree (trade_date);
 CREATE INDEX idx_conclusions_subject ON public.conclusions USING btree (subject_type, subject_code);
 CREATE INDEX idx_conclusions_type ON public.conclusions USING btree (conclusion_type);
+CREATE INDEX idx_consensus_forecast_asof_code ON public.consensus_forecast USING btree (as_of_date, stock_code);
 CREATE INDEX idx_hot_pool_code ON public.hot_pool USING btree (stock_code);
 CREATE INDEX idx_hot_pool_date ON public.hot_pool USING btree (snap_date);
 CREATE INDEX idx_hot_pool_type ON public.hot_pool USING btree (list_type);
@@ -914,6 +974,7 @@ CREATE INDEX idx_income_statement_code ON public.income_statement USING btree (t
 CREATE INDEX idx_income_statement_period ON public.income_statement USING btree (report_period);
 CREATE INDEX idx_index_daily_code ON public.index_daily USING btree (index_code);
 CREATE INDEX idx_index_daily_date ON public.index_daily USING btree (trade_date);
+CREATE INDEX idx_index_minute60_date ON public.index_minute60 USING btree (trade_date);
 CREATE INDEX idx_ipo_calendar_listing_date ON public.ipo_calendar USING btree (listing_date);
 CREATE INDEX idx_ipo_calendar_subscription_date ON public.ipo_calendar USING btree (subscription_date);
 CREATE INDEX idx_ipo_calendar_ticker ON public.ipo_calendar USING btree (ticker);
@@ -939,9 +1000,11 @@ CREATE INDEX idx_market_snapshot_code ON public.market_snapshot USING btree (sto
 CREATE INDEX idx_market_snapshot_date ON public.market_snapshot USING btree (trade_date);
 CREATE INDEX idx_news_items_publish_time ON public.news_items USING btree (publish_time);
 CREATE INDEX idx_news_items_subject ON public.news_items USING btree (subject_type, subject_code);
+CREATE INDEX idx_overseas_daily_trade_date ON public.overseas_daily USING btree (trade_date);
 CREATE INDEX idx_qfq_backfill_commit_stock ON public.qfq_backfill_commit USING btree (stock_code);
 CREATE INDEX idx_stock_daily_qfq_date ON public.stock_daily_qfq USING btree (trade_date);
 CREATE INDEX idx_stock_daily_raw_date ON public.stock_daily_raw USING btree (trade_date);
+CREATE INDEX idx_stock_fund_flow_date_reason ON public.stock_fund_flow USING btree (trade_date, reason);
 CREATE INDEX idx_stock_minute60_qfq_date ON public.stock_minute60_qfq USING btree (trade_date);
 CREATE INDEX idx_stock_minute60_raw_date ON public.stock_minute60_raw USING btree (trade_date);
 CREATE INDEX idx_stock_notice_date ON public.stock_notice USING btree (notice_date);

@@ -3,6 +3,8 @@
 issue #117（spec #111）：指数快照与指数日线迁移腾讯承载——指数快照走腾讯
 `qt.gtimg.cn` 批量报价（唯一覆盖**量比**字段的源，含科创50），fallback 新浪
 批量报价；指数日线走腾讯 K 线薄封装（收盘后当晚含当日行 T+0，覆盖科创50），
+
+> **指数 60 分钟线（#445/T11，ADR 0039）**：`qstock-scheduler index --frequency 60`（缺省 `--frequency d`）写入 `index_minute60`（9 大指数、不复权、17 位 `bar_time`、`amount` 可空、窗口 `20260101` 起）；支持 `--codes`/`--date`（已收盘目标）/`--start --end`/`--trading-days`，不新增顶层命令。上游顺序 **Sina（首选）→ Tencent（次选）**，逐指数一次抓取校验失败/空/超差才**显式回退**并写 `source`/`fallback_from`/`amount_missing`，不跨源拼 bar；`--verify` 与 `--fallback fuyao` 不适用于 60m。请求串行，Sina 相邻 ≥3.0s、Tencent ≥3.5s，无重试，连续 3 个连接级失败熔断；`close` 非核心 section `index_minute60` 20:30 批运行（20:30 前当日缺记 `no_data_for_date`），`coverage --sections index_minute60` 可选核验。腾讯全量/窗口与 20:30 可得性、东财末选与长期限流/TPS 均为**待验证**（未写成已验证结论）。
 baostock 保留为次晨权威复核。东财口径（akshare 沪深
 重要指数 / index_zh_a_hist）退出指数面。本手册是该能力的固定 CLI 入口说明——
 断档回填、当日行补采、覆盖核验都走同一入口，可重复运行、可挂定时任务；

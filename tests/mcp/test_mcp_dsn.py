@@ -1,4 +1,4 @@
-"""MCP 运行时双 DSN（#239）：MCP 11 个 DB 工具只读 MCP_PG_DSN、不回退 PG_DSN。
+"""MCP 运行时双 DSN（#239）：MCP 18 个 DB 工具只读 MCP_PG_DSN、不回退 PG_DSN。
 核心缺省 `PG_DSN` 的语义归 `tests/core/test_dsn_env.py`（MCP 套件整套在
 `MCP_PG_DSN` 作用域内运行，观察不到"缺省"本身，#243）。
 """
@@ -23,6 +23,32 @@ DB_TOOL_CASES = [
         {"trade_date": "20261218", "limit": 75},
     ),
     (
+        "query_financials",
+        lambda: server.query_financials("600519"),
+        {"stock_code": "600519", "statement": "all", "as_of_date": None, "limit": 8},
+    ),
+    (
+        "query_weekly_qfq",
+        lambda: server.query_weekly_qfq("600519"),
+        {
+            "stock_code": "600519",
+            "start": None,
+            "end": None,
+            "limit": 260,
+            "aggregate": None,
+        },
+    ),
+    (
+        "query_overseas_daily",
+        lambda: server.query_overseas_daily(),
+        {
+            "codes": None,
+            "start_date": None,
+            "end_date": None,
+            "limit": 200,
+        },
+    ),
+    (
         "query_sw_board_daily",
         lambda: server.query_sw_board_daily(),
         {"trade_date": None, "level": 1, "industry_code": None},
@@ -36,6 +62,21 @@ DB_TOOL_CASES = [
             "end": None,
             "limit": 10,
         },
+    ),
+    (
+        "query_consensus_forecast",
+        lambda: server.query_consensus_forecast(),
+        {
+            "stock_code": None,
+            "as_of_date": None,
+            "target_fiscal_year": None,
+            "limit": 200,
+        },
+    ),
+    (
+        "query_stock_fund_flow",
+        lambda: server.query_stock_fund_flow(),
+        {"trade_date": None, "stock_code": None, "limit": 200},
     ),
     (
         "query_snapshot",
@@ -92,6 +133,29 @@ DB_TOOL_CASES = [
             "subject_code": None,
             "trade_date": None,
             "conclusion_type": None,
+        },
+    ),
+    (
+        "query_index_minute60",
+        lambda: server.query_index_minute60("000001"),
+        {
+            "index_code": "000001",
+            "trade_date": None,
+            "start": None,
+            "end": None,
+            "limit": 200,
+        },
+    ),
+    (
+        "query_minute60_qfq",
+        lambda: server.query_minute60_qfq("600519"),
+        {
+            "stock_code": "600519",
+            "aggregate": None,
+            "trade_date": None,
+            "start": None,
+            "end": None,
+            "limit": 200,
         },
     ),
 ]
@@ -207,3 +271,39 @@ def test_sw_industry_class_query_uses_mcp_pg_dsn_scope(monkeypatch):
         "code": "600519",
     }
     assert "MCP_PG_DSN" in out["error"]
+
+
+def test_query_overseas_daily_description_declares_read_only_and_lag_disclosure():
+    tools = asyncio.run(server.mcp.list_tools())
+    tool = next(tool for tool in tools if tool.name == "query_overseas_daily")
+    description = tool.description or ""
+
+    assert "MCP_PG_DSN" in description
+    assert "只读" in description or "纯读" in description
+    assert "不触发上游" in description
+    assert "is_latest_expected" in description
+    assert "lag_note" in description
+    assert "不硬编码猜测" in description
+    assert "昨夜新收盘" in description
+
+
+def test_mx_slot_queries_description_declares_read_only_and_dsn():
+    tools = asyncio.run(server.mcp.list_tools())
+    consensus = next(t for t in tools if t.name == "query_consensus_forecast")
+    flow = next(t for t in tools if t.name == "query_stock_fund_flow")
+
+    consensus_desc = consensus.description or ""
+    assert "MCP_PG_DSN" in consensus_desc
+    assert "只读" in consensus_desc
+    assert "不触发 MX/上游" in consensus_desc
+    assert "最新 `as_of_date`" in consensus_desc
+    assert "count:0" in consensus_desc
+    assert "不除以 100" in consensus_desc
+
+    flow_desc = flow.description or ""
+    assert "MCP_PG_DSN" in flow_desc
+    assert "只读" in flow_desc
+    assert "不触发 MX/上游" in flow_desc
+    assert "最新交易日截面" in flow_desc
+    assert "count:0" in flow_desc
+    assert "new_in,new_in_streak,vol_surge,gain_top5,loss_top5" in flow_desc

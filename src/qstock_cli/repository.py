@@ -21,6 +21,7 @@ from qstock_core.domain.fields import (
     AUCTION_SNAPSHOT_FIELDS,
     BAR_FIELDS,
     BOARD_FIELDS,
+    CONSENSUS_FORECAST_FIELDS,
     FINANCIAL_STATEMENTS,
     HOT_POOL_FIELDS,
     INDEX_FIELDS,
@@ -29,12 +30,15 @@ from qstock_core.domain.fields import (
     LHB_DETAIL_FIELDS,
     LHB_YYB_CAPITAL_FIELDS,
     LHB_YYB_MOST_FIELDS,
+    OVERSEAS_DAILY_FIELDS,
     SNAPSHOT_FIELDS,
+    STOCK_FUND_FLOW_FIELDS,
     STOCK_NOTICE_FIELDS,
     STOCK_NOTICE_POOL_FIELDS,
     ZT_POOL_FIELDS,
 )
 from qstock_core.domain.fields import STRONG_FIELDS
+from qstock_core.domain.overseas import OVERSEAS_ASSET_TYPES
 from qstock_core.utils.dates import add_days
 
 log = logging.getLogger(__name__)
@@ -499,6 +503,61 @@ def upsert_index_daily(conn, index_code: str, rows: list[dict], source: str) -> 
     return len(values)
 
 
+_INDEX_MINUTE60_COLS = (
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "amount",
+)
+_UPSERT_INDEX_MINUTE60_SQL = """
+INSERT INTO index_minute60
+    (index_code, trade_date, bar_time, {cols}, source, updated_at)
+VALUES %s
+ON CONFLICT (index_code, trade_date, bar_time) DO UPDATE SET
+    {updates},
+    source = EXCLUDED.source,
+    updated_at = CURRENT_TIMESTAMP
+""".format(
+    cols=", ".join(_INDEX_MINUTE60_COLS),
+    updates=", ".join(f"{c} = EXCLUDED.{c}" for c in _INDEX_MINUTE60_COLS),
+)
+
+
+def upsert_index_minute60(
+    conn, index_code: str, rows: list[dict], source: str
+) -> int:
+    """按 (index_code, trade_date, bar_time) 幂等 upsert 指数 60m，返回写入行数。
+
+    `source` 由调用方按实际源显式传入（`sina`/`tencent`，ADR 0039）；
+    `amount` 可为 None（Tencent 无 amount 时显式 NULL）。不在此处做校验/提交外事务。
+    """
+    values = [
+        [
+            index_code,
+            row["trade_date"],
+            row["bar_time"],
+            *(row.get(field) for field in _INDEX_MINUTE60_COLS),
+            source,
+        ]
+        for row in rows
+    ]
+    if not values:
+        return 0
+    with conn.cursor() as cur:
+        execute_values(
+            cur,
+            _UPSERT_INDEX_MINUTE60_SQL,
+            values,
+            template="("
+            + ", ".join(["%s"] * (len(_INDEX_MINUTE60_COLS) + 4))
+            + ", CURRENT_TIMESTAMP)",
+        )
+    conn.commit()
+    return len(values)
+
+
 # ---------------------------------------------------------------- 盘面快照（issue #5）
 
 # section → [(表名, 日期列, 业务键(除日期列), 数据列)]；表结构见 sql/003-007。
@@ -574,7 +633,8 @@ def upsert_board_rows(
 
 
 def replace_zt_pool_day(
-    conn, trade_date: str, pool_type: str, rows: list[dict] | None
+    conn, trade_date: str, pool_type: str, rows: list[dict] | None,
+    *, commit: bool = True,
 ) -> int:
     """zt_pool 按 `(trade_date, pool_type)` 整日整池原子替换（ADR 0024 §3，issue #269）。
 
@@ -623,9 +683,11 @@ def replace_zt_pool_day(
                     template="(" + ", ".join(["%s"] * len(cols)) + ")",
                 )
                 written = len(deduped)
-        conn.commit()
+        if commit:
+            conn.commit()
     except Exception:
-        conn.rollback()
+        if commit:
+            conn.rollback()
         raise
     return written
 
@@ -1580,3 +1642,218 @@ def upsert_financial_statement_rows(conn, statement: str, rows: list[dict]) -> i
         conn.rollback()
         raise
     return len(deduped)
+
+
+def upsert_overseas_daily_rows(conn, rows: list[dict]) -> int:
+    """`overseas_daily` 按业务键 `(instrument_code, trade_date)` upsert（issue #436）。
+
+    防降级：已有 `fetch_method='quote'` 的行，后续 `daily_k` 重跑**不得覆盖**（SQL
+    `DO UPDATE ... WHERE NOT (existing.fetch_method='quote' AND excluded.fetch_method='daily_k')`，
+    整行保持原值含 `fetched_at`）；反向 `daily_k → quote` 允许补齐 4 位小数 OHLC 与官方
+    `pre_close`/`change_percent`/`quote_time` 并把 `fetch_method` 升级为 `'quote'`。
+    `quote → quote` 同日重跑覆盖为最新报价。
+
+    校验与口径防御：`instrument_code` 必须在固定 23 只白名单且 `asset_type` 取自白名单；
+    `trade_date` 须为合法 `yyyymmdd`；`fetch_method` 只允许 `quote`/`daily_k`；
+    `daily_k` 行 `pre_close`/`change_percent`/`quote_time` 必须 NULL（否则 ValueError，
+    不落库）；指数行 `volume`/`amount` 强制 NULL；个股/ETF `volume <= 0` / `amount <= 0`
+    或缺失 → NULL（不落 0 冒充）；`source` 缺省 `'sina'`。
+    返回实际插入/更新行数（被防降级跳过的 quote 行不计）。
+    """
+    if not rows:
+        return 0
+    cols = OVERSEAS_DAILY_FIELDS
+    deduped: dict[tuple[str, str], list] = {}
+    for row in rows:
+        code = str(row.get("instrument_code") or "").strip().upper()
+        asset_type = OVERSEAS_ASSET_TYPES.get(code)
+        if asset_type is None:
+            raise ValueError(f"upsert_overseas_daily_rows: 未知海外代码 {code!r}")
+        trade_date = str(row.get("trade_date") or "").strip()
+        if len(trade_date) != 8 or not trade_date.isdigit():
+            raise ValueError(
+                f"upsert_overseas_daily_rows: 非法 trade_date {trade_date!r}"
+            )
+        fetch_method = str(row.get("fetch_method") or "").strip()
+        if fetch_method not in ("quote", "daily_k"):
+            raise ValueError(
+                f"upsert_overseas_daily_rows: 非法 fetch_method {fetch_method!r}"
+            )
+        pre_close = row.get("pre_close")
+        change_percent = row.get("change_percent")
+        quote_time = row.get("quote_time")
+        if fetch_method == "daily_k" and (
+            pre_close is not None
+            or change_percent is not None
+            or quote_time is not None
+        ):
+            raise ValueError(
+                "upsert_overseas_daily_rows: daily_k 行 pre_close/change_percent/"
+                "quote_time 必须为 NULL（禁止相邻收盘硬算）"
+            )
+        if asset_type == "index":
+            volume = None
+            amount = None
+        else:
+            raw_volume = row.get("volume")
+            volume = (
+                int(raw_volume)
+                if raw_volume is not None and raw_volume > 0
+                else None
+            )
+            raw_amount = row.get("amount")
+            amount = (
+                raw_amount
+                if raw_amount is not None and raw_amount > 0
+                else None
+            )
+        source = str(row.get("source") or "sina").strip() or "sina"
+        values = {
+            "instrument_code": code,
+            "asset_type": asset_type,
+            "trade_date": trade_date,
+            "open": row.get("open"),
+            "high": row.get("high"),
+            "low": row.get("low"),
+            "close": row.get("close"),
+            "pre_close": pre_close,
+            "change_percent": change_percent,
+            "volume": volume,
+            "amount": amount,
+            "quote_time": quote_time,
+            "source": source,
+            "fetch_method": fetch_method,
+        }
+        deduped[(code, trade_date)] = [values[field] for field in cols]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_overseas_daily_rows: 丢弃 %d 行业务键重复行（last-wins）", dropped
+        )
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}"
+        for field in cols
+        if field not in ("instrument_code", "trade_date")
+    ) + ", fetched_at = CURRENT_TIMESTAMP"
+    statement = (
+        f"INSERT INTO overseas_daily ({', '.join(cols)}) VALUES %s "
+        "ON CONFLICT (instrument_code, trade_date) DO UPDATE SET "
+        f"{updates} "
+        "WHERE NOT ("
+        "overseas_daily.fetch_method = 'quote' "
+        "AND EXCLUDED.fetch_method = 'daily_k'"
+        ") RETURNING 1"
+    )
+    try:
+        with conn.cursor() as cur:
+            returned = execute_values(
+                cur,
+                statement,
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+                fetch=True,
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return len(returned)
+
+
+def upsert_consensus_forecast_rows(conn, rows: list[dict]) -> int:
+    """机构一致预期按业务键 `(stock_code, as_of_date, target_fiscal_year)` 幂等 upsert（#442）。
+
+    - 同一 `as_of_date` 重采 upsert 覆盖预测值/`query_version` 并刷新 `fetched_at`
+      （`CURRENT_TIMESTAMP`）；不同 `as_of_date` 作为新业务键逐日向前积累，不删旧行
+      （历史 as-of 序列不当 PIT、不回填）。
+    - 同批内业务键重复 last-wins 去重（上游脏数据防御）。
+    - 空行列表不写库返回 0；异常 rollback 并上抛。
+    """
+    if not rows:
+        return 0
+    cols = CONSENSUS_FORECAST_FIELDS
+    deduped: dict[tuple, list] = {}
+    for row in rows:
+        key = (
+            row.get("stock_code"),
+            row.get("as_of_date"),
+            row.get("target_fiscal_year"),
+        )
+        deduped[key] = [row.get(field) for field in cols]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_consensus_forecast_rows: 丢弃 %d 行业务键重复行（last-wins）",
+            dropped,
+        )
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}"
+        for field in cols
+        if field not in ("stock_code", "as_of_date", "target_fiscal_year")
+    )
+    statement = (
+        f"INSERT INTO consensus_forecast ({', '.join(cols)}) VALUES %s "
+        "ON CONFLICT (stock_code, as_of_date, target_fiscal_year) "
+        f"DO UPDATE SET {updates}, fetched_at = CURRENT_TIMESTAMP"
+    )
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            execute_values(
+                cur,
+                statement,
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+            )
+            written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written
+
+
+def upsert_stock_fund_flow_rows(conn, rows: list[dict]) -> int:
+    """个股主力资金流当日截面按业务键 `(trade_date, stock_code)` 幂等 upsert（#442）。
+
+    - 同日重跑覆盖数值/`as_of_ts`/`reason` 并刷新 `fetched_at`；跨日互不覆盖。
+    - 同批内业务键重复 last-wins 去重；空行列表返回 0；异常 rollback 并上抛。
+    """
+    if not rows:
+        return 0
+    cols = STOCK_FUND_FLOW_FIELDS
+    deduped: dict[tuple, list] = {}
+    for row in rows:
+        key = (row.get("trade_date"), row.get("stock_code"))
+        deduped[key] = [row.get(field) for field in cols]
+    dropped = len(rows) - len(deduped)
+    if dropped:
+        log.warning(
+            "upsert_stock_fund_flow_rows: 丢弃 %d 行业务键重复行（last-wins）",
+            dropped,
+        )
+    updates = ", ".join(
+        f"{field} = EXCLUDED.{field}"
+        for field in cols
+        if field not in ("trade_date", "stock_code")
+    )
+    statement = (
+        f"INSERT INTO stock_fund_flow ({', '.join(cols)}) VALUES %s "
+        "ON CONFLICT (trade_date, stock_code) "
+        f"DO UPDATE SET {updates}, fetched_at = CURRENT_TIMESTAMP"
+    )
+    written = 0
+    try:
+        with conn.cursor() as cur:
+            execute_values(
+                cur,
+                statement,
+                list(deduped.values()),
+                template="(" + ", ".join(["%s"] * len(cols)) + ")",
+            )
+            written = len(deduped)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    return written

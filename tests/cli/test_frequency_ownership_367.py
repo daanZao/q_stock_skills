@@ -240,7 +240,7 @@ def test_coverage_frequency_sections_are_opt_in_and_unchanged_defaults():
         "stock_daily", "index_daily", "market_boards", "lhb",
         "zt_pool", "strong_stocks", "sw_board_valuation",
     )
-    assert FREQUENCY_COVERAGE_SECTIONS == ("stock_minute60", "stock_weekly")
+    assert FREQUENCY_COVERAGE_SECTIONS == ("stock_minute60", "stock_weekly", "index_minute60")
     assert ALL_COVERAGE_SECTIONS == COVERAGE_SECTIONS + FREQUENCY_COVERAGE_SECTIONS
     assert minute60_bar_completeness(
         {"20260105": 4, "20260106": 3, "20260107": 5},

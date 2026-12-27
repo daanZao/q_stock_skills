@@ -35,6 +35,42 @@ def _auction_gate_open(monkeypatch):
     monkeypatch.setattr(tools_auction, "is_trading_day", lambda day: True)
 
 
+@pytest.fixture(autouse=True)
+def _stub_mx_sections(monkeypatch):
+    """#442：close 缺省新增 mx_consensus / mx_flow 非核心段；happy-path 测试
+    以空成功 stub 隔离 MX 上游，核心 section 契约断言不变（MX 行为另见
+    tests/cli/test_mx_close_sections.py）。"""
+    from qstock_cli import tools_mx_consensus, tools_mx_flow
+
+    def consensus(**kwargs):
+        return {
+            "status": "ok", "rows": 0, "requests": 0,
+            "pool_date": kwargs.get("trade_date", TODAY), "pool_fallback": False,
+            "empty_kind": "no_due", "deferred_codes": [], "ignored_codes": [],
+            "codes_fetched": [],
+        }
+
+    def flow(**kwargs):
+        return {
+            "status": "ok", "rows": 0, "requests": 0,
+            "pool_date": kwargs.get("trade_date", TODAY),
+            "trigger_count": 0, "trigger_codes": [], "ignored_codes": [],
+            "empty_kind": "no_trigger",
+        }
+
+    monkeypatch.setattr(tools_mx_consensus, "fetch_consensus_forecast", consensus)
+    monkeypatch.setattr(tools_mx_flow, "fetch_stock_fund_flow", flow)
+
+
+class _EmptyIndexMinute60Adapter:
+    """#445：close 默认新增 index_minute60 非核心段；测试注入空适配器保持零网络。"""
+
+    name = "fake"
+
+    def fetch_index_minute60(self, index_code, start, end):
+        return []
+
+
 def _init(pg_test):
     conn = psycopg2.connect(pg_test)
     ensure_schema(conn)
@@ -58,6 +94,7 @@ def _run(capsys, argv, adapters=None):
             ],
             "index_adapters": [FakeInitAdapter("fake_index", index_rows=[])],
             "stock_daily_adapter": FakeStockDailyAdapter(),
+            "index_minute60_adapters": [_EmptyIndexMinute60Adapter()],
         }
     rc = scheduler.main(argv, adapters=adapters, **kwargs)
     out = json.loads(capsys.readouterr().out)
@@ -122,11 +159,14 @@ class TestCloseHappyPath:
         assert out["trade_date"] == TODAY
         assert set(out["sections"]) == {
             "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
-            "strong_stocks", "lhb", "snapshot", "index_daily", "stock_daily"}
-        # ADR 0029 §2 内部顺序：仅 stock_daily 提前；zt_pool 仍先于 strong_stocks
+            "strong_stocks", "lhb", "snapshot", "index_daily", "stock_daily",
+            "index_minute60", "mx_consensus", "mx_flow"}
+        # ADR 0029 §2 内部顺序：仅 stock_daily 提前；zt_pool 仍先于 strong_stocks；
+        # #442 的 mx 两非核心段排在 stock_daily 之后（CLOSE_SECTIONS 末尾）。
         assert list(out["sections"]) == [
             "stock_daily", "indices", "boards", "zt_pool", "auction_snapshot",
             "auction_opportunity", "strong_stocks", "lhb", "snapshot", "index_daily",
+            "index_minute60", "mx_consensus", "mx_flow",
         ]
         assert out["failed_sections"] == []
         assert all(s["status"] == "ok" for s in out["sections"].values())

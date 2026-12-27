@@ -249,6 +249,7 @@ from .tools_snapshot import fetch_market_snapshot
 CLOSE_SECTIONS = (
     "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
     "strong_stocks", "lhb", "snapshot", "index_daily", "stock_daily",
+    "index_minute60", "mx_consensus", "mx_flow",
 )
 
 cli_output = CliOutput()
@@ -305,6 +306,7 @@ def cmd_close(date_arg: str | None,
               fallback: str | None = None,
               snapshot_adapters: Sequence | None = None,
               index_adapters: Sequence | None = None,
+              index_minute60_adapters: Sequence | None = None,
               stock_daily_adapter=None) -> int:
     """收盘后批：ADR 0029 当日全量数据（盘面七段 + snapshot / index_daily / stock_daily）。任一 section 失败 exit 1。
 
@@ -322,6 +324,7 @@ def cmd_close(date_arg: str | None,
         adapters=adapters, lhb_adapters=lhb_adapters, fallback=fallback,
         close_eod=True, snapshot_adapters=snapshot_adapters,
         index_adapters=index_adapters,
+        index_minute60_adapters=index_minute60_adapters,
         stock_daily_adapter=stock_daily_adapter)
     failed = result.get("failed_sections")
     if failed is None:
@@ -1064,12 +1067,14 @@ def cmd_index(
     trading_days: int | None = None,
     index_adapters: Sequence | None = None,
     fallback: str | None = None,
+    frequency: str = "d",
+    index_minute60_adapters: Sequence | None = None,
 ) -> int:
-    """指数日线固定入口（issue #117）：抓取落库 / 覆盖核验。
+    """指数固定入口（issue #117 / Spec #431 T11）：日线抓取、核验与 60m 抓取。
 
-    `--fallback fuyao`＝显式灾备开关（ADR 0026 §5，默认关闭、不进自动链）：
-    主源链（腾讯→baostock）全败且目标区间在近 5 个自然年滚动窗口内时才降级；
-    --verify 为纯读核验，与 --fallback 无关（不触发任何抓取）。
+    `frequency=d`（缺省）：腾讯→baostock 日线链 + `--fallback fuyao`（ADR 0026 §5）；
+    `frequency=60`：Sina→Tencent 60m 链（ADR 0039），不新增顶层命令、不复权；
+    `--verify` 为日线纯读核验（60m 用 `coverage --sections index_minute60`）。
     """
     tool = "index"
     rng, err = _daily_range(date_arg, start_arg, end_arg, trading_days)
@@ -1078,6 +1083,33 @@ def cmd_index(
         return 1
     assert rng is not None
     start, end = rng
+    if frequency not in ("d", "60"):
+        _emit({"status": "error", "job": tool, "error": f"未知 frequency: {frequency}（可选 d/60）"})
+        return 1
+    if frequency == "60":
+        if verify:
+            _emit({
+                "status": "error", "job": tool,
+                "error": "index --frequency 60 不支持 --verify；请用 coverage --sections index_minute60",
+            })
+            return 1
+        if fallback:
+            _emit({
+                "status": "error", "job": tool,
+                "error": "--fallback fuyao 仅适用于 frequency d；60m 源链为 Sina→Tencent（ADR 0039）",
+            })
+            return 1
+        from .tools_index import fetch_index_minute60
+
+        result = fetch_index_minute60(
+            codes=codes_arg, start=start, end=end,
+            adapters=index_minute60_adapters,
+        )
+        _emit({
+            "job": tool, "mode": "fetch", "frequency": "60",
+            "trading_days": trading_days, **result,
+        })
+        return 0 if result.get("status") == "ok" else 1
     if verify:
         from .tools_index import verify_index_coverage
 
@@ -1516,6 +1548,100 @@ def cmd_auction_opportunity(
     return 0 if result.get("status") in ("ok", "planned_absent") else 1
 
 
+def cmd_zt_pool_repair(
+    start_arg: str,
+    end_arg: str,
+    backup_dir: str,
+    *,
+    dry_run: bool = False,
+    restore: bool = False,
+) -> int:
+    """旧源 zt_pool 修复固定入口（issue #435，ADR 0035 §6）。
+
+    修复范围为台账显示非 fuyao / 混源的日期（限定 `--start ~ --end`）；显式
+    repair 入口绕开「每日一次」守卫，逐交易日串行以 fuyao 官方重取三池并
+    逐日事务内整日整池原子替换（补齐 `is_st`/`continue_day_text`），写前逐日
+    逻辑备份（可还原），台账 section `zt_pool` detail 标 `repair`；`--dry-run`
+    只读报受影响日/行数（零请求零写库）；`--restore` 从备份目录还原区间内
+    已备份日期（零上游请求）。重取后仍与日线事实不符的行只披露不改写；
+    不重写历史 `conclusions`。手册见 `docs/zt-pool-repair-cli.md`。
+    """
+    tool = "zt-pool-repair"
+    if not dry_run:
+        if not _ensure_schema_for_write(tool):
+            return 1
+    from qstock_core.runtime.db import connect
+
+    from .tools_ztpool_repair import repair_zt_pool, restore_zt_pool_range
+
+    conn, err = connect()
+    if err:
+        _emit({"status": "error", "job": tool, "error": err})
+        return 1
+    try:
+        if restore:
+            result = restore_zt_pool_range(
+                conn, start_arg, end_arg, backup_dir, dry_run=dry_run
+            )
+            mode = "restore"
+        else:
+            result = repair_zt_pool(
+                conn, start_arg, end_arg, backup_dir, dry_run=dry_run
+            )
+            mode = result.get("mode", "repair")
+    finally:
+        conn.close()
+    _emit({"job": tool, "mode": mode, **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_mx_consensus(codes_arg: str | None = None) -> int:
+    """妙想一致预期窄池固定入口（issue #442 / T8，ADR 0037）。
+
+    仅当日（不开放 `--date` 历史），`--codes` 为窄池子集补采（强制刷新，受每日
+    25 只预算约束；池外代码忽略并披露）。经 `MxClient` + `MxQuota`（`mx-data`
+    计数）落 `consensus_forecast` 与台账 section `consensus_forecast`；
+    模板 `mx-consensus-v1`、每批 ≤5 只、串行批间 >=8 秒、连续 3 连接失败熔断；
+    非预测/非核心槽位。手册见 `docs/mx-forecast-flow-cli.md`。
+    """
+    tool = "mx-consensus"
+    codes = (
+        [part.strip() for part in codes_arg.split(",") if part.strip()]
+        if codes_arg is not None else None
+    )
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_mx_consensus import fetch_consensus_forecast
+
+    result = fetch_consensus_forecast(codes=codes)
+    _emit({"job": tool, "mode": "daily", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
+def cmd_mx_flow(codes_arg: str | None = None) -> int:
+    """妙想个股主力资金流窄池固定入口（issue #442 / T8，ADR 0037）。
+
+    仅当日（不开放 `--date` 历史），触发子集由当日窄池前 75 按三规则并集去重、
+    `stock_code` 升序、每批 ≤5 只不截断；`--codes` 为触发子集内补采子集。
+    经 `MxClient` + `MxQuota`（`mx-data` 计数）落 `stock_fund_flow` 与台账
+    section `stock_fund_flow`；三重时间校验（分钟戳 >=15:00、startDate=当日、
+    trade_date=采集日）、实体白名单只留 .SH/.SZ；非预测/非核心槽位。手册见
+    `docs/mx-forecast-flow-cli.md`。
+    """
+    tool = "mx-flow"
+    codes = (
+        [part.strip() for part in codes_arg.split(",") if part.strip()]
+        if codes_arg is not None else None
+    )
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_mx_flow import fetch_stock_fund_flow
+
+    result = fetch_stock_fund_flow(codes=codes)
+    _emit({"job": tool, "mode": "daily", **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
 def cmd_parity(
     date_arg: str | None = None,
     faces_arg: str | None = None,
@@ -1606,6 +1732,54 @@ def cmd_stock_list(
         conn.close()
 
 
+def cmd_global_close(
+    date_arg: str | None = None,
+    start_arg: str | None = None,
+    end_arg: str | None = None,
+    codes_arg: str | None = None,
+    adapter=None,
+    now=None,
+) -> int:
+    """海外收盘锚点固定入口（issue #436，Spec #431 T5，ADR 0038）。
+
+    独立顶层命令（不塞进 `morning`/`close` 的 section）：唯一源新浪；
+    缺省采当前最近已收盘美股交易日（1 次批量报价 + 逐标的日 K 交叉核对），
+    `--date`/`--start --end` 走日 K 历史回补（只按美股交易日区间过滤，回补行
+    `pre_close`/`change_percent`/`quote_time` 恒 NULL）；`--codes` 只接受固定 23 只
+    白名单子集（非白名单参数校验直接拒，零请求零写）。写路径显式 `ensure_schema`。
+    手册见 `docs/global-close-cli.md`。
+    """
+    tool = "global-close"
+    codes: list[str] | None = None
+    if codes_arg is not None:
+        codes = _parse_codes(codes_arg)
+    try:
+        from .tools_overseas import _resolve_mode, normalize_overseas_codes
+
+        selected = normalize_overseas_codes(codes)
+        _resolve_mode(date_arg, start_arg, end_arg)
+    except ValueError as exc:
+        _emit({
+            "status": "error", "job": tool, "error": str(exc),
+            "error_kind": "invalid_args", "rows": 0,
+        })
+        return 1
+    if not _ensure_schema_for_write(tool):
+        return 1
+    from .tools_overseas import fetch_overseas_daily
+
+    result = fetch_overseas_daily(
+        codes=selected,
+        trade_date=date_arg,
+        start=start_arg,
+        end=end_arg,
+        adapter=adapter,
+        now=now,
+    )
+    _emit({"job": tool, **result})
+    return 0 if result.get("status") == "ok" else 1
+
+
 def _cleanup_cli_lease(context: LeaseContext) -> dict | None:
     if not context.auto_acquired:
         return None
@@ -1636,7 +1810,9 @@ def main(argv: list[str] | None = None,
          lhb_adapters: Sequence[BoardAdapter] | None = None,
          list_adapters: Sequence | None = None,
          qfq_adapters: Sequence | None = None,
-         stock_daily_adapter=None) -> int:
+         stock_daily_adapter=None,
+         index_minute60_adapters: Sequence | None = None,
+         overseas_adapter=None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
     context = LeaseContext.create(
         "cli", "qstock-scheduler " + " ".join(raw_argv)
@@ -1658,6 +1834,8 @@ def main(argv: list[str] | None = None,
                     list_adapters=list_adapters,
                     qfq_adapters=qfq_adapters,
                     stock_daily_adapter=stock_daily_adapter,
+                    index_minute60_adapters=index_minute60_adapters,
+                    overseas_adapter=overseas_adapter,
                 )
             finally:
                 if raw_argv[:1] in (["qfq-backfill"], ["qfq-refresh"]) and any(
@@ -1696,7 +1874,9 @@ def _main(argv: list[str] | None = None,
           lhb_adapters: Sequence[BoardAdapter] | None = None,
           list_adapters: Sequence | None = None,
           qfq_adapters: Sequence | None = None,
-          stock_daily_adapter=None) -> int:
+          stock_daily_adapter=None,
+          index_minute60_adapters: Sequence | None = None,
+          overseas_adapter=None) -> int:
     ap = argparse.ArgumentParser(
         prog="qstock-scheduler",
         description="调度 CLI：定时批采集（直调 tools_* 核心层，不经 MCP）")
@@ -1705,15 +1885,16 @@ def _main(argv: list[str] | None = None,
         "init", help="首次安装与轻量初始化：schema、股票清单、快照和主要指数日线")
     p_close = sub.add_parser(
         "close",
-        help="收盘后批：盘面七 section + snapshot / index_daily / stock_daily"
-             "（ADR 0029）全量当日数据采集并落台账",
+        help="收盘后批：盘面七 section + snapshot / index_daily / stock_daily / index_minute60"
+             "（ADR 0029 / ADR 0039）全量当日数据采集并落台账",
     )
     p_close.add_argument("--date", default=None,
                          help="交易日 yyyymmdd，缺省当日")
     p_close.add_argument(
         "--sections", default=None,
         help="只抓指定段（逗号分隔）：indices,boards,zt_pool,strong_stocks,lhb,"
-             "auction_snapshot,auction_opportunity,snapshot,index_daily,stock_daily；"
+             "auction_snapshot,auction_opportunity,snapshot,index_daily,stock_daily,"
+             "index_minute60,mx_consensus,mx_flow；"
              "缺省 CLOSE_SECTIONS 全部")
     p_close.add_argument(
         "--fallback", choices=("fuyao",), default=None,
@@ -1926,7 +2107,7 @@ def _main(argv: list[str] | None = None,
                             help="只对拍前 N 只（按代码序，冒烟用；抓取模式忽略）")
     p_index = sub.add_parser(
         "index",
-        help="指数日线：腾讯→baostock 抓取落库（回填/T+0）/ --verify 覆盖核验")
+        help="指数：日线抓取/核验（腾讯→baostock）或 --frequency 60（Sina→Tencent，ADR 0039）")
     p_index.add_argument("--codes", default=None,
                          help="逗号分隔指数代码，缺省 9 大指数白名单")
     p_index.add_argument("--date", default=None,
@@ -1939,6 +2120,9 @@ def _main(argv: list[str] | None = None,
                          help="最近 N 个交易日；可用 --end 指定截止日")
     p_index.add_argument("--verify", action="store_true",
                          help="覆盖核验：对照交易日历列缺口，不写库")
+    p_index.add_argument(
+        "--frequency", choices=("d", "60"), default="d",
+        help="频率：d=指数日线（缺省），60=指数 60 分钟线（ADR 0039；不复权）")
     p_index.add_argument(
         "--fallback", choices=("fuyao",), default=None,
         help="显式灾备开关（ADR 0026 §5，默认关闭、不进自动链）：主源链腾讯→baostock "
@@ -1960,7 +2144,7 @@ def _main(argv: list[str] | None = None,
         "--sections", default=None,
         help="只核指定段（逗号分隔）：stock_daily,index_daily,market_boards,lhb,"
              "zt_pool,strong_stocks,sw_board_valuation；多频率可选子段（#367，"
-             "需显式指定）：stock_minute60,stock_weekly；缺省既有七段（issue #274）",
+             "需显式指定）：stock_minute60,stock_weekly,index_minute60；缺省既有七段（issue #274）",
     )
     p_lhb = sub.add_parser(
         "lhb", help="龙虎榜：沪深北交易所官方源抓取落库 / 历史回溯 / 新浪对拍")
@@ -2032,6 +2216,23 @@ def _main(argv: list[str] | None = None,
     p_fin.add_argument(
         "--statements", default=None,
         help="只取指定报表（逗号分隔）：income,balance,cash_flow；缺省三张都取")
+    p_repair = sub.add_parser(
+        "zt-pool-repair",
+        help="旧源 zt_pool 修复：fuyao 官方重取逐日整日整池原子替换，"
+             "写前逐日逻辑备份、可还原（ADR 0035 §6）",
+    )
+    p_repair.add_argument("--start", required=True,
+                          help="修复区间起点 yyyymmdd（闭区间）")
+    p_repair.add_argument("--end", required=True,
+                          help="修复区间终点 yyyymmdd（闭区间）")
+    p_repair.add_argument("--backup-dir", required=True,
+                          help="逐日逻辑备份目录（写前备份；还原也从这里读取）")
+    p_repair.add_argument("--dry-run", action="store_true",
+                          help="只读干跑：逐日报受影响日/行数与范围原因，"
+                               "不发上游请求、不备份、不写库")
+    p_repair.add_argument("--restore", action="store_true",
+                          help="从 --backup-dir 中区间内的逐日备份还原 zt_pool"
+                               "（零上游请求；与 --dry-run 合用只校验不写）")
     p_notice = sub.add_parser(
         "stock-notice",
         help="个股公告列表：当日重点池逐票增量落 stock_notice（只存元数据 + 原文链接）")
@@ -2090,6 +2291,24 @@ def _main(argv: list[str] | None = None,
     p_witness.add_argument(
         "--fallback", choices=("fuyao",), default=None,
         help="必需：显式 --fallback fuyao 才执行旁证（ADR 0026 §5.1 默认关闭）")
+    p_mx_consensus = sub.add_parser(
+        "mx-consensus",
+        help="妙想窄池机构一致预期：固定模板 mx-consensus-v1 落 consensus_forecast"
+             "（仅当日；--codes 窄池子集补采；不开放 --date 历史）",
+    )
+    p_mx_consensus.add_argument(
+        "--codes", default=None,
+        help="窄池子集补采（逗号分隔 6 位代码；强制刷新且仍在每日 25 只预算内）",
+    )
+    p_mx_flow = sub.add_parser(
+        "mx-flow",
+        help="妙想窄池个股主力资金流：当日触发子集落 stock_fund_flow"
+             "（仅当日；--codes 触发子集内补采；不开放 --date 历史）",
+    )
+    p_mx_flow.add_argument(
+        "--codes", default=None,
+        help="触发子集内补采子集（逗号分隔 6 位代码）",
+    )
     p_parity = sub.add_parser(
         "parity",
         help="迁移总验收对拍（issue #122）：五核心面逐面对拍 + 库内历史连续性，不落库")
@@ -2105,6 +2324,21 @@ def _main(argv: list[str] | None = None,
                           help="快照/板块对拍抽样只数（冒烟用）")
     p_parity.add_argument("--no-probe", action="store_true",
                           help="跳过 THS 封禁探测（离线/网络受限环境）")
+    p_global = sub.add_parser(
+        "global-close",
+        help="海外收盘锚点（issue #436 / ADR 0038）：唯一源新浪，固定 23 只白名单；"
+             "缺省最新已收盘美股交易日（1 次批量报价 + 逐标的日 K 交叉核对），"
+             "--date/--start --end 走日 K 历史回补；落 overseas_daily（业务日期=美股交易日）")
+    p_global.add_argument("--date", default=None,
+                          help="单日历史回补美股交易日 yyyymmdd（走日 K 路径；"
+                               "与 --start/--end 互斥）")
+    p_global.add_argument("--start", default=None,
+                          help="历史区间回补起点 yyyymmdd（与 --end 成对；闭区间）")
+    p_global.add_argument("--end", default=None,
+                          help="历史区间回补终点 yyyymmdd（与 --start 成对；闭区间）")
+    p_global.add_argument("--codes", default=None,
+                          help="白名单子集（逗号分隔，如 SOX,NVDA）；缺省全部 23 只；"
+                               "非白名单代码参数校验直接拒")
     p_slist = sub.add_parser(
         "stock-list",
         help="股票清单：fallback 链抓取落库（巡检/冒烟）/ --check 多源互证")
@@ -2143,6 +2377,7 @@ def _main(argv: list[str] | None = None,
                 sections_arg=args.sections, fallback=args.fallback,
                 snapshot_adapters=snapshot_adapters,
                 index_adapters=index_adapters,
+                index_minute60_adapters=index_minute60_adapters,
                 stock_daily_adapter=stock_daily_adapter,
             )
         if args.command == "morning":
@@ -2275,6 +2510,8 @@ def _main(argv: list[str] | None = None,
                 trading_days=args.trading_days,
                 index_adapters=index_adapters,
                 fallback=args.fallback,
+                frequency=args.frequency,
+                index_minute60_adapters=index_minute60_adapters,
             )
         if args.command == "qfq-event-witness":
             return cmd_qfq_event_witness(
@@ -2317,6 +2554,15 @@ def _main(argv: list[str] | None = None,
             )
         if args.command == "stock-notice":
             return cmd_stock_notice(args.date, args.limit)
+        if args.command == "zt-pool-repair":
+            return cmd_zt_pool_repair(
+                args.start, args.end, args.backup_dir,
+                dry_run=args.dry_run, restore=args.restore,
+            )
+        if args.command == "mx-consensus":
+            return cmd_mx_consensus(args.codes)
+        if args.command == "mx-flow":
+            return cmd_mx_flow(args.codes)
         if args.command == "parity":
             return cmd_parity(
                 date_arg=args.date,
@@ -2329,6 +2575,14 @@ def _main(argv: list[str] | None = None,
                 index_adapters=index_adapters,
                 lhb_exchange=None,
                 lhb_sina=None,
+            )
+        if args.command == "global-close":
+            return cmd_global_close(
+                date_arg=args.date,
+                start_arg=args.start,
+                end_arg=args.end,
+                codes_arg=args.codes,
+                adapter=overseas_adapter,
             )
         if args.command == "stock-list":
             return cmd_stock_list(check=args.check, list_adapters=list_adapters)

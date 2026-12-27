@@ -25,11 +25,22 @@ MCP_DEFAULT_OWNER = "qstock-mcp"
 
 from qstock_core.runtime import fundamentals as _fundamentals
 from qstock_core.read_model.amount_rank import query_amount_rank as _read_amount_rank
+from qstock_core.read_model.financials import query_financials as _read_financials
 from qstock_core.read_model.board import query_board_data as _read_board_data
 from qstock_core.read_model.daily import query_daily_qfq as _read_daily_qfq
 from qstock_core.read_model.indices import query_index_daily as _read_index_daily
+from qstock_core.read_model.minute60 import (
+    query_index_minute60 as _read_index_minute60,
+    query_minute60_qfq as _read_minute60_qfq,
+)
+from qstock_core.read_model.mx_slots import (
+    query_consensus_forecast as _read_consensus_forecast,
+    query_stock_fund_flow as _read_stock_fund_flow,
+)
+from qstock_core.read_model.overseas import query_overseas_daily as _read_overseas_daily
 from qstock_core.read_model.snapshot import query_snapshot as _read_snapshot
 from qstock_core.read_model.sw_board import query_sw_board_daily as _read_sw_board_daily
+from qstock_core.read_model.weekly import query_weekly_qfq as _read_weekly_qfq
 from . import (
     tools_conclusions,
     tools_ledger,
@@ -132,13 +143,175 @@ def query_amount_rank(trade_date: str, limit: int = 75) -> dict:
     截面的 amount 降序前 limit 行（limit 缺省 75、上限 500）；amount 为 NULL 的
     停牌/缺额行整行剔除，同额按 stock_code 升序决胜，使同日重排结果确定。
     每行返回 rank（1 起连续名次）/ stock_code / amount（万元，ADR 0006），
-    响应回显 amount_unit、trade_date 与 count。并列名次不展开：第 limit 名并列时
-    按 limit 截断（需要展开并列由调用方放大 limit 完成）。空结果 count:0 非错误。
+    响应回显 amount_unit、trade_date 与 count；#433 起另带 `details`（与 rows 同序的
+    名称/收盘/涨跌幅/极值）与 `market_summary`（当日 stock_daily_qfq 全市场排除北交所的
+    涨跌平/无涨跌幅家数、等权收益、成交额合计聚合，附 pending/混合隔离披露，供复盘
+    广度/量能主口径）。并列名次不展开：第 limit 名并列时按 limit 截断（需要展开并列由
+    调用方放大 limit 完成）。空结果 count:0 非错误。
     """
     return _run_db_tool(
         "query_amount_rank",
         {"trade_date": trade_date, "limit": limit},
         lambda: _read_amount_rank(trade_date, limit),
+    )
+
+
+@mcp.tool()
+def query_financials(
+    stock_code: str,
+    statement: str = "all",
+    as_of_date: str | None = None,
+    limit: int = 8,
+) -> dict:
+    """三大财务报表只读查询（纯读，不触发上游、不需要 baostock 租约）。
+
+    只读 `income_statement` / `balance_sheet` / `cash_flow_statement`；stock_code 为
+    6 位 A 股代码（映射同花顺 thscode，如 600519→600519.SH）；statement 可选
+    income / balance / cash_flow / all（缺省 all）；as_of_date（yyyymmdd 或
+    yyyy-mm-dd，可选）按法定披露截止日保守 PIT 过滤并显式声明 report_date_ms 不可信、
+    不作时点判据；limit 为每个序列返回的最近期数（缺省 8、上限 40）。
+    quarterly 为年累计差分出的 Q1–Q3 单季（Q1 取原值、Q2=H1−Q1、Q3=Q3累计−H1；
+    资产负债表为时点值不做差分）；annual 取 FY 并去重（20251231 两类型同值并存时
+    保留 annual 行）。金额列为万元（ADR 0006），basic_eps 为元/股不套万元；上游 null
+    保持 null 不补零（银行缺失科目不补零）。缺行/缺季返回空字段并在 data_gaps 披露，
+    不伪造。空结果 count:0 非错误。数据库连接只经 MCP_PG_DSN（缺失返回统一配置错误）。
+    """
+    return _run_db_tool(
+        "query_financials",
+        {
+            "stock_code": stock_code,
+            "statement": statement,
+            "as_of_date": as_of_date,
+            "limit": limit,
+        },
+        lambda: _read_financials(
+            stock_code,
+            statement=statement,
+            as_of_date=as_of_date,
+            limit=limit,
+        ),
+    )
+
+
+@mcp.tool()
+def query_overseas_daily(
+    codes: list[str] | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    limit: int = 200,
+) -> dict:
+    """海外收盘锚点 `overseas_daily` 只读查询（纯读库内，不触发上游、不需要 baostock 租约）。
+
+    只读固定 23 只美股白名单（4 指数 `SOX`/`IXIC`/`SPX`/`HXC` + 1 ETF `IWM` +
+    18 个股）的正式收盘原始事实：`codes` 缺省全部 23 只；传非白名单代码或空列表
+    返回统一参数错误（不静默过滤）；大小写不敏感规范为大写。`start_date`/`end_date`
+    为闭区间（yyyymmdd 或 yyyy-mm-dd，可选）；`limit` 缺省 200、上限 1000，取最近
+    limit 行后按 `instrument_code, trade_date` 升序返回原始行：`instrument_code`/
+    `asset_type`/`trade_date`（美股交易日 `yyyymmdd`）/`open`/`high`/`low`/`close`
+    （不复权原始价：美元或点位）/`pre_close`/`change_percent`（百分点）/`volume`
+    （股）/`amount`（**万美元**：上游美元成交额 ÷10000，不换算人民币）/
+    `quote_time`（报价行实际收盘时间 UTC ISO；日 K 回补行 null）/`source`/
+    `fetch_method`（`quote`/`daily_k`）/`fetched_at`。指数行 `volume`/`amount`
+    恒 null；`daily_k` 行 `pre_close`/`change_percent`/`quote_time` 恒 null
+    （不以相邻不复权收盘硬算）。
+
+    日期元信息（保守披露）：`latest_trade_date` 为本次范围内库内最新美股交易日
+    （无行 null）；`is_latest_expected` 为三态（true=按周末/工作日 16:00 ET 常规
+    收盘或库内当日行确认；false=库内存在更晚交易日行的正证据；null=待确认）；
+    `lag_note` 说明时点/滞后/是否可能与休市或提前收盘有关。官方美股节假日与
+    提前收盘日历未完整接入（待验证），不硬编码猜测日期；`null`/旧行绝不当作
+    已确认的「昨夜新收盘」；`date_basis` 回显判定依据。空结果 `count:0` 非错误。
+    只读：数据库连接只经 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），
+    不执行 `ensure_schema`/任何 DDL 或写入，不提供写入口，不触发上游采集。
+    """
+    return _run_db_tool(
+        "query_overseas_daily",
+        {
+            "codes": codes,
+            "start_date": start_date,
+            "end_date": end_date,
+            "limit": limit,
+        },
+        lambda: _read_overseas_daily(
+            codes,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+        ),
+    )
+
+
+@mcp.tool()
+def query_consensus_forecast(
+    stock_code: str | None = None,
+    as_of_date: str | None = None,
+    target_fiscal_year: int | None = None,
+    limit: int = 200,
+) -> dict:
+    """妙想窄池机构一致预期 `consensus_forecast` 只读查询（纯读库内，不触发 MX/上游、不需要 baostock 租约）。
+
+    只读 `consensus_forecast` 表（妙想 mx-data 窄池规格化落库事实；非预测因子/非核心，
+    缺失只披露不阻断复盘就绪）。参数：`stock_code` 可选 6 位 A 股代码（规范化/校验同
+    `query_financials`，非法错误不连库）；`as_of_date` 可选 `yyyymmdd`/`yyyy-mm-dd`
+    （严格该日过滤）。**缺省（不传 `as_of_date`）每只股票只返回库内最新 `as_of_date`
+    的行**（同一 as_of 的各 `target_fiscal_year` 行全部返回，不退回更旧 as_of 补行）；
+    `target_fiscal_year` 可选正整数过滤预测年度；`limit` 缺省 200、上限 1000，行序固定
+    `stock_code, as_of_date, target_fiscal_year` 升序后截断。行含 `stock_code`/
+    `as_of_date`/`target_fiscal_year`/`net_profit_forecast_wan`（**万元**，ADR 0006）/
+    `yoy_pct`（百分数值原值，不除以 100）/`fetched_at`（UTC ISO）/`query_version`。
+    空结果 `count:0` 非错误。历史 as-of 序列仅上线后自造，非 PIT、不回填。只读：
+    数据库连接只经 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），不写库、
+    不执行 `ensure_schema`/DDL、不提供写入口、不触发 MX/上游采集。
+    """
+    return _run_db_tool(
+        "query_consensus_forecast",
+        {
+            "stock_code": stock_code,
+            "as_of_date": as_of_date,
+            "target_fiscal_year": target_fiscal_year,
+            "limit": limit,
+        },
+        lambda: _read_consensus_forecast(
+            stock_code,
+            as_of_date=as_of_date,
+            target_fiscal_year=target_fiscal_year,
+            limit=limit,
+        ),
+    )
+
+
+@mcp.tool()
+def query_stock_fund_flow(
+    trade_date: str | None = None,
+    stock_code: str | None = None,
+    limit: int = 200,
+) -> dict:
+    """妙想窄池个股主力资金流 `stock_fund_flow` 只读查询（纯读库内，不触发 MX/上游、不需要 baostock 租约）。
+
+    只读 `stock_fund_flow` 表（妙想 mx-data 窄池规格化落库的当日截面事实；非预测因子/
+    非核心，缺失只披露不阻断复盘就绪）。参数：`trade_date` 可选 `yyyymmdd`/
+    `yyyy-mm-dd`，**缺省取库内最新交易日截面**（只返回该单日行，绝不混日期）；缺日或
+    空结果 `count:0` 非错误；`stock_code` 可选 6 位 A 股代码（规范化/校验同
+    `query_financials`，非法错误不连库）；`limit` 缺省 200、上限 1000，行序固定
+    `trade_date, stock_code` 升序后截断。行含 `trade_date`/`stock_code`/
+    `main_net_inflow_wan`/`super_large_net_inflow_wan`（**万元**，ADR 0006）/
+    `as_of_ts`（上游实时块分钟戳 UTC ISO）/`reason`（固定顺序逗号连接词表
+    `new_in,new_in_streak,vol_surge,gain_top5,loss_top5`）/`fetched_at`（UTC ISO）。
+    只读：数据库连接只经 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），
+    不写库、不执行 `ensure_schema`/DDL、不提供写入口、不触发 MX/上游采集。
+    """
+    return _run_db_tool(
+        "query_stock_fund_flow",
+        {
+            "trade_date": trade_date,
+            "stock_code": stock_code,
+            "limit": limit,
+        },
+        lambda: _read_stock_fund_flow(
+            trade_date,
+            stock_code=stock_code,
+            limit=limit,
+        ),
     )
 
 
@@ -191,6 +364,135 @@ def query_index_daily(
         },
         lambda: _read_index_daily(
             index_code, start=start, end=end, limit=limit
+        ),
+    )
+
+
+@mcp.tool()
+def query_index_minute60(
+    index_code: str,
+    trade_date: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int = 200,
+) -> dict:
+    """指数 60 分钟线只读查询（纯读 index_minute60；不触发上游/不占 baostock 租约）。
+
+    9 大指数白名单 index_code（000001/399001/399006/000300/000016/000905/000688/
+    000852/000680）；trade_date 可选单日（yyyymmdd/yyyy-mm-dd），start/end 可选闭区间；
+    limit 缺省 200、上限 1000，按 trade_date/bar_time 升序返回最近 limit 根。
+    行含 index_code/trade_date/bar_time（规范 17 位 YYYYMMDDHHMMSSsss，bar 收盘时刻）/
+    open/high/low/close/volume（股）/amount（万元；Tencent 回退行可为 null）/source。
+    响应含 readiness（与 metadata 同内容）：ready/applicable/in_window/window_start
+    （20260101 起，窗口外 applicable=false）、target_days、逐日 bar_count/expected_bars=4/
+    bar_times/missing_bar_times/issues、missing_days/incomplete_days/amount_missing_days。
+    指数每交易日恒 4 根标准时刻 10:30/11:30/14:00/15:00（无停牌豁免）；
+    Tencent 回退行 amount=null 显式披露；空结果 count:0 非错误。
+    只读：数据库连接只经 MCP_PG_DSN（缺失返回统一配置错误），不写库、不执行
+    ensure_schema/DDL、不触发上游采集。60m 指标仅描述性/探索性，不作预测或买点。
+    """
+    return _run_db_tool(
+        "query_index_minute60",
+        {
+            "index_code": index_code,
+            "trade_date": trade_date,
+            "start": start,
+            "end": end,
+            "limit": limit,
+        },
+        lambda: _read_index_minute60(
+            index_code,
+            trade_date=trade_date,
+            start=start,
+            end=end,
+            limit=limit,
+        ),
+    )
+
+
+@mcp.tool()
+def query_minute60_qfq(
+    stock_code: str | None = None,
+    aggregate: str | None = None,
+    trade_date: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int = 200,
+) -> dict:
+    """个股 60 分钟前复权线只读查询（纯读 stock_minute60_qfq；不触发上游/租约）。
+
+    两种互斥模式须二选一：
+    - 逐股行模式：传 stock_code（6 位 A 股代码），可选 trade_date/start/end，limit 缺省
+      200/上限 1000；返回 stock_minute60_qfq 行（价格为 10 位小数字符串，amount 万元）
+      与 readiness/metadata（逐日 bar 数/期望 4 根/缺时刻/缺日、pending 标记、
+      suspended_no_row_days 停牌豁免）。有 bar 交易日须恰 4 根标准时刻且 Σ4 volume
+      对日线 qfq 在 0.1%+1 手容差内；存在 adjustment_status pending 不判就绪。
+    - `aggregate="market"` 服务端全市场聚合模式（不传 stock_code）：按 trade_date
+      （缺省库内最新）对全市场 stock_minute60_qfq（剔北交所）计算覆盖/就绪与六项指标
+      聚合口径（first_hour_return / return_1030_1130 / return_1130_1400 /
+      return_1400_1500 / tail_volume_ratio 含对比自身前 20 日均值 / close_clv 取自
+      日线），**不返回全市场分钟原始行**；核心门槛 95% 为工程阈值、待验证。
+      60m 指标为描述性/探索性（口径未验证），不得用于预测次日涨跌或排序/买点。
+    只读：数据库连接只经 MCP_PG_DSN（缺失返回统一配置错误），不写库、不执行 DDL、
+    不触发上游采集；空结果 count:0 非错误。
+    """
+    return _run_db_tool(
+        "query_minute60_qfq",
+        {
+            "stock_code": stock_code,
+            "aggregate": aggregate,
+            "trade_date": trade_date,
+            "start": start,
+            "end": end,
+            "limit": limit,
+        },
+        lambda: _read_minute60_qfq(
+            stock_code,
+            aggregate=aggregate,
+            trade_date=trade_date,
+            start=start,
+            end=end,
+            limit=limit,
+        ),
+    )
+
+
+@mcp.tool()
+def query_weekly_qfq(
+    stock_code: str | None = None,
+    start: str | None = None,
+    end: str | None = None,
+    limit: int = 260,
+    aggregate: str | None = None,
+) -> dict:
+    """周线只读查询（纯读 stock_weekly_qfq，不触发上游、不需要 baostock 租约）。
+
+    两种互斥模式（须二选一）：
+    - 逐股行模式：传 stock_code（6 位 A 股代码），按 start/end 闭区间（yyyymmdd 或
+      yyyy-mm-dd，可选）返回该股周线行，trade_date 升序、最近 limit 行（缺省 260、
+      上限 1000），价格 10 位小数字符串，amount 万元（ADR 0006）；缺周不插值、不生成
+      占位行。
+    - `aggregate="breadth"` 服务端聚合模式（不传 stock_code）：按规范周末日（ISO 周
+      内行数 ≥ 1000 的最后一个交易日）过滤后返回全市场周线广度（涨/跌/平/缺失家数、
+      up_ratio、等权平均周涨跌幅）与全历史分位（percent_rank 在全部规范周上计算）、
+      样本数、覆盖与排除周信息，**不返回原始行**（避免拉全市场数百万行）。缺周不插值。
+    空结果 count:0 非错误。数据库连接只经 MCP_PG_DSN（缺失返回统一配置错误）。
+    """
+    return _run_db_tool(
+        "query_weekly_qfq",
+        {
+            "stock_code": stock_code,
+            "start": start,
+            "end": end,
+            "limit": limit,
+            "aggregate": aggregate,
+        },
+        lambda: _read_weekly_qfq(
+            stock_code,
+            start=start,
+            end=end,
+            limit=limit,
+            aggregate=aggregate,
         ),
     )
 

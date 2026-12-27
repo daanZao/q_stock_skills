@@ -13,8 +13,15 @@ from qstock_core.domain.codes import is_bse_code
 from qstock_core.utils.dates import normalize_date, trading_days_between
 from qstock_core.runtime.db import connect
 from qstock_core.domain.output import error as _error
-from qstock_core.read_model.repository import select_qfq_mixed_window, select_qfq_pending_rows, select_stock_codes
+from qstock_core.read_model.repository import (
+    select_index_daily,
+    select_index_minute60_days,
+    select_qfq_mixed_window,
+    select_qfq_pending_rows,
+    select_stock_codes,
+)
 from qstock_core.domain.indices import MAJOR_INDICES
+from qstock_core.domain.index_minute60 import validate_index_minute60_day
 from .minute60_bars import classify_minute60_bar_times
 
 MINUTE60_WINDOW_START = "20260101"
@@ -59,7 +66,7 @@ COVERAGE_SECTIONS = (
 # 判据=有 bar 交易日 4 根标准收盘时刻（停牌日经日线 tradestatus=0 确认可 0 行，
 # 单列 suspended_no_row_days；有 bar 如全 0 4 根照常校验）；周线判据=每自然周 1 行。显式经
 # `coverage --sections stock_minute60,stock_weekly` 或 Python `sections=` 选用。
-FREQUENCY_COVERAGE_SECTIONS = ("stock_minute60", "stock_weekly")
+FREQUENCY_COVERAGE_SECTIONS = ("stock_minute60", "stock_weekly", "index_minute60")
 ALL_COVERAGE_SECTIONS = COVERAGE_SECTIONS + FREQUENCY_COVERAGE_SECTIONS
 
 
@@ -204,6 +211,95 @@ def weekly_row_completeness(
         "duplicate_weeks": duplicates,
         "complete": not missing and not duplicates,
     }
+
+
+
+def _index_minute60_section(conn, start_d: str, end_d: str) -> list[dict]:
+    """指数 60m 可选覆盖子段（Spec #431 T11，ADR 0039）：窗口 20260101 起。
+
+    判据 = 每指数每交易日恒 4 根标准时刻 + 与 `index_daily` 对拍
+    （volume 容差 0.1%+100 股；Sina amount 0.1%+1 万元；Tencent 允许
+    amount_missing 并披露）。无停牌豁免；缺日/不完整计 gap。
+    """
+    if end_d < MINUTE60_WINDOW_START:
+        return [{
+            "status": "ok",
+            "applicable": False,
+            "rows": 0,
+            "expected_bars_per_day": MINUTE60_BARS_PER_DAY,
+            "missing_days": [],
+            "incomplete_days": {},
+            "excess_days": {},
+            "note": (
+                f"窗口早于指数 60 分钟线窗口下界 {MINUTE60_WINDOW_START}，本段不适用"
+            ),
+        }]
+    effective_start = max(start_d, MINUTE60_WINDOW_START)
+    calendar = trading_days_between(effective_start, end_d)
+    entries: list[dict] = []
+    for code, name in MAJOR_INDICES:
+        grouped = select_index_minute60_days(conn, code, effective_start, end_d)
+        daily_by_date = {
+            row["trade_date"]: row
+            for row in select_index_daily(conn, code, effective_start, end_d)
+        }
+        sources: set[str] = set()
+        missing_days: list[str] = []
+        incomplete: dict[str, list[str]] = {}
+        missing_bars: dict[str, list[str]] = {}
+        amount_missing_days: list[str] = []
+        rows_count = 0
+        dates: list[str] = []
+        for day in calendar:
+            bars = grouped.get(day, [])
+            if not bars:
+                missing_days.append(day)
+                continue
+            rows_count += len(bars)
+            dates.append(day)
+            day_sources = {
+                str(bar.get("source")) for bar in bars if bar.get("source")
+            }
+            sources.update(day_sources)
+            source = "tencent" if day_sources == {"tencent"} else "sina"
+            report = validate_index_minute60_day(
+                day, bars, daily_by_date.get(day), source=source
+            )
+            if report.get("amount_missing"):
+                amount_missing_days.append(day)
+            if not report["ok"]:
+                incomplete[day] = list(report["issues"])
+                if report.get("missing_bar_times"):
+                    missing_bars[day] = list(report["missing_bar_times"])
+        extra_days = sorted(set(grouped) - set(calendar))
+        if extra_days:
+            for day in extra_days:
+                incomplete[day] = ["outside_calendar"]
+                rows_count += len(grouped[day])
+        complete = not missing_days and not incomplete
+        entries.append({
+            "code": code,
+            "name": name,
+            "rows": rows_count,
+            "first_date": min(dates) if dates else None,
+            "last_date": max(dates) if dates else None,
+            "expected_bars_per_day": MINUTE60_BARS_PER_DAY,
+            "missing_days": missing_days,
+            "incomplete_days": incomplete,
+            "missing_bar_times": missing_bars,
+            "amount_missing_days": amount_missing_days,
+            "sources": sorted(sources),
+            "status": "ok" if complete else "gap",
+            "coverage": "complete" if complete else "partial",
+            "applicable": True,
+            "window": {"start": effective_start, "end": end_d},
+            "note": (
+                "指数 60m 判据=每交易日恒 4 根标准时刻（10:30/11:30/14:00/15:00，"
+                "无停牌豁免）+ 与 index_daily 量/额对拍；Tencent 回退行 "
+                "amount=NULL 单列 amount_missing_days，不伪造金额"
+            ),
+        })
+    return entries
 
 
 def _minute60_section(conn, stock_codes: Sequence[str], start_d: str, end_d: str) -> list[dict]:
@@ -582,6 +678,10 @@ def verify_history_coverage(
             _weekly_section(conn, stock_codes, start_d, end_d)
             if "stock_weekly" in wanted else None
         )
+        index_minute60_cov = (
+            _index_minute60_section(conn, start_d, end_d)
+            if "index_minute60" in wanted else None
+        )
     finally:
         conn.close()
 
@@ -598,6 +698,8 @@ def verify_history_coverage(
         all_sections["stock_minute60"] = minute60_cov
     if weekly_cov is not None:
         all_sections["stock_weekly"] = weekly_cov
+    if index_minute60_cov is not None:
+        all_sections["index_minute60"] = index_minute60_cov
     selected = {k: v for k, v in all_sections.items() if k in wanted}
     gaps = sum(
         1

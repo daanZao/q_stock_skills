@@ -7,7 +7,10 @@ issue #294 票 A（M8）：`daily-review` §四「成交额前 75」与 30 日�
 """
 
 from qstock_core.domain.output import error as _error
-from qstock_core.read_model.repository import select_amount_rank
+from qstock_core.read_model.repository import (
+    select_amount_rank_detailed,
+    select_market_daily_summary,
+)
 from qstock_core.runtime.db import connect
 from qstock_core.utils.dates import normalize_date
 
@@ -22,7 +25,15 @@ AMOUNT_UNIT = "万元"
 def query_amount_rank(
     trade_date: str, limit: int = DEFAULT_AMOUNT_RANK_LIMIT
 ) -> dict:
-    """按日全市场成交额降序前 N；空结果 count:0 非错误。"""
+    """按日全市场成交额降序前 N；空结果 count:0 非错误。
+
+    #433 / ADR 0035 §2 起，响应另带：
+    - `market_summary`：当日 `stock_daily_qfq` 全市场（排除北交所）聚合（涨跌平/无涨跌幅/
+      等权收益/成交额合计，附 pending 与混合隔离代码披露），供复盘广度/量能主口径与
+      断档指标；不改 `market_snapshot` 语义、不触发上游。
+    - `details`：与 `rows` 同序的展示明细（名称/收盘/涨跌幅/极值），供报告与 CLV 使用；
+      `rows` 保持既有 rank/stock_code/amount 形状。
+    """
     tool = "query_amount_rank"
     params = {"trade_date": trade_date, "limit": limit}
     try:
@@ -39,7 +50,8 @@ def query_amount_rank(
     if err:
         return _error(tool, params, err)
     try:
-        rows = select_amount_rank(conn, day, limit)
+        details = select_amount_rank_detailed(conn, day, limit)
+        market_summary = select_market_daily_summary(conn, day)
     except Exception as exc:  # noqa: BLE001 - 工具层收敛为自描述错误
         return _error(
             tool, params, f"成交额排行查询失败: {exc}", error_kind="query_failed"
@@ -48,7 +60,15 @@ def query_amount_rank(
         conn.close()
     ranked = [
         {"rank": index, "stock_code": row["stock_code"], "amount": row["amount"]}
-        for index, row in enumerate(rows, start=1)
+        for index, row in enumerate(details, start=1)
+    ]
+    enriched = [
+        {
+            "rank": index,
+            **{key: value for key, value in row.items() if key != "close"},
+            "latest_price": row.get("close"),
+        }
+        for index, row in enumerate(details, start=1)
     ]
     return {
         "status": "ok",
@@ -58,4 +78,6 @@ def query_amount_rank(
         "amount_unit": AMOUNT_UNIT,
         "count": len(ranked),
         "rows": ranked,
+        "details": enriched,
+        "market_summary": market_summary,
     }
