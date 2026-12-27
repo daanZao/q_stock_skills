@@ -107,6 +107,7 @@ def test_fresh_schema_creates_minute_and_weekly_tables(pg_test) -> None:
         )
         assert "'raw_identity'" in minute_constraints["stock_minute60_qfq_value_origin"]
         assert "'local_reanchor'" in minute_constraints["stock_minute60_qfq_value_origin"]
+        assert "'upstream_qfq'" in minute_constraints["stock_minute60_qfq_value_origin"]
         assert "2" in minute_constraints["stock_minute60_qfq_adjustflag"]
         assert "3" in minute_constraints["stock_minute60_qfq_adjustflag"]
         status_def = minute_constraints["stock_minute60_qfq_adjustment_status"]
@@ -184,13 +185,15 @@ def test_new_table_constraints_and_keys_are_enforced(pg_test) -> None:
             cur.execute(
                 "INSERT INTO stock_minute60_qfq"
                 " (stock_code, trade_date, bar_time, source, value_origin)"
-                " VALUES ('600519', '20260105', '20260105103000000', 'baostock', 'raw_identity')"
+                " VALUES ('600519', '20260105', '20260105103000000', 'baostock',"
+                " 'upstream_qfq')"
             )
             with pytest.raises(errors.CheckViolation):
                 cur.execute(
                     "INSERT INTO stock_minute60_qfq"
                     " (stock_code, trade_date, bar_time, source, value_origin)"
-                    " VALUES ('600519', '20260105', '20260105113000000', 'baostock', 'upstream_qfq')"
+                    " VALUES ('600519', '20260105', '20260105113000000', 'baostock',"
+                    " 'not_a_origin')"
                 )
             conn.rollback()
             cur.execute(

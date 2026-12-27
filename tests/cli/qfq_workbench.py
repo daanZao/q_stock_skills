@@ -43,10 +43,12 @@ class FakeQfqAdapter:
         responses=None,
         *,
         minute60_responses=None,
+        minute60_qfq_responses=None,
         weekly_responses=None,
     ):
         self.responses = responses or {}
         self.minute60_responses = minute60_responses or {}
+        self.minute60_qfq_responses = minute60_qfq_responses or {}
         self.weekly_responses = weekly_responses or {}
         self.calls = []
 
@@ -59,9 +61,17 @@ class FakeQfqAdapter:
             raise FetchError(f"没有 fake 响应: {stock_code}")
         return result
 
-    def fetch_qfq_minute60_result(self, stock_code, start, end):
+    def fetch_qfq_minute60_result(self, stock_code, start, end, *, adjustflag="3"):
         self.calls.append((stock_code, start, end))
-        result = self.minute60_responses.get(stock_code)
+        if adjustflag == "2":
+            result = self.minute60_qfq_responses.get(stock_code)
+            if result is None and stock_code in self.minute60_responses:
+                raw = self.minute60_responses[stock_code]
+                result = (
+                    raw if isinstance(raw, Exception) else minute60_qfq_from_raw(raw)
+                )
+        else:
+            result = self.minute60_responses.get(stock_code)
         if isinstance(result, Exception):
             raise result
         if result is None:
@@ -83,7 +93,7 @@ class NoCallAdapter(FakeQfqAdapter):
         self.calls.append((stock_code, start, end))
         raise AssertionError("该路径不应触达上游")
 
-    def fetch_qfq_minute60_result(self, stock_code, start, end):
+    def fetch_qfq_minute60_result(self, stock_code, start, end, *, adjustflag="3"):
         self.calls.append((stock_code, start, end))
         raise AssertionError("该路径不应触达上游")
 
@@ -165,6 +175,39 @@ def minute60_payload(
         "rows": map_minute60_rows(fields, raw_rows),
         "pages": pages,
     }
+
+
+def minute60_qfq_from_raw(payload: dict, *, unadjusted_days=()) -> dict:
+    """把 60 分钟 raw 载荷改写成上游 qfq 形态（默认 adjustflag→2；#451 测试辅助）。
+
+    `unadjusted_days` 指定仍保留 adjustflag=3 的日期（如上市首日混合 flag，
+    2026-12-27 生产实测 688808）。
+    """
+    fields = list(payload["fields"])
+    idx = fields.index("adjustflag")
+    keep3 = {str(day).replace("-", "") for day in unadjusted_days}
+    raw_rows = [
+        list(row[:idx])
+        + ["3" if str(row[0]).replace("-", "") in keep3 else "2"]
+        + list(row[idx + 1:])
+        for row in payload["raw_rows"]
+    ]
+    return {
+        "fields": fields,
+        "raw_rows": raw_rows,
+        "rows": map_minute60_rows(fields, raw_rows),
+        "pages": payload["pages"],
+    }
+
+
+def minute60_qfq_payload(
+    code: str, days: list[str], *, unadjusted_days=(), **kwargs
+) -> dict:
+    """60 分钟上游前复权载荷（#451：逐行 adjustflag 2/3 混合允许）。"""
+    return minute60_qfq_from_raw(
+        minute60_payload(code, days, **kwargs),
+        unadjusted_days=unadjusted_days,
+    )
 
 
 def weekly_raw_row(code: str, day: str, close: str = "10.1234567891") -> list[str]:

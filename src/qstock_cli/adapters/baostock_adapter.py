@@ -393,14 +393,20 @@ class BaostockAdapter:
         return self.fetch_qfq_daily_result(stock_code, start, end)["rows"]
 
     def fetch_qfq_minute60_result(
-        self, stock_code: str, start: str, end: str
+        self,
+        stock_code: str,
+        start: str,
+        end: str,
+        *,
+        adjustflag: str = "3",
     ) -> dict:
-        """完整单票 60 分钟 raw 响应（#363，spec #354，ADR 0030）。
+        """完整单票 60 分钟响应（#363/#451，spec #354，ADR 0030）。
 
-        上游 `frequency="60"`、`adjustflag="3"`（不复权 raw 事实；本地自算 qfq
-        不消费上游分钟 `adjustflag=2`）。返回 `{fields, raw_rows, rows, pages}`
-        与 `fetch_qfq_daily_result` 同形，供回填链 `_adapter_result` 零改造接；
-        `rows` 由 `map_minute60_rows` 映射（bar_time/time 原串与 trade_date 落列）。
+        上游 `frequency="60"`：`adjustflag="3"` = 不复权 raw 事实（`stock_minute60_raw`）；
+        `adjustflag="2"` = 上游前复权（#451 与日线同构，写 `stock_minute60_qfq`，
+        `value_origin='upstream_qfq'`）。返回 `{fields, raw_rows, rows, pages}` 与
+        `fetch_qfq_daily_result` 同形，供回填链 `_adapter_result` 零改造接；`rows` 由
+        `map_minute60_rows` 映射（bar_time/time 原串与 trade_date 落列）。
         """
         if is_bse_code(stock_code):
             raise FetchError(
@@ -414,7 +420,7 @@ class BaostockAdapter:
             end,
             fields=_MINUTE60_FIELDS,
             frequency="60",
-            adjustflag="3",
+            adjustflag=str(adjustflag),
         )
         return {
             "fields": list(result.fields),

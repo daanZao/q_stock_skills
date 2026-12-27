@@ -73,6 +73,25 @@ def select_qfq_business_rows(
         )
         return [dict(zip(columns, row)) for row in cur.fetchall()]
 
+
+def select_minute60_qfq_rows(
+    conn, stock_code: str, start: str, end: str
+) -> list[dict]:
+    """读单票窗口内 `stock_minute60_qfq` 的业务哈希列（#451：上游 qfq 初始化回读核验）。
+
+    列集与 `frequency="60"` 的 raw 业务哈希列同构（不含 value_origin/qfq_anchor_date/
+    adjustment_status），使 `business_hash(rows, "60")` 可直接用于读回比对。
+    """
+    columns = _MINUTE60_BUSINESS_COLUMNS
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT {', '.join(columns)} FROM stock_minute60_qfq"
+            " WHERE stock_code=%s AND trade_date BETWEEN %s AND %s"
+            " ORDER BY trade_date, bar_time",
+            (stock_code, start, end),
+        )
+        return [dict(zip(columns, row)) for row in cur.fetchall()]
+
 def select_qfq_commit(
     conn, run_id: str, stock_code: str, *, frequency: str = "d"
 ) -> dict | None:
