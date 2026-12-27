@@ -39,7 +39,10 @@ from .qfq_reconcile import reconcile_qfq_event
 from .qfq_refresh import run_qfq_refresh
 from qstock_cli.repository import QfqBackfillAfterProcessedEvent, reanchor_daily_qfq, replace_daily_qfq, set_qfq_adjustment_status, upsert_qfq_raw_identity
 from qstock_core.read_model.repository import select_latest_qfq_trade_date, select_qfq_mixed_window, select_qfq_pending_rows, select_qfq_anchor_baseline
-from qstock_core.runtime.runtime_policy import DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS
+from qstock_core.runtime.runtime_policy import (
+    DAILY_INCREMENT_RECOVERY_AUTHORIZATION,
+    DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS,
+)
 from qstock_core.runtime.baostock_lock import baostock_error
 
 log = logging.getLogger(__name__)
@@ -623,6 +626,9 @@ def append_daily_qfq(
         allow_full_history_test=True,
         max_runtime_seconds=DEFAULT_INCREMENTAL_MAX_RUNTIME_SECONDS,
         adapters=cast(Sequence[QfqDailyAdapter], [adapter]),
+        # #432：日常增量自愈在已授权运行上下文内发起单票 refresh，不要求外部生产开关；
+        # 仍受单票、report/backup 目录、max_runtime_seconds 与 preflight 约束。
+        production_authorization=DAILY_INCREMENT_RECOVERY_AUTHORIZATION,
     )
     if refreshed["status"] != "ok":
         pending_error = _write_recovery_pending(
@@ -640,7 +646,10 @@ def append_daily_qfq(
             "status": "error",
             "error_kind": refreshed.get("error_kind", "write_failed"),
             "error": refreshed.get("error", "单票 qfq 刷新失败"),
-            "recovery": {"status": "failed", "report_dir": str(report_dir)},
+            "recovery": {
+                "status": "failed", "report_dir": str(report_dir),
+                "production_authorization": DAILY_INCREMENT_RECOVERY_AUTHORIZATION,
+            },
         }
     conn, err = connect()
     if err:
@@ -649,7 +658,10 @@ def append_daily_qfq(
             "status": "error",
             "error_kind": "write_failed",
             "error": f"刷新后恢复事件登记失败: {err}",
-            "recovery": {"status": "failed", "report_dir": str(report_dir)},
+            "recovery": {
+                "status": "failed", "report_dir": str(report_dir),
+                "production_authorization": DAILY_INCREMENT_RECOVERY_AUTHORIZATION,
+            },
         }
     try:
         for event in required["events"]:
@@ -664,7 +676,10 @@ def append_daily_qfq(
             "status": "error",
             "error_kind": "write_failed",
             "error": f"刷新后恢复事件登记失败: {type(exc).__name__}: {exc}",
-            "recovery": {"status": "failed", "report_dir": str(report_dir)},
+            "recovery": {
+                "status": "failed", "report_dir": str(report_dir),
+                "production_authorization": DAILY_INCREMENT_RECOVERY_AUTHORIZATION,
+            },
         }
     conn.close()
     if refresh_end == day:
@@ -679,7 +694,10 @@ def append_daily_qfq(
             "status": "error",
             "error_kind": "reanchor_pending",
             "error": "单票刷新后仍无法通过候选事件核验",
-            "recovery": {"status": "failed", "report_dir": str(report_dir)},
+            "recovery": {
+                "status": "failed", "report_dir": str(report_dir),
+                "production_authorization": DAILY_INCREMENT_RECOVERY_AUTHORIZATION,
+            },
         }
     if resumed.get("reconciliation", {}).get("status") != "passed":
         verification = reconcile_qfq_event(
@@ -709,13 +727,17 @@ def append_daily_qfq(
                 "error_kind": "reconciliation_mismatch",
                 "error": "单票刷新后仍未通过对账",
                 "reconciliation": verification,
-                "recovery": {"status": "failed", "report_dir": str(report_dir)},
+                "recovery": {
+                    "status": "failed", "report_dir": str(report_dir),
+                    "production_authorization": DAILY_INCREMENT_RECOVERY_AUTHORIZATION,
+                },
             }
         resumed["reconciliation"] = verification
     resumed["recovery"] = {
         "status": "refreshed" if resumed["status"] == "ok" else "resume_failed",
         "report_dir": str(report_dir),
         "pending_cleared": refreshed.get("summary", {}).get("pending_cleared"),
+        "production_authorization": DAILY_INCREMENT_RECOVERY_AUTHORIZATION,
     }
     return resumed
 

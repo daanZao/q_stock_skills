@@ -97,7 +97,7 @@
 
 ## 9. 代码与测试落点
 
-- DDL：`src/qstock_cli/sql/035_consensus_forecast.sql`、`036_stock_fund_flow.sql`；字段词表 `src/qstock_core/domain/fields.py`（`CONSENSUS_FORECAST_FIELDS` / `STOCK_FUND_FLOW_FIELDS`）；upsert `src/qstock_cli/repository.py`。
+- DDL：`src/qstock_cli/sql/036_consensus_forecast.sql`、`037_stock_fund_flow.sql`；字段词表 `src/qstock_core/domain/fields.py`（`CONSENSUS_FORECAST_FIELDS` / `STOCK_FUND_FLOW_FIELDS`）；upsert `src/qstock_cli/repository.py`。
 - 适配/校验：`src/qstock_cli/adapters/mx_consensus_adapter.py`、`mx_flow_adapter.py`；窄池与触发：`src/qstock_cli/mx_narrow_pool.py`；核心采集：`src/qstock_cli/tools_mx_consensus.py`、`tools_mx_flow.py`；CLI：`scheduler.py`（`mx-consensus` / `mx-flow`）；close 段：`tools_board.py`（`mx_consensus` / `mx_flow` 非核心 section，台账映射 `SECTION_LEDGER_NAMES`）。
 - 只读面（#443/T9）：`src/qstock_core/read_model/mx_slots.py`（`query_consensus_forecast`/`query_stock_fund_flow`）、`src/qstock_core/read_model/repository.py`（`select_consensus_forecast_rows`/`select_latest_stock_fund_flow_date`/`select_stock_fund_flow_rows`）、`src/qstock_mcp/server.py` 薄包装；受限角色白名单 `scripts/mcp_pg_role.sql`；测试 `tests/mcp/test_query_consensus_forecast.py`、`tests/mcp/test_query_stock_fund_flow.py`。
 - 测试（fake `MxClient` + 临时 `MxQuota` + 隔离 PG，零真实上游请求）：`tests/cli/test_mx_storage_ddl.py`、`tests/adapters/test_mx_consensus_adapter.py`、`tests/adapters/test_mx_flow_adapter.py`、`tests/cli/test_mx_consensus_cli.py`、`tests/cli/test_mx_flow_cli.py`、`tests/cli/test_mx_close_sections.py`；共享 fixture/fake 在 `tests/support/mx_fixtures.py`、`tests/support/mx_fakes.py`。

@@ -16,8 +16,11 @@
 --     （#346 P8 / #372 实测，返回的 bar 不过滤、不臆造；0 行则无行）。
 --   - 无来源列（60 分钟：preclose/turnover_rate/change_percent/tradestatus/is_st；
 --     周线：preclose/tradestatus/is_st）列存在但恒 NULL（能力降级），不得由近邻值臆造。
---   - 60 分钟线 raw 保存上游 adjustflag=3（不复权）；qfq 由本地自算（不消费上游分钟
---     adjustflag=2），adjustflag/adjustment_status/qfq_anchor_date 语义照搬 stock_daily_qfq。
+--   - 60 分钟线 raw 保存上游 adjustflag=3（不复权）；qfq 与日线同构，由上游
+--     frequency=60、adjustflag=2 的完整响应初始化（value_origin='upstream_qfq'，
+--     #451 推翻 ADR 0030 §2 的「拒绝上游 adjustflag=2 初始化」），之后前向事件本地
+--     重锚（local_reanchor，共用 stock_qfq_event）；adjustflag/adjustment_status/
+--     qfq_anchor_date 语义照搬 stock_daily_qfq。
 --   - 周线不建 raw 表：干净票由 stock_daily_qfq 本地聚合（local_derived），混合隔离票
 --     直接取上游周线整票替换（upstream_weekly）；trade_date 口径与待验证边界见数据字典。
 --   - qfq_backfill_commit 原 PK (run_id, stock_code) 扩为 (run_id, stock_code, frequency)；
@@ -78,7 +81,7 @@ CREATE TABLE IF NOT EXISTS stock_minute60_qfq (
     PRIMARY KEY (stock_code, trade_date, bar_time),
     CONSTRAINT stock_minute60_qfq_adjustflag CHECK (adjustflag IN (2, 3)),
     CONSTRAINT stock_minute60_qfq_value_origin CHECK (
-        value_origin IN ('raw_identity', 'local_reanchor')
+        value_origin IN ('upstream_qfq', 'raw_identity', 'local_reanchor')
     ),
     CONSTRAINT stock_minute60_qfq_adjustment_status CHECK (
         adjustment_status IS NULL

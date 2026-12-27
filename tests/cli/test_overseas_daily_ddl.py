@@ -11,7 +11,7 @@ from qstock_cli.ddl import ensure_schema
 from tests.support.fixtures import REPO_ROOT
 
 
-DDL_PATH = REPO_ROOT / "src" / "qstock_cli" / "sql" / "034_overseas_daily.sql"
+DDL_PATH = REPO_ROOT / "src" / "qstock_cli" / "sql" / "035_overseas_daily.sql"
 
 
 def _columns(cur) -> dict:

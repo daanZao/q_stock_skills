@@ -210,7 +210,7 @@ class _RecordingWeeklyAdapter:
     def fetch_qfq_daily_result(self, stock_code, start, end):
         raise AssertionError("周线链路不得调用日线抓取")
 
-    def fetch_qfq_minute60_result(self, stock_code, start, end):
+    def fetch_qfq_minute60_result(self, stock_code, start, end, *, adjustflag="3"):
         raise AssertionError("周线链路不得调用分钟线抓取")
 
 

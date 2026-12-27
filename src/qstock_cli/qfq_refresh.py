@@ -11,6 +11,7 @@ from .qfq_backfill import (
     DEFAULT_START,
     REFRESH_TOOL,
     _run_qfq_operation,
+    _error as _qfq_error,
 )
 
 
@@ -31,8 +32,18 @@ def run_qfq_refresh(
     progress: Callable[[dict], None] | None = None,
     allow_full_history_test: bool = False,
     frequency: str | None = DEFAULT_FREQUENCY,
+    production_authorization: str | None = None,
 ) -> dict:
-    """默认日线路径一字不变；`--frequency 60|w` 经 `run_frequency_refresh` 分派。"""
+    """默认日线路径一字不变；`--frequency 60|w` 经 `run_frequency_refresh` 分派。
+
+    #432：`production_authorization` 只由日常增量自愈（`append_daily_qfq`）在已授权
+    运行上下文内传入，仅对日线单票 refresh 生效；非日线频率传入直接拒绝。
+    """
+    if production_authorization is not None and frequency not in (None, DEFAULT_FREQUENCY):
+        return _qfq_error(
+            "production_authorization 只允许日线单票 qfq-refresh 路径使用",
+            kind="invalid_args",
+        )
     if frequency not in (None, DEFAULT_FREQUENCY):
         return run_frequency_refresh(
             frequency=frequency,
@@ -60,6 +71,7 @@ def run_qfq_refresh(
         operation=REFRESH_TOOL,
         allow_full_history_test=allow_full_history_test,
         frequency=frequency,
+        production_authorization=production_authorization,
     )
     result["job"] = REFRESH_TOOL
     return result

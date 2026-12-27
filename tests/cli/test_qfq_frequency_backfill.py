@@ -39,6 +39,7 @@ from tests.cli.qfq_workbench import (
     NoCallAdapter,
     days_from,
     minute60_payload,
+    minute60_qfq_payload,
     qfq_payload,
     run_backfill,
     weekly_payload,
@@ -220,6 +221,35 @@ def test_validate_minute60_rejects_partial_day_duplicate_and_wrong_fields():
     assert any("adjustflag" in error for error in wrong_flag["errors"])
 
 
+def test_validate_minute60_qfq_accepts_mixed_adjustflag_2_and_3():
+    # #451（2026-12-27 生产实测 688808）：qfq 请求逐行允许上游返回 2/3，原样保留
+    payload = minute60_qfq_payload(
+        "688808", ["2026-01-05", "2026-01-06"],
+        unadjusted_days=["2026-01-05"],
+    )
+    result = validate_qfq_payload(
+        stock_code="688808", start=MINUTE60_START, end=END, source="baostock",
+        fields=payload["fields"], raw_rows=payload["raw_rows"],
+        mapped_rows=payload["rows"], pages=payload["pages"], frequency="60",
+        adjustflag=2, value_origin="upstream_qfq",
+    )
+    assert result["ok"] is True, result["errors"]
+    flags = {(r["trade_date"], r["adjustflag"]) for r in result["rows"]}
+    assert flags == {("20260105", 3), ("20260106", 2)}
+
+    other_raw = [list(row) for row in payload["raw_rows"]]
+    other_raw[0][-1] = "1"  # 1=后复权：不在 2/3 允许集
+    other = validate_qfq_payload(
+        stock_code="688808", start=MINUTE60_START, end=END, source="baostock",
+        fields=payload["fields"], raw_rows=other_raw,
+        mapped_rows=payload["rows"], pages=payload["pages"], frequency="60",
+        adjustflag=2, value_origin="upstream_qfq",
+    )
+    assert other["ok"] is False
+    assert other["error_kind"] == "invalid_response"
+    assert any("adjustflag" in error for error in other["errors"])
+
+
 def test_validate_minute60_multi_page_requires_page_proof():
     days = [
         (date(2024, 1, 1) + timedelta(days=index)).strftime("%Y-%m-%d")
@@ -346,7 +376,11 @@ def test_minute60_backfill_commits_raw_ledger_and_readback_hash(pg_test, tmp_pat
 
     assert out["status"] == "ok", out
     assert out["stage"] == "ingested"
-    assert adapter.calls == [("600519", MINUTE60_START, END)]
+    # #451：每票两次上游请求（raw adjustflag=3 + qfq adjustflag=2）
+    assert adapter.calls == [
+        ("600519", MINUTE60_START, END),
+        ("600519", MINUTE60_START, END),
+    ]
 
     rows = _fetch(
         pg_test,
@@ -373,7 +407,12 @@ def test_minute60_backfill_commits_raw_ledger_and_readback_hash(pg_test, tmp_pat
     assert all(float(row[2]) == 0.0 and row[3] == 0 for row in zero_rows)
 
     assert _fetch(pg_test, "SELECT count(*) FROM stock_daily_qfq")[0][0] == 0
-    assert _fetch(pg_test, "SELECT count(*) FROM stock_minute60_qfq")[0][0] == 0
+    # #451：60 分钟 qfq 由上游 adjustflag=2 响应写入（8 行，value_origin=upstream_qfq）
+    assert _fetch(
+        pg_test,
+        "SELECT count(*), count(*) FILTER (WHERE value_origin='upstream_qfq')"
+        " FROM stock_minute60_qfq",
+    )[0] == (8, 8)
 
     ledger = _fetch(
         pg_test,
@@ -426,7 +465,9 @@ def test_minute60_backfill_commits_raw_ledger_and_readback_hash(pg_test, tmp_pat
     assert preflight["write_tables"] == [
         "stock_minute60_raw", "stock_minute60_qfq", "qfq_backfill_commit", "collection_log",
     ]
-    assert preflight["request_estimate"]["pages_estimate"] == 1.0
+    # #451：60 分钟每票两次逻辑查询（raw + qfq），预检估算相应翻倍
+    assert preflight["request_estimate"]["logical_queries"] == 2
+    assert preflight["request_estimate"]["pages_estimate"] == 2.0
 
     conn = psycopg2.connect(pg_test)
     try:
@@ -630,7 +671,10 @@ def test_minute60_multi_page_commit_accepts_pages_two(pg_test, tmp_path):
         start="20240101", end=END,
     )
     assert out["status"] == "ok", out
-    assert adapter.calls == [("600519", "20240101", END)]
+    assert adapter.calls == [
+        ("600519", "20240101", END),
+        ("600519", "20240101", END),
+    ]
     assert _fetch(
         pg_test,
         "SELECT count(*) FROM stock_minute60_raw WHERE stock_code='600519'",
@@ -701,7 +745,10 @@ def test_minute60_production_start_requires_20260101(
         max_runtime_seconds=600, adapters=[adapter], throttle=0, now=NOW,
     )
     assert accepted["status"] == "ok", accepted
-    assert adapter.calls == [("600519", MINUTE60_START, END)]
+    assert adapter.calls == [
+        ("600519", MINUTE60_START, END),
+        ("600519", MINUTE60_START, END),
+    ]
     manifest = json.loads((accepted_dir / "manifest.json").read_text())
     assert manifest["frequency"] == "60"
     assert manifest["start"] == MINUTE60_START
