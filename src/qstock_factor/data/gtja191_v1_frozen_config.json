@@ -1,0 +1,57 @@
+{
+  "source": "https://github.com/daanZao/q_stock_skills/blob/1e8eb25af7d09321bed2c12060ca9bcab53fad3e/docs/research/2026-12-25-alpha191-errata-decision.json",
+  "formula_version": "gtja191_v1",
+  "op_semantics_version": "ops_v1",
+  "formula_set_hash": "sha256:9c7ff72b8d09c61914092e32750ae2f732138dbcc35fbf0cd5519a8b9eae9682",
+  "operator_config": {
+    "RANK": {
+      "scale": "percentile_0_1",
+      "ties": "average",
+      "min_valid_cross_section": 30
+    },
+    "TSRANK": {
+      "scale": "percentile_0_1",
+      "ties": "average",
+      "full_window": true
+    },
+    "SMA": {
+      "sma_init_mode": "first_valid",
+      "sma_emit_min_obs": 1,
+      "alpha_rule": "m/n",
+      "adjust": false,
+      "nan_rule": "freeze_state_output_nan"
+    },
+    "FILTER": {
+      "mode": "compact",
+      "max_samples": 252,
+      "min_valid": 126,
+      "history_start": "2010-12-22",
+      "selection": "most_recent_up_to_max_samples_valid_pairs",
+      "pairwise_nan_mask": true,
+      "regbeta_min_periods_override": 126,
+      "ols_intercept": true,
+      "solver": "numpy.linalg.lstsq_svd"
+    },
+    "REG": {
+      "intercept": true,
+      "solver": "numpy.linalg.lstsq",
+      "normal_equations_forbidden": true,
+      "pairwise_nan_mask": true
+    },
+    "STD": {
+      "ddof": 1
+    },
+    "COVIANCE": {
+      "ddof": 1
+    },
+    "nan_condition_logic": "kleene_three_valued_safe_ternary"
+  },
+  "recursion_config": {
+    "init_value": 1.0,
+    "anchor_date": "2010-12-22",
+    "schedule": "sequential_daily",
+    "per_stock_first_valid_init": 1.0,
+    "suspension_policy": "carry_last_valid_state",
+    "materialization": "from fixed anchor (or stock listing first valid day) in trading-day order; no out-of-order or isolated single-day recompute of SELF"
+  }
+}

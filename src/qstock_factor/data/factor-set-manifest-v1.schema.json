@@ -1,0 +1,582 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/daanZao/q_stock_skills/specs/factor-set-manifest-v1.schema.json",
+  "title": "Factor Set Manifest v1 (final, includes #408 warmup_max_missing_slots amendment)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "factor_set_id",
+    "factor_set_version",
+    "factor_ids",
+    "excluded_factors",
+    "exclusion_reason",
+    "selection",
+    "formula_version",
+    "formula_set_hash",
+    "op_semantics_version",
+    "operator_config",
+    "recursion",
+    "filter_history_start",
+    "external_input_binding",
+    "industry_columns",
+    "risk_model_version",
+    "style_columns",
+    "style_snapshot_ref",
+    "residual_scale_mode",
+    "min_cross_section_n",
+    "min_joint_residual_df",
+    "factor_return_lookback_T",
+    "warmup_max_missing_slots",
+    "execution_lag_open_bars",
+    "holding_bars",
+    "rebalance_phase_anchor_date",
+    "research_config_hash",
+    "universe_rule_version",
+    "universe_includes_delisted",
+    "delisted_staging_ref",
+    "external_input_status",
+    "gate_metrics_snapshot_ref",
+    "approval",
+    "manifest_hash"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "factor_set_manifest/v1"
+    },
+    "factor_set_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "factor_set_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"
+    },
+    "factor_ids": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/factorId"
+      }
+    },
+    "excluded_factors": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/factorId"
+      }
+    },
+    "exclusion_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "selection_source",
+        "screening_window",
+        "random_seed",
+        "selection_rule_version",
+        "evaluated_metrics_note"
+      ],
+      "properties": {
+        "selection_source": {
+          "enum": [
+            "report191",
+            "local_ir_topn",
+            "local_screened"
+          ]
+        },
+        "screening_window": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "start",
+                "end"
+              ],
+              "properties": {
+                "start": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                "end": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                }
+              }
+            }
+          ]
+        },
+        "random_seed": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "selection_rule_version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evaluated_metrics_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "formula_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "formula_set_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "op_semantics_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "operator_config": {
+      "type": "object"
+    },
+    "recursion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "init_value",
+        "anchor_date",
+        "schedule",
+        "per_stock_first_valid_init",
+        "suspension_policy",
+        "materialization"
+      ],
+      "properties": {
+        "init_value": {
+          "type": "number"
+        },
+        "anchor_date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "schedule": {
+          "type": "string"
+        },
+        "per_stock_first_valid_init": {
+          "type": "number"
+        },
+        "suspension_policy": {
+          "type": "string"
+        },
+        "materialization": {
+          "type": "string"
+        }
+      }
+    },
+    "filter_history_start": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "external_input_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bench_index_code",
+        "beta_market_index_code",
+        "ff_spec_version",
+        "ff_params_hash",
+        "ff_parquet_sha256"
+      ],
+      "properties": {
+        "bench_index_code": {
+          "type": "string",
+          "pattern": "^\\d{6}$"
+        },
+        "beta_market_index_code": {
+          "type": "string",
+          "pattern": "^\\d{6}$"
+        },
+        "ff_spec_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "ff_params_hash": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "ff_parquet_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "industry_columns": {
+      "const": [
+        "110000",
+        "210000",
+        "220000",
+        "230000",
+        "240000",
+        "250000",
+        "260000",
+        "270000",
+        "280000",
+        "310000",
+        "320000",
+        "330000",
+        "340000",
+        "350000",
+        "360000",
+        "370000",
+        "410000",
+        "420000",
+        "430000",
+        "440000",
+        "450000",
+        "460000",
+        "470000",
+        "480000",
+        "490000",
+        "510000",
+        "610000",
+        "620000",
+        "630000",
+        "640000",
+        "650000",
+        "710000",
+        "720000",
+        "730000",
+        "740000",
+        "750000",
+        "760000",
+        "770000",
+        "UNKNOWN"
+      ]
+    },
+    "risk_model_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "style_columns": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string"
+      }
+    },
+    "style_snapshot_ref": {
+      "$ref": "#/$defs/uriShaRef"
+    },
+    "residual_scale_mode": {
+      "enum": [
+        "spec_recommended_zresid",
+        "report_literal_raw_resid"
+      ]
+    },
+    "min_cross_section_n": {
+      "type": "integer",
+      "minimum": 30
+    },
+    "min_joint_residual_df": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "factor_return_lookback_T": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "warmup_max_missing_slots": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "execution_lag_open_bars": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "holding_bars": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "rebalance_phase_anchor_date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "research_config_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "universe_rule_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "universe_includes_delisted": {
+      "type": "boolean"
+    },
+    "delisted_staging_ref": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "uri",
+            "sha256",
+            "as_of_date"
+          ],
+          "properties": {
+            "uri": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "as_of_date": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            }
+          }
+        }
+      ]
+    },
+    "external_input_status": {
+      "enum": [
+        "ready",
+        "blocked_on_external_input"
+      ]
+    },
+    "gate_metrics_snapshot_ref": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "uri",
+            "sha256",
+            "evaluated_window",
+            "excluded_holdout"
+          ],
+          "properties": {
+            "uri": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}$"
+            },
+            "evaluated_window": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "start",
+                "end"
+              ],
+              "properties": {
+                "start": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                "end": {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                }
+              }
+            },
+            "excluded_holdout": {
+              "const": true
+            }
+          }
+        }
+      ]
+    },
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "approved_by",
+        "approved_at",
+        "approval_note"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "draft",
+            "candidate",
+            "approved_default"
+          ]
+        },
+        "approved_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approved_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "approval_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "manifest_hash": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "factor_set_id": {
+            "const": "report191"
+          }
+        },
+        "required": [
+          "factor_set_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "excluded_factors": {
+            "maxItems": 0
+          },
+          "exclusion_reason": {
+            "type": "null"
+          },
+          "selection": {
+            "properties": {
+              "selection_source": {
+                "const": "report191"
+              },
+              "screening_window": {
+                "type": "null"
+              }
+            }
+          },
+          "factor_ids": {
+            "minItems": 191,
+            "maxItems": 191
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "approval": {
+            "properties": {
+              "status": {
+                "const": "approved_default"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          }
+        },
+        "required": [
+          "approval"
+        ]
+      },
+      "then": {
+        "properties": {
+          "external_input_status": {
+            "const": "ready"
+          },
+          "gate_metrics_snapshot_ref": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "approval": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "candidate",
+                  "approved_default"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ]
+          }
+        },
+        "required": [
+          "approval"
+        ]
+      },
+      "then": {
+        "properties": {
+          "approval": {
+            "properties": {
+              "approved_by": {
+                "type": "string",
+                "minLength": 1
+              },
+              "approved_at": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "factorId": {
+      "type": "string",
+      "pattern": "^Alpha([1-9]|[1-9][0-9]|1[0-8][0-9]|19[01])$"
+    },
+    "uriShaRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "uri",
+        "sha256"
+      ],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    }
+  }
+}
