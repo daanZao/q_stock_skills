@@ -28,7 +28,7 @@ ADR 0036 将 `index_minute60` 的上游定为 baostock。后续一手证据推�
 - 表：单表 `index_minute60`，业务键 `(index_code, trade_date, bar_time)`；9 大指数白名单（`MAJOR_INDICES`）；窗口 `20260101` 起；无 qfq/pending/停牌豁免字段。
 - `bar_time`：统一规范为 **17 位 `YYYYMMDDHHMMSSsss`**（bar 收盘时刻，`103000000` / `113000000` / `140000000` / `150000000`），与既有 `stock_minute60_*` 的 17 位格式对齐；由 Sina `YYYY-MM-DD HH:MM:SS` 或 Tencent `YYYYMMDDHHMM` 映射补零毫秒得到，`trade_date` 取 `bar_time` 前 8 位。不是上游原串的逐字拷贝，映射规则固定在适配器/ADR。
 - 价格：指数点位原值；开/高/低/收聚合对拍用首根 open、4 根最高、4 根最低、末根 close。用户 2026-12-27（#479，全 238 日实测最大开收差 0.694 点/0.017%、高低最大差 0.02 点）决定：**首根 open / 末根 close 相对容差 0.1%（99.9% 一致）**，**high/low 相对容差 1%（99% 一致）**；均按 `|Δ| ≤ |日线值| × 容差` 比较，为工程阈值、**待验证**。
-- 数量与金额：`volume` 为 **股**（Sina 原生股；Tencent 手 ×100，Decimal 换算要求结果为整数股）；`amount` 为 **万元**（Sina 元 ÷10000；Tencent 无 amount → NULL）。用户 2026-12-27 决定 `volume` 对拍容差降为 **相对 2%（98% 一致）+ 绝对 1 手（100 股）**；`amount`（仅 Sina）仍为 `相对 0.1% + 绝对 1 万元`；均为工程阈值、**待验证**。
+- 数量与金额：`volume` 为 **股**（Sina 原生股；Tencent 手 ×100，Decimal 换算要求结果为整数股）；`amount` 为 **万元**（Sina 元 ÷10000；Tencent 无 amount → NULL）。用户 2026-12-27 决定 `volume` 对拍容差初定 2%，后因 20260625 7 指数实测差 3.5%–4.2%（最大 000852 -4.166%，amount 正常）且差额可接受，放宽为 **相对 5%（95% 一致）+ 绝对 1 手（100 股）**；`amount`（仅 Sina）仍为 `相对 0.1% + 绝对 1 万元`；均为工程阈值、**待验证**。
 - 写前校验：必须命中 9 指数白名单、4 根标准收盘时刻、OHLC/volume 有效、且与 `index_daily` 对应交易日分档对拍（无 `index_daily` 参考的日期不落行并计 `reference_missing`）；Sina 还须 amount 对拍通过。校验按**交易日逐日**判定：合规日写入，超差日进入 `skipped_days`/`skipped_day_issues` 与台账披露、由 `coverage` 记为缺口，不再整源拒收；仅当该源无任何合规日时回退下一源（399001 Sina 全窗量额异常属此类）。无上游数据（含 20:30 前当日未齐）不伪造、不等待。
 - `source` 记录实际源（`sina`/`tencent`）；`updated_at` 记写入刷新时间。
 
