@@ -1,6 +1,6 @@
 # q_stock_skills
 
-证券数据 MCP 服务 + agent skill 家族。代码现有四个顶层包：`src/qstock_mcp` 是 stdio MCP server（`server.py` 只做薄包装，逻辑在 `tools_*` 核心层与共享只读模型；MCP 实例显式租约入口 `baostock_lock` 见 ADR 0019），`src/qstock_cli` 是市场数据与 schema 的全部写入侧（console script `qstock-scheduler`），`src/qstock_core` 是 CLI/MCP 共享的 domain/read_model/runtime/utils；`src/qstock_factor` 是独立因子域第四包（Spec #459，零 PG/零上游/不 import 入口包；当前仅 T1 骨架与纯契约底座，`qstock-factor` script 与算法由后续 task 交付）。依赖方向只有 CLI→core、MCP→core；`qstock_factor` 与入口互不依赖；四包静态门禁见 `tests/infra/test_core_import_boundaries.py`。数据落 PostgreSQL 独立库，`skills/` 下是交付给外部 agent 的 skill（indicator-tools / sepa / daily-review / limit-up-analysis）。
+证券数据 MCP 服务 + agent skill 家族。代码现有四个顶层包：`src/qstock_mcp` 是 stdio MCP server（`server.py` 只做薄包装，逻辑在 `tools_*` 核心层与共享只读模型；MCP 实例显式租约入口 `baostock_lock` 见 ADR 0019），`src/qstock_cli` 是市场数据与 schema 的全部写入侧（console script `qstock-scheduler`），`src/qstock_core` 是 CLI/MCP 共享的 domain/read_model/runtime/utils；`src/qstock_factor` 是独立因子域第四包（Spec #459，零 PG/零上游/不 import 入口包；T1 骨架/契约、T2 因子计算核心与 T3 不可变因子值库已落地，`qstock-factor` script 已注册（当前仅 `materialize` 与基础 `inspect`，`research`/`apply` 由后续 task 交付））。依赖方向只有 CLI→core、MCP→core；`qstock_factor` 与入口互不依赖；四包静态门禁见 `tests/infra/test_core_import_boundaries.py`。数据落 PostgreSQL 独立库，`skills/` 下是交付给外部 agent 的 skill（indicator-tools / sepa / daily-review / limit-up-analysis）。
 
 ## Commands
 

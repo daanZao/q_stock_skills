@@ -84,13 +84,14 @@ def test_package_data_loading_does_not_depend_on_working_directory(tmp_path: Pat
     assert proc.stdout.strip() == "ok"
 
 
-def test_pyproject_factor_extra_keeps_two_console_scripts() -> None:
+def test_pyproject_factor_extra_and_three_console_scripts() -> None:
     import tomllib
 
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["scripts"] == {
         "qstock-mcp": "qstock_mcp.server:main",
         "qstock-scheduler": "qstock_cli.scheduler:main",
+        "qstock-factor": "qstock_factor.cli:main",
     }
     extra = project["optional-dependencies"]["factor"]
     for dep in ("numpy", "scipy", "polars", "pyarrow", "jsonschema"):

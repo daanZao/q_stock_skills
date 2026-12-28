@@ -66,7 +66,7 @@
 
 数据表的业务含义、日期轴、真实来源/使用方与重取/重算边界见 [数据库字典](database-dictionary.md)；改表或新增消费路径时同步查阅。
 
-> 因子域边界（Spec #459，ADR 0040–0047）：多因子体系（因子库 → 因子研究 → 因子应用）组织为独立第四顶层包 `src/qstock_factor` 与独立入口 `qstock-factor`（规划四子命令 `materialize`/`research`/`apply`/`inspect`），不进 `qstock-scheduler`、不加 MCP 工具、不写 PG 业务表/`collection_log`/`conclusions`。因子域只消费外部数据获取侧冻结的不可变 Parquet「因子输入快照」（契约 `docs/factor-input-snapshot-contract.md`），运行期零上游、零 PG 连接。`docs/contracts/qstock-external-contract.json` 保持不变；`qstock-factor` 独立契约将另存 `docs/contracts/qstock-factor-contract.json`。AlphaPurify 仅经隔离 venv + 批处理子进程桥作辅助研究（禁用 `DataBase`/`Exposures`/`syn_price`），主裁决、LP 与回测全部自研。**当前交付状态（T1 骨架）**：`src/qstock_factor` 包骨架、4 份 Schema + 3 份冻结 JSON 包数据、纯契约校验与四包七套件静态门禁已落地；`qstock-factor` script、全部计算算法与 `factor-selection` skill 均未交付（未上线）。
+> 因子域边界（Spec #459，ADR 0040–0047）：多因子体系（因子库 → 因子研究 → 因子应用）组织为独立第四顶层包 `src/qstock_factor` 与独立入口 `qstock-factor`（规划四子命令 `materialize`/`research`/`apply`/`inspect`），不进 `qstock-scheduler`、不加 MCP 工具、不写 PG 业务表/`collection_log`/`conclusions`。因子域只消费外部数据获取侧冻结的不可变 Parquet「因子输入快照」（契约 `docs/factor-input-snapshot-contract.md`），运行期零上游、零 PG 连接。`docs/contracts/qstock-external-contract.json` 保持不变；`qstock-factor` 独立契约将另存 `docs/contracts/qstock-factor-contract.json`。AlphaPurify 仅经隔离 venv + 批处理子进程桥作辅助研究（禁用 `DataBase`/`Exposures`/`syn_price`），主裁决、LP 与回测全部自研。**当前交付状态（T1 骨架）**：`src/qstock_factor` 包骨架、4 份 Schema + 3 份冻结 JSON 包数据、纯契约校验与四包七套件静态门禁已落地；T2 因子计算核心与 T3 不可变因子值库、`qstock-factor` script（`materialize` 与基础 `inspect`）已交付；`research`/`apply` 子命令、研究/LP 算法与 `factor-selection` skill 均未交付（未上线）。
 
 ## 总览图
 
@@ -132,7 +132,7 @@ flowchart LR
     end
 
     subgraph factor["独立因子域（Spec #459；T1 骨架已落地，CLI 与算法未交付）"]
-        QFC["qstock-factor CLI<br/>T3 注册 script / 四子命令未交付"]
+        QFC["qstock-factor CLI<br/>已注册 script：materialize / inspect；research / apply 未交付"]
         FDEF["qstock_factor.domain<br/>契约校验已交付；gtja191 AST / ops_v1 未交付"]
         FRES["qstock_factor.research<br/>自研 f_k / IR / IC / ξ 筛选 + AP 桥（未交付）"]
         FAPP["qstock_factor.apply<br/>E(ε) / HiGHS LP / B_lex / 回测（未交付）"]
@@ -299,7 +299,7 @@ zt_pool/strong_stocks 承载切换（issue #120，ADR 0012，仅生产路径—�
 
 ### 独立因子域（src/qstock_factor，Spec #459 / ADR 0040–0047）
 
-- **交付状态（诚实边界）**：**T1 骨架与契约底座已交付**；`qstock-factor` script、四子命令与因子/研究/LP/回测算法**均未交付**（由 T2–T9 依次交付），下图为规划模块落点索引，不得读作已上线。
+- **交付状态（诚实边界）**：**T1 骨架与契约底座已交付**；`qstock-factor` script 已注册且已交付 `materialize` 与基础 `inspect`（T3），因子计算核心已交付（T2）；`research`/`apply` 子命令与研究/LP/回测算法**仍未交付**（由 T4–T9 交付），未实现部分不得读作已上线。
 - **包与入口边界**：`qstock_factor` 不 import `qstock_cli`/`qstock_mcp`、`psycopg2`、`qstock_core.runtime`/`read_model` 或网络库，不写 SQL/DDL；入口包也不反向 import `qstock_factor`。静态门禁在 `tests/infra/test_core_import_boundaries.py`（四包边界与包数据；三 script 断言留 T3 注册 script 时同步）与 `tests/infra/test_test_suites.py`（`SUITES` 含第七套 `factor`）。
 - **包数据与纯契约真源（T1 已交付）**：`src/qstock_factor/data/` 平铺 4 份 JSON Schema（`factor-set-manifest-v1`、`factor-research-report-v2`、`strategy-params-v1`、`local-screen-abs-ir-gate-snapshot-v1`）与 3 份冻结 JSON（`gtja191_v1_canonical_formulas.json`、`gtja191_v1_formula_set_payload.json`、`gtja191_v1_frozen_config.json`），统一经 `qstock_factor/resources.py` 的 `importlib.resources.files("qstock_factor")` 读取；`qstock_factor/domain/contracts.py` 持纯 Schema/跨字段/双哈希校验与 C5 预览迁移函数（后续 T5 `store/manifests.py` 加载器复用其不变量）。`constants.py`（39 行业列、9 风格列、冻结哈希与窗口常量）、`types.py`（纯值对象类型）已落盘。
 - **规划模块落点（T1 仅子包 `__init__.py` 骨架）**：
@@ -330,9 +330,9 @@ zt_pool/strong_stocks 承载切换（issue #120，ADR 0012，仅生产路径—�
 ## 入口指引（想改 X 先看哪里）
 
 - **改 Alpha191 公式/算子/勘误或价格尺度**：先读 ADR 0021（qfq 尺度）、ADR 0041/0043、`docs/factor-input-snapshot-contract.md` 与 `src/qstock_factor/data/` 冻结 JSON（包数据经 `qstock_factor.resources` 读取）。改规范式、算子配置、递推锚或首次物化后的 FF/基准规格必须递增 `formula_version`（并更新 `formula_set_hash` 注册与金标测试）；含 VWAP 公式严禁 raw VWAP 混 qfq 价；`DELTA` 绝对价差因子用 as-of-t qfq 视图。引擎落点（未交付）：T2 `src/qstock_factor/domain/`；测试 `tests/factor/`。
-- **改因子值快照布局/物化幂等**：看 ADR 0041 与 `qstock_factor/store/`（T3 未交付；落点后按实际文件回填）。改 `materialization_key` 9 键集合须升 `engine_version`/契约版本，禁跨快照拼列、禁原地覆盖封板快照；输入快照接口先读 `docs/factor-input-snapshot-contract.md`（外部 staging 归 D0 `src/qstock_cli/factor_staging_cli.py`，不进 `qstock-scheduler`）。
+- **改因子值快照布局/物化幂等**：看 ADR 0041 与 `qstock_factor/store/`（T3 已交付 `store/snapshots.py`/`store/runs.py`/`store/input_snapshot.py`）。改 `materialization_key` 9 键集合须升 `engine_version`/契约版本，禁跨快照拼列、禁原地覆盖封板快照；输入快照接口先读 `docs/factor-input-snapshot-contract.md`（外部 staging 归 D0 `src/qstock_cli/factor_staging_cli.py`，不进 `qstock-scheduler`）。
 - **改 Factor Set Manifest / 默认指针 / Holdout 账本**：包内 Schema `src/qstock_factor/data/factor-set-manifest-v1.schema.json` + `qstock_factor/domain/contracts.py`（T1 纯契约校验）+ T5 `store/manifests.py`/`registry.py`/`holdout.py`（未交付）+ ADR 0042/0047；改 `research_config_hash` 12 键集或哈希排除规则属破坏性契约变更，必须显式升版并核对 Holdout 状态机优先级 1–5 测试矩阵。
-- **改 `qstock-factor` 子命令/参数/错误码**：未来薄包装只放 `qstock_factor/cli.py`（T3 注册 script，T7–T9 补齐四命令；当前 T1 **不存在** `cli.py`）与核心层，同步 `docs/contracts/qstock-factor-contract.json` 与黑盒契约测试；**不要**改 `docs/contracts/qstock-external-contract.json`（除非另行拍板动现役 `qstock-scheduler`/MCP）。
+- **改 `qstock-factor` 子命令/参数/错误码**：未来薄包装只放 `qstock_factor/cli.py`（T3 已注册 script 并交付 `materialize`/`inspect`，T7–T9 补齐 `research`/`apply`）与核心层，同步 `docs/contracts/qstock-factor-contract.json` 与黑盒契约测试；**不要**改 `docs/contracts/qstock-external-contract.json`（除非另行拍板动现役 `qstock-scheduler`/MCP）。
 - **改风险载荷（CNE5）/ FF3 / 基准 `b` 或 LP 参数**：风险模型公式/权重/代理变更须升 `risk_model_version`（T6 `src/qstock_factor/risk/` 未交付，先看 ADR 0044）；LP 默认参数受 `src/qstock_factor/data/strategy-params-v1.schema.json` 与 ADR 0046 约束（T8 `src/qstock_factor/apply/params.py` 未交付），任何非默认覆盖必须进 Run Manifest `override_diff` 与 `strategy_params_hash`，`main_acceptance_passed` 恒 false；Step1 39 行业列与 LP 9 风格列分工见 ADR 0043，本地 `|IR|`/`|corr|` 贪心筛选规则见 ADR 0047（硬门禁只有 `|IR|>=1.2` 与 `|corr|<0.5` 两条）。
 
 - **改表结构/schema**：`src/qstock_cli/sql/00X_*.sql`（迁移真源；轻量初始化固定 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，`sw-dict --file/--url` 与 `sw-meta` 写路径显式 `ensure_schema`；MCP 不执行）→ #240 交付的 `scripts/qstock_schema.sql`（从干净空库重新生成，只作一次性空库 bootstrap，须与迁移真源做 catalog 等价验证）→ `qstock_cli/repository.py`（列集/业务键/注册表）→ `qstock_core/domain/fields.py` 的 `*_FIELDS` → 相关 ADR（0002 选型、0003 结论表、0004 init 表、0022 RC/schema 边界）。改完跑 `tests/test_repository.py` + 对应 fetch/query 测试及 schema 快照一致性测试。

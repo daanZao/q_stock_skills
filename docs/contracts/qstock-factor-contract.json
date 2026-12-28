@@ -1,0 +1,183 @@
+{
+  "artifact_schema_versions": {
+    "factor_input_snapshot_manifest": "factor_input_snapshot_manifest/v1",
+    "factor_research_report": "factor_research_report/v2",
+    "factor_run_manifest": "factor_run_manifest/v1",
+    "factor_set_manifest": "factor_set_manifest/v1",
+    "factor_value_snapshot_manifest": "factor_value_snapshot_manifest/v1",
+    "local_screen_abs_ir_gate_snapshot": "local_screen_abs_ir_gate_snapshot/v1",
+    "qstock_factor_contract": "qstock-factor-contract/v1",
+    "strategy_params": "strategy_params_v1"
+  },
+  "cli": {
+    "command_count": 2,
+    "commands": [
+      {
+        "name": "inspect",
+        "parameters": [
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_set_id",
+            "flag": "--factor-set-id",
+            "help": "按因子集 ID 过滤清单摘要",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_set_version",
+            "flag": "--factor-set-version",
+            "help": "按因子集版本过滤清单摘要",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "run_id",
+            "flag": "--run-id",
+            "help": "查看指定 run 的 Run Manifest 与 receipt",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "snapshot_id",
+            "flag": "--snapshot-id",
+            "help": "单个因子值快照 ID",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "store_dir",
+            "flag": "--store-dir",
+            "help": "因子工件库根（省略按环境变量/默认路径）",
+            "required": false,
+            "type": "str"
+          }
+        ]
+      },
+      {
+        "name": "materialize",
+        "parameters": [
+          {
+            "choices": null,
+            "default": null,
+            "dest": "end",
+            "flag": "--end",
+            "help": "结束交易日 YYYY-MM-DD（默认快照非 Holdout 最大日）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_set_manifest",
+            "flag": "--factor-set-manifest",
+            "help": "Factor Set Manifest 路径（省略走 approved_default）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "input_snapshot",
+            "flag": "--input-snapshot",
+            "help": "外部冻结输入快照目录或 manifest.json 路径",
+            "required": true,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": 3600,
+            "dest": "max_runtime_seconds",
+            "flag": "--max-runtime-seconds",
+            "help": "运行预算秒数上限（默认 3600）",
+            "required": false,
+            "type": "int"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "start",
+            "flag": "--start",
+            "help": "起始交易日 YYYY-MM-DD（默认 2012-01-04）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "store_dir",
+            "flag": "--store-dir",
+            "help": "因子工件库根（仓库 git 工作区外）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "unseal_id",
+            "flag": "--unseal-id",
+            "help": "Holdout 解封授权 ID（未授权禁越界）",
+            "required": false,
+            "type": "str"
+          }
+        ]
+      }
+    ],
+    "entry_point": "qstock-factor"
+  },
+  "degradation_kinds": [
+    "ap_ic_only_unavailable",
+    "ap_ic_only_timeout",
+    "ap_quantile_html_partial_timeout",
+    "preprocess_x_style_missing"
+  ],
+  "error_kinds": {
+    "ap_commit_mismatch": 1,
+    "ap_lock_invalid": 1,
+    "approved_default_gate_failed": 1,
+    "benchmark_constraints_unavailable": 1,
+    "external_input_blocked": 1,
+    "factor_not_in_snapshot": 1,
+    "factor_set_version_conflict": 1,
+    "future_function_time_config": 2,
+    "holdout_already_unsealed": 1,
+    "holdout_broken": 1,
+    "holdout_sealed": 1,
+    "input_data_version_mismatch": 1,
+    "input_snapshot_integrity_error": 1,
+    "input_snapshot_not_ready": 1,
+    "invalid_arguments": 2,
+    "ledger_integrity_error": 1,
+    "main_acceptance_not_met": 1,
+    "manifest_hash_mismatch": 1,
+    "manifest_schema_invalid": 1,
+    "no_approved_default": 1,
+    "partial_snapshot_forbidden": 1,
+    "recompute_check_failed": 1,
+    "recursion_anchor_violation": 1,
+    "research_config_mismatch": 2,
+    "risk_model_mismatch": 1,
+    "signal_target_not_closed": 1,
+    "snapshot_integrity_mismatch": 1,
+    "snapshot_not_found": 1,
+    "store_root_invalid": 1,
+    "strategy_params_invalid": 2,
+    "style_snapshot_not_materialized": 1,
+    "unseal_grant_invalid": 1
+  },
+  "exit_codes": {
+    "gate_or_business_error": 1,
+    "invalid_arguments": 2,
+    "ok": 0
+  },
+  "issue": 465,
+  "schema_version": "qstock-factor-contract/v1"
+}

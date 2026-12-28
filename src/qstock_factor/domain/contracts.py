@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import math
+from collections.abc import Mapping
 from functools import cache, lru_cache
 from itertools import pairwise
 from pathlib import Path
@@ -136,6 +137,29 @@ def compute_research_config_hash(m: dict[str, Any]) -> str:
             if k not in m:
                 raise KeyError(k)
             payload[k] = m[k]
+    return constants.canonical_sha256(payload)
+
+
+INPUT_DATA_VERSION_PAYLOAD_KEYS: tuple[str, ...] = (
+    "coverage_gaps", "date_end", "date_start", "delisted_staging_ref", "files",
+    "m_common_sha256", "m_t_source", "m_t_source_snapshot_sha256", "panel_source_mix",
+    "partial_test_mode", "price_common_anchor_date", "price_scale_policy_version",
+    "report_type_priority", "restatement_bias", "row_counts", "schema_version",
+    "snapshot_version", "source_manifest_sha256s", "universe_codes_sha256",
+    "universe_includes_delisted", "universe_rule_version", "version_observation_mode",
+)
+
+
+def compute_input_data_version(manifest: Mapping[str, Any]) -> str:
+    """按 `docs/factor-input-snapshot-contract.md` §3 计算输入快照 `input_data_version`。
+
+    只取 22 个身份字段（剔除 `created_at` 等时间戳/环境易变字段与 `input_data_version` 自身），
+    `files` 按相对 `path` 字典序规范化后 canonical JSON SHA256。
+    """
+    import copy
+
+    payload = {k: copy.deepcopy(manifest[k]) for k in INPUT_DATA_VERSION_PAYLOAD_KEYS}
+    payload["files"] = sorted(payload["files"], key=lambda item: item["path"])
     return constants.canonical_sha256(payload)
 
 
