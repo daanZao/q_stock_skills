@@ -1,0 +1,196 @@
+"""`qstock-factor` CLI 基座（T3：仅挂真实 `materialize` 与 `inspect`；Spec #459 §6.2）。
+
+铁律：stdout 恒为唯一 JSON（日志/traceback 只走 stderr）；exit 0/1/2；
+argparse 参数错误捕获转 `invalid_arguments` JSON（绝不输出非 JSON 到 stdout）。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import traceback
+from collections.abc import Sequence
+from typing import Any
+
+from .domain.engine import CheckpointIntegrityError
+from .domain.formula_registry import RegistryValidationError
+from .errors import ERROR_KIND_TO_EXIT_CODE, FactorCliError
+from .store import snapshots
+from .store.inspection import inspect_store
+
+_SENSITIVE_PARTS = ("TOKEN", "KEY", "SECRET")
+_KNOWN_COMMANDS = ("materialize", "inspect", "research", "apply")
+
+
+class _ArgparseError(Exception):
+    pass
+
+
+class _JsonArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> Any:
+        raise _ArgparseError(message)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = _JsonArgumentParser(
+        prog="qstock-factor",
+        description="独立因子域本地命令（零上游、零 PG；当前交付 materialize 与 inspect）",
+    )
+    sub = parser.add_subparsers(dest="command", required=True, parser_class=_JsonArgumentParser)
+
+    p_mat = sub.add_parser("materialize", help="物化不可变因子值 Parquet 快照（幂等封板）")
+    p_mat.add_argument("--store-dir", default=None, help="因子工件库根（仓库 git 工作区外）")
+    p_mat.add_argument("--input-snapshot", required=True, help="外部冻结输入快照目录或 manifest.json 路径")
+    p_mat.add_argument("--factor-set-manifest", default=None, help="Factor Set Manifest 路径（省略走 approved_default）")
+    p_mat.add_argument("--start", default=None, help="起始交易日 YYYY-MM-DD（默认 2012-01-04）")
+    p_mat.add_argument("--end", default=None, help="结束交易日 YYYY-MM-DD（默认快照非 Holdout 最大日）")
+    p_mat.add_argument("--unseal-id", default=None, help="Holdout 解封授权 ID（未授权禁越界）")
+    p_mat.add_argument("--max-runtime-seconds", type=int, default=3600, help="运行预算秒数上限（默认 3600）")
+
+    p_ins = sub.add_parser("inspect", help="纯只读查看快照/清单/运行/磁盘视图")
+    p_ins.add_argument("--store-dir", default=None, help="因子工件库根（省略按环境变量/默认路径）")
+    p_ins.add_argument("--snapshot-id", default=None, help="单个因子值快照 ID")
+    p_ins.add_argument("--factor-set-id", default=None, help="按因子集 ID 过滤清单摘要")
+    p_ins.add_argument("--factor-set-version", default=None, help="按因子集版本过滤清单摘要")
+    p_ins.add_argument("--run-id", default=None, help="查看指定 run 的 Run Manifest 与 receipt")
+    return parser
+
+
+def _is_sensitive(name: str) -> bool:
+    up = name.upper()
+    return any(part in up for part in _SENSITIVE_PARTS)
+
+
+def _params_echo_from_argv(argv: Sequence[str]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    i = 0
+    n = len(argv)
+    while i < n:
+        tok = argv[i]
+        if not tok.startswith("--"):
+            i += 1
+            continue
+        body = tok[2:]
+        inline = "=" in body
+        key, val = body.split("=", 1) if inline else (body, None)
+        sensitive = _is_sensitive(key)
+        if inline:
+            if not sensitive:
+                out[key] = val
+        else:
+            next_is_val = (i + 1 < n) and not argv[i + 1].startswith("--")
+            if next_is_val:
+                if not sensitive:
+                    out[key] = argv[i + 1]
+                i += 1  # 敏感值也必须跳过，不能泄到参数回显里
+            elif not sensitive:
+                out[key] = True
+        i += 1
+    return out
+
+
+def _params_echo_from_namespace(ns: argparse.Namespace) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in vars(ns).items():
+        if _is_sensitive(str(k)) or k == "command":
+            continue
+        if v is None or isinstance(v, (str, int, float, bool, list)):
+            out[k] = v
+        else:
+            out[k] = str(v)
+    return out
+
+
+def _emit(payload: dict[str, Any]) -> None:
+    text = json.dumps(payload, ensure_ascii=False, sort_keys=True, allow_nan=False)
+    sys.stdout.write(text + "\n")
+    sys.stdout.flush()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    first = raw_argv[0] if raw_argv else ""
+    cmd_echo = first if first in _KNOWN_COMMANDS else "materialize"
+    try:
+        parser = build_parser()
+        try:
+            ns = parser.parse_args(raw_argv)
+        except _ArgparseError as exc:
+            payload = {
+                "status": "error",
+                "command": cmd_echo,
+                "error_kind": "invalid_arguments",
+                "message": str(exc),
+                "params_echo": _params_echo_from_argv(raw_argv),
+                "run_id": None,
+            }
+            _emit(payload)
+            return 2
+        except SystemExit as exc:  # --help 正常 exit 0（argparse 已写 help 到 stdout）
+            return int(exc.code or 0)
+
+        cmd = ns.command
+        if cmd not in ("materialize", "inspect"):
+            # 防御性：parser 只挂载这两个命令，不会走到这里
+            raise FactorCliError("invalid_arguments", f"未交付的子命令 {cmd!r}")
+
+        params_echo = _params_echo_from_namespace(ns)
+        try:
+            if cmd == "materialize":
+                result = snapshots.materialize_snapshot(
+                    input_snapshot=ns.input_snapshot,
+                    store_root=ns.store_dir,
+                    factor_set_manifest=ns.factor_set_manifest,
+                    start_date=ns.start,
+                    end_date=ns.end,
+                    unseal_id=ns.unseal_id,
+                    max_runtime_seconds=ns.max_runtime_seconds,
+                )
+            else:
+                result = inspect_store(
+                    ns.store_dir,
+                    snapshot_id=ns.snapshot_id,
+                    factor_set_id=ns.factor_set_id,
+                    factor_set_version=ns.factor_set_version,
+                    run_id=ns.run_id,
+                )
+        except FactorCliError as exc:
+            print(f"[qstock-factor] {exc.error_kind}: {exc.message}", file=sys.stderr)
+            _emit({
+                "status": "error",
+                "command": cmd,
+                "error_kind": exc.error_kind,
+                "message": exc.message,
+                "params_echo": params_echo,
+                "run_id": exc.run_id,
+            })
+            return ERROR_KIND_TO_EXIT_CODE[exc.error_kind]
+        except CheckpointIntegrityError as exc:
+            kind = "recursion_anchor_violation"
+            _emit({
+                "status": "error", "command": cmd, "error_kind": kind,
+                "message": str(exc), "params_echo": params_echo, "run_id": None,
+            })
+            return ERROR_KIND_TO_EXIT_CODE[kind]
+        except RegistryValidationError as exc:
+            kind = "manifest_schema_invalid"
+            _emit({
+                "status": "error", "command": cmd, "error_kind": kind,
+                "message": str(exc), "params_echo": params_echo, "run_id": None,
+            })
+            return ERROR_KIND_TO_EXIT_CODE[kind]
+
+        result.setdefault("status", "ok")
+        result["command"] = cmd
+        _emit(result)
+        return 0
+
+    except Exception as exc:  # noqa: BLE001 - CLI 边界兜底保证 stdout 唯一 JSON，traceback 只写 stderr
+        traceback.print_exc(file=sys.stderr)
+        kind = "store_root_invalid"
+        _emit({
+            "status": "error", "command": cmd_echo, "error_kind": kind,
+            "message": f"未预期内部异常: {type(exc).__name__}: {exc}",
+            "params_echo": _params_echo_from_argv(raw_argv), "run_id": None,
+        })
+        return ERROR_KIND_TO_EXIT_CODE[kind]

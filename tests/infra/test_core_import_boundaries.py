@@ -300,8 +300,8 @@ def test_schema_ddl_and_seed_data_stay_on_cli_side() -> None:
     assert 'resources.files("qstock_cli")' in ddl_text, "DDL 资源必须从 qstock_cli 包加载"
 
 
-def test_console_scripts_and_package_data_follow_the_three_packages() -> None:
-    """console script 是唯一外部兼容边界；包数据随 CLI/core 归属同步。"""
+def test_console_scripts_and_package_data_follow_the_packages() -> None:
+    """console script 是外部兼容边界（T3 起恰 3 项）；包数据随各包归属同步。"""
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     scripts = project["project"]["scripts"]
     package_data = project["tool"]["setuptools"]["package-data"]
@@ -309,6 +309,7 @@ def test_console_scripts_and_package_data_follow_the_three_packages() -> None:
     assert scripts == {
         "qstock-mcp": "qstock_mcp.server:main",
         "qstock-scheduler": "qstock_cli.scheduler:main",
+        "qstock-factor": "qstock_factor.cli:main",
     }
     assert package_data.get("qstock_cli") == ["sql/*.sql", "data/*.csv"]
     assert package_data.get("qstock_core") == ["data/*.csv"]

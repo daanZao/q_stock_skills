@@ -66,3 +66,5 @@ def canonical_sha256_hex(obj: Any) -> str:
 
 def canonical_sha256(obj: Any) -> str:
     return "sha256:" + canonical_sha256_hex(obj)
+
+ENGINE_VERSION = "ops_v1_compute_factors_v1"

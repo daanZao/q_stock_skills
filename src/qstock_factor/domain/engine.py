@@ -543,9 +543,7 @@ def _checkpoint_lookup(state: Any, factor_id: str) -> RecursionCheckpoint | None
     if state is None:
         return None
     if isinstance(state, RecursionCheckpoint):
-        if state.factor_id != factor_id:
-            raise CheckpointIntegrityError(f"recursion_state 属于 {state.factor_id}，不能用于 {factor_id}")
-        return state
+        return state if state.factor_id == factor_id else None
     if isinstance(state, Mapping):
         return state.get(factor_id)
     raise ValueError(f"非法 recursion_state 类型: {type(state)!r}")

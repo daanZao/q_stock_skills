@@ -28,9 +28,10 @@ factor = [
 ]
 
 [project.scripts]
-# 两个 console script 是外部兼容边界；Python 内部模块路径不是（issue #242）。
+# 前两个是原有外部兼容边界（issue #242）；qstock-factor 为独立第四包入口（Spec #459 T3）。
 qstock-mcp = "qstock_mcp.server:main"
 qstock-scheduler = "qstock_cli.scheduler:main"
+qstock-factor = "qstock_factor.cli:main"
 
 [build-system]
 requires = ["setuptools==84.2.1"]
