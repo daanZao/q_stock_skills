@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from ..errors import FactorCliError
+from . import holdout as holdout_mod
+from . import registry as registry_mod
 from .runs import resolve_store_root, sha256_file
 from .snapshots import load_factor_snapshot
 
@@ -136,9 +138,32 @@ def inspect_store(
             })
 
     ptr_path = root / "registry" / "approved_default.json"
+    default_hash: Any = None
     if ptr_path.is_file():
         ptr = json.loads(ptr_path.read_text(encoding="utf-8"))
-        view["approved_default"] = {"content": ptr, "pointer_sha256": sha256_file(ptr_path)}
+        default_hash = ptr.get("factor_set_manifest_hash") if isinstance(ptr, dict) else None
+        verified = False
+        resolved_hash: str | None = None
+        try:
+            info = registry_mod.verify_default_pointer(root, check_files=False)
+            resolved_hash = info["manifest"].get("manifest_hash")
+            verified = resolved_hash == default_hash and resolved_hash is not None
+        except FactorCliError:
+            verified = False
+        view["approved_default"] = {
+            "content": ptr,
+            "pointer_sha256": sha256_file(ptr_path),
+            "resolved_manifest_hash": resolved_hash,
+            "verified": verified,
+        }
+
+    ref_index = registry_mod.compute_reference_index(root)
+    for row in view["factor_sets"]:
+        mh = row.get("manifest_hash")
+        row["is_approved_default"] = bool(default_hash is not None and mh == default_hash)
+        row["ref_count"] = ref_index.get(mh, {}).get("ref_count", 0) if isinstance(mh, str) else 0
+    for mh, info in ref_index.items():
+        view["references"][mh] = info
 
     di_base = root / "derived_inputs"
     if di_base.is_dir():
@@ -172,8 +197,11 @@ def inspect_store(
     if ledger.is_file():
         text = ledger.read_text(encoding="utf-8")
         events = [line for line in text.splitlines() if line.strip()]
+        decision = holdout_mod.derive_store_holdout_state(root, wants_holdout_metrics=False)
         view["holdout"] = {
-            "holdout_state": "sealed",
+            "holdout_state": decision["holdout_state"],
+            "holdout_access_mode": decision["holdout_access_mode"],
+            "reason_code": decision["reason_code"],
             "holdout_ledger_sha256": sha256_file(ledger),
             "event_count": len(events),
         }
