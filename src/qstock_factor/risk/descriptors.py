@@ -11,7 +11,8 @@ from qstock_factor import constants as C
 from qstock_factor.errors import FactorCliError
 
 OMITTED_ANALYST_SUBFACTORS: tuple[str, ...] = ("EPIBS", "EGIB", "EGIB_S")
-ANALYST_SUBFACTORS_STATUS: dict[str, str] = {
+ANALYST_SUBFACTORS_STATUS: str = "omitted_consistent_across_cross_section"
+ANALYST_SUBFACTORS_DETAIL: dict[str, str] = {
     "EPIBS": "omitted_cross_section_wide_not_computed_in_v1",
     "EGIB": "omitted_cross_section_wide_not_computed_in_v1",
     "EGIB_S": "omitted_cross_section_wide_not_computed_in_v1",
@@ -92,7 +93,8 @@ def preset_config(risk_model_version: str) -> dict[str, Any]:
         "raw_weights": raw_weights,
         "effective_weights": effective_weights,
         "omitted_subfactors": list(OMITTED_ANALYST_SUBFACTORS),
-        "analyst_subfactors_status": dict(ANALYST_SUBFACTORS_STATUS),
+        "analyst_subfactors_status": ANALYST_SUBFACTORS_STATUS,
+        "analyst_subfactors_detail": dict(ANALYST_SUBFACTORS_DETAIL),
         "cmra_variant": cmra_variant,
         "cetop_proxy": CETOP_PROXY,
         "ld_caliber": LD_CALIBER,
@@ -428,11 +430,11 @@ def orthogonalize_volatility_on_beta(
     sw = np.sqrt(m[valid])
     coef, *_ = np.linalg.lstsq(X * sw[:, None], v[valid] * sw, rcond=None)
     res = v[valid] - X @ coef
-    # 对残差做与步骤 3 一致的 3σ 缩尾 + 市值加权均值/等权 std z-score（若退化则保留去均值残差）
-    z_res, ok = zscore_mw_mean_eq_std(winsorize_3sigma(res), m[valid])
+    # 残差仅按「市值加权均值/等权 std ddof=1」z-score（不做 3σ 缩尾，避免额外正交/二次处理）
+    z_res, ok = zscore_mw_mean_eq_std(res, m[valid])
     out = v.copy()
     if ok:
         out[valid] = z_res
     else:
-        out[valid] = res
-    return out, True, None
+        out[valid] = np.where(np.isfinite(res), res - float(np.mean(res)), 0.0)
+    return np.where(np.isfinite(out), out, 0.0), True, None

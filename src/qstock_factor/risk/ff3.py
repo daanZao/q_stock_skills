@@ -12,9 +12,12 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
+import shutil
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -58,7 +61,11 @@ FF_PARAMS: dict[str, Any] = {
     "rf_pit_gate": "only curve observations with obs_date < t (<= t-1 trading day)",
     "rf_locf_max_trading_days": 5,
     "rf_fallback_after_missing_trading_days": 6,
-    "rf_locf_flag_definition": "true when carrying an observation across >=2 missing trading days (gap in 2..5); rf_fallback_zero when gap>=6",
+    "rf_locf_flag_definition": (
+        "true when curve is missing on k>=1 trading days <= t-1 after last observation (k in 1..5 carried forward via LOCF); "
+        "k>=6 falls back to RF=0 with rf_fallback_zero=true; k=0 (observation on t-1 itself) is normal PIT value with rf_locf_flag=false"
+    ),
+    "beta_market_index_code": "000300",
     "default_start_date": DEFAULT_FF_START_DATE,
     "start_deferral_rule": "shift to first trading day covered by a complete formation (all 6 groups non-empty) and record shift",
     "ch3_corr_threshold": 0.5,
@@ -130,19 +137,24 @@ def compute_rf_series(
     import bisect
 
     for s, t in enumerate(t_iso):
-        # bisect_left(t) 只取严格小于 t 的观测日（即 <= t-1 已发布交易日）
+        # PIT 门控：只取严格早于 t 的最新曲线观测（obs_date <= t-1）
         j = bisect.bisect_left(obs_dates, t) - 1
         if j < 0:
             fb[s] = True
             continue
         obs_d = obs_dates[j]
-        s_ref = int(np.searchsorted(t_iso, obs_d, side="right")) - 1
-        gap = s - s_ref  # gap=1 上一交易日有曲线；gap=2..5 为第 1..4 个缺曲线日的顺延，共 <=5 个交易日未发布窗口
-        # 口径核对：最近曲线在交易日 s0 发布。其后第 1 个缺曲线交易日 gap=1 若 obs 就在 s0 则为正常前值；
-        # 若曲线缺了 k 天，第 k 天引用 s0 时 gap = k+1（例如 s0 之后第 1 天缺失：s - s_ref = 1，第 5 天缺失 gap=5 允许，第 6 天 gap=6 回退 0）。
-        if gap <= 5:
+        cutoff = t_iso[s - 1] if s > 0 else obs_d
+        if obs_d >= cutoff:
+            # 最新曲线恰在 t-1（正常日更前值，非 LOCF 顺延）
             rf[s] = ymap[obs_d] / 100.0 / 365.0
-            locf[s] = gap > 1
+            continue
+        # 曲线在最近 k 个已过去交易日未发布（k = t-1 交易日序号 - 最近曲线观测交易日序号）
+        s_ref = bisect.bisect_right(t_iso, obs_d) - 1
+        s_cut = bisect.bisect_right(t_iso, cutoff) - 1
+        k = s_cut - s_ref
+        if k <= 5:
+            rf[s] = ymap[obs_d] / 100.0 / 365.0
+            locf[s] = k >= 1
         else:
             rf[s] = 0.0
             fb[s] = True
@@ -366,6 +378,7 @@ def compute_ff3(
             cur_w = {k: np.array(f_cov.init_weights[k], dtype=np.float64, copy=True) for k in PORTFOLIO_KEYS}
 
         r_today = r_clean[s, :]
+        r_raw_today = r_mat[s, :]  # 保留不可定义收益的 NaN 供 R_mkt 分子分母同步剔除
         r_s = {k: 0.0 for k in PORTFOLIO_KEYS}
         for k in PORTFOLIO_KEYS:
             mlist = cur_members[k]
@@ -393,10 +406,10 @@ def compute_ff3(
                     if ld and to_iso_date(ld) > t:
                         r_mkt_mask[i] = False
                         continue
-            r_mkt_mask &= np.isfinite(r_today)
+            r_mkt_mask &= np.isfinite(r_raw_today)
             den = float(np.sum(me_prev[r_mkt_mask]))
             if den > 0.0:
-                r_mkt = float(np.sum(me_prev[r_mkt_mask] * r_today[r_mkt_mask]) / den)
+                r_mkt = float(np.sum(me_prev[r_mkt_mask] * r_raw_today[r_mkt_mask]) / den)
 
         rf_t, fb_t, locf_t = rf_map[s]
         mkt = r_mkt - rf_t
@@ -500,13 +513,29 @@ def _read_table_any(source: Any, *, allow_xlsx: bool = True) -> tuple[pl.DataFra
             raise FactorCliError("snapshot_not_found", f"CH-3 文件不存在: {p}")
         suffix = p.suffix.lower()
         fsha = sha256_file(p)
-        if suffix in (".xlsx", ".xls"):
+        if suffix in (".xlsx", ".xlsm"):
             if not allow_xlsx:
                 raise FactorCliError("invalid_arguments", f"不支持读取的表类型: {p}")
-            import pandas as pd
+            import openpyxl  # type: ignore[import-untyped]
 
-            pdf = pd.read_excel(p)
-            return pl.from_pandas(pdf), str(p), fsha
+            wb = openpyxl.load_workbook(str(p), read_only=True, data_only=True)
+            try:
+                ws = wb.worksheets[0]
+                rows_iter = ws.iter_rows(values_only=True)
+                header = None
+                records: list[dict[str, Any]] = []
+                for row_vals in rows_iter:
+                    if header is None:
+                        if any(v is not None for v in row_vals):
+                            header = [str(h).strip() if h is not None else f"col_{j}" for j, h in enumerate(row_vals)]
+                        continue
+                    if not any(v is not None for v in row_vals):
+                        continue
+                    records.append({header[j]: v for j, v in enumerate(row_vals) if j < len(header)})
+            finally:
+                wb.close()
+            df_x = pl.from_dicts(records) if records else pl.DataFrame()
+            return df_x, str(p), fsha
         if suffix == ".parquet":
             return pl.read_parquet(p), str(p), fsha
         if suffix == ".csv":
@@ -514,8 +543,8 @@ def _read_table_any(source: Any, *, allow_xlsx: bool = True) -> tuple[pl.DataFra
         raise FactorCliError("invalid_arguments", f"不支持的 CH-3 文件格式: {p}")
     if isinstance(source, pl.Series):
         raise FactorCliError("invalid_arguments", "CH-3 输入需为 DataFrame 或本地文件路径")
-    if hasattr(source, "to_dict"):  # pandas DataFrame
-        return pl.from_pandas(source), None, None
+    if hasattr(source, "to_dict") and hasattr(source, "columns"):  # 可选外部 pandas DataFrame 对象（本包不依赖 pandas）
+        return pl.from_dicts(list(source.to_dict(orient="records"))), None, None
     if isinstance(source, Sequence):
         return pl.from_dicts(list(source)), None, None
     raise FactorCliError("invalid_arguments", f"不支持的 CH-3 输入类型: {type(source)!r}")
@@ -745,6 +774,7 @@ def materialize_ff3(
         "input_data_version": data.input_data_version,
         "input_snapshot_ref": dict(input_snapshot_ref) if input_snapshot_ref else None,
         "ch3_gate": ch3_gate,
+        "df_sha256": hashlib.sha256(comp.df.write_csv().encode("utf-8")).hexdigest(),
     }
     materialization_key = C.canonical_sha256(key_payload)
     derived_input_id = materialization_key.split(":", 1)[1][:16]
@@ -771,6 +801,7 @@ def materialize_ff3(
             ch3_gate=m_old.get("ch3_gate"),
             external_input_binding={
                 "bench_index_code": "000905",
+                "beta_market_index_code": "000300",
                 "ff_spec_version": FF_SPEC_VERSION,
                 "ff_params_hash": ff_params_hash,
                 "ff_parquet_sha256": m_old["ff_parquet_sha256"],
@@ -778,78 +809,80 @@ def materialize_ff3(
             reused=True,
         )
 
-    tmp_dir = base_dir / f".tmp-{derived_input_id}-{os.getpid()}"
-    if tmp_dir.exists():
-        import shutil
+    tmp_dir = Path(tempfile.mkdtemp(prefix=f".tmp-{derived_input_id}-", dir=base_dir))
+    try:
+        (tmp_dir / "segments").mkdir(parents=True)
 
-        shutil.rmtree(tmp_dir)
-    (tmp_dir / "segments").mkdir(parents=True)
+        df = comp.df
+        # 不可变分段（每段 <= 500 个交易日；首段即基线前缀文件，其 SHA256 = ff_parquet_sha256）
+        seg_entries: list[dict[str, Any]] = []
+        seg_days = 500
+        for seg_i, start in enumerate(range(0, df.height, seg_days)):
+            sub = df.slice(start, seg_days)
+            rel = f"segments/ff3_seg_{seg_i:05d}.parquet"
+            sp = tmp_dir / rel
+            pq.write_table(sub.to_arrow(), sp, compression="zstd")
+            seg_entries.append({
+                "path": rel,
+                "sha256": sha256_file(sp),
+                "start_date": sub["trade_date"][0],
+                "end_date": sub["trade_date"][-1],
+                "rows": sub.height,
+            })
+        if not seg_entries:
+            # 空结果也落一个 schema 完整的空基线段，避免不存在的 ff_parquet_sha256
+            rel = "segments/ff3_seg_00000.parquet"
+            sp = tmp_dir / rel
+            pq.write_table(df.to_arrow(), sp, compression="zstd")
+            seg_entries.append({
+                "path": rel, "sha256": sha256_file(sp), "start_date": None, "end_date": None, "rows": 0,
+            })
 
-    df = comp.df
-    # 不可变分段（每段 <= 500 个交易日；首段即基线前缀文件，其 SHA256 = ff_parquet_sha256）
-    seg_entries: list[dict[str, Any]] = []
-    seg_days = 500
-    for seg_i, start in enumerate(range(0, df.height, seg_days)):
-        sub = df.slice(start, seg_days)
-        rel = f"segments/ff3_seg_{seg_i:05d}.parquet"
-        sp = tmp_dir / rel
-        pq.write_table(sub.to_arrow(), sp, compression="zstd")
-        seg_entries.append({
-            "path": rel,
-            "sha256": sha256_file(sp),
-            "start_date": sub["trade_date"][0],
-            "end_date": sub["trade_date"][-1],
-            "rows": sub.height,
-        })
-    if not seg_entries:
-        # 空结果也落一个 schema 完整的空基线段，避免不存在的 ff_parquet_sha256
-        rel = "segments/ff3_seg_00000.parquet"
-        sp = tmp_dir / rel
-        pq.write_table(df.to_arrow(), sp, compression="zstd")
-        seg_entries.append({
-            "path": rel, "sha256": sha256_file(sp), "start_date": None, "end_date": None, "rows": 0,
-        })
+        ff_parquet_sha = seg_entries[0]["sha256"]
+        gate_summary: dict[str, Any]
+        if ch3_gate is not None:
+            gate_summary = {**ch3_gate, "status": "evaluated"}
+        else:
+            gate_summary = {
+                "status": "not_evaluated_external_not_staged",
+                "approved": None,
+                "ch3_url": ch3_url,
+                "ch3_data_cutoff": ch3_data_cutoff,
+            }
 
-    ff_parquet_sha = seg_entries[0]["sha256"]
-    gate_summary: dict[str, Any]
-    if ch3_gate is not None:
-        gate_summary = {**ch3_gate, "status": "evaluated"}
-    else:
-        gate_summary = {
-            "status": "not_evaluated_external_not_staged",
-            "approved": None,
-            "ch3_url": ch3_url,
-            "ch3_data_cutoff": ch3_data_cutoff,
+        manifest: dict[str, Any] = {
+            "schema": FF3_MANIFEST_SCHEMA,
+            "ff_spec_version": FF_SPEC_VERSION,
+            "derived_input_id": derived_input_id,
+            "materialization_key": materialization_key,
+            "ff_params": comp.ff_params,
+            "ff_params_hash": ff_params_hash,
+            "beta_market_index_code": "000300",
+            "ff_parquet_sha256": ff_parquet_sha,
+            "baseline_prefix_segment": seg_entries[0]["path"],
+            "segments": seg_entries,
+            "columns": list(df.columns),
+            "units": "daily_decimal_return",
+            "requested_start_date": comp.requested_start_date,
+            "actual_start_date": comp.actual_start_date,
+            "start_shifted": comp.start_shifted,
+            "shift_reason": comp.shift_reason,
+            "t0_offset_trading_days": comp.t0_offset_trading_days,
+            "start_date": df["trade_date"][0] if df.height else None,
+            "end_date": df["trade_date"][-1] if df.height else None,
+            "formation_audit": comp.formation_audit,
+            "ch3_gate": gate_summary,
+            "ch3_approved": gate_summary.get("approved"),
+            "input_data_version": data.input_data_version,
+            "input_snapshot_ref": dict(input_snapshot_ref) if input_snapshot_ref else None,
+            "delisted_residual_rule_disclosure": "退市残值按比例再投资本组其余股票",
         }
-
-    manifest: dict[str, Any] = {
-        "schema": FF3_MANIFEST_SCHEMA,
-        "ff_spec_version": FF_SPEC_VERSION,
-        "derived_input_id": derived_input_id,
-        "materialization_key": materialization_key,
-        "ff_params": comp.ff_params,
-        "ff_params_hash": ff_params_hash,
-        "ff_parquet_sha256": ff_parquet_sha,
-        "baseline_prefix_segment": seg_entries[0]["path"],
-        "segments": seg_entries,
-        "columns": list(df.columns),
-        "units": "daily_decimal_return",
-        "requested_start_date": comp.requested_start_date,
-        "actual_start_date": comp.actual_start_date,
-        "start_shifted": comp.start_shifted,
-        "shift_reason": comp.shift_reason,
-        "t0_offset_trading_days": comp.t0_offset_trading_days,
-        "start_date": df["trade_date"][0] if df.height else None,
-        "end_date": df["trade_date"][-1] if df.height else None,
-        "formation_audit": comp.formation_audit,
-        "ch3_gate": gate_summary,
-        "ch3_approved": gate_summary.get("approved"),
-        "input_data_version": data.input_data_version,
-        "input_snapshot_ref": dict(input_snapshot_ref) if input_snapshot_ref else None,
-        "delisted_residual_rule_disclosure": "退市残值按比例再投资本组其余股票",
-    }
-    write_json_atomic(tmp_dir / FF3_MANIFEST_FILENAME, manifest)
-    os.rename(tmp_dir, final_dir)
+        write_json_atomic(tmp_dir / FF3_MANIFEST_FILENAME, manifest)
+    
+        os.rename(tmp_dir, final_dir)
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
 
     return FF3Materialization(
         derived_input_id=derived_input_id,
@@ -861,6 +894,7 @@ def materialize_ff3(
         ch3_gate=gate_summary,
         external_input_binding={
             "bench_index_code": "000905",
+            "beta_market_index_code": "000300",
             "ff_spec_version": FF_SPEC_VERSION,
             "ff_params_hash": ff_params_hash,
             "ff_parquet_sha256": ff_parquet_sha,

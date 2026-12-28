@@ -20,6 +20,7 @@ import json
 import math
 import os
 import shutil
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -577,7 +578,6 @@ def compute_benchmark_weights(
 
                 circ_missing_share = 1.0 - (n_valid_circ / n_cs) if n_cs > 0 else 1.0
                 tmv_missing_share = 1.0 - (n_valid_tmv / n_cs) if n_cs > 0 else 1.0
-                tmv_cov = (n_valid_tmv / n_cs) if n_cs > 0 else 0.0
 
                 if n_cs == 0 or list_distorted:
                     mode = MODE_L4
@@ -596,17 +596,12 @@ def compute_benchmark_weights(
                         l3_vec = tmv_vec
                         cov_val = n_valid_tmv / n_cs
                     else:
-                        # 再缺：若 total_mv 有效覆盖 < 0.5 判完全失真进 L4，否则退 PIT 成分内等权
-                        if tmv_cov < min_effective_coverage - 1e-12:
-                            proxy_field = "total_mv"
-                            cov_val = tmv_cov
-                            reason = (reason + ";" if reason else "") + f"total_mv_effective_coverage_{tmv_cov:.4f}_below_{min_effective_coverage}"
-                        else:
-                            proxy_field = "equal_weight_within_pit_constituents"
-                            eq_vec = np.zeros(N, dtype=np.float64)
-                            eq_vec[member_pos] = 1.0 / len(member_pos)
-                            l3_vec = eq_vec
-                            cov_val = 1.0
+                        # 两者缺失率均 > 5%（再缺）→ 当期 PIT 成分内等权；L4 仅留给 PIT 名单缺失/完全失真
+                        proxy_field = "equal_weight_within_pit_constituents"
+                        eq_vec = np.zeros(N, dtype=np.float64)
+                        eq_vec[member_pos] = 1.0 / len(member_pos)
+                        l3_vec = eq_vec
+                        cov_val = 1.0
 
                     if l3_vec is not None:
                         # 剔除非在市/面板外缺失后归一，但保留 ST 与停牌成分股权重（绝不缩到 U_t）
@@ -784,7 +779,11 @@ def write_benchmark_weights_artifact(
     h = hashlib.sha256()
     h.update(np.ascontiguousarray(res.weights).tobytes())
     h.update(np.asarray(res.benchmark_weight_mode).tobytes())
-    h.update(json.dumps(res.audit_rows, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+    h.update(json.dumps(res.audit_rows, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8"))
+    h.update(json.dumps(
+        {"mode_shares": res.mode_shares, "tracking": res.tracking_diagnostics, "anchor_audit": res.anchor_audit},
+        sort_keys=True, ensure_ascii=False, default=str,
+    ).encode("utf-8"))
     key_payload = {
         "kind": "benchmark_weights_v1",
         "params": res.anchor_params,
@@ -807,6 +806,10 @@ def write_benchmark_weights_artifact(
         for seg in m_old["segments"]:
             if sha256_file(final_dir / seg["path"]) != seg["sha256"]:
                 raise FactorCliError("snapshot_integrity_mismatch", f"b 段 SHA 损坏: {seg['path']}")
+        rel_audit_old = str(m_old.get("daily_mode_path", "daily_mode.parquet"))
+        dm_path = final_dir / rel_audit_old
+        if not dm_path.is_file() or sha256_file(dm_path) != m_old.get("daily_mode_sha256"):
+            raise FactorCliError("snapshot_integrity_mismatch", f"b daily_mode SHA 损坏: {rel_audit_old}")
         return BenchmarkWeightsMaterialization(
             derived_input_id=did,
             directory=final_dir,
@@ -816,91 +819,94 @@ def write_benchmark_weights_artifact(
             reused=True,
         )
 
-    tmp_dir = base_dir / f".tmp-{did}-{os.getpid()}"
-    if tmp_dir.exists():
-        shutil.rmtree(tmp_dir)
-    (tmp_dir / "segments").mkdir(parents=True)
+    tmp_dir = Path(tempfile.mkdtemp(prefix=f".tmp-{did}-", dir=base_dir))
+    try:
+        (tmp_dir / "segments").mkdir(parents=True)
 
-    seg_entries: list[dict[str, Any]] = []
-    days_per_seg = 250
-    for seg_i, start in enumerate(range(0, len(res.trade_dates), days_per_seg)):
-        end = min(len(res.trade_dates), start + days_per_seg)
-        # 长表仅存 weight>0 的非零项（L4 日不产行，由 day_index 审计与 manifest 覆盖确认不可用）
-        sub_t_dates: list[str] = []
-        sub_codes: list[str] = []
-        sub_w: list[float] = []
-        sub_mode: list[str] = []
-        for s in range(start, end):
-            nz = np.flatnonzero(res.weights[s] > 0.0)
-            t_s = res.trade_dates[s]
-            m_s = res.benchmark_weight_mode[s]
-            for i in nz:
-                sub_t_dates.append(t_s)
-                sub_codes.append(res.stock_codes[int(i)])
-                sub_w.append(float(res.weights[s, i]))
-                sub_mode.append(m_s)
-        df_seg = pl.DataFrame({
-            "trade_date": pl.Series(sub_t_dates, dtype=pl.String),
-            "stock_code": pl.Series(sub_codes, dtype=pl.String),
-            "weight": pl.Series(sub_w, dtype=pl.Float64),
-            "benchmark_weight_mode": pl.Series(sub_mode, dtype=pl.String),
+        seg_entries: list[dict[str, Any]] = []
+        days_per_seg = 250
+        for seg_i, start in enumerate(range(0, len(res.trade_dates), days_per_seg)):
+            end = min(len(res.trade_dates), start + days_per_seg)
+            # 长表仅存 weight>0 的非零项（L4 日不产行，由 day_index 审计与 manifest 覆盖确认不可用）
+            sub_t_dates: list[str] = []
+            sub_codes: list[str] = []
+            sub_w: list[float] = []
+            sub_mode: list[str] = []
+            for s in range(start, end):
+                nz = np.flatnonzero(res.weights[s] > 0.0)
+                t_s = res.trade_dates[s]
+                m_s = res.benchmark_weight_mode[s]
+                for i in nz:
+                    sub_t_dates.append(t_s)
+                    sub_codes.append(res.stock_codes[int(i)])
+                    sub_w.append(float(res.weights[s, i]))
+                    sub_mode.append(m_s)
+            df_seg = pl.DataFrame({
+                "trade_date": pl.Series(sub_t_dates, dtype=pl.String),
+                "stock_code": pl.Series(sub_codes, dtype=pl.String),
+                "weight": pl.Series(sub_w, dtype=pl.Float64),
+                "benchmark_weight_mode": pl.Series(sub_mode, dtype=pl.String),
+            })
+            rel = f"segments/bench_seg_{seg_i:05d}.parquet"
+            sp = tmp_dir / rel
+            pq.write_table(df_seg.to_arrow(), sp, compression="zstd")
+            seg_entries.append({
+                "path": rel,
+                "sha256": sha256_file(sp),
+                "start_date": res.trade_dates[start],
+                "end_date": res.trade_dates[end - 1],
+                "rows": int(df_seg.height),
+                "days": int(end - start),
+            })
+
+        # 逐日审计表也落一份 parquet（包含 L4 不可用日标记与 stale_anchor_days）
+        audit_df = pl.DataFrame([{
+            "trade_date": r["trade_date"],
+            "benchmark_weight_mode": r["benchmark_weight_mode"],
+            "available": bool(r["available"]),
+            "anchor_date": r["anchor_date"],
+            "stale_anchor_days": int(r["stale_anchor_days"]),
+            "benchmark_weight_coverage": (float(r["benchmark_weight_coverage"]) if r["benchmark_weight_coverage"] is not None else None),
+            "sum_b": float(r["sum_b"]),
+        } for r in res.audit_rows], schema_overrides={
+            "benchmark_weight_coverage": pl.Float64,
+        }) if res.audit_rows else pl.DataFrame(schema={
+            "trade_date": pl.String, "benchmark_weight_mode": pl.String, "available": pl.Boolean,
+            "anchor_date": pl.String, "stale_anchor_days": pl.Int64,
+            "benchmark_weight_coverage": pl.Float64, "sum_b": pl.Float64,
         })
-        rel = f"segments/bench_seg_{seg_i:05d}.parquet"
-        sp = tmp_dir / rel
-        pq.write_table(df_seg.to_arrow(), sp, compression="zstd")
-        seg_entries.append({
-            "path": rel,
-            "sha256": sha256_file(sp),
-            "start_date": res.trade_dates[start],
-            "end_date": res.trade_dates[end - 1],
-            "rows": int(df_seg.height),
-            "days": int(end - start),
-        })
+        rel_audit = "daily_mode.parquet"
+        pq.write_table(audit_df.to_arrow(), tmp_dir / rel_audit, compression="zstd")
 
-    # 逐日审计表也落一份 parquet（包含 L4 不可用日标记与 stale_anchor_days）
-    audit_df = pl.DataFrame([{
-        "trade_date": r["trade_date"],
-        "benchmark_weight_mode": r["benchmark_weight_mode"],
-        "available": bool(r["available"]),
-        "anchor_date": r["anchor_date"],
-        "stale_anchor_days": int(r["stale_anchor_days"]),
-        "benchmark_weight_coverage": (float(r["benchmark_weight_coverage"]) if r["benchmark_weight_coverage"] is not None else None),
-        "sum_b": float(r["sum_b"]),
-    } for r in res.audit_rows], schema_overrides={
-        "benchmark_weight_coverage": pl.Float64,
-    }) if res.audit_rows else pl.DataFrame(schema={
-        "trade_date": pl.String, "benchmark_weight_mode": pl.String, "available": pl.Boolean,
-        "anchor_date": pl.String, "stale_anchor_days": pl.Int64,
-        "benchmark_weight_coverage": pl.Float64, "sum_b": pl.Float64,
-    })
-    rel_audit = "daily_mode.parquet"
-    pq.write_table(audit_df.to_arrow(), tmp_dir / rel_audit, compression="zstd")
-
-    manifest: dict[str, Any] = {
-        "schema": BENCH_WEIGHTS_SCHEMA,
-        "derived_input_id": did,
-        "materialization_key": mkey,
-        "index_code": "000905",
-        "index_code_used": res.index_code_used,
-        "fallback_index_code_used": res.fallback_index_code_used,
-        "start_date": res.window_start,
-        "end_date": res.window_end,
-        "n_days": len(res.trade_dates),
-        "stock_codes_count": len(res.stock_codes),
-        "stock_codes": list(res.stock_codes),
-        "anchor_params": res.anchor_params,
-        "segments": seg_entries,
-        "daily_mode_path": rel_audit,
-        "daily_mode_sha256": sha256_file(tmp_dir / rel_audit),
-        "mode_shares": res.mode_shares,
-        "tracking_diagnostics": res.tracking_diagnostics,
-        "anchor_audit": res.anchor_audit,
-        "disclosures": res.disclosures,
-        "input_data_version": res.input_data_version,
-        "all_days_available": bool(np.all(res.available)) if res.available.size else False,
-    }
-    write_json_atomic(tmp_dir / BENCH_MANIFEST_FILENAME, manifest)
-    os.rename(tmp_dir, final_dir)
+        manifest: dict[str, Any] = {
+            "schema": BENCH_WEIGHTS_SCHEMA,
+            "derived_input_id": did,
+            "materialization_key": mkey,
+            "index_code": "000905",
+            "index_code_used": res.index_code_used,
+            "fallback_index_code_used": res.fallback_index_code_used,
+            "start_date": res.window_start,
+            "end_date": res.window_end,
+            "n_days": len(res.trade_dates),
+            "stock_codes_count": len(res.stock_codes),
+            "stock_codes": list(res.stock_codes),
+            "anchor_params": res.anchor_params,
+            "segments": seg_entries,
+            "daily_mode_path": rel_audit,
+            "daily_mode_sha256": sha256_file(tmp_dir / rel_audit),
+            "mode_shares": res.mode_shares,
+            "tracking_diagnostics": res.tracking_diagnostics,
+            "anchor_audit": res.anchor_audit,
+            "disclosures": res.disclosures,
+            "input_data_version": res.input_data_version,
+            "all_days_available": bool(np.all(res.available)) if res.available.size else False,
+        }
+        write_json_atomic(tmp_dir / BENCH_MANIFEST_FILENAME, manifest)
+    
+        os.rename(tmp_dir, final_dir)
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
 
     return BenchmarkWeightsMaterialization(
         derived_input_id=did,

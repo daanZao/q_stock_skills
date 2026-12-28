@@ -168,7 +168,7 @@ def compute_x_style(
 
     # full 全 A 估计池 PIT 总市值加权超额市场收益序列
     rm_all_a_excess: np.ndarray | None = None
-    rm_csi300: np.ndarray | None = data.index_ret.get("000300")
+    rm_csi300: np.ndarray | None = data.index_ret.get(data.beta_market_index_code)
     if is_full:
         rf_col = rf_arr[:, None]
         r_ex = r_mat - rf_col
@@ -492,8 +492,10 @@ def compute_x_style(
             coef, *_ = np.linalg.lstsq(Xd * sw[:, None], y_vol[sel] * sw, rcond=None)
             res = np.full(N, np.nan)
             res[sel] = y_vol[sel] - Xd @ coef
-            z_res, ok_res = _z_u(_winsor_u(res, u_mask), me_eff, u_mask, zero_on_degenerate=True)
-            vol_final = z_res
+            # 残差只做市值加权均值/等权 std(ddof=1) z-score，不再做 3σ 缩尾
+            z_res, ok_res = _z_u(res, me_eff, u_mask, zero_on_degenerate=True)
+            vol_final = np.where(np.isfinite(z_res), z_res, 0.0)
+            miss_mask["Volatility"] = miss_mask["Volatility"] | (~np.isfinite(y_vol)) | (~np.isfinite(z_res) & u_mask)
             if not ok_res:
                 add_warn("volatility_residual_degenerate_sigma")
         else:
@@ -518,11 +520,18 @@ def compute_x_style(
             else:
                 add_warn("nlsize_insufficient_universe")
                 nl_final = np.full(N, np.nan)
-            nl_fin = np.isfinite(nl_final)
-            nl_final = np.where(nl_fin, nl_final, 0.0)
+            nl_fin = np.isfinite(nl_final) & np.isfinite(z_lncap)
+            nl_final = np.where(np.isfinite(nl_final), nl_final, 0.0)
             base_x["NLSIZE"] = nl_final
-            miss_mask["NLSIZE"] = ~np.isfinite(z_lncap)
+            miss_mask["NLSIZE"] = ~nl_fin
             cov_row["NLSIZE"] = float(np.count_nonzero(u_mask & np.isfinite(z_lncap)) / n_u) if n_u > 0 else 0.0
+
+        # 持久化尺度兜底：任何风格列非有限值一律填 0 并打 style_missing_mask，保证交付 X_style 无 NaN
+        for st in styles:
+            fin_st = np.isfinite(base_x[st])
+            if not np.all(fin_st):
+                base_x[st] = np.where(fin_st, base_x[st], 0.0)
+                miss_mask[st] = miss_mask[st] | (~fin_st)
 
         for k, st in enumerate(styles):
             x_style_out[s, :, k] = base_x[st]
@@ -567,7 +576,7 @@ def compute_x_style(
     audit: dict[str, Any] = {
         **{k: cfg[k] for k in (
             "risk_model_version", "style_columns", "raw_weights", "effective_weights",
-            "omitted_subfactors", "analyst_subfactors_status", "cmra_variant", "cetop_proxy",
+            "omitted_subfactors", "analyst_subfactors_status", "analyst_subfactors_detail", "cmra_variant", "cetop_proxy",
             "ld_caliber", "oth_eqt_tools_null_zero_assumption", "descriptor_params", "platform_convention_note",
         )},
         "report_anchor_strategy": report_anchor_strategy,
@@ -577,6 +586,17 @@ def compute_x_style(
         "report_type_priority": list(data.report_type_priority),
         "n_duplicate_key_conflicts": sum(n_dup_by_table.values()),
         "n_duplicate_key_conflicts_by_table": n_dup_by_table,
+        "duplicate_same_key_rows_count": (
+            data.income.duplicate_same_key_rows_count
+            + data.balancesheet.duplicate_same_key_rows_count
+            + data.cashflow.duplicate_same_key_rows_count
+        ),
+        "duplicate_value_conflict_count": (
+            data.income.duplicate_value_conflict_count
+            + data.balancesheet.duplicate_value_conflict_count
+            + data.cashflow.duplicate_value_conflict_count
+        ),
+        "beta_market_index_code": data.beta_market_index_code,
         "style_coverage": style_cov_mean,
         "style_coverage_daily": style_cov_daily,
         "size_total_mv_coverage": size_cov_mean,

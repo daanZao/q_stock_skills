@@ -255,21 +255,29 @@ def test_l3_circ_mv_5pct_vs_5_1pct_total_mv_equal_weight_and_l4() -> None:
     exp_w0 = tmv[0, 0] / tmv[0].sum()
     assert w51[0] == pytest.approx(exp_w0, rel=1e-14)
 
-    # 3) total_mv 也缺 10%（>5% 但未低于 0.5）→ 退 PIT 成分内等权（1000 只各 0.001）
-    t90 = tmv.copy()
-    t90[:, :100] = np.nan
-    d_eq = _mk_data(dates, codes, constituents=pit, circ_mv=c51, total_mv=t90)
+    # 3) total_mv 缺失 >5%（5.1% 或 60%）→ 退 PIT 成分内等权；恰 5% → 仍用 total_mv
+    t51b = tmv.copy()
+    t51b[:, :51] = np.nan
+    a_t51b = compute_benchmark_weights(_mk_data(dates, codes, constituents=pit, circ_mv=c51, total_mv=t51b)).audit_rows[i_t]
+    assert a_t51b["proxy_weight_field"] == "equal_weight_within_pit_constituents"
+    t50 = tmv.copy()
+    t50[:, :50] = np.nan
+    a_t50 = compute_benchmark_weights(_mk_data(dates, codes, constituents=pit, circ_mv=c51, total_mv=t50)).audit_rows[i_t]
+    assert a_t50["proxy_weight_field"] == "total_mv"
+
+    t40 = tmv.copy()
+    t40[:, :600] = np.nan
+    d_eq = _mk_data(dates, codes, constituents=pit, circ_mv=c51, total_mv=t40)
     r_eq = compute_benchmark_weights(d_eq)
     a_eq = r_eq.audit_rows[i_t]
     assert a_eq["proxy_weight_field"] == "equal_weight_within_pit_constituents"
     assert np.allclose(r_eq.weights[i_t], 0.001, atol=1e-15)
     assert a_eq["benchmark_weight_coverage"] == pytest.approx(1.0)
+    assert a_eq["benchmark_weight_mode"] == MODE_L3
 
-    # 4) total_mv 有效覆盖 < 0.5（缺失 60%）→ L4 fail closed，绝不产 NaN 或伪权重
-    t40 = tmv.copy()
-    t40[:, :600] = np.nan
-    d_l4 = _mk_data(dates, codes, constituents=pit, circ_mv=c51, total_mv=t40)
-    r_l4 = compute_benchmark_weights(d_l4)
+    # 4) 仅当 PIT 成分列表覆盖失真（<0.5，如 100/1000 只）→ L4 fail closed，绝不产 NaN
+    pit_low = [("2020-01-13", codes[:100], "csi_official_reconstructed")]
+    r_l4 = compute_benchmark_weights(_mk_data(dates, codes, constituents=pit_low, circ_mv=c51, total_mv=tmv))
     assert r_l4.benchmark_weight_mode[i_t] == MODE_L4
     assert r_l4.available[i_t] is np.False_
     assert np.all(r_l4.weights[i_t] == 0.0)
@@ -280,6 +288,28 @@ def test_l3_circ_mv_5pct_vs_5_1pct_total_mv_equal_weight_and_l4() -> None:
         resolve_unavailable_benchmark_action("signal")
     assert ei.value.error_kind == "benchmark_constraints_unavailable"
     assert ei.value.exit_code == 1
+
+
+def test_benchmark_reuse_verifies_daily_mode_parquet_sha256(tmp_path: Path) -> None:
+    dates = _weekdays("2019-11-25", "2020-01-20")
+    codes = [f"600{i:03d}" for i in range(600)]
+    iw = pl.DataFrame(
+        [
+            {"index_code": "000905", "stock_code": c, "trade_date": "2019-11-29", "weight": 100.0 / 600.0}
+            for c in codes
+        ]
+    )
+    data = _mk_data(dates, codes, index_weights=iw)
+    m1 = materialize_benchmark_weights(data, store_dir=tmp_path / "fs")
+    assert m1.reused is False
+    m2 = materialize_benchmark_weights(data, store_dir=tmp_path / "fs")
+    assert m2.reused is True
+    daily_p = m1.directory / m1.manifest["daily_mode_path"]
+    with daily_p.open("ab") as fh:
+        fh.write(b"\x00")
+    with pytest.raises(FactorCliError) as exc:
+        materialize_benchmark_weights(data, store_dir=tmp_path / "fs")
+    assert exc.value.error_kind == "snapshot_integrity_mismatch"
 
 
 def test_fallback_index_code_no_mix_and_tracking_diag_and_store(tmp_path: Path) -> None:

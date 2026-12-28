@@ -9,6 +9,7 @@ import numpy as np
 import polars as pl
 import pytest
 
+from qstock_factor.domain import contracts
 from qstock_factor.errors import FactorCliError
 from qstock_factor.risk.data import RiskMarketData
 from qstock_factor.risk.ff3 import (
@@ -23,6 +24,7 @@ from qstock_factor.risk.ff3 import (
 )
 from qstock_factor.risk.financials import FinancialStatementIndex
 from qstock_factor.store.runs import sha256_file
+from tests.support.factor_fixtures import make_valid_manifest
 
 
 def _weekdays(start: str, end: str) -> list[str]:
@@ -77,14 +79,15 @@ def test_rf_pit_gate_and_locf_day5_day6() -> None:
     rf, fb, locf = compute_rf_series(dates, {"2020-01-02": 3.65})
     # t = 观测日当天不得用当日值（<= t-1）
     assert rf[0] == 0.0 and bool(fb[0]) is True
-    # 第 1..5 个交易日使用前值（gap=1..5）
-    for s in range(1, 6):
+    # s=1 时 t-1=2020-01-02 即最近观测日：正常前值非 LOCF
+    assert rf[1] == pytest.approx(3.65 / 100.0 / 365.0, rel=1e-15)
+    assert bool(fb[1]) is False and bool(locf[1]) is False
+    # s=2..6 时 t-1 分别缺最近 1..5 个交易日的曲线值 → LOCF 第 1..5 日可用
+    for s in range(2, 7):
         assert rf[s] == pytest.approx(3.65 / 100.0 / 365.0, rel=1e-15)
-        assert bool(fb[s]) is False
-    # 第 6 个交易日回退 0
-    assert rf[6] == 0.0 and bool(fb[6]) is True
-    assert rf[7] == 0.0 and bool(fb[7]) is True
-    assert bool(locf[5]) is True
+        assert bool(fb[s]) is False and bool(locf[s]) is True
+    # s=7 时 t-1 缺第 6 个交易日的曲线值 → 回退 0
+    assert rf[7] == 0.0 and bool(fb[7]) is True and bool(locf[7]) is False
 
     # 次日新曲线发布后，当日仍用前一日，次日才切到新曲线
     rf2, fb2, locf2 = compute_rf_series(dates[:3], {"2020-01-02": 3.65, "2020-01-03": 7.30})
@@ -346,10 +349,16 @@ def test_materialize_ff3_immutable_and_external_input_binding(tmp_path: Path) ->
     assert m1.directory.parent == store_dir / "derived_inputs" / "ff3"
     assert m1.external_input_binding == {
         "bench_index_code": "000905",
+        "beta_market_index_code": "000300",
         "ff_spec_version": FF_SPEC_VERSION,
         "ff_params_hash": compute_ff_params_hash(FF_PARAMS),
         "ff_parquet_sha256": m1.ff_parquet_sha256,
     }
+    # external_input_binding 直接通过 T5 包内 Manifest JSON Schema
+    m_t5 = make_valid_manifest(tmp_path)
+    m_t5["external_input_binding"] = dict(m1.external_input_binding)
+    contracts.refresh_hashes(m_t5)
+    assert contracts.validate_manifest(m_t5, ref_base_dir=tmp_path, check_files=False) == []
     seg0 = m1.directory / m1.manifest["baseline_prefix_segment"]
     assert sha256_file(seg0) == m1.ff_parquet_sha256
     assert m1.manifest["ch3_approved"] is None
@@ -357,3 +366,44 @@ def test_materialize_ff3_immutable_and_external_input_binding(tmp_path: Path) ->
     m2 = materialize_ff3(data, store_dir=store_dir, start_date="2019-06-01", end_date="2020-06-30")
     assert m2.reused is True and m2.derived_input_id == m1.derived_input_id
     assert m2.manifest_path.stat().st_mtime_ns == mtime_before
+
+
+def test_ff3_r_mkt_excludes_undefined_returns() -> None:
+    # 12 只成分股保证 6 组合非空，另加 1 只大市值股在 2020-07-01 收益不可定义（NaN）
+    dates = ["2020-06-26", "2020-06-29", "2020-06-30", "2020-07-01", "2020-07-02", "2021-06-30"]
+    n = 24
+    codes = [f"600{i:03d}" for i in range(n)]
+    T = len(dates)
+    perm = np.random.default_rng(7).permutation(n)
+    me_form = np.array([1000.0 + 200.0 * perm[i] for i in range(n)], dtype=np.float64)
+    mv = np.tile(me_form, (T, 1))
+    bm_vals = np.linspace(0.15, 1.35, n)
+    inc_rows = [
+        {
+            "stock_code": c, "end_date": "2019-12-31", "f_ann_date": "2020-03-01", "report_type": "1",
+            "total_hldr_eqy_exc_min_int": bm_vals[i] * me_form[i] * 10000.0,
+        }
+        for i, c in enumerate(codes)
+    ]
+    ret = np.full((T, n), 0.01, dtype=np.float64)
+    for i in range(n):
+        ret[3, i] = 0.002 * (i + 1)
+    ret[3, n - 1] = np.nan  # 最后一只大市值股当日 r 不可定义
+    data = RiskMarketData(
+        trade_dates=dates, stock_codes=codes,
+        income=FinancialStatementIndex([]), balancesheet=FinancialStatementIndex(inc_rows),
+        cashflow=FinancialStatementIndex([]),
+        close_raw=np.full((T, n), 10.0), preclose_raw=np.full((T, n), 10.0),
+        tradestatus=np.ones((T, n)), total_mv_wan=mv, ret=ret,
+        is_st=np.zeros((T, n), dtype=np.int64),
+        list_date_by_code={c: "2015-01-01" for c in codes},
+    )
+    comp = compute_ff3(data, y_1y={"2020-06-30": 2.0}, start_date="2020-07-01")
+    row = comp.df.filter(pl.col("trade_date") == "2020-07-01")
+    assert row.height == 1
+    r_mkt = float(row["R_mkt"][0])
+    me_prev = mv[2]
+    valid = np.isfinite(ret[3]) & np.isfinite(me_prev) & (me_prev > 0)
+    expected = float(np.sum(me_prev[valid] * ret[3][valid]) / np.sum(me_prev[valid]))
+    assert r_mkt == pytest.approx(expected, rel=1e-14)
+    assert float(row["RF"][0]) == pytest.approx(2.0 / 100.0 / 365.0, rel=1e-14)

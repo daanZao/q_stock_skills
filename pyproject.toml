@@ -25,6 +25,7 @@ factor = [
     "polars>=1.35.2,<2",
     "pyarrow>=20,<29",
     "jsonschema>=4.23,<5",
+    "openpyxl>=3.1,<4",
 ]
 
 [project.scripts]

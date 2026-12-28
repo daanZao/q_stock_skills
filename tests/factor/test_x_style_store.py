@@ -158,3 +158,21 @@ def test_loader_rejects_tampered_segment_and_risk_model_mismatch(tmp_path: Path)
     with pytest.raises(FactorCliError) as ei4:
         load_x_style(mat.style_snapshot_ref)  # ref 里记录的原 sha 已不匹配
     assert ei4.value.error_kind == "snapshot_integrity_mismatch"
+
+
+def test_x_style_reuse_rejects_tampered_manifest_and_records_adr_status_string(tmp_path: Path) -> None:
+    data = _panel_data(n_stocks=16, n_days=265)
+    store = tmp_path / "fs"
+    m1 = materialize_x_style(data, store_dir=store, risk_model_version=C.RISK_MODEL_AVAIL)
+    assert m1.reused is False
+    assert m1.manifest["analyst_subfactors_status"] == "omitted_consistent_across_cross_section"
+    assert m1.manifest["analyst_subfactors_detail"]["EPIBS"] == "omitted_cross_section_wide_not_computed_in_v1"
+    assert m1.manifest["beta_market_index_code"] == "000300"
+    m2 = materialize_x_style(data, store_dir=store, risk_model_version=C.RISK_MODEL_AVAIL)
+    assert m2.reused is True
+    tampered = dict(m1.manifest)
+    tampered["ld_caliber"] = "total_liabilities_tampered"
+    m1.manifest_path.write_text(json.dumps(tampered), encoding="utf-8")
+    with pytest.raises(FactorCliError) as ei:
+        materialize_x_style(data, store_dir=store, risk_model_version=C.RISK_MODEL_AVAIL)
+    assert ei.value.error_kind == "snapshot_integrity_mismatch"

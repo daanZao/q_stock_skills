@@ -51,6 +51,7 @@ class RiskMarketData:
     rf_fallback_zero_by_day: np.ndarray | None = None  # (T,) bool
     rf_unit_assertion: str = "chinabond_y_1y_annual_decimal_divided_by_365"
     index_ret: Mapping[str, np.ndarray] = field(default_factory=dict)  # key 为 6 位指数代码
+    beta_market_index_code: str = "000300"  # avail BETA 回归的市场指数代码（默认沪深300 000300）
     adj_factor: np.ndarray | None = None  # (T,N) 后复权因子
     total_shares_s: np.ndarray | None = None  # (T,N) 当日时点总股本（股）覆盖
     shares_change_events: Sequence[Mapping[str, Any]] = field(default_factory=tuple)  # total_shares 股

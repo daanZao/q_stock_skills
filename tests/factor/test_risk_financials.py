@@ -112,3 +112,30 @@ def test_ttm_and_first_disclosure_fallback() -> None:
     assert idx_ld.row_at("600000", "2020-12-31", "2021-03-01") is not None
     assert RESTATEMENT_BIAS_BY_MODE["multi_version_f_ann_date"] == "multi_version_pit_filtered"
     assert RESTATEMENT_BIAS_BY_MODE["single_f_ann_date_observed_only"] == "possible_unobserved_in_place_revision"
+
+
+def test_financials_statutory_deadline_fallback_and_duplicate_counts() -> None:
+    rows = [
+        # 单值表完全无 f_ann_date 列：有 first_disclosure_date 用首披露日
+        {"stock_code": "600001", "end_date": "2020-03-31", "first_disclosure_date": "2020-04-20", "report_type": "1", "np": 10.0},
+        # 缺 first_disclosure_date → 法定截止日次日兜底：Q1→05-01、中报→09-01、Q3→11-01、年报→次年 05-01
+        {"stock_code": "600001", "end_date": "2020-06-30", "report_type": "1", "np": 20.0},
+        {"stock_code": "600001", "end_date": "2020-09-30", "report_type": "1", "np": 30.0},
+        {"stock_code": "600001", "end_date": "2020-12-31", "report_type": "1", "np": 40.0},
+        # 同 key 完全相同行两条（去重增 1 行计数，但不增 value conflict）+ 冲突行一条（再增 1 行计数与 1 个冲突组）
+        {"stock_code": "600001", "end_date": "2021-03-31", "first_disclosure_date": "2021-04-20", "report_type": "1", "np": 50.0},
+        {"stock_code": "600001", "end_date": "2021-03-31", "first_disclosure_date": "2021-04-20", "report_type": "1", "np": 50.0},
+        {"stock_code": "600001", "end_date": "2021-03-31", "first_disclosure_date": "2021-04-20", "report_type": "1", "np": 99.0},
+    ]
+    idx = FinancialStatementIndex(rows)
+    assert idx.using_first_disclosure_fallback is True
+    assert idx.row_at("600001", "2020-03-31", "2020-04-19") is None
+    assert idx.row_at("600001", "2020-03-31", "2020-04-20")["np"] == 10.0
+    assert idx.row_at("600001", "2020-06-30", "2020-08-31") is None
+    assert idx.row_at("600001", "2020-06-30", "2020-09-01")["np"] == 20.0
+    assert idx.row_at("600001", "2020-09-30", "2020-10-31") is None
+    assert idx.row_at("600001", "2020-09-30", "2020-11-01")["np"] == 30.0
+    assert idx.row_at("600001", "2020-12-31", "2021-04-30") is None
+    assert idx.row_at("600001", "2020-12-31", "2021-05-01")["np"] == 40.0
+    assert idx.duplicate_value_conflict_count == idx.n_duplicate_key_conflicts == 1
+    assert idx.duplicate_same_key_rows_count == 2  # 3 行同 (key, ann) → 2 行被折叠

@@ -269,3 +269,268 @@ def test_risk_universe_mask_excludes_bj_and_delisted_keeps_st_and_m_common_is_mu
     assert data.m_common[0, 0] == pytest.approx(0.85)
     assert data.universe_mask(0).tolist() == [True, True, False, True]  # ST 股 600004 保留在风险截面
     assert data.universe_mask(2).tolist() == [False, True, False, True]  # 600001 在 delist_date 当日已摘牌
+
+
+def _w_u_exp(x: np.ndarray) -> np.ndarray:
+    arr = np.array(x, dtype=np.float64, copy=True)
+    vals = arr[np.isfinite(arr)]
+    mu, sd = float(np.mean(vals)), float(np.std(vals, ddof=0))
+    fin = np.isfinite(arr)
+    if sd > 0.0:
+        arr[fin] = np.clip(arr[fin], mu - 3.0 * sd, mu + 3.0 * sd)
+    return arr
+
+
+def _z_u_exp(x: np.ndarray, me: np.ndarray) -> np.ndarray:
+    fin = np.isfinite(x)
+    vals = x[fin]
+    mw = np.where(np.isfinite(me[fin]) & (me[fin] > 0.0), me[fin], 0.0)
+    mu_w = float(np.sum(mw * vals) / np.sum(mw))
+    sd = float(np.std(vals, ddof=1))
+    out = np.full(x.shape, np.nan, dtype=np.float64)
+    out[fin] = (x[fin] - mu_w) / sd
+    return out
+
+
+def test_avail_growth_sgro_egro_5y_cagr_golden() -> None:
+    n = 24
+    codes = [f"{600000 + i}" for i in range(n)]
+    dates = sorted(set(
+        ["2015-12-31", "2016-12-30", "2017-12-29", "2018-12-28", "2019-12-31", "2020-12-31"]
+        + _weekdays("2021-03-01", "2021-06-15")
+    ))
+    T = len(dates)
+    inc_rows: list[dict] = []
+    bs_rows: list[dict] = []
+    for i, c in enumerate(codes):
+        rev_b = 100.0 + 4.0 * i
+        rev_e = rev_b * (1.25 + 0.03 * i)
+        np_b = 40.0 + 2.0 * i
+        np_e = np_b * (1.4 + 0.02 * i)
+        if i == 0:
+            rev_b = -80.0  # 负基期 → SGRO NaN，EGRO 保留并个股重归一
+        if i == 1:
+            np_b = 0.0  # 零基期 → EGRO NaN，SGRO 保留
+        for yr in range(2015, 2021):
+            if i == 2 and yr == 2015:
+                continue  # 基期年报缺失 → 两者皆 NaN → Growth 填 0 且 mask=True
+            rev = rev_b if yr == 2015 else (rev_e if yr == 2020 else rev_b * 1.08)
+            npv = np_b if yr == 2015 else (np_e if yr == 2020 else np_b * 1.06)
+            inc_rows.append({
+                "stock_code": c, "end_date": f"{yr}-12-31", "f_ann_date": f"{yr + 1}-03-01",
+                "report_type": "1", "total_revenue": rev, "n_income_attr_p": npv,
+            })
+            bs_rows.append({
+                "stock_code": c, "end_date": f"{yr}-12-31", "f_ann_date": f"{yr + 1}-03-01",
+                "report_type": "1", "total_assets": 5e8, "total_liab": 1.5e8 + i * 1e6,
+                "total_ncl": 5e7, "total_hldr_eqy_exc_min_int": 3.5e8, "total_share": 1e8,
+            })
+    me_last = 1e4 * (1.0 + 0.15 * np.arange(n))
+    mv = np.tile(me_last, (T, 1))
+    data = RiskMarketData(
+        trade_dates=dates, stock_codes=codes,
+        income=FinancialStatementIndex(inc_rows), balancesheet=FinancialStatementIndex(bs_rows),
+        cashflow=FinancialStatementIndex([]),
+        close_raw=np.tile(np.linspace(10.0, 30.0, n), (T, 1)),
+        preclose_raw=np.tile(np.linspace(9.9, 29.9, n), (T, 1)),
+        tradestatus=np.ones((T, n)), total_mv_wan=mv,
+        list_date_by_code={c: "2010-01-01" for c in codes},
+    )
+    comp = compute_x_style(data, risk_model_version=C.RISK_MODEL_AVAIL)
+    anchors_last = comp.anchors[-1]
+    assert anchors_last["FY_ref"] == "2020-12-31"
+
+    sgro = np.full(n, np.nan)
+    egro = np.full(n, np.nan)
+    for i in range(n):
+        re_, rb = (100.0 + 4.0 * i) * (1.25 + 0.03 * i), (100.0 + 4.0 * i)
+        if i == 0:
+            rb = -80.0
+        pe_, pb = (40.0 + 2.0 * i) * (1.4 + 0.02 * i), (40.0 + 2.0 * i)
+        if i == 1:
+            pb = 0.0
+        if i != 2:
+            if rb > 0:
+                sgro[i] = (re_ / rb) ** (1.0 / 5.0) - 1.0
+            if pb > 0:
+                egro[i] = (pe_ / pb) ** (1.0 / 5.0) - 1.0
+    z_s, z_e = _z_u_exp(_w_u_exp(sgro), me_last), _z_u_exp(_w_u_exp(egro), me_last)
+    pre, masks, _ = combine_style_subfactors(
+        {"SGRO": z_s, "EGRO": z_e}, {"Growth": {"SGRO": 47 / 71, "EGRO": 24 / 71}}
+    )
+    exp_g = _z_u_exp(_w_u_exp(pre["Growth"]), me_last)
+    k_g = comp.style_columns.index("Growth")
+    np.testing.assert_allclose(comp.x_style[-1, :, k_g], exp_g, rtol=1e-12, atol=1e-12)
+    np.testing.assert_array_equal(comp.style_missing_mask[-1, :, k_g], masks["Growth"])
+    assert comp.style_missing_mask[-1, 2, k_g] and not comp.style_missing_mask[-1, 0, k_g]
+    assert comp.audit["analyst_subfactors_status"] == "omitted_consistent_across_cross_section"
+
+
+def test_full_growth_pershare_ols_and_chain_rules_golden() -> None:
+    n = 20
+    codes = [f"{600000 + i}" for i in range(n)]
+    ye_dates = ["2015-12-31", "2016-12-30", "2017-12-29", "2018-12-28", "2019-12-31", "2020-12-31"]
+    dates = sorted(set(ye_dates + _weekdays("2021-03-01", "2021-06-15")))
+    T = len(dates)
+    adj_by_yr = {2015: 0.7, 2016: 0.8, 2017: 0.9, 2018: 1.0, 2019: 1.15, 2020: 1.3}
+    adj_arr = np.ones((T, n), dtype=np.float64)
+    for d_idx, d in enumerate(dates):
+        for yy, av in adj_by_yr.items():
+            if d == ye_dates[yy - 2015]:
+                adj_arr[d_idx, :] = av
+    inc_rows: list[dict] = []
+    bs_rows: list[dict] = []
+    sh_val = 1e8  # 股
+    sps_rev_true = np.zeros((5, n))
+    sps_np_true = np.zeros((5, n))
+    for i, c in enumerate(codes):
+        for yi, yy in enumerate(range(2016, 2021)):
+            # 个股 0：缺 2016、2017 → 从 2020 往回连续链只有 3 年 (<4) → NaN
+            if i == 0 and yy in (2016, 2017):
+                continue
+            # 个股 1：FY 锚 2020 本身不可见，即便 2015..2019 全有也不得往前跳 → NaN
+            if i == 1 and yy == 2020:
+                continue
+            sv = 8.0 + 0.5 * yi + 0.08 * ((i % 5) - 2) * (yi ** 2)
+            pv = 3.0 + 0.3 * yi + 0.05 * i
+            if i == 1:
+                # 给 2015 也造一份干扰值，若错误跳年会走到 2019..2015
+                sps_rev_true[yi, i] = np.nan
+            else:
+                sps_rev_true[yi, i] = sv
+                sps_np_true[yi, i] = pv
+            ann = f"{yy + 1}-03-01"
+            inc_rows.append({
+                "stock_code": c, "end_date": f"{yy}-12-31", "f_ann_date": ann, "report_type": "1",
+                "total_revenue": sv * sh_val / adj_by_yr[yy], "n_income_attr_p": pv * sh_val / adj_by_yr[yy],
+            })
+            bs_rows.append({
+                "stock_code": c, "end_date": f"{yy}-12-31", "f_ann_date": ann, "report_type": "1",
+                "total_share": sh_val, "total_assets": 5e8, "total_liab": 1e8, "total_ncl": 3e7,
+                "total_hldr_eqy_exc_min_int": 4e8,
+            })
+        if i == 1:
+            # 2015 干扰年报存在，但 2020 锚缺失所以仍不可使用
+            inc_rows.append({
+                "stock_code": c, "end_date": "2015-12-31", "f_ann_date": "2016-03-01", "report_type": "1",
+                "total_revenue": 1e8 * 100.0 / 0.7, "n_income_attr_p": 1e8 * 50.0 / 0.7,
+            })
+            bs_rows.append({
+                "stock_code": c, "end_date": "2015-12-31", "f_ann_date": "2016-03-01", "report_type": "1",
+                "total_share": sh_val,
+            })
+    me_last = 2e4 * (1.0 + 0.1 * np.arange(n))
+    data = RiskMarketData(
+        trade_dates=dates, stock_codes=codes,
+        income=FinancialStatementIndex(inc_rows), balancesheet=FinancialStatementIndex(bs_rows),
+        cashflow=FinancialStatementIndex([]),
+        close_raw=np.tile(np.linspace(10.0, 30.0, n), (T, 1)),
+        preclose_raw=np.tile(np.linspace(9.9, 29.9, n), (T, 1)),
+        tradestatus=np.ones((T, n)), total_mv_wan=np.tile(me_last, (T, 1)), adj_factor=adj_arr,
+        list_date_by_code={c: "2010-01-01" for c in codes},
+    )
+    comp = compute_x_style(data, risk_model_version=C.RISK_MODEL_FULL)
+    assert comp.anchors[-1]["FY_ref"] == "2020-12-31"
+
+    def _ols_s(v: np.ndarray) -> float:
+        x = np.arange(len(v), dtype=np.float64)
+        return float(np.sum((x - x.mean()) * (v - v.mean())) / np.sum((x - x.mean()) ** 2) / abs(v.mean()))
+
+    sgro = np.full(n, np.nan)
+    egro = np.full(n, np.nan)
+    for i in range(n):
+        if i in (0, 1):
+            continue
+        sgro[i] = _ols_s(sps_rev_true[:, i])
+        egro[i] = _ols_s(sps_np_true[:, i])
+    z_s, z_e = _z_u_exp(_w_u_exp(sgro), me_last), _z_u_exp(_w_u_exp(egro), me_last)
+    pre, masks, _ = combine_style_subfactors(
+        {"SGRO": z_s, "EGRO": z_e}, {"Growth": {"SGRO": 47 / 71, "EGRO": 24 / 71}}
+    )
+    exp_g = _z_u_exp(_w_u_exp(pre["Growth"]), me_last)
+    k_g = comp.style_columns.index("Growth")
+    np.testing.assert_allclose(comp.x_style[-1, :, k_g], exp_g, rtol=1e-10, atol=1e-10)
+    np.testing.assert_array_equal(comp.style_missing_mask[-1, :, k_g], masks["Growth"])
+    assert comp.style_missing_mask[-1, 0, k_g] and comp.style_missing_mask[-1, 1, k_g]
+
+
+def test_full_beta_dastd_and_exact_vol_beta_orth_residual_golden() -> None:
+    from qstock_factor.risk.descriptors import half_life_weights
+
+    n = 16
+    codes = [f"{600000 + i}" for i in range(n)]
+    dates = _weekdays("2020-06-01", "2021-06-15")[-265:]
+    T = len(dates)
+    assert T >= 252
+    rng = np.random.default_rng(12345)
+    r_mat = rng.normal(0.0004, 0.018, size=(T, n))
+    r_mat[:, 3] = r_mat[:, 0] * 1.3 + rng.normal(0.0, 0.002, size=T)  # 给 Beta 截面非零方差
+    rf_daily = np.full(T, 0.00005, dtype=np.float64)
+    mv = np.tile(np.linspace(1e4, 9e4, n), (T, 1)) * (1.0 + 0.0005 * np.arange(T)[:, None])
+    data = RiskMarketData(
+        trade_dates=dates, stock_codes=codes,
+        income=FinancialStatementIndex([]), balancesheet=FinancialStatementIndex([]),
+        cashflow=FinancialStatementIndex([]),
+        close_raw=np.full((T, n), 10.0), preclose_raw=np.full((T, n), 10.0),
+        tradestatus=np.ones((T, n)), total_mv_wan=mv, ret=r_mat, rf_daily=rf_daily,
+        turn_pct=np.full((T, n), 1.5),
+        list_date_by_code={c: "2010-01-01" for c in codes},
+    )
+    comp = compute_x_style(data, risk_model_version=C.RISK_MODEL_FULL)
+    me_last = mv[-1]
+
+    # 1) full Beta：窗口 252、h=63，r-rf 对全 A 前一日口径的 PIT 总市值加权超额市场收益（本截面权重按 finite 归一）
+    r_ex = r_mat - rf_daily[:, None]
+    rm_ex = np.array([
+        float(np.sum(mv[u] * r_ex[u]) / np.sum(mv[u])) for u in range(T)
+    ])
+    w_b = half_life_weights(252, 63)
+    ri_win, rm_win = r_ex[-252:], rm_ex[-252:]
+    mu_i = np.sum(w_b[:, None] * ri_win, axis=0)
+    mu_m = float(np.sum(w_b * rm_win))
+    var_m = float(np.sum(w_b * (rm_win - mu_m) ** 2))
+    beta_exp_raw = np.sum(w_b[:, None] * (ri_win - mu_i[None, :]) * (rm_win[:, None] - mu_m), axis=0) / var_m
+    z_beta = _z_u_exp(_w_u_exp(beta_exp_raw), me_last)
+    k_b = comp.style_columns.index("Beta")
+    np.testing.assert_allclose(comp.x_style[-1, :, k_b], z_beta, rtol=1e-12, atol=1e-12)
+
+    # 2) DASTD（252, h=42, r-rf 无贝塞尔）手算值与手算波动率链式比对
+    w_d = half_life_weights(252, 42)[:, None]
+    d_win = r_ex[-252:]
+    mu_d = np.sum(w_d * d_win, axis=0)
+    dastd_hand = np.sqrt(np.sum(w_d * (d_win - mu_d[None, :]) ** 2, axis=0))
+    # HSIGMA 同 BETA 残差 sqrt(sum w e^2)
+    alpha_b = mu_i - beta_exp_raw * mu_m
+    resid_b = ri_win - (alpha_b[None, :] + beta_exp_raw[None, :] * rm_win[:, None])
+    hsigma_hand = np.sqrt(np.sum(w_b[:, None] * resid_b ** 2, axis=0))
+    # CMRA excess Z-range（与 descriptors.cmra_from_window 同定义手算 12 块）
+    cmra_hand = np.zeros(n)
+    log_r = np.log(1.0 + r_mat[-252:]) - np.log(1.0 + rf_daily[-252:, None])  # 超额对数收益 ln(1+r)-ln(1+rf)
+    for i in range(n):
+        l_k = np.array([np.sum(log_r[252 - 21 * (k + 1): 252 - 21 * k, i]) for k in range(12)])
+        zz = np.cumsum(l_k)
+        cmra_hand[i] = float(np.max(zz) - np.min(zz))
+    z_d, z_c, z_h = (
+        _z_u_exp(_w_u_exp(dastd_hand), me_last),
+        _z_u_exp(_w_u_exp(cmra_hand), me_last),
+        _z_u_exp(_w_u_exp(hsigma_hand), me_last),
+    )
+    pre_v, _, _ = combine_style_subfactors(
+        {"DASTD": z_d, "CMRA": z_c, "HSIGMA": z_h},
+        {"Volatility": {"DASTD": 0.74, "CMRA": 0.16, "HSIGMA": 0.10}},
+    )
+    y_vol = _z_u_exp(_w_u_exp(pre_v["Volatility"]), me_last)
+    # Volatility ⊥ Beta：√ME 含截距 WLS 残差 → 仅 μ_w/σ_eq(ddof=1) z（不 3σ 缩尾）
+    Xd = np.column_stack([np.ones(n), z_beta])
+    sw = np.sqrt(me_last)
+    coef = np.linalg.lstsq(Xd * sw[:, None], y_vol * sw, rcond=None)[0]
+    res = y_vol - Xd @ coef
+    mu_w_res = float(np.sum(me_last * res) / np.sum(me_last))
+    z_res_exp = (res - mu_w_res) / np.std(res, ddof=1)
+
+    k_v = comp.style_columns.index("Volatility")
+    np.testing.assert_allclose(comp.x_style[-1, :, k_v], z_res_exp, rtol=1e-10, atol=1e-10)
+    assert not np.any(comp.style_missing_mask[-1, :, k_v])
+    # 全矩阵持久化尺度无任何 NaN/inf
+    assert np.all(np.isfinite(comp.x_style))
+    assert C.RISK_MODEL_FULL in comp.risk_model_version

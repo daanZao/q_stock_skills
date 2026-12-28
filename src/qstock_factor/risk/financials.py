@@ -37,6 +37,21 @@ def to_iso_date(value: Any) -> str:
     raise ValueError(f"unrecognized date value: {value!r}")
 
 
+def _statutory_deadline_next_day(end_iso: str) -> str:
+    """降级单值表缺首披露日时的法定截止日次日兜底（Q1→05-01、中报→09-01、Q3→11-01、年报→次年 05-01）。"""
+    y = int(end_iso[:4])
+    md = end_iso[5:10]
+    if md == "03-31":
+        return f"{y}-05-01"
+    if md == "06-30":
+        return f"{y}-09-01"
+    if md == "09-30":
+        return f"{y}-11-01"
+    if md == "12-31":
+        return f"{y + 1}-05-01"
+    return ""
+
+
 def _to_python(v: Any) -> Any:
     if v is None:
         return None
@@ -104,18 +119,15 @@ class FinancialStatementIndex:
         else:
             raw_rows = [dict(r) for r in df]
 
-        # 探测是否走 first_disclosure_date 回退：没有任何非空 f_ann_date 且存在 first_disclosure_date
+        # 探测是否走降级单值表路径：全表没有任何非空 f_ann_date（主路径缺 f_ann_date 的行绝不降级可见）
         has_f_ann = any(r.get("f_ann_date") is not None and str(r.get("f_ann_date")).strip() != "" for r in raw_rows)
-        has_first_disc = any(
-            r.get("first_disclosure_date") is not None and str(r.get("first_disclosure_date")).strip() != ""
-            for r in raw_rows
-        )
-        self.using_first_disclosure_fallback: bool = (not has_f_ann) and has_first_disc
+        self.using_first_disclosure_fallback: bool = not has_f_ann
 
         # (code, end_iso) -> list of (priority_rank, eff_ann_iso, canonical_json, row)
         self._by_key: dict[tuple[str, str], list[tuple[int, str, str, dict[str, Any]]]] = {}
         # (code, end_iso, report_type, eff_ann_iso) -> set of canonical payloads (冲突统计)
         conflict_groups: dict[tuple[str, str, str, str], set[str]] = {}
+        cg_row_counts: dict[tuple[str, str, str, str], int] = {}
         # 记录每个桶去重后选中的行（仅规范化后的行字典，避免非字符串键进 JSON）
         dedup_buckets: dict[tuple[str, str, int, str], dict[str, tuple[str, dict[str, Any]]]] = {}
 
@@ -130,7 +142,7 @@ class FinancialStatementIndex:
             f_ann_raw = norm.get("f_ann_date")
             eff_ann = to_iso_date(f_ann_raw)
             if not eff_ann and self.using_first_disclosure_fallback:
-                eff_ann = to_iso_date(norm.get("first_disclosure_date"))
+                eff_ann = to_iso_date(norm.get("first_disclosure_date")) or _statutory_deadline_next_day(end_iso)
             # 主口径下 f_ann_date 缺失的行直接不可见（不得用 ann_date 单独替代）
             if not eff_ann:
                 continue
@@ -146,6 +158,7 @@ class FinancialStatementIndex:
             cjson = canonical_business_json(norm)
             cg_key = (code, end_iso, rt, eff_ann)
             conflict_groups.setdefault(cg_key, set()).add(cjson)
+            cg_row_counts[cg_key] = cg_row_counts.get(cg_key, 0) + 1
 
             b_key = (code, end_iso, norm["_priority_rank"], eff_ann)
             slot = dedup_buckets.setdefault(b_key, {})
@@ -153,6 +166,10 @@ class FinancialStatementIndex:
                 slot[cjson] = (cjson, norm)
 
         self.n_duplicate_key_conflicts: int = sum(1 for s in conflict_groups.values() if len(s) > 1)
+        self.duplicate_value_conflict_count: int = self.n_duplicate_key_conflicts
+        self.duplicate_same_key_rows_count: int = sum(
+            n - 1 for n in cg_row_counts.values() if n > 1
+        )
 
         for (code, end_iso, prank, eff_ann), slot in dedup_buckets.items():
             # canonical JSON 升序第一行

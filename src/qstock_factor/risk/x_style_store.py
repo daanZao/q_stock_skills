@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -153,150 +155,155 @@ def write_x_style_artifact(
         )
 
     tables = _build_segment_tables(comp, indices)
-    tmp_dir = base_dir / f".tmp-{derived_input_id}-{os.getpid()}"
-    if tmp_dir.exists():
-        import shutil
+    tmp_dir = Path(tempfile.mkdtemp(prefix=f".tmp-{derived_input_id}-", dir=base_dir))
+    try:
+        (tmp_dir / "segments").mkdir(parents=True)
 
-        shutil.rmtree(tmp_dir)
-    (tmp_dir / "segments").mkdir(parents=True)
+        seg_entries: list[dict[str, Any]] = []
+        for i, (table, d0, d1, nrows) in enumerate(tables):
+            rel = f"segments/seg_{i:05d}.parquet"
+            seg_path = tmp_dir / rel
+            pq.write_table(table, seg_path, compression="zstd")
+            seg_entries.append({
+                "path": rel,
+                "sha256": sha256_file(seg_path),
+                "start_date": d0,
+                "end_date": d1,
+                "rows": nrows,
+            })
 
-    seg_entries: list[dict[str, Any]] = []
-    for i, (table, d0, d1, nrows) in enumerate(tables):
-        rel = f"segments/seg_{i:05d}.parquet"
-        seg_path = tmp_dir / rel
-        pq.write_table(table, seg_path, compression="zstd")
-        seg_entries.append({
-            "path": rel,
-            "sha256": sha256_file(seg_path),
-            "start_date": d0,
-            "end_date": d1,
-            "rows": nrows,
-        })
+        # 掩码统计（Parquet 存布尔矩阵，manifest 记录列名与计数摘要）
+        masked_by_style: dict[str, int] = {}
+        for k, st in enumerate(comp.style_columns):
+            cnt = sum(int(np.count_nonzero(comp.style_missing_mask[i, :, k])) for i in indices)
+            masked_by_style[st] = cnt
+        size_missing_cells = sum(int(np.count_nonzero(comp.size_missing_mask[i])) for i in indices)
 
-    # 掩码统计（Parquet 存布尔矩阵，manifest 记录列名与计数摘要）
-    masked_by_style: dict[str, int] = {}
-    for k, st in enumerate(comp.style_columns):
-        cnt = sum(int(np.count_nonzero(comp.style_missing_mask[i, :, k])) for i in indices)
-        masked_by_style[st] = cnt
-    size_missing_cells = sum(int(np.count_nonzero(comp.size_missing_mask[i])) for i in indices)
+        audit = comp.audit
+        audit_sel = dict(audit)
+        # 对选窗重算覆盖率均值以免外段稀释，同时保留全窗诊断于 full_window_audit
+        if indices:
+            size_cov_sel = [audit["size_total_mv_coverage_daily"][i] for i in indices]
+            warn_days_sel = [
+                comp.trade_dates[i] for i in indices
+                if audit["size_total_mv_coverage_daily"][i] < 0.98
+            ]
+            audit_sel["size_total_mv_coverage"] = sum(size_cov_sel) / len(size_cov_sel)
+            audit_sel["size_total_mv_coverage_daily"] = size_cov_sel
+            audit_sel["coverage_warning"] = len(warn_days_sel) > 0
+            audit_sel["coverage_warning_days"] = warn_days_sel
+            audit_sel["size_missing_codes_by_warning_day"] = {
+                d: audit["size_missing_codes_by_warning_day"][d] for d in warn_days_sel
+            }
+            style_cov_sel: dict[str, float] = {}
+            for st in comp.style_columns:
+                vals = [audit["style_coverage_daily"][i][st] for i in indices]
+                style_cov_sel[st] = sum(vals) / len(vals) if vals else 0.0
+            audit_sel["style_coverage"] = style_cov_sel
+            audit_sel["style_coverage_daily"] = [audit["style_coverage_daily"][i] for i in indices]
+            audit_sel["size_total_mv_coverage_min"] = min(size_cov_sel) if size_cov_sel else 0.0
 
-    audit = comp.audit
-    audit_sel = dict(audit)
-    # 对选窗重算覆盖率均值以免外段稀释，同时保留全窗诊断于 full_window_audit
-    if indices:
-        size_cov_sel = [audit["size_total_mv_coverage_daily"][i] for i in indices]
-        warn_days_sel = [
-            comp.trade_dates[i] for i in indices
-            if audit["size_total_mv_coverage_daily"][i] < 0.98
-        ]
-        audit_sel["size_total_mv_coverage"] = sum(size_cov_sel) / len(size_cov_sel)
-        audit_sel["size_total_mv_coverage_daily"] = size_cov_sel
-        audit_sel["coverage_warning"] = len(warn_days_sel) > 0
-        audit_sel["coverage_warning_days"] = warn_days_sel
-        audit_sel["size_missing_codes_by_warning_day"] = {
-            d: audit["size_missing_codes_by_warning_day"][d] for d in warn_days_sel
+        manifest: dict[str, Any] = {
+            "schema": X_STYLE_MANIFEST_SCHEMA,
+            "derived_input_id": derived_input_id,
+            "materialization_key": materialization_key,
+            "risk_model_version": comp.risk_model_version,
+            "style_columns": list(comp.style_columns),
+            "style_columns_semantics": NO_RESCORE_NOTE,
+            "start_date": trade_dates_sel[0] if trade_dates_sel else None,
+            "end_date": trade_dates_sel[-1] if trade_dates_sel else None,
+            "trade_dates": trade_dates_sel,
+            "stock_codes": list(comp.stock_codes),
+            "row_count": len(trade_dates_sel) * len(comp.stock_codes),
+            "input_snapshot_ref": dict(input_snapshot_ref) if input_snapshot_ref else None,
+            "input_data_version": input_data_version or audit.get("input_data_version") or "",
+            "industry_classification_source": "sw",
+            # 核心审计字段（spec06 T6 点名项）
+            "P_ref": [comp.anchors[i]["P_ref"] for i in indices],
+            "FY_ref": [comp.anchors[i]["FY_ref"] for i in indices],
+            "P_ref_coverage": [
+                comp.anchors[i]["P_ref_coverage"] for i in indices
+            ],
+            "FY_ref_coverage": [
+                comp.anchors[i]["FY_ref_coverage"] for i in indices
+            ],
+            "statutory_P_ref": [comp.anchors[i]["statutory_P_ref"] for i in indices],
+            "statutory_FY_ref": [comp.anchors[i]["statutory_FY_ref"] for i in indices],
+            "anchors_daily": [comp.anchors[i] for i in indices],
+            "size_total_mv_coverage": audit_sel["size_total_mv_coverage"],
+            "size_total_mv_coverage_daily": audit_sel["size_total_mv_coverage_daily"],
+            "coverage_warning": audit_sel["coverage_warning"],
+            "coverage_warning_days": audit_sel["coverage_warning_days"],
+            "size_missing_codes_by_warning_day": audit_sel["size_missing_codes_by_warning_day"],
+            "style_coverage": audit_sel["style_coverage"],
+            "style_coverage_daily": audit_sel["style_coverage_daily"],
+            "style_missing_mask": {
+                "parquet_column": "style_missing_mask",
+                "parquet_bool_dtype_order": "aligned_with_style_columns",
+                "sources_parquet_column": "style_missing_sources_json",
+                "masked_cells_count": sum(masked_by_style.values()),
+                "masked_cells_by_style": masked_by_style,
+                "size_missing_parquet_column": "size_missing_mask",
+                "size_missing_cells_count": size_missing_cells,
+            },
+            "version_observation_mode": audit["version_observation_mode"],
+            "restatement_bias": audit["restatement_bias"],
+            "report_type_priority": audit["report_type_priority"],
+            "raw_weights": audit["raw_weights"],
+            "effective_weights": audit["effective_weights"],
+            "omitted_subfactors": audit["omitted_subfactors"],
+            "analyst_subfactors_status": audit["analyst_subfactors_status"],
+            "analyst_subfactors_detail": audit.get("analyst_subfactors_detail", {}),
+            "cetop_proxy": audit["cetop_proxy"],
+            "cmra_variant": audit["cmra_variant"],
+            "ld_caliber": audit["ld_caliber"],
+            "ld_total_ncl_null_share": audit["ld_total_ncl_null_share"],
+            "bank_leverage_disclosure": audit["bank_leverage_disclosure"],
+            "oth_eqt_tools_null_audit": audit["oth_eqt_tools_null_audit"],
+            "oth_eqt_tools_null_zero_assumption": audit["oth_eqt_tools_null_zero_assumption"],
+            "n_duplicate_key_conflicts": audit["n_duplicate_key_conflicts"],
+            "n_duplicate_key_conflicts_by_table": audit["n_duplicate_key_conflicts_by_table"],
+            "duplicate_same_key_rows_count": audit["duplicate_same_key_rows_count"],
+            "duplicate_value_conflict_count": audit["duplicate_value_conflict_count"],
+            "beta_market_index_code": audit["beta_market_index_code"],
+            "report_anchor_strategy": audit["report_anchor_strategy"],
+            "min_cov": audit["min_cov"],
+            "descriptor_params": audit["descriptor_params"],
+            "platform_convention_note": audit["platform_convention_note"],
+            "rf_unit_assertion": audit["rf_unit_assertion"],
+            "rf_fallback_zero_day_count": audit["rf_fallback_zero_day_count"],
+            "rf_fallback_zero_days": audit["rf_fallback_zero_days"],
+            "dirty_ret_count": audit["dirty_ret_count"],
+            "warnings": audit["warnings"],
+            "warning_counts": audit["warning_counts"],
+            "orthogonalizations_applied": audit["orthogonalizations_applied"],
+            "no_secondary_zscore_notice": audit["no_secondary_zscore_notice"],
         }
-        style_cov_sel: dict[str, float] = {}
-        for st in comp.style_columns:
-            vals = [audit["style_coverage_daily"][i][st] for i in indices]
-            style_cov_sel[st] = sum(vals) / len(vals) if vals else 0.0
-        audit_sel["style_coverage"] = style_cov_sel
-        audit_sel["style_coverage_daily"] = [audit["style_coverage_daily"][i] for i in indices]
-        audit_sel["size_total_mv_coverage_min"] = min(size_cov_sel) if size_cov_sel else 0.0
 
-    manifest: dict[str, Any] = {
-        "schema": X_STYLE_MANIFEST_SCHEMA,
-        "derived_input_id": derived_input_id,
-        "materialization_key": materialization_key,
-        "risk_model_version": comp.risk_model_version,
-        "style_columns": list(comp.style_columns),
-        "style_columns_semantics": NO_RESCORE_NOTE,
-        "start_date": trade_dates_sel[0] if trade_dates_sel else None,
-        "end_date": trade_dates_sel[-1] if trade_dates_sel else None,
-        "trade_dates": trade_dates_sel,
-        "stock_codes": list(comp.stock_codes),
-        "row_count": len(trade_dates_sel) * len(comp.stock_codes),
-        "input_snapshot_ref": dict(input_snapshot_ref) if input_snapshot_ref else None,
-        "input_data_version": input_data_version or audit.get("input_data_version") or "",
-        "industry_classification_source": "sw",
-        # 核心审计字段（spec06 T6 点名项）
-        "P_ref": [comp.anchors[i]["P_ref"] for i in indices],
-        "FY_ref": [comp.anchors[i]["FY_ref"] for i in indices],
-        "P_ref_coverage": [
-            comp.anchors[i]["P_ref_coverage"] for i in indices
-        ],
-        "FY_ref_coverage": [
-            comp.anchors[i]["FY_ref_coverage"] for i in indices
-        ],
-        "statutory_P_ref": [comp.anchors[i]["statutory_P_ref"] for i in indices],
-        "statutory_FY_ref": [comp.anchors[i]["statutory_FY_ref"] for i in indices],
-        "anchors_daily": [comp.anchors[i] for i in indices],
-        "size_total_mv_coverage": audit_sel["size_total_mv_coverage"],
-        "size_total_mv_coverage_daily": audit_sel["size_total_mv_coverage_daily"],
-        "coverage_warning": audit_sel["coverage_warning"],
-        "coverage_warning_days": audit_sel["coverage_warning_days"],
-        "size_missing_codes_by_warning_day": audit_sel["size_missing_codes_by_warning_day"],
-        "style_coverage": audit_sel["style_coverage"],
-        "style_coverage_daily": audit_sel["style_coverage_daily"],
-        "style_missing_mask": {
-            "parquet_column": "style_missing_mask",
-            "parquet_bool_dtype_order": "aligned_with_style_columns",
-            "sources_parquet_column": "style_missing_sources_json",
-            "masked_cells_count": sum(masked_by_style.values()),
-            "masked_cells_by_style": masked_by_style,
-            "size_missing_parquet_column": "size_missing_mask",
-            "size_missing_cells_count": size_missing_cells,
-        },
-        "version_observation_mode": audit["version_observation_mode"],
-        "restatement_bias": audit["restatement_bias"],
-        "report_type_priority": audit["report_type_priority"],
-        "raw_weights": audit["raw_weights"],
-        "effective_weights": audit["effective_weights"],
-        "omitted_subfactors": audit["omitted_subfactors"],
-        "analyst_subfactors_status": audit["analyst_subfactors_status"],
-        "cetop_proxy": audit["cetop_proxy"],
-        "cmra_variant": audit["cmra_variant"],
-        "ld_caliber": audit["ld_caliber"],
-        "ld_total_ncl_null_share": audit["ld_total_ncl_null_share"],
-        "bank_leverage_disclosure": audit["bank_leverage_disclosure"],
-        "oth_eqt_tools_null_audit": audit["oth_eqt_tools_null_audit"],
-        "oth_eqt_tools_null_zero_assumption": audit["oth_eqt_tools_null_zero_assumption"],
-        "n_duplicate_key_conflicts": audit["n_duplicate_key_conflicts"],
-        "n_duplicate_key_conflicts_by_table": audit["n_duplicate_key_conflicts_by_table"],
-        "report_anchor_strategy": audit["report_anchor_strategy"],
-        "min_cov": audit["min_cov"],
-        "descriptor_params": audit["descriptor_params"],
-        "platform_convention_note": audit["platform_convention_note"],
-        "rf_unit_assertion": audit["rf_unit_assertion"],
-        "rf_fallback_zero_day_count": audit["rf_fallback_zero_day_count"],
-        "rf_fallback_zero_days": audit["rf_fallback_zero_days"],
-        "dirty_ret_count": audit["dirty_ret_count"],
-        "warnings": audit["warnings"],
-        "warning_counts": audit["warning_counts"],
-        "orthogonalizations_applied": audit["orthogonalizations_applied"],
-        "no_secondary_zscore_notice": audit["no_secondary_zscore_notice"],
-    }
+        write_json_atomic(tmp_dir / "manifest.json", manifest)
 
-    write_json_atomic(tmp_dir / "manifest.json", manifest)
-
-    index_doc: dict[str, Any] = {
-        "schema": X_STYLE_INDEX_SCHEMA,
-        "derived_input_id": derived_input_id,
-        "risk_model_version": comp.risk_model_version,
-        "style_columns": list(comp.style_columns),
-        "style_columns_semantics": NO_RESCORE_NOTE,
-        "start_date": trade_dates_sel[0] if trade_dates_sel else None,
-        "end_date": trade_dates_sel[-1] if trade_dates_sel else None,
-        "total_rows": sum(s["rows"] for s in seg_entries),
-        "manifest_path": "manifest.json",
-        "manifest_sha256": sha256_file(tmp_dir / "manifest.json"),
-        "size_missing_mask_column": "size_missing_mask",
-        "style_missing_mask_column": "style_missing_mask",
-        "segments": seg_entries,
-    }
-    tmp_index = tmp_dir / "index.json"
-    write_json_atomic(tmp_index, index_doc)
-    os.rename(tmp_dir, final_dir)
+        index_doc: dict[str, Any] = {
+            "schema": X_STYLE_INDEX_SCHEMA,
+            "derived_input_id": derived_input_id,
+            "risk_model_version": comp.risk_model_version,
+            "style_columns": list(comp.style_columns),
+            "style_columns_semantics": NO_RESCORE_NOTE,
+            "start_date": trade_dates_sel[0] if trade_dates_sel else None,
+            "end_date": trade_dates_sel[-1] if trade_dates_sel else None,
+            "total_rows": sum(s["rows"] for s in seg_entries),
+            "manifest_path": "manifest.json",
+            "manifest_sha256": sha256_file(tmp_dir / "manifest.json"),
+            "size_missing_mask_column": "size_missing_mask",
+            "style_missing_mask_column": "style_missing_mask",
+            "segments": seg_entries,
+        }
+        tmp_index = tmp_dir / "index.json"
+        write_json_atomic(tmp_index, index_doc)
+    
+        os.rename(tmp_dir, final_dir)
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
 
     style_snapshot_ref = {"uri": str(index_path.resolve()), "sha256": sha256_file(index_path)}
     return XStyleMaterialization(
@@ -336,6 +343,8 @@ def _reuse_existing(
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if manifest.get("materialization_key") != materialization_key:
         raise FactorCliError("snapshot_integrity_mismatch", f"同 ID 派生输入内容键冲突: {final_dir}")
+    if index_doc.get("manifest_sha256") != sha256_file(manifest_path):
+        raise FactorCliError("snapshot_integrity_mismatch", f"X_style manifest SHA 与 index 记录不符: {manifest_path}")
     validate_x_style_index_files(index_doc, final_dir)
     return XStyleMaterialization(
         derived_input_id=derived_input_id,

@@ -272,12 +272,9 @@ def load_risk_market_data(
                 if np.isfinite(yf):
                     y_1y_map[to_iso_date(d_raw)] = yf
 
-    rf_daily = np.zeros(T, dtype=np.float64)
-    rf_fb = np.ones(T, dtype=bool)
-    for ti, d_iso in enumerate(dates):
-        if d_iso in y_1y_map:
-            rf_daily[ti] = y_1y_map[d_iso] / 100.0 / 365.0
-            rf_fb[ti] = False
+    from qstock_factor.risk.ff3 import compute_rf_series
+
+    rf_daily, rf_fb, _ = compute_rf_series(dates, y_1y_map)
 
     vmode = manifest.get("version_observation_mode", "multi_version_f_ann_date")
     from qstock_factor.risk.financials import RESTATEMENT_BIAS_BY_MODE
@@ -288,6 +285,14 @@ def load_risk_market_data(
     version_obs = vmode
     restatement_bias = rbias
 
+    inc_idx = FinancialStatementIndex(income_df, report_type_priority=report_type_priority)
+    bs_idx = FinancialStatementIndex(bs_df, report_type_priority=report_type_priority)
+    cf_idx = FinancialStatementIndex(cf_df, report_type_priority=report_type_priority)
+    if any(ix.using_first_disclosure_fallback for ix in (inc_idx, bs_idx, cf_idx)):
+        # 实际数据无 f_ann_date 降级到 first_disclosure_date 时按 spec03:73 强制标单观测模式
+        version_obs = "single_f_ann_date_observed_only"
+        restatement_bias = RESTATEMENT_BIAS_BY_MODE[version_obs]
+
     close_raw = np.asarray(arrs.raw_close, dtype=np.float64)
     preclose_raw = np.asarray(arrs.preclose_raw, dtype=np.float64)
     tradestatus = np.asarray(arrs.tradestatus, dtype=np.float64)
@@ -297,9 +302,9 @@ def load_risk_market_data(
     data = RiskMarketData(
         trade_dates=dates,
         stock_codes=codes,
-        income=FinancialStatementIndex(income_df, report_type_priority=report_type_priority),
-        balancesheet=FinancialStatementIndex(bs_df, report_type_priority=report_type_priority),
-        cashflow=FinancialStatementIndex(cf_df, report_type_priority=report_type_priority),
+        income=inc_idx,
+        balancesheet=bs_idx,
+        cashflow=cf_idx,
         close_raw=close_raw,
         preclose_raw=preclose_raw,
         tradestatus=tradestatus,
