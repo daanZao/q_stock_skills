@@ -27,7 +27,7 @@ Spec: #425（wayfinder 地图 #418 决策票；主 Spec #426）
 - **窄池逐股明细**（成交额前 75 等，与 `query_amount_rank` 名单一致）是第三层，只作个股例证。
 - 三层**独立就绪、独立降级**：任一层未就绪只在自身层记缺口，不得把整节 60m 判为缺失，也不得用另一层的数字冒充（指数层数字不能替全市场广度，全市场聚合不能替指数点位）。
 
-### 2. 指数 60 分钟线纳入库内事实（修订 ADR 0030 的非目标）
+### 2. 指数 60 分钟线纳入库内事实
 
 - **表**：单表 `index_minute60`，不复权指数事实，业务键 `(index_code, trade_date, bar_time)`；`bar_time` 沿用 17 位上游 `time` 原串（bar 收盘时刻），`trade_date` 由 `bar_time` 前 8 位派生落列。**不建 raw/qfq 双表**——指数不应用个股前复权模型，因此没有 `adjustment_status` / `qfq_anchor_date` / 事件重锚 / 日线比值派生门禁。
 - **Universe**：`qstock_core.domain.indices.MAJOR_INDICES` 的 **9 只**（与 `index_daily` 同集，代码映射沿用 `fetch_index_daily` 的 `399xxx→sz.`、其余 `→sh.`）。本期不扩 ETF 与其他指数（ETF 分钟线仍为非目标）。
@@ -57,7 +57,7 @@ Spec: #425（wayfinder 地图 #418 决策票；主 Spec #426）
 ### 5. 就绪判据、门槛与核验容差
 
 - **判据唯一真值 = 既有 `coverage` 判据**，不另造「核心池口径」：
-  - 个股：有 bar 交易日恰 4 根标准收盘时刻；经 `stock_daily_qfq.tradestatus=0` 确认的停牌日 0 行不计缺口并单列 `suspended_no_row_days`；存在 `adjustment_status` 不判就绪；被日线 qfq 缺失门禁跳过的日期不在表内、无独立覆盖证明。
+  - 个股：有 bar 交易日恰 4 根标准收盘时刻；经 `stock_daily_qfq.tradestatus=0` 确认的停牌日 0 行不计缺口并单列 `suspended_no_row_days`；存在 `adjustment_status` 不判就绪；个股 60m qfq 初始化已改为上游 `adjustflag=2`（允许行级 `{2,3}` 混合保留，见 ADR 0030 §2），不再因日线 qfq 缺失或日线 pending/混合隔离门禁跳过日期。
   - 指数：每交易日恒 4 根标准收盘时刻，无停牌豁免。
 - **门槛与部分覆盖**：核心池（成交额前 75）须 100% 齐全才出逐股明细；全市场聚合要求当日覆盖 **≥95%**（缺票逐条进 `data_gaps`）；任一条不达标则该层整体降级为日线口径并披露，**不得用覆盖子集出「全市场」数字**。95% 是工程阈值、非实测结论，须在实现处标注「待验证」。
 - **量一致性核验**：`Σ4 bar.volume` vs `stock_daily_raw.volume`（指数对 `index_daily.volume`）用**相对容差 0.1% + 绝对豁免 1 手（100 股）尾差**（研究里腾讯源最大误差 0.0013%，baostock 未测，留约 50 倍量级余量）；超差该标的**不进 60m 聚合**、逐条记缺口，但**不阻断整节、不拒收上游 raw**。同为工程阈值、标注「待验证」。
