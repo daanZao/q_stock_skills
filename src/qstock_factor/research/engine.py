@@ -672,7 +672,35 @@ def run_factor_research(
                     group_ic: list[Any] = []
                     ns: list[int] = []
                     last_reason: str | None = None
-                    for i0 in t0_eval:
+                    # N=m 的 report_insample_topn 语义即全集合，必须在完整 w_t0_ready 上评估，
+                    # 才能与 Alpha Model IC（全 t0 集合）自洽；N<m 子集曲线仍按相位抽样控预算。
+                    t0_iter = w_t0_ready if (ck == "report_insample_topn" and n_sel == m_cnt) else t0_eval
+                    if not t0_iter:
+                        # 与 single_factor 一致：无观测窗口不产出该 topn 组摘要，避免与空 parquet 分组键不一致
+                        continue
+                    for i0 in t0_iter:
+                        if ck == "report_insample_topn" and n_sel == m_cnt:
+                            chosen_ids = list(factor_ids)
+                            sub_reason = None
+                            ic_v = cast(Any, t0_info[(d_top, i0)]["ic"])
+                            n_ic_v = int(t0_info[(d_top, i0)]["n_ic"])
+                            group_ic.append(ic_v)
+                            ns.append(n_ic_v)
+                            tn_rows.append({
+                                "trade_date": date.fromisoformat(dates[i0]),
+                                "curve_kind": ck,
+                                "sort_key": sk,
+                                "horizon_d": int(d_top),
+                                "factor_count": int(n_sel),
+                                "factor_set_manifest_hash": f_manifest_hash,
+                                "return_price_basis": PRIMARY_BASIS,
+                                "residual_scale_mode": mode,
+                                "ic_pearson": ic_v,
+                                "n_ic_cross_section": int(n_ic_v),
+                                "selected_factor_ids_json": json.dumps(chosen_ids, ensure_ascii=False),
+                                "skip_reason": None,
+                            })
+                            continue
                         if ck == "report_insample_topn":
                             chosen_ids = ins_order[:n_sel]
                             sub_reason = None

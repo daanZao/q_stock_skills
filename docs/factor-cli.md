@@ -740,3 +740,20 @@ qstock-factor apply \
 ---
 
 **再次声明**：本手册所有命令与流程仅用于因子模型研究、对拍与组合验证；所有产出**非投资建议**。生产 staging 采集（#473–#475）与正式生产物化/17 情景主验收（#477/#478）在本手册交付时点尚未执行。
+
+
+## 离线端到端冒烟脚本（代码验收辅助，非生产运行入口）
+
+T11（#476）交付两个离线验收脚本，用于在全新临时 `<store_root>` 中证明代码管线闭环与门禁，**不连接 PG、不发起外部网络请求、不解封 Holdout**：
+
+- `scripts/factor_offline_smoke_459.py`：构造合成输入快照与手工金标 `X_style`/`b`，通过因果价格反馈让真实 `materialize` 出的 GTJA 因子自然满足 `local_screen_abs_ir_v1`（`approval.status=draft`、`selection_source=local_screened`），随后跑 `research` → `apply --mode signal`（显式候选草稿）→ `apply --mode backtest`（`report_sim` + `--tc` 非默认对照臂）→ `inspect`，并做 Holdout sealed、`research_config_mismatch` 负控。
+- `scripts/factor_413_real_panel_smoke_459.py`：只读消费 #413 持久工件 `stock_daily_qfq_nonholdout_20101222_20211231.parquet`（固定 sha256 校验、截取高覆盖非退市股票子集，日期严格 `<=2021-12-31`），跑同一管线闭环，并如实记录真实行情上 `local_screen_abs_ir_v1` 的自然筛选结果（若空集不放宽阈值，回退到显式非默认 draft 对照子集驱动 apply 冒烟并披露）。
+
+运行方式（在非仓库目录建全新 `--work-dir`）：
+
+```text
+PYTHONPATH=src:. .venv/bin/python scripts/factor_offline_smoke_459.py --work-dir /tmp/t11-smoke-a
+PYTHONPATH=src:. .venv/bin/python scripts/factor_413_real_panel_smoke_459.py --work-dir /tmp/t11-smoke-b
+```
+
+两脚本在子进程内拦截 `psycopg2.connect`/`psycopg.connect` 与 `socket` 连接并在退出时写出计数文件，证据 JSON 记录每步真实退出码、`recompute_check` 与上述计数。**冒烟通过只证明代码管线闭环与 Holdout 隔离，不代表 `main_acceptance_passed=true`、正式生产物化或外部生产采集已完成。**
