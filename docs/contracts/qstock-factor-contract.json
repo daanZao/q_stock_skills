@@ -141,12 +141,13 @@
           },
           {
             "choices": [
-              "signal"
+              "signal",
+              "backtest"
             ],
             "default": null,
             "dest": "mode",
             "flag": "--mode",
-            "help": "应用模式（T8 仅 signal；backtest 由 T9 交付）",
+            "help": "应用模式（signal 或 backtest）",
             "required": true,
             "type": "str"
           },

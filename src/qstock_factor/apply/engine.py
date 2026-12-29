@@ -262,8 +262,30 @@ def run_factor_apply(
     benchmark_weights: str | Path | None = None,
 ) -> dict[str, Any]:
     """执行 T8 `apply`（首版仅 `signal`），返回 stdout JSON 所需的全部字段。"""
+    if mode == "backtest":
+        if as_of_date is not None or as_of_open or open_input_snapshot is not None:
+            raise FactorCliError("invalid_arguments", "--as-of-date/--as-of-open/--open-input-snapshot 仅允许用于 --mode signal")
+        from .backtest import run_factor_backtest
+        cli_ov: dict[str, Any] = {}
+        for k, v in (
+            ("delta_ind", delta_ind), ("delta_style", delta_style), ("lambda_opt", lambda_opt),
+            ("slippage_buy", slippage_buy), ("slippage_sell", slippage_sell),
+            ("limit_detection_mode", limit_detection_mode), ("held_missing_alpha_policy", held_missing_alpha_policy),
+        ):
+            if v is not None:
+                cli_ov[k] = v
+        return run_factor_backtest(
+            input_snapshot=input_snapshot, factor_snapshot=factor_snapshot,
+            factor_set_manifest=factor_set_manifest, store_dir=store_dir,
+            start=start, end=end, unseal_id=unseal_id, simulation_mode=simulation_mode,
+            strategy_params_file=strategy_params_file, cli_overrides=cli_ov or None,
+            param_overrides=param, tc=tc, scenario_matrix=scenario_matrix,
+            initial_capital=initial_capital, portfolio_state=portfolio_state,
+            benchmark_weights=benchmark_weights, require_main_acceptance=require_main_acceptance,
+            risk_model=risk_model,
+        )
     if mode != "signal":
-        raise FactorCliError("invalid_arguments", f"T8 首版仅交付 --mode signal，收到 {mode!r}（backtest 由 T9 交付）")
+        raise FactorCliError("invalid_arguments", f"未知 --mode: {mode!r}")
     if start is not None or end is not None:
         raise FactorCliError("invalid_arguments", "--mode signal 不使用 --start/--end（请用 --as-of-date 或 --mode backtest）")
     if scenario_matrix is not None:

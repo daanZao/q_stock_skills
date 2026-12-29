@@ -588,7 +588,7 @@ def test_signal_cli_param_and_input_guards(tmp_path: Path, capsys) -> None:
     for extra in (
         ["--as-of-open"],
         ["--open-input-snapshot", str(env["input_snapshot"])],
-        ["--mode", "backtest"],
+        ["--mode", "backtest", "--as-of-open"],
         ["--start", "2021-11-01", "--end", "2021-11-10"],
     ):
         # --mode backtest 覆盖前面的 --mode signal

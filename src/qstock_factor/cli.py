@@ -72,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_res.add_argument("--ap-total-timeout-seconds", type=float, default=3600.0, help="AP quantile_html 总超时预算秒数（默认 3600）")
 
     p_app = sub.add_parser("apply", help="LP 组合构建与应用（T8 交付 signal 目标权重信号）")
-    p_app.add_argument("--mode", required=True, choices=["signal"], help="应用模式（T8 仅 signal；backtest 由 T9 交付）")
+    p_app.add_argument("--mode", required=True, choices=["signal", "backtest"], help="应用模式（signal 或 backtest）")
     p_app.add_argument("--store-dir", default=None, help="因子工件库根（仓库 git 工作区外）")
     p_app.add_argument("--input-snapshot", required=True, help="外部冻结输入快照目录或 manifest.json 路径")
     p_app.add_argument("--factor-snapshot", required=True, help="T3 因子值快照 ID 或目录路径")
@@ -253,14 +253,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
         except FactorCliError as exc:
             print(f"[qstock-factor] {exc.error_kind}: {exc.message}", file=sys.stderr)
-            _emit({
+            err_payload: dict[str, Any] = {
                 "status": "error",
                 "command": cmd,
                 "error_kind": exc.error_kind,
                 "message": exc.message,
                 "params_echo": params_echo,
                 "run_id": exc.run_id,
-            })
+            }
+            details = getattr(exc, "details", None)
+            if isinstance(details, dict):
+                for dk, dv in details.items():
+                    err_payload.setdefault(dk, dv)
+            _emit(err_payload)
             return ERROR_KIND_TO_EXIT_CODE[exc.error_kind]
         except CheckpointIntegrityError as exc:
             kind = "recursion_anchor_violation"
