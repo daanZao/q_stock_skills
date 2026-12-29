@@ -845,7 +845,8 @@ def test_three_connection_failures_stop_batch(pg_test, tmp_path):
 
 def test_upstream_response_resets_connection_failure_count(pg_test, tmp_path):
     invalid_payload = qfq_payload("600002", ["2024-01-02"])
-    invalid_payload["raw_rows"][0][9] = "3"
+    # #451 起 adjustflag=3 属于允许的 {2,3} 原始值，改用非法的 "9" 触发内容校验失败
+    invalid_payload["raw_rows"][0][9] = "9"
     adapter = FakeQfqAdapter({
         "600000": qfq_payload("600000", ["2024-01-02"]),
         "600001": FetchError("login failed", kind="connection"),
