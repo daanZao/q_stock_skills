@@ -138,7 +138,7 @@ flowchart LR
         FAPP["qstock_factor.apply<br/>E(ε) / HiGHS LP / B_lex / 回测（未交付）"]
         FSTORE["因子工件库 <store_root>（仓库外）<br/>inputs / derived_inputs / factor_values /<br/>factor_sets / runs / reports / applications /<br/>registry / ledgers（布局规划，T3 起物化）"]
     end
-    EXTIN["外部数据获取侧 staging<br/>python -m qstock_cli.factor_staging_cli（D0 未交付）"]
+    EXTIN["外部数据获取侧 staging<br/>python -m qstock_cli.factor_staging_cli（D0 #462 已交付，手册 docs/factor-input-staging-cli.md）"]
 
     AGENT["外部 AI agent（stdio 客户端）"] --> SRV
     SRV --> faces
@@ -169,7 +169,7 @@ flowchart LR
     CONC --> T4
 
     T1B -.->|"仅 staging 侧只读 repeatable read 导出；因子域运行时不连库"| EXTIN
-    EXTIN -.->|"不可变 Parquet 因子输入快照 + manifest/SHA256（规划接口）"| FSTORE
+    EXTIN -.->|"不可变 Parquet 因子输入快照 + manifest/SHA256<br/>（factor_input_snapshot_manifest/v1）"| FSTORE
     QFC -.-> FDEF
     QFC -.-> FRES
     QFC -.-> FAPP
@@ -309,7 +309,7 @@ zt_pool/strong_stocks 承载切换（issue #120，ADR 0012，仅生产路径—�
   - `research/`：自研 `lstsq` Step1/Step2（`X_industry` 39 列，ADR 0043）、`T+K_max` 共享窗口函数、IR_report/IR_std/HAC/非重叠/BH、Top-N、`factor_research_report/v2` 与 `recompute_check`（T7）；AP 隔离子进程桥客户端（T4）。
   - `apply/`：`E(ε)` 合成、`strategy_params_v1`、HiGHS LP/bounds/`B_lex` 与信号三层产物（T8）；`tradable_sim`/`report_sim` 账本回测、`recompute_check`/`main_acceptance_passed`/`severe_warnings` 与 17 情景（T9）。
   - `cli.py` 与独立契约：`qstock-factor` 四命令薄包装、stdout JSON/stderr 日志与 exit 0/1/2（T3 建基座并挂 `materialize`/`inspect`，T7/T8/T9 补齐后四命令齐并更新 `docs/contracts/qstock-factor-contract.json`）。
-- **输入快照契约真源**：`docs/factor-input-snapshot-contract.md`（`factor_input_snapshot_manifest/v1` 字段、`input_data_version` 哈希载荷与排除字段、PIT/Holdout 完整性门；D0 外部 staging 与 T3/T6 消费共用）。
+- **输入快照契约与外部 staging 入口**：契约真源 `docs/factor-input-snapshot-contract.md`（`factor_input_snapshot_manifest/v1` 字段、`input_data_version` 哈希载荷与排除字段、PIT/Holdout 完整性门；D0 外部 staging 与 T3/T6 消费共用）。D0 外部 staging 工具（#462 已交付）代码在 `src/qstock_cli/factor_staging/` 与 `src/qstock_cli/factor_staging_cli.py`（四个子命令 `export-pg-snapshot` / `fetch-tushare-staging` / `fetch-baostock-raw-staging` / `freeze-input-snapshot`，只走 `python -m` 入口、不进 `qstock-scheduler`、不改外部契约快照），操作手册见 `docs/factor-input-staging-cli.md`。
 
 ### 测试与协作
 
