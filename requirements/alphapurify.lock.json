@@ -1,0 +1,31 @@
+{
+  "repo_url": "https://github.com/daanZao/AlphaPurify.git",
+  "commit_sha": "200da84fa3442ee8a839d0394e5d07d2ce984440",
+  "base_commit_sha": "ca5aa85553f343f66b864b5ea0387ecaeff2b6c5",
+  "patch_ids": [
+    "F1",
+    "F2",
+    "F3",
+    "F4",
+    "E1",
+    "E2"
+  ],
+  "python_version": "3.11",
+  "requirements_lock_sha256": "6fe1d41ce39da254ca0f260d7acbb36a6b43f39b5a2164d959ab670306a71eba",
+  "capabilities": {
+    "F1": true,
+    "F2": true,
+    "F3": true,
+    "F4": true,
+    "E1": true,
+    "E2": true,
+    "E3": false,
+    "batch_ic_method": "calc_stats_for_horizons"
+  },
+  "requirements_lock_source": {
+    "repo": "daanZao/q_stock_skills",
+    "commit_sha": "541a465213e261b72bce9b7b56fc3025f40c2ebb",
+    "path": "files/research-399/requirements-lock-pl1.35.txt"
+  },
+  "install_note": "两步安装：先 -r requirements/factor-research.lock，再 uv pip install --no-deps 非 editable git@commit_sha（X1 交付 PR #2 入 qmain）；E3/F5/F6 未纳入。"
+}
