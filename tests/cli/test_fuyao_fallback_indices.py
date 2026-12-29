@@ -287,11 +287,12 @@ def test_cli_close_sections_and_fallback(pg_test, capsys, fuyao, monkeypatch):
 def test_cli_close_default_sections_unchanged():
     """不传 --sections 时是 CLOSE_SECTIONS 全集：既有七段（#340/#341 起含竞价两段）
     + ADR 0029 / #356 的 snapshot / index_daily / stock_daily 三段
-    + #442 / ADR 0037 的 mx_consensus / mx_flow 两非核心段（排在 stock_daily 之后）。"""
+    + #425/#445（ADR 0039）的 index_minute60 非核心段（排在 stock_daily 之后）
+    + #442 / ADR 0037 的 mx_consensus / mx_flow 两非核心段（排在 index_minute60 之后）。"""
     from qstock_cli.scheduler import CLOSE_SECTIONS
 
     assert CLOSE_SECTIONS == (
         "indices", "boards", "zt_pool", "auction_snapshot", "auction_opportunity",
         "strong_stocks", "lhb", "snapshot", "index_daily", "stock_daily",
-        "mx_consensus", "mx_flow",
+        "index_minute60", "mx_consensus", "mx_flow",
     )

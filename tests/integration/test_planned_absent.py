@@ -265,12 +265,22 @@ def test_existing_db_three_value_check_migrated_by_016(pg_test):
 # ---------------------------------------------------------------- 收盘后批 CLI
 
 
+class _EmptyIndexMinute60Adapter:
+    """#425/#445：close 默认含 index_minute60 非核心段；注入 fake 适配器保持零网络。"""
+
+    name = "fake"
+
+    def fetch_index_minute60(self, index_code, start, end):
+        return []
+
+
 def _run_close(capsys, adapters):
     rc = scheduler.main(
         ["close"], adapters=adapters,
         snapshot_adapters=[FakeSnapshotAdapter("fake_snapshot", trade_date=TODAY)],
         index_adapters=[FakeInitAdapter("fake_index", index_rows=[])],
         stock_daily_adapter=FakeStockDailyAdapter(),
+        index_minute60_adapters=[_EmptyIndexMinute60Adapter()],
     )
     return rc, json.loads(capsys.readouterr().out)
 
@@ -280,8 +290,17 @@ def test_close_batch_treats_planned_absent_as_success(pg_test, monkeypatch, caps
     占位 section 出现在出批 JSON 但不计 failed_sections。"""
     _init(pg_test)
     _registry(monkeypatch, {"zt_pool": REASON_ZT})
-    from qstock_cli import tools_mx_consensus, tools_mx_flow
+    from qstock_cli import tools_auction, tools_mx_consensus, tools_mx_flow
 
+    # 本用例只验证 zt_pool planned_absent 不计入 failed_sections；竞价段桩成非池空正常返回，
+    # 避免 zt_pool 计划缺席使竞价采集池为空而干扰本用例目标。
+    monkeypatch.setattr(
+        tools_auction, "fetch_auction_snapshot",
+        lambda **kw: {
+            "status": "ok", "rows": 0, "source": "fake", "batches": 1,
+            "empty_kind": "no_rows", "note": "fake empty auction",
+        },
+    )
     monkeypatch.setattr(
         tools_mx_consensus, "fetch_consensus_forecast",
         lambda **kw: {
