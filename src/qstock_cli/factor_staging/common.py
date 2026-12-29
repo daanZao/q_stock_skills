@@ -288,8 +288,8 @@ def validate_throttle_interval(min_interval_s: float, *, floor_s: float = MIN_TH
 
 def write_parquet_rows(path: Path, rows: Sequence[Mapping[str, Any]], *, columns: Sequence[str] | None = None) -> tuple[int, list[str]]:
     """惰性加载 pyarrow 写 Parquet（默认 snappy、确定性列序），返回 (行数, 列名列表)。"""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
+    import pyarrow as pa  # type: ignore[import-untyped]
+    import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
     path.parent.mkdir(parents=True, exist_ok=True)
     norm_rows = [{k: _to_python(v) for k, v in r.items()} for r in rows]
@@ -308,7 +308,7 @@ def write_parquet_rows(path: Path, rows: Sequence[Mapping[str, Any]], *, columns
 
 
 def parquet_info(path: Path) -> tuple[int, list[str]]:
-    import pyarrow.parquet as pq
+    import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
     pf = pq.ParquetFile(str(path))
     return int(pf.metadata.num_rows), list(pf.schema_arrow.names)

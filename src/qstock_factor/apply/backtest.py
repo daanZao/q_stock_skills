@@ -87,7 +87,7 @@ def compute_performance(daily_rows: Sequence[Mapping[str, Any]]) -> dict[str, An
 
     `daily_rows` 首行是基期行（评估起点前一行，通常 `NAV=1.0`、`R_0=1`），`N = len(rows) - 1` 个日收益。
     """
-    keys_empty = {
+    keys_empty: dict[str, Any] = {
         "n_return_days": 0, "annual_excess_arithmetic": None, "tracking_error_ann": None, "ir": None,
         "annual_excess_geometric": None, "max_drawdown_excess": None, "excess_dd_peak_date": None,
         "excess_dd_trough_date": None, "excess_dd_recovery_date": None, "annual_return_portfolio": None,
@@ -766,10 +766,12 @@ def run_factor_backtest(
         application_dir=main_dir, mode="backtest",
     )
     if err is not None:
-        err.details["application_dir"] = str(group_final)
-        err.details["artifact_dir"] = str(main_dir)
-        if matrix_name is not None:
-            err.details["scenario_matrix_dir"] = str(group_final)
+        err_details = err.details
+        if err_details is not None:
+            err_details["application_dir"] = str(group_final)
+            err_details["artifact_dir"] = str(main_dir)
+            if matrix_name is not None:
+                err_details["scenario_matrix_dir"] = str(group_final)
         raise err
 
     s_counts = main_sum.get("solver_status_counts") or {}

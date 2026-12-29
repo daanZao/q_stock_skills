@@ -175,7 +175,7 @@ def run_tushare_staging(
 
     transport_fn: TransportFn = transport or http_tushare_transport
     priority = tuple(str(x) for x in report_type_priority) or ("1",)
-    state = {"last_call_ts": None, "calls": 0, "consecutive_transport_failures": 0}
+    state: dict[str, Any] = {"last_call_ts": None, "calls": 0, "consecutive_transport_failures": 0}
 
     def _attempt(api: str, params: dict[str, Any]) -> list[dict[str, Any]]:
         last_ts = state["last_call_ts"]
@@ -440,7 +440,7 @@ def run_tushare_staging(
     permission_denied_count = sum(1 for r in segments.values() if r.get("status") == "permission_denied")
     ok = not transport_failed_count and not content_failed_count and not permission_denied_count and interrupted is None
 
-    manifest = {
+    manifest: dict[str, Any] = {
         "schema_version": STAGING_MANIFEST_SCHEMA,
         "producer": "fetch-tushare-staging",
         "created_at": datetime.now(UTC).isoformat(),

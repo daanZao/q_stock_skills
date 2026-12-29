@@ -1,0 +1,142 @@
+{
+  "schema_version": "factor_t11_offline_smoke_evidence/v1",
+  "smoke_label": "B_real_413_durable_nonholdout_qfq_slice",
+  "ok": true,
+  "elapsed_seconds": 173.29,
+  "durable_413_input": {
+    "input_snapshot_dir": "/tmp/t11-smoke-b/input_snapshot_413",
+    "input_snapshot_manifest_path": "/tmp/t11-smoke-b/input_snapshot_413/manifest.json",
+    "input_data_version": "sha256:383129f56cb9e3263b90865e0cff4531d2487782ec27c396ce4ff3ade1c5aafd",
+    "source_parquet_path": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging/local_pg/stock_daily_qfq_nonholdout_20101222_20211231.parquet",
+    "source_parquet_sha256": "39ddb98f626affbaeee76263c60c6873fbf22e5b4526a3c8277c36be0b25d7ca",
+    "source_manifest_path": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging/local_pg/manifest.json",
+    "source_index_daily_parquet": "/Users/noasasme/Documents/qstock_research_data/issue-413/staging/local_pg/local_pg/index_daily_nonholdout.parquet",
+    "index_daily_000905_rows": 2431,
+    "n_stocks": 150,
+    "n_days": 2431,
+    "date_min": "2012-01-04",
+    "date_max": "2021-12-31",
+    "panel_rows": 364650
+  },
+  "materialize_stdout_note": "materialize stdout 无顶层 recompute_check 字段，recompute_check.passed=true 核验自落盘 runs/<run_id>/receipt.json",
+  "local_screen_on_real_prices": {
+    "mode": "local_screen_abs_ir_v1_emitted_candidate",
+    "succeeded_natural_selection": true,
+    "pool_factor_ids": [
+      "Alpha107",
+      "Alpha12",
+      "Alpha185",
+      "Alpha114",
+      "Alpha87",
+      "Alpha163",
+      "Alpha1",
+      "Alpha61",
+      "Alpha7",
+      "Alpha83",
+      "Alpha99",
+      "Alpha25"
+    ],
+    "selected_factor_ids": [
+      "Alpha1",
+      "Alpha61",
+      "Alpha83",
+      "Alpha114",
+      "Alpha163"
+    ],
+    "candidate_manifest_path": "/private/tmp/t11-smoke-b/store/manifests/candidate_draft_20261229T083522Z-research-a7601756.json",
+    "candidate_manifest_sha256": "6528020238bd812fb414cee51f5ccf333366564d0f3be5ef3ea36dc79f4a6ef4",
+    "research_error_kind_on_unselected": null,
+    "research_exit_code": 0
+  },
+  "guarantees": {
+    "pg_connections_all_steps": 0,
+    "pg_writes_all_steps": 0,
+    "upstream_network_attempts_all_steps": 0,
+    "pg_write_count_basis": "pg_connect_attempts=0（子进程拦截 psycopg2/psycopg 连接，0 连接即不可能有 PG 会话写）",
+    "unauthorized_holdout_reads": 0,
+    "holdout_ledger_event_count": 0,
+    "holdout_state": "sealed",
+    "approved_default_created": false
+  },
+  "steps_summary": [
+    {
+      "name": "materialize_413",
+      "exit_code": 0,
+      "elapsed_seconds": 140.054,
+      "command_subcommand": "materialize",
+      "recompute_check_passed": null,
+      "comparison_arm": null,
+      "error_kind": null
+    },
+    {
+      "name": "research_413_local_screen",
+      "exit_code": 0,
+      "elapsed_seconds": 24.926,
+      "command_subcommand": "research",
+      "recompute_check_passed": true,
+      "comparison_arm": null,
+      "error_kind": null
+    },
+    {
+      "name": "apply_signal_lock_mismatch_guard",
+      "exit_code": 2,
+      "elapsed_seconds": 0.544,
+      "command_subcommand": "apply",
+      "recompute_check_passed": null,
+      "comparison_arm": null,
+      "error_kind": "research_config_mismatch"
+    },
+    {
+      "name": "apply_signal_explicit_draft",
+      "exit_code": 0,
+      "elapsed_seconds": 2.01,
+      "command_subcommand": "apply",
+      "recompute_check_passed": true,
+      "comparison_arm": null,
+      "error_kind": null
+    },
+    {
+      "name": "apply_backtest_report_sim_comparison",
+      "exit_code": 0,
+      "elapsed_seconds": 2.791,
+      "command_subcommand": "apply",
+      "recompute_check_passed": true,
+      "comparison_arm": true,
+      "error_kind": null
+    },
+    {
+      "name": "materialize_holdout_sealed_negative_control",
+      "exit_code": 1,
+      "elapsed_seconds": 0.177,
+      "command_subcommand": "materialize",
+      "recompute_check_passed": null,
+      "comparison_arm": null,
+      "error_kind": "holdout_sealed"
+    },
+    {
+      "name": "apply_signal_holdout_sealed_negative_control",
+      "exit_code": 1,
+      "elapsed_seconds": 1.093,
+      "command_subcommand": "apply",
+      "recompute_check_passed": null,
+      "comparison_arm": null,
+      "error_kind": "holdout_sealed"
+    },
+    {
+      "name": "inspect_final",
+      "exit_code": 0,
+      "elapsed_seconds": 0.176,
+      "command_subcommand": "inspect",
+      "recompute_check_passed": null,
+      "comparison_arm": null,
+      "error_kind": null
+    }
+  ],
+  "boundary_disclosure": "本冒烟使用 #413 已落地的非 Holdout 前复权切片（150 只高覆盖股票，2012-01-04..2021-12-31）证明代码管线闭环与门禁；manifest 为显式 draft/候选或未解封对照臂，backtest main_acceptance_passed=false 属预期，不代表正式生产主验收通过。",
+  "ground_truth_counter_file_audit": {
+    "counter_files_count": 8,
+    "sum_pg_connect_attempts": 0,
+    "sum_network_attempts": 0,
+    "note": "由子进程 atexit 落盘的独立 counter JSON 文件逐个汇总复核，非依赖脚本汇总变量"
+  }
+}

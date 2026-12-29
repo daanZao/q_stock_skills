@@ -15,7 +15,7 @@ import shutil
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import polars as pl
@@ -462,11 +462,11 @@ def run_factor_research(
                 bz = np.linalg.lstsq(zs_ic, rv, rcond=None)[0]
                 eps_resid = rv - zs_ic @ bz
                 ah = alpha_hat[ic_mask]
-                ic_val = st_mod.pearson_corr(ah, eps_resid, min_n=2)
+                ic_val = st_mod.pearson_corr(cast(Any, ah), cast(Any, eps_resid), min_n=2)
                 if ic_val is not None:
                     rk_a = st_mod.average_rank(ah)
                     rk_e = st_mod.average_rank(eps_resid)
-                    ic_sp = st_mod.pearson_corr(rk_a, rk_e, min_n=2)
+                    ic_sp = st_mod.pearson_corr(cast(Any, rk_a), cast(Any, rk_e), min_n=2)
             t0_info[(d, i0)] = {"ic": ic_val, "sel": sel, "mu": sel.mu_hat_f, "sig_mask": sig_m, "u_sig": np.asarray(proj_u, dtype=float), "n_ic": n_ic}
             for wname, wr in SAMPLE_WINDOW_MAP.items():
                 if wr["start"] <= dt_s <= wr["end"]:
@@ -624,17 +624,17 @@ def run_factor_research(
         # report_literal_comparison（raw_resid 对照，不参与主裁决）
         rl_entries: list[dict[str, Any]] = []
         if mode != "report_literal_raw_resid":
-            fr_raw_vals: dict[int, list[list[float]]] = {d: [] for d in DEFAULT_HORIZONS}
+            fr_raw_vals: dict[int, list[np.ndarray]] = {d: [] for d in DEFAULT_HORIZONS}
             for d in DEFAULT_HORIZONS:
                 fmat = F_sf_raw_resid[d]
                 idx_w = [s for s in range(T) if w_start <= dates[s] <= w_end]
                 for k in range(m_cnt):
-                    col = fmat[idx_w, k]
-                    fr_raw_vals[d].append(col)
+                    col_arr = fmat[idx_w, k]
+                    fr_raw_vals[d].append(col_arr)
             for k, fid in enumerate(factor_ids):
-                row_d2 = fr_raw_vals[2][k]
-                row_d2 = row_d2[np.isfinite(row_d2)]
-                ir2 = float(math.sqrt(252.0 / 2.0) * np.mean(row_d2) / np.std(row_d2, ddof=1)) if row_d2.size >= 2 and np.std(row_d2, ddof=1) > 1e-15 else None
+                row_d2_arr = fr_raw_vals[2][k]
+                row_d2_arr = row_d2_arr[np.isfinite(row_d2_arr)]
+                ir2 = float(math.sqrt(252.0 / 2.0) * np.mean(row_d2_arr) / np.std(row_d2_arr, ddof=1)) if row_d2_arr.size >= 2 and np.std(row_d2_arr, ddof=1) > 1e-15 else None
                 rl_entries.append({"factor_id": fid, "horizon_d": 2, "factor_ir_report": ir2, "residual_scale_mode": "report_literal_raw_resid"})
 
         # Alpha Model IC 汇总（直接复用 ic_rows 过滤逻辑）
@@ -672,7 +672,35 @@ def run_factor_research(
                     group_ic: list[Any] = []
                     ns: list[int] = []
                     last_reason: str | None = None
-                    for i0 in t0_eval:
+                    # N=m 的 report_insample_topn 语义即全集合，必须在完整 w_t0_ready 上评估，
+                    # 才能与 Alpha Model IC（全 t0 集合）自洽；N<m 子集曲线仍按相位抽样控预算。
+                    t0_iter = w_t0_ready if (ck == "report_insample_topn" and n_sel == m_cnt) else t0_eval
+                    if not t0_iter:
+                        # 与 single_factor 一致：无观测窗口不产出该 topn 组摘要，避免与空 parquet 分组键不一致
+                        continue
+                    for i0 in t0_iter:
+                        if ck == "report_insample_topn" and n_sel == m_cnt:
+                            chosen_ids = list(factor_ids)
+                            sub_reason = None
+                            ic_v = cast(Any, t0_info[(d_top, i0)]["ic"])
+                            n_ic_v = int(t0_info[(d_top, i0)]["n_ic"])
+                            group_ic.append(ic_v)
+                            ns.append(n_ic_v)
+                            tn_rows.append({
+                                "trade_date": date.fromisoformat(dates[i0]),
+                                "curve_kind": ck,
+                                "sort_key": sk,
+                                "horizon_d": int(d_top),
+                                "factor_count": int(n_sel),
+                                "factor_set_manifest_hash": f_manifest_hash,
+                                "return_price_basis": PRIMARY_BASIS,
+                                "residual_scale_mode": mode,
+                                "ic_pearson": ic_v,
+                                "n_ic_cross_section": int(n_ic_v),
+                                "selected_factor_ids_json": json.dumps(chosen_ids, ensure_ascii=False),
+                                "skip_reason": None,
+                            })
+                            continue
                         if ck == "report_insample_topn":
                             chosen_ids = ins_order[:n_sel]
                             sub_reason = None
@@ -1179,7 +1207,7 @@ def run_factor_research(
             ),
             "global_holdout_state_note": global_note,
         },
-        "universe_disclosure": {
+            "universe_disclosure": {
             "universe_rule_version": str(manifest.get("universe_rule_version") or "hs_a_non_st_bj_excl_pit_sw_v1"),
             "universe_includes_delisted": bool(manifest.get("universe_includes_delisted")),
             "delisted_staging_ref": manifest.get("delisted_staging_ref"),
@@ -1189,7 +1217,7 @@ def run_factor_research(
             "n_stocks_by_year": {y: N for y in sorted({d[:4] for d in dates})},
             "bj_excluded_count": int(u_res.bj_excluded_count),
             "suspended_excluded_stock_days": int(u_res.excluded_suspended_stock_days),
-            "is_st_locf_share": (float(np.nansum(np.where(u_mask, _sliced("is_st"), 0.0)) / max(1.0, float(np.sum(u_mask)))) if _sliced("is_st") is not None and np.sum(u_mask) > 0 else 0.0),
+            "is_st_locf_share": (float(np.nansum(np.where(u_mask, cast(Any, _sliced("is_st")), 0.0)) / max(1.0, float(np.sum(u_mask)))) if _sliced("is_st") is not None and np.sum(u_mask) > 0 else 0.0),
             "input_snapshot_as_of_date": str(input_manifest.get("date_end") or max_loaded_trade_date),
             "non_pit_disclosure": ["输入快照为封板截面口径；行业归属来自申万行业分类生效日期 PIT 映射，未披露成分行业缺失逐日补全比例。"],
         },

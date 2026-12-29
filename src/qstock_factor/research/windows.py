@@ -129,7 +129,7 @@ def select_factor_return_window(
     s = min(int(s_max), len(dates) - 1)
     while s >= 0 and scanned < cap_slots and len(selected_rev) < lookback_T:
         scanned += 1
-        ok = np.all(np.isfinite(f2[s]))
+        ok = bool(np.all(np.isfinite(f2[s])))
         if valid_slot_mask is not None and not bool(valid_slot_mask[s]):
             ok = False
         if ok:

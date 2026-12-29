@@ -185,13 +185,13 @@ class FuyaoLhbAdapter:
         rows: list[dict] = []
         fuyao_only = 0
         for row in fuyao_rows:
-            reasons = reasons_by_code.get(row["stock_code"])
-            if not reasons:
+            row_reasons = reasons_by_code.get(row["stock_code"])
+            if not row_reasons:
                 # fuyao 独有（科创板 688xxx / 可转债等）：官方无上榜原因 → 空串
                 rows.append(dict(row))
                 fuyao_only += 1
                 continue
-            for reason in reasons:
+            for reason in row_reasons:
                 # 同股当日多原因 → 多行（业务键 (trade_date, stock_code, lhb_reason)
                 # 与多原因拆行语义保持；每行金额为同一条 fuyao 聚合金额，与存量
                 # 交易所多原因行结构一致）

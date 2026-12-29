@@ -24,7 +24,7 @@ def _finite(vals: Sequence[float] | np.ndarray) -> np.ndarray:
     return a[np.isfinite(a)]
 
 
-def pearson_corr(x: Sequence[float], y: Sequence[float], *, min_n: int = 2) -> float | None:
+def pearson_corr(x: Sequence[float] | np.ndarray, y: Sequence[float] | np.ndarray, *, min_n: int = 2) -> float | None:
     xa = np.asarray(x, dtype=np.float64)
     ya = np.asarray(y, dtype=np.float64)
     ok = np.isfinite(xa) & np.isfinite(ya)

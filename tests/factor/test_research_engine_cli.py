@@ -72,7 +72,9 @@ def _biz_days_between(d0: str, d1: str) -> list[str]:
     return out
 
 
-def _prepare_fixture(base: Path, *, partial_input: bool = False) -> dict[str, Any]:
+def _prepare_fixture(
+    base: Path, *, partial_input: bool = False, long_selection_vary_ic: bool = False
+) -> dict[str, Any]:
     store_root = base / "store"
     store_root.mkdir(parents=True, exist_ok=True)
     in_root = base / "input_snap"
@@ -80,6 +82,7 @@ def _prepare_fixture(base: Path, *, partial_input: bool = False) -> dict[str, An
     codes = fx["codes"]
     extra_dates = (
         _biz_days_between("2016-01-04", "2016-02-26")
+        + (_biz_days_between("2021-05-03", "2021-12-03") if long_selection_vary_ic else [])
         + _biz_days_between("2021-12-20", "2022-01-14")
     )
     df_old = pl.read_parquet(in_root / "panel" / "daily.parquet")
@@ -170,7 +173,8 @@ def _prepare_fixture(base: Path, *, partial_input: bool = False) -> dict[str, An
     f3 = rng.normal(size=(T, N))
     for t in range(T - 2):
         r = o_qfq[t + 2] / o_qfq[t + 1] - 1.0
-        f1[t] = r + 0.00005 * rng.normal(size=N)
+        scale = (1.0 if (t % 2 == 0) else -0.35) if long_selection_vary_ic else 1.0
+        f1[t] = (scale * r) + 0.00005 * rng.normal(size=N)
         f2[t] = f1[t] * 0.05 + rng.normal(size=N) * 0.02
 
     flat_rows: list[dict[str, Any]] = []
@@ -420,3 +424,37 @@ def test_research_holdout_unseal_once_granted_writes_ledger(tmp_path: Path) -> N
     assert m3["holdout"]["holdout_state"] == "unsealed_once"
     assert m3["holdout"]["holdout_metrics_included"] is False
     assert m3["holdout"]["global_holdout_state_note"]
+def test_research_topn_nm_consistency_long_selection_nonconstant_ic(tmp_path: Path) -> None:
+    """#476 回归：selection 窗口 >80 个 ready 日时 t0 按 holding_bars 抽相位评估子集 Top-N，
+    但 N=m insample 代表全集合，必须与 Alpha Model IC 在同一 t0 集合上自洽（不因 IC 逐日波动而假阳性崩溃）。
+    """
+    fx = _prepare_fixture(tmp_path, long_selection_vary_ic=True)
+    proc, out = _run_cli(_research_args(fx, "--no-ap"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    rdir = Path(out["report_dir"])
+    metrics = json.loads((rdir / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["provenance_and_audit"]["recompute_check"]["passed"] is True
+    sel = metrics["by_sample_split"]["selection"]
+    am_d2 = next(h for h in sel["alpha_model"]["horizons"] if h["horizon_d"] == 2)
+    m_cnt = len(fx["factor_ids"])
+    for sk in ("factor_ir_report", "abs_factor_ir_report"):
+        row = next(
+            t for t in sel["topn"]
+            if t["curve_kind"] == "report_insample_topn" and t["sort_key"] == sk and t["factor_count"] == m_cnt
+        )
+        assert abs(row["model_ic_mean"] - am_d2["model_ic_mean"]) < 1e-12
+        assert row["t_obs"] == am_d2["t_obs"]
+        assert row["t_obs"] > 80
+
+
+def test_research_narrow_window_empty_selection_split_recompute_check_ok(tmp_path: Path) -> None:
+    """#476 回归：--start/--end 仅覆盖 dev_repro 时，selection 无数据 → 该 split 的 topn 摘要为空列表，
+    与 single_factor 一致，不得因 reported topn 键不在空 parquet 键集合中而误判 recompute_check_failed。
+    """
+    fx = _prepare_fixture(tmp_path)
+    proc, out = _run_cli(_research_args(fx, "--start", "2016-01-04", "--end", "2017-04-28", "--no-ap"))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    rdir = Path(out["report_dir"])
+    metrics = json.loads((rdir / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["provenance_and_audit"]["recompute_check"]["passed"] is True
+    assert metrics["by_sample_split"]["selection"]["topn"] == []

@@ -1,0 +1,801 @@
+{
+  "schema_version": "factor_t11_offline_smoke_evidence/v1",
+  "ok": true,
+  "scope": "代码级全离线管线闭环冒烟；不构成生产数据、正式主验收（main_acceptance_passed=true）或官方参数核验证据",
+  "work_dir": "/private/tmp/t11-smoke-a",
+  "store_root": "/private/tmp/t11-smoke-a/store",
+  "input_snapshot_dir": "/private/tmp/t11-smoke-a/input_snap",
+  "input_snapshot_contains_holdout_rows_through": "2022-01-14",
+  "factor_ids_in_pool": [
+    "Alpha2",
+    "Alpha18",
+    "Alpha54",
+    "Alpha6"
+  ],
+  "selected_factor_ids": [
+    "Alpha2",
+    "Alpha6",
+    "Alpha54"
+  ],
+  "candidate_manifest_path": "/private/tmp/t11-smoke-a/store/manifests/candidate_draft_20261229T082259Z-research-9b1676cf.json",
+  "candidate_approval_status": "draft",
+  "candidate_selection_source": "local_screened",
+  "factor_snapshot_id": "9b1535df551e3a11",
+  "factor_snapshot_dir": "/private/tmp/t11-smoke-a/store/factor_values/snapshots/9b1535df551e3a11",
+  "run_step_count": 11,
+  "all_main_happy_path_exit_zero": true,
+  "negative_controls_expected_exit_one_error_kind": {
+    "materialize_holdout_end": "holdout_sealed",
+    "signal_as_of_in_holdout": "holdout_sealed"
+  },
+  "guarantees": {
+    "pg_connections_all_steps": 0,
+    "pg_writes_all_steps": 0,
+    "upstream_network_attempts_all_steps": 0,
+    "unauthorized_holdout_reads": 0,
+    "holdout_ledger_event_count": 0,
+    "research_hard_truncate_max_loaded_trade_date": "2021-12-31",
+    "research_hard_truncate_holdout_metrics_included": false,
+    "default_pointer_created": false,
+    "research_lock_guard_control_error_kind": "research_config_mismatch",
+    "research_lock_aligned_keys": [
+      "factor_return_lookback_T",
+      "min_cross_section_n",
+      "min_joint_residual_df",
+      "warmup_max_missing_slots"
+    ],
+    "signal_recompute_check_passed": true,
+    "backtest_recompute_check_passed": true,
+    "backtest_recompute_check_passed_field": true,
+    "backtest_comparison_arm": true,
+    "backtest_comparison_arm_kind": "report_sim_tc_binding",
+    "backtest_main_acceptance_passed": false,
+    "research_max_loaded_trade_date": "2017-04-28",
+    "backtest_max_loaded_trade_date": "2021-12-31"
+  },
+  "materialize_stdout_note": "materialize stdout JSON 不返回 recompute_check_passed 顶层键；已改为核 receipt.json 的 recompute_check.passed=True 与快照封板文件哈希",
+  "steps": [
+    {
+      "name": "materialize_attempt1",
+      "args": [
+        "materialize",
+        "--input-snapshot",
+        "/private/tmp/t11-smoke-a/input_snap",
+        "--factor-set-manifest",
+        "/private/tmp/t11-smoke-a/fman/manifest_smoke/factor_set.json",
+        "--store-dir",
+        "/private/tmp/t11-smoke-a/store",
+        "--start",
+        "2010-12-01",
+        "--end",
+        "2021-12-31"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 8.975,
+      "counters": {
+        "pg_connect_attempts": 0,
+        "network_attempts": 0,
+        "network_targets": []
+      },
+      "stdout_json": {
+        "command": "materialize",
+        "date_end": "2021-12-31",
+        "date_start": "2010-12-01",
+        "factor_count": 4,
+        "input_data_version": "sha256:b0df06a41f4c6207b3a5089f48cac50f34bfec3fb9288a4c8f547e55baeb946a",
+        "manifest_path": "/private/tmp/t11-smoke-a/store/factor_values/snapshots/2759ddd6bc23f95f/manifest.json",
+        "manifest_sha256": "sha256:8198cc17cee5a2183ff2f36233df289f2c22fb07a540301cdc7c6cfc84d369b3",
+        "materialization_key": "sha256:2759ddd6bc23f95fa9ccb669b7517b388943fb00e1310b0bd95e80157c4c2232",
+        "reused": false,
+        "row_count": 347160,
+        "run_id": "20261229T082226Z-materialize-3c3c0917",
+        "snapshot_dir": "/private/tmp/t11-smoke-a/store/factor_values/snapshots/2759ddd6bc23f95f",
+        "snapshot_id": "2759ddd6bc23f95f",
+        "status": "ok"
+      },
+      "stderr_tail": "",
+      "receipt_recompute_check": {
+        "kind": "staged_sha_and_manifest_key_verified",
+        "passed": true
+      },
+      "note": "materialize stdout 不含 recompute_check_passed 顶层键；recompute_check.passed 记录于 runs/<run_id>/receipt.json 并已验证为 True"
+    },
+    {
+      "name": "research_attempt1",
+      "args": [
+        "research",
+        "--input-snapshot",
+        "/private/tmp/t11-smoke-a/input_snap",
+        "--factor-snapshot",
+        "2759ddd6bc23f95f",
+        "--factor-set-manifest",
+        "/private/tmp/t11-smoke-a/fman/manifest_smoke/factor_set.json",
+        "--store-dir",
+        "/private/tmp/t11-smoke-a/store",
+        "--start",
+        "2012-01-04",
+        "--end",
+        "2017-04-28",
+        "--run-selection-rule",
+        "local_screen_abs_ir_v1",
+        "--emit-candidate-manifest",
+        "--no-ap"
+      ],
+      "exit_code": 2,
+      "elapsed_seconds": 7.31,
+      "counters": {
+        "pg_connect_attempts": 0,
+        "network_attempts": 0,
+        "network_targets": []
+      },
+      "stdout_json": {
+        "command": "research",
+        "error_kind": "invalid_arguments",
+        "message": "local_screen_abs_ir_v1 在当前样本上未选出任何因子，不生成空 draft",
+        "params_echo": {
+          "all_factors": false,
+          "ap_total_timeout_seconds": 3600.0,
+          "ap_venv": null,
+          "emit_candidate_manifest": true,
+          "end": "2017-04-28",
+          "factor_set_manifest": "/private/tmp/t11-smoke-a/fman/manifest_smoke/factor_set.json",
+          "factor_snapshot": "2759ddd6bc23f95f",
+          "input_snapshot": "/private/tmp/t11-smoke-a/input_snap",
+          "no_ap": true,
+          "quantile_factors": null,
+          "residual_scale_mode": null,
+          "run_selection_rule": "local_screen_abs_ir_v1",
+          "start": "2012-01-04",
+          "store_dir": "/private/tmp/t11-smoke-a/store",
+          "unseal_id": null
+        },
+        "run_id": null,
+        "status": "error"
+      },
+      "stderr_tail": "[qstock-factor] invalid_arguments: local_screen_abs_ir_v1 在当前样本上未选出任何因子，不生成空 draft\n"
+    },
+    {
+      "name": "materialize_attempt2",
+      "args": [
+        "materialize",
+        "--input-snapshot",
+        "/private/tmp/t11-smoke-a/input_snap",
+        "--factor-set-manifest",
+        "/private/tmp/t11-smoke-a/fman/manifest_smoke/factor_set.json",
+        "--store-dir",
+        "/private/tmp/t11-smoke-a/store",
+        "--start",
+        "2010-12-01",
+        "--end",
+        "2021-12-31"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 9.023,
+      "counters": {
+        "pg_connect_attempts": 0,
+        "network_attempts": 0,
+        "network_targets": []
+      },
+      "stdout_json": {
+        "command": "materialize",
+        "date_end": "2021-12-31",
+        "date_start": "2010-12-01",
+        "factor_count": 4,
+        "input_data_version": "sha256:07cbdcfa5be13853db657cd9c910ab45ed6da7ee4bbbcabbf9b0896305022a07",
+        "manifest_path": "/private/tmp/t11-smoke-a/store/factor_values/snapshots/9b1535df551e3a11/manifest.json",
+        "manifest_sha256": "sha256:7c946383595eb7ae74937431469f6c7ea37d3d7ae6cc95b89b4862cba376e450",
+        "materialization_key": "sha256:9b1535df551e3a1194737607a9c131fd04a59d934f2e4f2ead6c8469db2be08a",
+        "reused": false,
+        "row_count": 347160,
+        "run_id": "20261229T082243Z-materialize-49d35e93",
+        "snapshot_dir": "/private/tmp/t11-smoke-a/store/factor_values/snapshots/9b1535df551e3a11",
+        "snapshot_id": "9b1535df551e3a11",
+        "status": "ok"
+      },
+      "stderr_tail": "",
+      "receipt_recompute_check": {
+        "kind": "staged_sha_and_manifest_key_verified",
+        "passed": true
+      },
+      "note": "materialize stdout 不含 recompute_check_passed 顶层键；recompute_check.passed 记录于 runs/<run_id>/receipt.json 并已验证为 True"
+    },
+    {
+      "name": "research_attempt2",
+      "args": [
+        "research",
+        "--input-snapshot",
+        "/private/tmp/t11-smoke-a/input_snap",
+        "--factor-snapshot",
+        "9b1535df551e3a11",
+        "--factor-set-manifest",
+        "/private/tmp/t11-smoke-a/fman/manifest_smoke/factor_set.json",
+        "--store-dir",
+        "/private/tmp/t11-smoke-a/store",
+        "--start",
+        "2012-01-04",
+        "--end",
+        "2017-04-28",
+        "--run-selection-rule",
+        "local_screen_abs_ir_v1",
+        "--emit-candidate-manifest",
+        "--no-ap"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 7.381,
+      "counters": {
+        "pg_connect_attempts": 0,
+        "network_attempts": 0,
+        "network_targets": []
+      },
+      "stdout_json": {
+        "ap_consistency_status": "not_run",
+        "candidate_manifest": {
+          "approval_status": "draft",
+          "factor_ids": [
+            "Alpha2",
+            "Alpha6",
+            "Alpha54"
+          ],
+          "manifest_hash": "sha256:7d779fdf71e034c38fdfbb46cc169224add473d7a8ba83f40825bd422930d026",
+          "path": "/private/tmp/t11-smoke-a/store/manifests/candidate_draft_20261229T082259Z-research-9b1676cf.json"
+        },
+        "command": "research",
+        "holdout_metrics_included": false,
+        "max_loaded_trade_date": "2017-04-28",
+        "metrics_path": "/private/tmp/t11-smoke-a/store/reports/20261229T082259Z-research-9b1676cf/metrics.json",
+        "metrics_sha256": "sha256:4eb0f516576bfb228ed7057d6ad9c63adf35b1b1d0b8b24e099fcccd4f6153dc",
+        "no_ap": true,
+        "recompute_check_passed": true,
+        "report_dir": "/private/tmp/t11-smoke-a/store/reports/20261229T082259Z-research-9b1676cf",
+        "report_md": "/private/tmp/t11-smoke-a/store/reports/20261229T082259Z-research-9b1676cf/report.md",
+        "report_path": "/private/tmp/t11-smoke-a/store/reports/20261229T082259Z-research-9b1676cf/report.md",
+        "run_id": "20261229T082259Z-research-9b1676cf",
+        "status": "ok"
+      },
+      "stderr_tail": ""
+    },
+    {
+      "name": "apply_signal_lock_mismatch_guard",
+      "args": [
+        "apply",
+        "--mode",
+        "signal",
+        "--input-snapshot",
+        "/private/tmp/t11-smoke-a/input_snap",
+        "--factor-snapshot",
+        "9b1535df551e3a11",
+        "--factor-set-manifest",
+        "/private/tmp/t11-smoke-a/store/manifests/candidate_draft_20261229T082259Z-research-9b1676cf.json",
+        "--store-dir",
+        "/private/tmp/t11-smoke-a/store",
+        "--benchmark-weights",
+        "/private/tmp/t11-smoke-a/store/derived_inputs/benchmark_weights/042de66d2ccf4a82/manifest.json",
+        "--as-of-date",
+        "2018-12-25"
+      ],
+      "exit_code": 2,
+      "elapsed_seconds": 0.472,
+      "counters": {
+        "pg_connect_attempts": 0,
+        "network_attempts": 0,
+        "network_targets": []
+      },
+      "stdout_json": {
+        "command": "apply",
+        "error_kind": "research_config_mismatch",
+        "message": "strategy_params.factor_return_lookback_T=250 与 Factor Set Manifest 20 不一致（研究口径 5 键锁定）",
+        "params_echo": {
+          "as_of_date": "2018-12-25",
+          "as_of_open": false,
+          "benchmark_weights": "/private/tmp/t11-smoke-a/store/derived_inputs/benchmark_weights/042de66d2ccf4a82/manifest.json",
+          "delta_ind": null,
+          "delta_style": null,
+          "end": null,
+          "factor_set_manifest": "/private/tmp/t11-smoke-a/store/manifests/candidate_draft_20261229T082259Z-research-9b1676cf.json",
+          "factor_snapshot": "9b1535df551e3a11",
+          "held_missing_alpha_policy": null,
+          "initial_capital": 1.0,
+          "input_snapshot": "/private/tmp/t11-smoke-a/input_snap",
+          "lambda_opt": null,
+          "limit_detection_mode": null,
+          "mode": "signal",
+          "open_input_snapshot": null,
+          "param": null,
+          "portfolio_state": null,
+          "require_main_acceptance": false,
+          "risk_model": null,
+          "scenario_matrix": null,
+          "simulation_mode": null,
+          "slippage_buy": null,
+          "slippage_sell": null,
+          "start": null,
+          "store_dir": "/private/tmp/t11-smoke-a/store",
+          "strategy_params_file": null,
+          "tc": null,
+          "unseal_id": null
+        },
+        "run_id": null,
+        "status": "error"
+      },
+      "stderr_tail": "[qstock-factor] research_config_mismatch: strategy_params.factor_return_lookback_T=250 与 Factor Set Manifest 20 不一致（研究口径 5 键锁定）\n"
+    },
+    {
+      "name": "apply_signal_candidate",
+      "args": [
+        "apply",
+        "--mode",
+        "signal",
+        "--input-snapshot",
+        "/private/tmp/t11-smoke-a/input_snap",
+        "--factor-snapshot",
+        "9b1535df551e3a11",
+        "--factor-set-manifest",
+        "/private/tmp/t11-smoke-a/store/manifests/candidate_draft_20261229T082259Z-research-9b1676cf.json",
+        "--store-dir",
+        "/private/tmp/t11-smoke-a/store",
+        "--benchmark-weights",
+        "/private/tmp/t11-smoke-a/store/derived_inputs/benchmark_weights/042de66d2ccf4a82/manifest.json",
+        "--as-of-date",
+        "2018-12-25",
+        "--strategy-params-file",
+        "/private/tmp/t11-smoke-a/strategy_lock_overrides.json"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 1.461,
+      "counters": {
+        "pg_connect_attempts": 0,
+        "network_attempts": 0,
+        "network_targets": []
+      },
+      "stdout_json": {
+        "acceptance_block_reasons": [
+          "manifest_approval_status=draft（非 approved_default）",
+          "非 report191 完整默认因子集合",
+          "存在非默认 strategy_params 覆盖",
+          "weight_stage=planned_at_signal_close 开盘锁尚未裁决（非 executable_at_open）",
+          "stamp_tax_official_text_verified=False（P0 印花税官方原文未核验通过）",
+          "limit_rule_official_doc_verified=False（P0 涨跌停官方公告未核验通过）",
+          "solver_status=signal_unavailable_hold_prev（非新最优解）"
+        ],
+        "application_dir": "/private/tmp/t11-smoke-a/store/applications/20261229T082301Z-apply-5f374306",
+        "command": "apply",
+        "historical_signal_as_of": true,
+        "initial_cash_portfolio_assumed": true,
+        "main_acceptance_passed": false,
+        "max_loaded_trade_date": "2018-12-25",
+        "mode": "signal",
+        "non_default_factor_set": true,
+        "recompute_check": {
+          "abs_budget_diff_from_1": 1.0,
+          "max_abs_leg_identity_diff": 0.0,
+          "max_abs_w_decomposition_diff": 0.0,
+          "method": "independent_disk_target_weights_reaggregation_v1",
+          "passed": true,
+          "performed": true,
+          "tolerance": 1e-07
+        },
+        "recompute_check_passed": true,
+        "run_id": "20261229T082301Z-apply-5f374306",
+        "signal_consistency_check": {
+          "abs_budget_diff_from_1": 1.0,
+          "budget_relation_ok": true,
+          "finite_weights": true,
+          "nonnegative_weights": true,
+          "passed": true,
+          "performed": true,
+          "row_count_matches_codes": true,
+          "trade_legs_consistent": true,
+          "weight_sum": 0.0
+        },
+        "skip_reason": "signal_unavailable",
+        "solver_status": "signal_unavailable_hold_prev",
+        "status": "ok",
+        "summary_path": "/private/tmp/t11-smoke-a/store/applications/20261229T082301Z-apply-5f374306/summary.json",
+        "weight_stage": "planned_at_signal_close"
+      },
+      "stderr_tail": ""
+    },
+    {
+      "name": "apply_backtest_comparison",
+      "args": [
+        "apply",
+        "--mode",
+        "backtest",
+        "--input-snapshot",
+        "/private/tmp/t11-smoke-a/input_snap",
+        "--factor-snapshot",
+        "9b1535df551e3a11",
+        "--factor-set-manifest",
+        "/private/tmp/t11-smoke-a/store/manifests/candidate_draft_20261229T082259Z-research-9b1676cf.json",
+        "--store-dir",
+        "/private/tmp/t11-smoke-a/store",
+        "--benchmark-weights",
+        "/private/tmp/t11-smoke-a/store/derived_inputs/benchmark_weights/042de66d2ccf4a82/manifest.json",
+        "--start",
+        "2018-06-01",
+        "--end",
+        "2018-12-28",
+        "--simulation-mode",
+        "report_sim",
+        "--tc",
+        "0.003",
+        "--strategy-params-file",
+        "/private/tmp/t11-smoke-a/strategy_lock_overrides.json"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 2.03,
+      "counters": {
+        "pg_connect_attempts": 0,
+        "network_attempts": 0,
+        "network_targets": []
+      },
+      "stdout_json": {
+        "acceptance_block_reasons": [
+          "simulation_mode_not_tradable_sim",
+          "universe_missing_delisted_inputs",
+          "factor_set_not_approved_default",
+          "non_default_strategy_params",
+          "comparison_arm_true"
+        ],
+        "annual_excess_arithmetic": 3.6257126718020065e-05,
+        "application_dir": "/private/tmp/t11-smoke-a/store/applications/20261229T082303Z-backtest-2e01e9c7",
+        "command": "apply",
+        "comparison_arm": true,
+        "forced_hold_ratio": 1.0,
+        "holdout": {
+          "holdout_ledger_sha256": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "holdout_metrics_included": false,
+          "holdout_state": "sealed",
+          "metrics_included": false,
+          "unseal_id": null,
+          "window_end": "2022-01-14",
+          "window_start": "2022-01-04"
+        },
+        "ir": 0.016210800809746892,
+        "limit_rule_official_doc_verified": false,
+        "main_acceptance_passed": false,
+        "max_drawdown_excess": 0.0023505233415517246,
+        "max_loaded_trade_date": "2021-12-31",
+        "mode": "backtest",
+        "non_default_strategy_params": true,
+        "recompute_check": {
+          "checks": {
+            "decimal_ledger_sample": {
+              "max_cash_residual": 0.0,
+              "max_fee_residual": 0.0,
+              "max_price_residual": 0.0,
+              "max_share_residual": 0.0,
+              "max_slippage_residual": 0.0,
+              "max_writeoff_economics_residual": 0.0,
+              "passed": true,
+              "sampled_days": [
+                "2018-06-04",
+                "2018-07-04",
+                "2018-08-01",
+                "2018-08-31",
+                "2018-09-28",
+                "2018-10-30",
+                "2018-11-27",
+                "2018-12-27"
+              ],
+              "tolerance_ledger": "1e-8"
+            },
+            "manifest_sha256": {
+              "errors": [],
+              "n_files_checked": 7,
+              "passed": true
+            },
+            "metrics_recompute": {
+              "diffs": {
+                "annual_excess_arithmetic": 0.0,
+                "ir": 0.0,
+                "max_drawdown_excess": 0.0,
+                "nav_portfolio_normalization": 0.0,
+                "tracking_error_ann": 0.0,
+                "turnover_oneway_ann": 0.0,
+                "turnover_oneway_mean": 0.0
+              },
+              "max_abs_diff": 0.0,
+              "n_eval_rebalance": 75,
+              "n_eval_returns": 150,
+              "passed": true
+            },
+            "optimal_constraints": {
+              "max_violation": 0.0,
+              "n_optimal_periods_checked": 0,
+              "note": "no_non_relaxed_optimal_rebalance_days",
+              "passed": true,
+              "tolerance": 1e-09
+            }
+          },
+          "max_abs_diff": 0.0,
+          "method": "independent_disk_parquet_decimal_fraction_audit_v1",
+          "passed": true,
+          "performed": true,
+          "tolerance": 1e-10
+        },
+        "recompute_check_passed": true,
+        "run_id": "20261229T082303Z-backtest-2e01e9c7",
+        "scenario_matrix_dir": null,
+        "severe_warnings": [
+          "signal_available_ratio_low",
+          "signal_unavailable_streak_gt_20"
+        ],
+        "simulation_mode": "report_sim",
+        "skip_reason": null,
+        "solver_status": "signal_unavailable_hold_prev",
+        "stamp_tax_official_text_verified": false,
+        "status": "ok",
+        "summary_path": "/private/tmp/t11-smoke-a/store/applications/20261229T082303Z-backtest-2e01e9c7/summary.json",
+        "universe_includes_delisted": false,
+        "weight_stage": "executable_at_open"
+      },
+      "stderr_tail": ""
+    },
+    {
+      "name": "materialize_holdout_sealed_negative_control",
+      "args": [
+        "materialize",
+        "--input-snapshot",
+        "/private/tmp/t11-smoke-a/input_snap",
+        "--factor-set-manifest",
+        "/private/tmp/t11-smoke-a/store/manifests/candidate_draft_20261229T082259Z-research-9b1676cf.json",
+        "--store-dir",
+        "/private/tmp/t11-smoke-a/store",
+        "--start",
+        "2022-01-01",
+        "--end",
+        "2022-01-10"
+      ],
+      "exit_code": 1,
+      "elapsed_seconds": 0.187,
+      "counters": {
+        "pg_connect_attempts": 0,
+        "network_attempts": 0,
+        "network_targets": []
+      },
+      "stdout_json": {
+        "command": "materialize",
+        "error_kind": "holdout_sealed",
+        "message": "--end 2022-01-10 触及 Holdout（>=2022-01-04）且未带 --unseal-id",
+        "params_echo": {
+          "end": "2022-01-10",
+          "factor_set_manifest": "/private/tmp/t11-smoke-a/store/manifests/candidate_draft_20261229T082259Z-research-9b1676cf.json",
+          "input_snapshot": "/private/tmp/t11-smoke-a/input_snap",
+          "max_runtime_seconds": 3600,
+          "start": "2022-01-01",
+          "store_dir": "/private/tmp/t11-smoke-a/store",
+          "unseal_id": null
+        },
+        "run_id": null,
+        "status": "error"
+      },
+      "stderr_tail": "[qstock-factor] holdout_sealed: --end 2022-01-10 触及 Holdout（>=2022-01-04）且未带 --unseal-id\n"
+    },
+    {
+      "name": "signal_holdout_sealed_negative_control",
+      "args": [
+        "apply",
+        "--mode",
+        "signal",
+        "--input-snapshot",
+        "/private/tmp/t11-smoke-a/input_snap",
+        "--factor-snapshot",
+        "9b1535df551e3a11",
+        "--factor-set-manifest",
+        "/private/tmp/t11-smoke-a/store/manifests/candidate_draft_20261229T082259Z-research-9b1676cf.json",
+        "--store-dir",
+        "/private/tmp/t11-smoke-a/store",
+        "--benchmark-weights",
+        "/private/tmp/t11-smoke-a/store/derived_inputs/benchmark_weights/042de66d2ccf4a82/manifest.json",
+        "--as-of-date",
+        "2022-01-05",
+        "--strategy-params-file",
+        "/private/tmp/t11-smoke-a/strategy_lock_overrides.json"
+      ],
+      "exit_code": 1,
+      "elapsed_seconds": 0.776,
+      "counters": {
+        "pg_connect_attempts": 0,
+        "network_attempts": 0,
+        "network_targets": []
+      },
+      "stdout_json": {
+        "command": "apply",
+        "error_kind": "holdout_sealed",
+        "message": "目标日 2022-01-05 位于未解封 Holdout 区间（2022-01-04 起），拒绝加载",
+        "params_echo": {
+          "as_of_date": "2022-01-05",
+          "as_of_open": false,
+          "benchmark_weights": "/private/tmp/t11-smoke-a/store/derived_inputs/benchmark_weights/042de66d2ccf4a82/manifest.json",
+          "delta_ind": null,
+          "delta_style": null,
+          "end": null,
+          "factor_set_manifest": "/private/tmp/t11-smoke-a/store/manifests/candidate_draft_20261229T082259Z-research-9b1676cf.json",
+          "factor_snapshot": "9b1535df551e3a11",
+          "held_missing_alpha_policy": null,
+          "initial_capital": 1.0,
+          "input_snapshot": "/private/tmp/t11-smoke-a/input_snap",
+          "lambda_opt": null,
+          "limit_detection_mode": null,
+          "mode": "signal",
+          "open_input_snapshot": null,
+          "param": null,
+          "portfolio_state": null,
+          "require_main_acceptance": false,
+          "risk_model": null,
+          "scenario_matrix": null,
+          "simulation_mode": null,
+          "slippage_buy": null,
+          "slippage_sell": null,
+          "start": null,
+          "store_dir": "/private/tmp/t11-smoke-a/store",
+          "strategy_params_file": "/private/tmp/t11-smoke-a/strategy_lock_overrides.json",
+          "tc": null,
+          "unseal_id": null
+        },
+        "run_id": null,
+        "status": "error"
+      },
+      "stderr_tail": "[qstock-factor] holdout_sealed: 目标日 2022-01-05 位于未解封 Holdout 区间（2022-01-04 起），拒绝加载\n"
+    },
+    {
+      "name": "research_holdout_hard_truncate_control",
+      "args": [
+        "research",
+        "--input-snapshot",
+        "/private/tmp/t11-smoke-a/input_snap",
+        "--factor-snapshot",
+        "9b1535df551e3a11",
+        "--factor-set-manifest",
+        "/private/tmp/t11-smoke-a/store/manifests/candidate_draft_20261229T082259Z-research-9b1676cf.json",
+        "--store-dir",
+        "/private/tmp/t11-smoke-a/store",
+        "--start",
+        "2022-01-04",
+        "--end",
+        "2022-01-10",
+        "--no-ap"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 10.879,
+      "counters": {
+        "pg_connect_attempts": 0,
+        "network_attempts": 0,
+        "network_targets": []
+      },
+      "stdout_json": {
+        "ap_consistency_status": "not_run",
+        "command": "research",
+        "holdout_metrics_included": false,
+        "max_loaded_trade_date": "2021-12-31",
+        "metrics_path": "/private/tmp/t11-smoke-a/store/reports/20261229T082314Z-research-be8c5c6d/metrics.json",
+        "metrics_sha256": "sha256:a1d8f29b0deceb8f27826c1445b35c665c988100042cadcde857a678350de8b8",
+        "no_ap": true,
+        "recompute_check_passed": true,
+        "report_dir": "/private/tmp/t11-smoke-a/store/reports/20261229T082314Z-research-be8c5c6d",
+        "report_md": "/private/tmp/t11-smoke-a/store/reports/20261229T082314Z-research-be8c5c6d/report.md",
+        "report_path": "/private/tmp/t11-smoke-a/store/reports/20261229T082314Z-research-be8c5c6d/report.md",
+        "run_id": "20261229T082314Z-research-be8c5c6d",
+        "status": "ok"
+      },
+      "stderr_tail": ""
+    },
+    {
+      "name": "inspect_final",
+      "args": [
+        "inspect",
+        "--store-dir",
+        "/private/tmp/t11-smoke-a/store"
+      ],
+      "exit_code": 0,
+      "elapsed_seconds": 0.255,
+      "counters": {
+        "pg_connect_attempts": 0,
+        "network_attempts": 0,
+        "network_targets": []
+      },
+      "stdout_json": {
+        "approved_default": null,
+        "command": "inspect",
+        "derived_inputs": [
+          "benchmark_weights",
+          "x_style"
+        ],
+        "disk_usage_bytes": {
+          "applications": 421872,
+          "derived_inputs": 16603299,
+          "factor_values": 6986679,
+          "reports": 1272740,
+          "runs": 65877,
+          "total": 25350467
+        },
+        "factor_sets": [],
+        "factor_snapshots": [
+          {
+            "date_end": "2021-12-31",
+            "date_start": "2010-12-01",
+            "factor_count": 4,
+            "materialization_key": "sha256:2759ddd6bc23f95fa9ccb669b7517b388943fb00e1310b0bd95e80157c4c2232",
+            "row_count": 347160,
+            "size_bytes": 3475484,
+            "snapshot_id": "2759ddd6bc23f95f"
+          },
+          {
+            "date_end": "2021-12-31",
+            "date_start": "2010-12-01",
+            "factor_count": 4,
+            "materialization_key": "sha256:9b1535df551e3a1194737607a9c131fd04a59d934f2e4f2ead6c8469db2be08a",
+            "row_count": 347160,
+            "size_bytes": 3511195,
+            "snapshot_id": "9b1535df551e3a11"
+          }
+        ],
+        "holdout": {
+          "event_count": 0,
+          "holdout_ledger_sha256": null,
+          "holdout_state": "sealed"
+        },
+        "references": {
+          "2759ddd6bc23f95f": {
+            "ref_count": 0,
+            "referenced_by": []
+          },
+          "9b1535df551e3a11": {
+            "ref_count": 0,
+            "referenced_by": []
+          },
+          "sha256:7d779fdf71e034c38fdfbb46cc169224add473d7a8ba83f40825bd422930d026": {
+            "default_pointer": false,
+            "factor_sets": [],
+            "ref_count": 3,
+            "referenced_by": [
+              "run:20261229T082301Z-apply-5f374306",
+              "run:20261229T082303Z-backtest-2e01e9c7",
+              "run:20261229T082314Z-research-be8c5c6d"
+            ],
+            "runs": [
+              "20261229T082301Z-apply-5f374306",
+              "20261229T082303Z-backtest-2e01e9c7",
+              "20261229T082314Z-research-be8c5c6d"
+            ],
+            "snapshots": []
+          },
+          "sha256:fbbba3869812e455c55eb6181a6a4a15fe5e0439ca604514f575845c2bd605c3": {
+            "default_pointer": false,
+            "factor_sets": [],
+            "ref_count": 3,
+            "referenced_by": [
+              "run:20261229T082226Z-materialize-3c3c0917",
+              "run:20261229T082243Z-materialize-49d35e93",
+              "run:20261229T082259Z-research-9b1676cf"
+            ],
+            "runs": [
+              "20261229T082226Z-materialize-3c3c0917",
+              "20261229T082243Z-materialize-49d35e93",
+              "20261229T082259Z-research-9b1676cf"
+            ],
+            "snapshots": []
+          }
+        },
+        "runs_summary": {
+          "failed": 0,
+          "succeeded": 2,
+          "total": 7
+        },
+        "status": "ok",
+        "store_root": "/private/tmp/t11-smoke-a/store",
+        "warning_notes": [
+          "本地文件账本只防并发/误改，不防有磁盘权限者恶意篡改"
+        ]
+      },
+      "stderr_tail": ""
+    }
+  ],
+  "ground_truth_counter_file_audit": {
+    "counter_files_count": 11,
+    "sum_pg_connect_attempts": 0,
+    "sum_network_attempts": 0,
+    "note": "由子进程 atexit 落盘的独立 counter JSON 文件逐个汇总复核，非依赖脚本汇总变量"
+  }
+}

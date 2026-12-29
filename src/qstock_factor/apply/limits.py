@@ -108,7 +108,7 @@ def limit_detection_for_day(
         lim = limit_band_ratio(stock_codes[i], is_st=is_st[i], trade_date=trade_date)
         pc = preclose_raw[i] if i < len(preclose_raw) else None
         op = open_raw[i] if i < len(open_raw) else None
-        if _valid_price(pc) and _valid_price(op):
+        if pc is not None and op is not None and _valid_price(pc) and _valid_price(op):
             ratio_open[i] = float(op) / float(pc)
         ratio_thresh[i] = float(lim - RATIO_APPROX_OFFSET)
         if mode == "exact_raw_limit_price":

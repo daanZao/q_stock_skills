@@ -9,7 +9,7 @@ Spec #431 T12 / ADR 0039 / ADR 0036。只读库内，不触发上游、不需要
 from __future__ import annotations
 
 import statistics
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence, cast
 
 from qstock_core.domain.errors import FetchError
 from qstock_core.domain.index_minute60 import (
@@ -159,10 +159,10 @@ def _check_stock_bar_day(
         if not volume_matches_daily:
             issues.append("volume_mismatch")
     for field in ("open", "high", "low", "close"):
-        values = []
+        values: list[float | None] = []
         for bar in ordered:
             try:
-                values.append(float(bar.get(field)))
+                values.append(float(cast(Any, bar.get(field))))
             except (TypeError, ValueError):
                 values.append(None)
         if not values or any(v is None for v in values):
@@ -359,7 +359,7 @@ def _stock_metadata_days(
     if start_n is not None or end_n is not None:
         hi = end_n or start_n
         lo = start_n or end_n
-        return trading_days_between(lo, hi), lo, hi
+        return trading_days_between(cast(str, lo), cast(str, hi)), lo, hi
     if latest_row_day:
         return [latest_row_day], latest_row_day, latest_row_day
     return [], None, None
@@ -445,9 +445,9 @@ def query_minute60_qfq(
     if start_n and end_n and start_n > end_n:
         return _error(tool, params, f"start({start_n}) 晚于 end({end_n})")
     if aggregate == "market":
-        return _query_market_aggregate(tool, params, trade_n, limit_n)
+        return _query_market_aggregate(tool, params, trade_n, cast(int, limit_n))
     try:
-        query_code = to_thscode(stock_code).split(".", 1)[0]
+        query_code = to_thscode(cast(str, stock_code)).split(".", 1)[0]
     except (FetchError, ValueError, AttributeError) as exc:
         return _error(tool, params, str(exc))
     row_start = start_n or (trade_n if trade_n and start is None else None)
@@ -581,7 +581,7 @@ def _tail_ratio(bars: Sequence[Mapping]) -> float | None:
     ):
         return None
     try:
-        volumes = [float(b.get("volume")) for b in ordered]
+        volumes = [float(cast(Any, b.get("volume"))) for b in ordered]
     except (TypeError, ValueError):
         return None
     total = sum(volumes)
@@ -600,9 +600,9 @@ def _bar_metrics(bars: Sequence[Mapping], daily: Mapping | None) -> dict | None:
     ):
         return None
     try:
-        opens = [float(b.get("open")) for b in ordered]
-        closes = [float(b.get("close")) for b in ordered]
-        volumes = [float(b.get("volume")) for b in ordered]
+        opens = [float(cast(Any, b.get("open"))) for b in ordered]
+        closes = [float(cast(Any, b.get("close"))) for b in ordered]
+        volumes = [float(cast(Any, b.get("volume"))) for b in ordered]
     except (TypeError, ValueError):
         return None
     if any(v is None for v in opens + closes) or opens[0] <= 0:
@@ -611,6 +611,9 @@ def _bar_metrics(bars: Sequence[Mapping], daily: Mapping | None) -> dict | None:
     tail_ratio = volumes[-1] / total_volume if total_volume > 0 else None
     clv = None
     if daily is not None:
+        high: float | None
+        low: float | None
+        close: float | None
         try:
             high = float(daily["high"])
             low = float(daily["low"])

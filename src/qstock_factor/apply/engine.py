@@ -21,7 +21,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import polars as pl
@@ -510,7 +510,10 @@ def run_factor_apply(
         susp_mask = (ts_t == 0) | (vol_t == 0) | ~np.isfinite(close_t) | (close_t <= 0)
 
     lim_info = lim_mod.limit_detection_for_day(
-        codes, pre_for_limits, open_for_locks, is_st_t,
+        codes,
+        cast("Sequence[float | None]", pre_for_limits),
+        cast("Sequence[float | None]", open_for_locks),
+        cast("Sequence[Any]", is_st_t),
         trade_date=target_t, mode=params["limit_detection_mode"],
     )
     preclose_missing = np.array(

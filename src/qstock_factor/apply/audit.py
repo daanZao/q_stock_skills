@@ -32,7 +32,8 @@ def main_acceptance_error_if_required(
     if not require_main_acceptance or bool(summary.get("main_acceptance_passed")):
         return None
     app_dir = Path(application_dir).resolve()
-    rc = summary.get("recompute_check") if isinstance(summary.get("recompute_check"), dict) else {}
+    rc_raw = summary.get("recompute_check")
+    rc: dict[str, Any] = rc_raw if isinstance(rc_raw, dict) else {}
     exc = FactorCliError(
         "main_acceptance_not_met",
         f"回测已发布到 {app_dir}（审计 recompute_check 已通过），但 main_acceptance_passed=false："
