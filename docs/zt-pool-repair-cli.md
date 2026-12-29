@@ -6,6 +6,8 @@
 
 ## 适用场景
 
+> **Tip — 从 `qstock_prod` 备份还原的数据库必查**：换源不等于旧源行已清。换源窗口内 `20261215`/`20261216`/`20261218` 等日曾因每日一次守卫跳过 fuyao 重采而残留旧 `ths` 行，`consecutive_boards` 可能虚增。所有从 prod 还原/恢复出的数据库，都先用本手册第 1 步 `--dry-run`（零上游请求、零写库）检查受影响日期，确认非纯 fuyao/混源日后再正式修复。
+
 - `zt_pool` 历史行由旧 `ths` dataapi 源落库或新旧源混存，导致 `consecutive_boards` 虚增（例如 `002045`）且 `is_st`/`continue_day_text` 等官方列缺失；需要以 fuyao 官方同花顺 REST 重取并以官方行替换。
 - 修复范围 = `zt_pool` 表内、`collection_log`（`section='zt_pool'`）显示**非 fuyao / 混源**的日期，限定在 `--start ~ --end` 闭区间内：
   - 有效来源行（status `ok`/`empty`、排除每日一次守卫的 `skip:` 行与还原动作行）的来源集合若恰为 `fuyao` → 视为干净、跳过；
