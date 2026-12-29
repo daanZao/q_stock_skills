@@ -10,8 +10,277 @@
     "strategy_params": "strategy_params_v1"
   },
   "cli": {
-    "command_count": 3,
+    "command_count": 4,
     "commands": [
+      {
+        "name": "apply",
+        "parameters": [
+          {
+            "choices": null,
+            "default": null,
+            "dest": "as_of_date",
+            "flag": "--as-of-date",
+            "help": "显式历史信号目标日 YYYY-MM-DD（打 historical_signal_as_of）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": false,
+            "dest": "as_of_open",
+            "flag": "--as-of-open",
+            "help": "开盘可执行信号（须与 --open-input-snapshot 成对）",
+            "required": false,
+            "type": "bool"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "benchmark_weights",
+            "flag": "--benchmark-weights",
+            "help": "中证500 基准权重 b 快照目录或 manifest 路径",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "delta_ind",
+            "flag": "--delta-ind",
+            "help": "行业偏离容忍 δ_ind",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "delta_style",
+            "flag": "--delta-style",
+            "help": "风格偏离容忍 δ_style",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "end",
+            "flag": "--end",
+            "help": "回测结束日（signal 模式禁用）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_set_manifest",
+            "flag": "--factor-set-manifest",
+            "help": "Factor Set Manifest 路径（省略走 approved_default）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_snapshot",
+            "flag": "--factor-snapshot",
+            "help": "T3 因子值快照 ID 或目录路径",
+            "required": true,
+            "type": "str"
+          },
+          {
+            "choices": [
+              "zero_neutral_alpha",
+              "lock_sell",
+              "force_sell"
+            ],
+            "default": null,
+            "dest": "held_missing_alpha_policy",
+            "flag": "--held-missing-alpha-policy",
+            "help": "持仓缺 alpha 策略",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": 1.0,
+            "dest": "initial_capital",
+            "flag": "--initial-capital",
+            "help": "初始资金归一化基数（默认 1.0）",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "input_snapshot",
+            "flag": "--input-snapshot",
+            "help": "外部冻结输入快照目录或 manifest.json 路径",
+            "required": true,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "lambda_opt",
+            "flag": "--lambda-opt",
+            "help": "换手惩罚系数 λ_opt（未显式腿拆分时同步腿值）",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": [
+              "exact_raw_limit_price",
+              "ratio_approx_degraded"
+            ],
+            "default": null,
+            "dest": "limit_detection_mode",
+            "flag": "--limit-detection-mode",
+            "help": "涨跌停判别模式",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": [
+              "signal"
+            ],
+            "default": null,
+            "dest": "mode",
+            "flag": "--mode",
+            "help": "应用模式（T8 仅 signal；backtest 由 T9 交付）",
+            "required": true,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "open_input_snapshot",
+            "flag": "--open-input-snapshot",
+            "help": "开盘输入快照路径（仅与 --as-of-open 成对使用）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "param",
+            "flag": "--param",
+            "help": "顶层或嵌套点路径参数覆盖 KEY=VALUE（可重复）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "portfolio_state",
+            "flag": "--portfolio-state",
+            "help": "持仓/上期权重文件（默认使用基准权重代理）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": false,
+            "dest": "require_main_acceptance",
+            "flag": "--require-main-acceptance",
+            "help": "要求 main_acceptance_passed 否则 exit 1 main_acceptance_not_met",
+            "required": false,
+            "type": "bool"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "risk_model",
+            "flag": "--risk-model",
+            "help": "风险模型版本（须与 X_style 快照一致）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "scenario_matrix",
+            "flag": "--scenario-matrix",
+            "help": "场景矩阵（仅 backtest）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": [
+              "tradable_sim",
+              "report_sim"
+            ],
+            "default": null,
+            "dest": "simulation_mode",
+            "flag": "--simulation-mode",
+            "help": "模拟口径模式",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "slippage_buy",
+            "flag": "--slippage-buy",
+            "help": "买入滑点",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "slippage_sell",
+            "flag": "--slippage-sell",
+            "help": "卖出滑点",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "start",
+            "flag": "--start",
+            "help": "回测起始日（signal 模式禁用）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "store_dir",
+            "flag": "--store-dir",
+            "help": "因子工件库根（仓库 git 工作区外）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "strategy_params_file",
+            "flag": "--strategy-params-file",
+            "help": "strategy_params_v1 JSON 文件（未知键拒绝）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "tc",
+            "flag": "--tc",
+            "help": "绑成本系数 TC（仅 report_sim）",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "unseal_id",
+            "flag": "--unseal-id",
+            "help": "T5 已授权 Holdout 解封 ID",
+            "required": false,
+            "type": "str"
+          }
+        ]
+      },
       {
         "name": "inspect",
         "parameters": [
