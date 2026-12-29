@@ -65,7 +65,7 @@ _Avoid_: 抓取失败（不加限定时）
 _Avoid_: 必需 section、关键 section
 
 **收盘复盘核心输入**:
-`daily-review` 收盘复盘（`mode=close`）判定复盘当日是否具备出报基础的核心事实槽位（ADR 0034；2026-12-24 #421 决策见 ADR 0035）：**决策后为 `market_boards`、`zt_pool`、`index_daily` 3 槽，`market_snapshot` 已移出**（原 4 槽；快照缺失只记 `data_gaps`、不触发核心补采或中止）；替代就绪判据 = `query_collection_log(section='stock_daily')` 为 `ok` 且 `query_amount_rank(trade_date, limit=75)` 当日回满 75 行，覆盖不足按未采集/采集失败计入核心缺失分子（台账 `ok` 但名单为空或骤降记异常缺口披露、不冒充就绪）。市场指数截面快照（仅作量比可选来源）与自算强势股（本地派生参考项）为非核心输入。它不等于 CLI 采集的「核心 section」，历史模式「≥2 项永久缺失」判定只针对本集合中按未采集/采集失败归因的项计数。`midday` 午市复盘不适用本核心集。本决策的 runner/SKILL 同步实施另票。
+`daily-review` 收盘复盘（`mode=close`）判定复盘当日是否具备出报基础的核心事实槽位（ADR 0034；2026-12-24 #421 决策见 ADR 0035）：**决策后为 `market_boards`、`zt_pool`、`index_daily` 3 槽，`market_snapshot` 已移出**（原 4 槽；快照缺失只记 `data_gaps`、不触发核心补采或中止）；替代就绪判据 = `query_collection_log(section='stock_daily')` 为 `ok` 且 `query_amount_rank(trade_date, limit=75)` 当日回满 75 行，覆盖不足按未采集/采集失败计入核心缺失分子（台账 `ok` 但名单为空或骤降记异常缺口披露、不冒充就绪）。市场指数截面快照（仅作量比可选来源）与自算强势股（本地派生参考项）为非核心输入。它不等于 CLI 采集的「核心 section」，历史模式「≥2 项永久缺失」判定只针对本集合中按未采集/采集失败归因的项计数。`midday` 午市复盘不适用本核心集。runner/SKILL 已随 ADR 0035（#433）同步生效。
 _Avoid_: 复盘核心 section、每日复盘核心 section
 
 **日线聚合广度**:

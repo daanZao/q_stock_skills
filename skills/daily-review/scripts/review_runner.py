@@ -23,9 +23,10 @@
     zt_pool → lhb → top_daily → top_industry → amount_rank → indicators
 （#294 票 B：top_daily 拉 365 自然日，amount_rank 步逐日 query_amount_rank 30 次算
 30 日上榜次数；#317：board-days 40 交易日供 20 日 RS 曲线）
-收盘复盘核心输入 4 槽位（ADR 0034 / #385，`CORE_INPUT_SLOTS`）：`market_snapshot` /
-`market_boards` / `zt_pool` / `index_daily`（由 index_history 已取回的 9 指数序列派生
-就绪判定与台账归因，零额外 MCP 查询）；`market_indices` 仅作量比列可选原值来源
+收盘复盘核心输入 3 槽位（ADR 0034 / ADR 0035，`CORE_INPUT_SLOTS`）：
+`market_boards` / `zt_pool` / `index_daily`（指数由 index_history 已取回的 9 指数序列派生
+就绪判定与台账归因）加 `stock_daily` 日线覆盖槽（`CORE_COVERAGE_SLOTS`）；
+`market_snapshot` 已移出核心（仅交叉披露），`market_indices` 仅作量比列可选原值来源
 （缺则「—」+ 单条汇总缺口），`strong_stocks` 为非核心参考项，均不进核心探针/永久缺失。
 口径与非目标：不改变任何数据口径、三态语义、历史模式禁写规则或指标公式；
 runner 只调用 MCP 只读查询工具（不调 CLI、不写库、不新增 MCP 工具）；历史日
