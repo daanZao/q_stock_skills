@@ -13,8 +13,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
-from scipy.optimize import linprog
-from scipy.sparse import csc_matrix, eye, hstack, vstack
+from scipy.optimize import linprog  # type: ignore[import-untyped]
+from scipy.sparse import csc_matrix, eye, hstack, vstack  # type: ignore[import-untyped]
 
 from qstock_factor.apply.params import lp_leg_penalties
 from qstock_factor.constants import STYLE_9

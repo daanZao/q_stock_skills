@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import polars as pl
@@ -265,7 +265,7 @@ class BacktestMarketContext:
             a_idx = bisect.bisect_left(self.cal_dates, anchor_date)
         cand = [d for d in self.dates if d <= cutoff_end and (cal_pos.get(d, 10**9) - a_idx) % holding_bars == 0]
         if not hasattr(self, "_first_pred_cache"):
-            self._first_pred_cache = {}
+            self._first_pred_cache: dict[tuple[int, str, str], str | None] = {}
         ck = (holding_bars, anchor_date, cutoff_end)
         if ck in self._first_pred_cache:
             return self._first_pred_cache[ck]
@@ -319,7 +319,14 @@ def _limit_masks(
     trade_date: str,
     mode: str,
 ) -> tuple[dict[str, Any], np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    info = lim_mod.limit_detection_for_day(codes, pre_t, open_t, is_st_t, trade_date=trade_date, mode=mode)
+    info = lim_mod.limit_detection_for_day(
+        codes,
+        cast("Sequence[float | None]", pre_t),
+        cast("Sequence[float | None]", open_t),
+        cast("Sequence[Any]", is_st_t),
+        trade_date=trade_date,
+        mode=mode,
+    )
     n = len(codes)
     lu = np.zeros(n, dtype=bool)
     ld = np.zeros(n, dtype=bool)
@@ -463,7 +470,7 @@ def run_single_backtest_scenario(
                 continue
             wo_today[j] = True
         wo_loss_today = 0.0
-        for j in np.flatnonzero(wo_today):
+        for j in map(int, np.flatnonzero(wo_today)):
             q_before = float(qty[j])
             v_last = float(q_before * last_close_mark[j]) if np.isfinite(last_close_mark[j]) else 0.0
             c_rec = float(delist_rec_rate) * v_last
@@ -520,7 +527,7 @@ def run_single_backtest_scenario(
             # report_sim 理想化剔除：执行日开盘把不可交易旧仓按开盘价理想卖出（信号不可用时不理想出清）
             if is_report_sim and bool(sig_info["signal_available"]):
                 untradable_old = susp | lu | ld
-                for j in np.flatnonzero((qty > 0) & untradable_old):
+                for j in map(int, np.flatnonzero((qty > 0) & untradable_old)):
                     q_sell = float(qty[j])
                     p_ref_j = p_open_eff[j]
                     if p_ref_j <= 0 or not np.isfinite(p_ref_j):
@@ -781,9 +788,11 @@ def run_single_backtest_scenario(
                 tw_rows.append(row_tw)
             # 每日容量（仅最优调仓目标 w>0，用信号日成交额）
             w_map_cap = {codes[j]: float(w_full_lp[j]) for j in range(N)} if exec_solver_status in ("optimal", "optimal_relaxed") else {}
-            amt_sig = {codes[j]: float(ctx.amount_wan[i_sig][j]) for j in range(N) if np.isfinite(ctx.amount_wan[i_sig][j])}
+            amount_wan = ctx.amount_wan
+            assert amount_wan is not None
+            amt_sig = {codes[j]: float(amount_wan[i_sig][j]) for j in range(N) if np.isfinite(amount_wan[i_sig][j])}
             daily_cap_list.append(bt_pure.compute_daily_capacity(amt_sig, w_map_cap))
-            amt_exec_next = {codes[j]: float(ctx.amount_wan[i_glob][j]) for j in range(N) if np.isfinite(ctx.amount_wan[i_glob][j])}
+            amt_exec_next = {codes[j]: float(amount_wan[i_glob][j]) for j in range(N) if np.isfinite(amount_wan[i_glob][j])}
             ex_post_cap_list.append(bt_pure.compute_daily_capacity(amt_exec_next, w_map_cap))
 
 
@@ -835,8 +844,8 @@ def run_single_backtest_scenario(
         drow["nav_benchmark"] = bval / base_bench_val if base_bench_val > 0 else 1.0
         drow["excess_return_daily"] = (drow["nav_portfolio"] / daily_rows[idx - 1]["nav_portfolio"] - 1.0) - (drow["nav_benchmark"] / daily_rows[idx - 1]["nav_benchmark"] - 1.0) if idx >= 1 and daily_rows[idx - 1]["nav_portfolio"] > 0 and daily_rows[idx - 1]["nav_benchmark"] > 0 else None
         drow["is_evaluation_base_row"] = (idx == base_idx)
-        for k in ("_cum_wo_loss", "_initial_cash"):
-            drow.pop(k, None)
+        for pop_key in ("_cum_wo_loss", "_initial_cash"):
+            drow.pop(pop_key, None)
 
     eval_nav_rows = daily_rows[base_idx:]
     perf = bt_pure.compute_performance(eval_nav_rows)

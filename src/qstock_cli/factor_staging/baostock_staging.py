@@ -167,7 +167,7 @@ def run_baostock_raw_staging(
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     receipts_path = out / "receipts.json"
-    receipts_doc = load_json_file(receipts_path) if receipts_path.is_file() else {"schema_version": STAGING_MANIFEST_SCHEMA, "units": {}}
+    receipts_doc: dict[str, Any] = load_json_file(receipts_path) if receipts_path.is_file() else {"schema_version": STAGING_MANIFEST_SCHEMA, "units": {}}
     units: dict[str, dict[str, Any]] = receipts_doc.setdefault("units", {})
 
     def save_receipts() -> None:
@@ -329,7 +329,7 @@ def run_baostock_raw_staging(
                     if not resolved_codes and ("raw_daily" in task_list or "adjust_factor" in task_list):
                         # 未显式给 codes 时，从本次或已缓存 stock_basic 提取股票代码（含 status='0' 视参数而定）
                         sb_path = out / u["file"]
-                        import pyarrow.parquet as pq
+                        import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
                         sb_rows = pq.read_table(str(sb_path)).to_pylist()
                         for r in sb_rows:
@@ -353,7 +353,7 @@ def run_baostock_raw_staging(
             sb_status_counts: dict[str, int] = {}
             sb_fp = out / "stock_basic" / "stock_basic.parquet"
             if sb_fp.is_file():
-                import pyarrow.parquet as pq
+                import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
                 for st in pq.read_table(str(sb_fp), columns=["status"])["status"].to_pylist():
                     k = str(st or "")

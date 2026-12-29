@@ -96,7 +96,7 @@ ADR 0024，issue #269）——仅生产路径（调用方未注入适配器）�
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Sequence
+from typing import Any, Sequence, cast
 
 from .adapters import (
     BoardAdapter,
@@ -1150,7 +1150,7 @@ def _close_indices_section(
 
 def _close_hist_boards_rows_verified(rows, board: dict, effective: str) -> bool:
     """trend 行验证：list 且每行 dict、trade_date==effective、board_code/board_type 与目标板一致。"""
-    expected_type = SW_LEVEL_TYPES.get(board.get("level"))
+    expected_type = SW_LEVEL_TYPES.get(cast(int, board.get("level")))
     return (
         isinstance(rows, list)
         and expected_type is not None

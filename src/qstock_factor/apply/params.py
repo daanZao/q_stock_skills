@@ -213,7 +213,7 @@ def resolve_strategy_params(
     # 非显式给 lambda_leg_split 时随 lambda_opt 自动同步
     if "lambda_leg_split" not in explicit_keys:
         lo = resolved.get("lambda_opt")
-        if _finite_float(lo):
+        if lo is not None and _finite_float(lo):
             resolved["lambda_leg_split"] = {"lambda_b": float(lo) / 2.0, "lambda_s": float(lo) / 2.0}
 
     # cost_binding_mode 未显式给时随 simulation_mode 自动同步

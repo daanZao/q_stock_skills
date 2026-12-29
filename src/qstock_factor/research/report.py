@@ -9,7 +9,7 @@ import shutil
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import polars as pl
@@ -364,7 +364,7 @@ def run_recompute_check(report_dir: Path | str) -> dict[str, Any]:
         expected_sf_keys = set()
         for r in fr_w.iter_rows(named=True):
             if r.get("skip_reason") is None and r.get("f_k") is not None:
-                expected_sf_keys.add((str(r.get("factor_id")), int(r.get("horizon_d"))))
+                expected_sf_keys.add((str(r.get("factor_id")), int(cast(Any, r.get("horizon_d")))))
         reported_sf_keys = {
             (str(r.get("factor_id")), int(r.get("horizon_d"))) for r in (blk.get("single_factor") or [])
         }
@@ -401,7 +401,7 @@ def run_recompute_check(report_dir: Path | str) -> dict[str, Any]:
         # Top-N 每 N 的 ic_tstat 独立重算（并入 model_ic_tstat 差值）
         tn_groups: dict[tuple[Any, ...], list[Any]] = {}
         for r in tn_w.iter_rows(named=True):
-            key = (str(r.get("curve_kind")), str(r.get("sort_key") or "factor_ir_report"), int(r.get("horizon_d")), int(r.get("factor_count")))
+            key = (str(r.get("curve_kind")), str(r.get("sort_key") or "factor_ir_report"), int(cast(Any, r.get("horizon_d"))), int(cast(Any, r.get("factor_count"))))
             tn_groups.setdefault(key, []).append(r.get("ic_pearson"))
         reported_tn_keys = {
             (str(t.get("curve_kind")), str(t.get("sort_key") or "factor_ir_report"), int(t.get("horizon_d") or 2), int(t["factor_count"]))
@@ -416,13 +416,13 @@ def run_recompute_check(report_dir: Path | str) -> dict[str, Any]:
             t_expect = trow.get("ic_tstat", trow.get("model_ic_tstat_report"))
             d_ict = max(d_ict, _safe_diff(t_expect, t_v))
 
-    for key, v in (
+    for out_key, v in (
         ("max_abs_diff_factor_ir_report", d_ir),
         ("max_abs_diff_model_ic_mean", d_icm),
         ("max_abs_diff_model_ic_tstat", d_ict),
         ("max_abs_diff_win_rate", d_win),
     ):
-        out[key] = v if math.isfinite(v) else None
+        out[out_key] = v if math.isfinite(v) else None
     all_finite = all(math.isfinite(x) for x in (d_ir, d_icm, d_ict, d_win))
     out["passed"] = bool(all_finite and max(d_ir, d_icm, d_ict, d_win) < 1e-10)
     return out

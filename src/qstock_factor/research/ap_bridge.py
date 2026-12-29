@@ -289,7 +289,7 @@ def validate_bridge_task_manifest(manifest: Mapping[str, Any]) -> dict[str, Any]
     task.setdefault("per_factor_timeout_seconds", DEFAULT_PER_FACTOR_TIMEOUT_S)
     task.setdefault("batch_timeout_cap_seconds", DEFAULT_BATCH_TIMEOUT_CAP_S)
 
-    import jsonschema
+    import jsonschema  # type: ignore[import-untyped]
 
     try:
         jsonschema.Draft202012Validator(BRIDGE_TASK_MANIFEST_SCHEMA).validate(task)
@@ -417,7 +417,7 @@ def build_complete_grid_panel(
     if price_col == "close" and not has_close and not has_open:
         raise FactorCliError("invalid_arguments", "输入缺价格列")
 
-    select_cols = [
+    select_cols: list[str | pl.Expr] = [
         "trade_date",
         "stock_code",
         *([pl.col("open").cast(pl.Float64).fill_nan(None)] if has_open else []),
@@ -564,12 +564,12 @@ def compute_self_rank_ic(
         hi = int(h)
         res_for_h = out[hi]
         for dk in target_keys:
-            i = d_pos.get(dk)
-            if i is None:
+            row_idx = d_pos.get(dk)
+            if row_idx is None:
                 res_for_h[dk] = None
                 continue
-            t0 = i + shift
-            t1 = i + shift + hi
+            t0 = row_idx + shift
+            t1 = row_idx + shift + hi
             if t0 < 0 or t1 >= n_d:
                 res_for_h[dk] = None
                 continue
@@ -577,7 +577,7 @@ def compute_self_rank_ic(
             p1 = p_mat[t1]
             with np.errstate(divide="ignore", invalid="ignore"):
                 ret = np.where((p0 > 0) & (p1 > 0), p1 / p0 - 1.0, np.nan)
-            fv = f_mat[i]
+            fv = f_mat[row_idx]
             mask = np.isfinite(fv) & np.isfinite(ret)
             if int(mask.sum()) < int(min_cross_section_n):
                 res_for_h[dk] = None
@@ -670,6 +670,9 @@ def compare_rank_ic_series(
     s_val = {d: v for d, v in s_all.items() if v is not None}
     a_val = {d: v for d, v in a_all.items() if v is not None}
     common = sorted(set(s_val) & set(a_val))
+    mean_d: float | None
+    max_d: float | None
+    p95_d: float | None
     if common:
         diffs = [abs(s_val[d] - a_val[d]) for d in common]
         mean_d = math.fsum(diffs) / len(diffs)
@@ -1494,8 +1497,8 @@ def run_ap_ic_only_bridge(
             return _normalize_ic_map(node)
         # 默认自算自比：把当前因子列命名成 `factor` 传给 compute_self_rank_ic
         col_name = next(f["column"] for f in factor_specs if f["name"] == fname)
-        key = (fname, h)
-        if key not in self_cache:
+        cache_key = (fname, h)
+        if cache_key not in self_cache:
             sub_df = grid_frame.select(
                 pl.col("trade_date"),
                 pl.col("stock_code"),
@@ -1509,8 +1512,8 @@ def run_ap_ic_only_bridge(
                 horizons=t["horizons"],
                 min_cross_section_n=int(t["min_cross_section_n"]),
             )
-            self_cache[key] = computed[int(h)]
-        return dict(self_cache[key])
+            self_cache[cache_key] = computed[int(h)]
+        return dict(self_cache[cache_key])
 
     out_factors: dict[str, Any] = {}
     for fname, fobj in (wres.get("factors") or {}).items():

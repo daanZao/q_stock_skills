@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 from collections.abc import MutableMapping
 from pathlib import Path
+from typing import cast
 
 ENV_FILE_NAME = ".env"
 # 仓库根标记：向上找第一个含该文件的目录即仓库根
@@ -87,7 +88,7 @@ def load_env_file(
     env = os.environ if environ is None else environ
     if path is not None:
         env_path: Path | None = Path(path)
-        if not env_path.is_file():
+        if not cast(Path, env_path).is_file():
             env_path = None
     else:
         env_path = find_env_file(start=start, override=override)

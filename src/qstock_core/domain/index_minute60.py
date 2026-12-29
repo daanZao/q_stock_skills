@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Mapping, Sequence
+from typing import Any, Mapping, Sequence, cast
 
 INDEX_MINUTE60_WINDOW_START = "20260101"
 INDEX_MINUTE60_BAR_SUFFIXES = ("103000000", "113000000", "140000000", "150000000")
@@ -125,9 +125,9 @@ def validate_index_minute60_day(
                 if field == "open"
                 else ordered[-1].get("close")
                 if field == "close"
-                else max((b.get("high") for b in ordered), default=None)
+                else max((cast(Any, b.get("high")) for b in ordered), default=None)
                 if field == "high"
-                else min((b.get("low") for b in ordered), default=None)
+                else min((cast(Any, b.get("low")) for b in ordered), default=None)
             )
             try:
                 number = float(raw) if raw is not None else None
@@ -187,8 +187,9 @@ def validate_index_minute60_day(
     if not daily_reference:
         issues.append("reference_missing")
     else:
+        daily_ref = cast(Any, daily)
         try:
-            daily_volume = int(daily.get("volume"))
+            daily_volume = int(daily_ref.get("volume"))
         except (TypeError, ValueError):
             daily_volume = None
         if daily_volume is None or not volume_ok or volume is None:
@@ -207,7 +208,9 @@ def validate_index_minute60_day(
         else:
             try:
                 daily_amount = (
-                    float(daily.get("amount")) if daily.get("amount") is not None else None
+                    float(daily_ref.get("amount"))
+                    if daily_ref.get("amount") is not None
+                    else None
                 )
             except (TypeError, ValueError):
                 daily_amount = None
@@ -225,7 +228,7 @@ def validate_index_minute60_day(
         if valid_prices:
             try:
                 daily_prices = {
-                    key: float(daily[key]) if daily.get(key) is not None else None
+                    key: float(daily_ref[key]) if daily_ref.get(key) is not None else None
                     for key in ("open", "high", "low", "close")
                 }
             except (KeyError, TypeError, ValueError):

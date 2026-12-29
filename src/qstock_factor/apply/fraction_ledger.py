@@ -104,8 +104,8 @@ def compute_fixed_point_fill(
         dvv = {c: vd[c] - v_cur[c] for c in codes}
         bo = {c: max(dvv[c], Fraction(0)) for c in codes}
         so = {c: max(-dvv[c], Fraction(0)) for c in codes}
-        bc = sum(bo[c] * _frac(p_buy_qfq[c]) / _frac(p_open_ref_qfq[c]) * (1 + fb) for c in codes)
-        sc = sum(so[c] * _frac(p_sell_qfq[c]) / _frac(p_open_ref_qfq[c]) * (1 - fs) for c in codes)
+        bc = sum((bo[c] * _frac(p_buy_qfq[c]) / _frac(p_open_ref_qfq[c]) * (1 + fb) for c in codes), Fraction(0))
+        sc = sum((so[c] * _frac(p_sell_qfq[c]) / _frac(p_open_ref_qfq[c]) * (1 - fs) for c in codes), Fraction(0))
         return vd, dvv, bo, so, bc, sc
 
     for it in range(1, int(max_iter) + 1):

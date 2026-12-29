@@ -42,8 +42,8 @@ def _link_or_copy(src: Path, dst: Path) -> None:
 
 
 def _col_bounds(path: Path, date_col: str) -> tuple[str, str] | None:
-    import pyarrow.compute as pc
-    import pyarrow.parquet as pq
+    import pyarrow.compute as pc  # type: ignore[import-untyped]
+    import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
     arr = pq.read_table(str(path), columns=[date_col])[date_col]
     mn, mx = pc.min(arr).as_py(), pc.max(arr).as_py()
@@ -53,7 +53,7 @@ def _col_bounds(path: Path, date_col: str) -> tuple[str, str] | None:
 
 
 def _read_col(path: Path, col: str) -> list[Any]:
-    import pyarrow.parquet as pq
+    import pyarrow.parquet as pq  # type: ignore[import-untyped]
 
     return pq.read_table(str(path), columns=[col])[col].to_pylist()
 
@@ -201,16 +201,16 @@ def freeze_input_snapshot(
             src, kind = plan[rel]
             dst = tmp_out / rel
             _link_or_copy(src, dst)
-            entry: dict[str, Any] = {"path": rel, "kind": kind, "sha256": sha256_file(dst)}
+            file_entry: dict[str, Any] = {"path": rel, "kind": kind, "sha256": sha256_file(dst)}
             if dst.suffix.lower() == ".parquet":
                 n_rows, cols = parquet_info(dst)
-                entry["rows"] = n_rows
-                entry["columns"] = cols
+                file_entry["rows"] = n_rows
+                file_entry["columns"] = cols
                 date_col = next((c for c in ("trade_date", "date") if c in cols), None)
                 if date_col and n_rows:
                     b = _col_bounds(dst, date_col)
                     if b:
-                        entry["date_start"], entry["date_end"] = b
+                        file_entry["date_start"], file_entry["date_end"] = b
                 if kind == "trade_calendar" and "trade_date" in cols:
                     for v in _read_col(dst, "trade_date"):
                         iso_v = to_iso_date(v)
@@ -230,11 +230,11 @@ def freeze_input_snapshot(
             else:
                 if dst.suffix.lower() == ".json":
                     payload = json.loads(dst.read_text(encoding="utf-8"))
-                    entry["rows"] = len(payload) if isinstance(payload, list) else 1
+                    file_entry["rows"] = len(payload) if isinstance(payload, list) else 1
                 else:
-                    entry["rows"] = 0
-                entry["columns"] = []
-            files.append(entry)
+                    file_entry["rows"] = 0
+                file_entry["columns"] = []
+            files.append(file_entry)
 
         if not files:
             raise ValueError("封板至少需要非空分片列表（shards / staging_dirs / panel_npz）")

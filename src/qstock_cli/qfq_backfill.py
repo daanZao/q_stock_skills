@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime, time as dt_time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any, Callable, Iterable, Sequence, cast
 
 from .adapters.base import QfqDailyAdapter
 from qstock_core.domain.errors import FetchError, fetch_failure_kind
@@ -1194,14 +1194,15 @@ def _commit_stock(
                         anchor=anchor,
                     )
                 elif frequency == "60":
+                    minute60_staged = cast(dict[str, Any], minute60_qfq_staged)
                     replace_minute60_raw_rows(
                         cur, stock_code, start, end, target_rows, source
                     )
                     replace_minute60_qfq_rows(
                         cur, stock_code, start, end,
-                        minute60_qfq_staged["rows"], source,
+                        minute60_staged["rows"], source,
                         value_origin="upstream_qfq",
-                        anchor=minute60_qfq_staged["anchor"],
+                        anchor=minute60_staged["anchor"],
                     )
                 else:
                     raise ValueError(
@@ -1239,29 +1240,30 @@ def _commit_stock(
             ):
                 raise ValueError("提交后首末日期不一致")
             if frequency == "60":
+                minute60_staged = cast(dict[str, Any], minute60_qfq_staged)
                 post_qfq = select_minute60_qfq_rows(conn, stock_code, start, end)
                 post_qfq_hash = business_hash(post_qfq, frequency)
-                if post_qfq_hash != minute60_qfq_staged["target_hash"]:
+                if post_qfq_hash != minute60_staged["target_hash"]:
                     raise ValueError(
                         "提交后 60 分钟 qfq 业务哈希不一致: "
-                        f"{post_qfq_hash} != {minute60_qfq_staged['target_hash']}"
+                        f"{post_qfq_hash} != {minute60_staged['target_hash']}"
                     )
-                if len(post_qfq) != len(minute60_qfq_staged["rows"]):
+                if len(post_qfq) != len(minute60_staged["rows"]):
                     raise ValueError(
                         "提交后 60 分钟 qfq 行数不一致: "
-                        f"{len(post_qfq)} != {len(minute60_qfq_staged['rows'])}"
+                        f"{len(post_qfq)} != {len(minute60_staged['rows'])}"
                     )
                 if post_qfq and (
                     str(post_qfq[0]["trade_date"])
-                    != minute60_qfq_staged["first_date"]
+                    != minute60_staged["first_date"]
                     or str(post_qfq[-1]["trade_date"])
-                    != minute60_qfq_staged["last_date"]
+                    != minute60_staged["last_date"]
                 ):
                     raise ValueError("提交后 60 分钟 qfq 首末日期不一致")
                 minute60_qfq_result = {
                     "rows": len(post_qfq),
                     "target_hash": post_qfq_hash,
-                    "anchor": minute60_qfq_staged["anchor"],
+                    "anchor": minute60_staged["anchor"],
                     "value_origin": "upstream_qfq",
                 }
             ledger = select_qfq_commit(
@@ -2150,6 +2152,7 @@ def _run_qfq_operation(
                     ),
                 })
                 if qfq_payload is not None:
+                    qfq_check = cast(dict[str, Any], qfq_validation)
                     _write_json_gz(
                         _stock_dir(report, stock_code) / "response_qfq.json.gz",
                         {
@@ -2160,7 +2163,7 @@ def _run_qfq_operation(
                             "raw_rows": qfq_payload["raw_rows"],
                             "mapped_rows": qfq_payload["rows"],
                             "pages": qfq_payload["pages"],
-                            "response_sha256": qfq_validation["response_sha256"],
+                            "response_sha256": qfq_check["response_sha256"],
                             "fetched_at": datetime.now(_UTC).isoformat(timespec="seconds"),
                         },
                     )
@@ -2169,21 +2172,21 @@ def _run_qfq_operation(
                         {
                             "stock_code": stock_code, "start": start_d, "end": end_d,
                             "frequency": frequency,
-                            "source": source, "ok": qfq_validation["ok"],
-                            "error_kind": qfq_validation["error_kind"],
-                            "errors": qfq_validation["errors"],
-                            "count": qfq_validation["count"],
-                            "first_date": qfq_validation["first_date"],
-                            "last_date": qfq_validation["last_date"],
-                            "anchor": qfq_validation["anchor"],
-                            "completeness": qfq_validation["completeness"],
-                            "pages": qfq_validation["pages"],
-                            "response_sha256": qfq_validation["response_sha256"],
-                            "target_hash": qfq_validation["target_hash"],
-                            "null_counts": qfq_validation["null_counts"],
+                            "source": source, "ok": qfq_check["ok"],
+                            "error_kind": qfq_check["error_kind"],
+                            "errors": qfq_check["errors"],
+                            "count": qfq_check["count"],
+                            "first_date": qfq_check["first_date"],
+                            "last_date": qfq_check["last_date"],
+                            "anchor": qfq_check["anchor"],
+                            "completeness": qfq_check["completeness"],
+                            "pages": qfq_check["pages"],
+                            "response_sha256": qfq_check["response_sha256"],
+                            "target_hash": qfq_check["target_hash"],
+                            "null_counts": qfq_check["null_counts"],
                             **(
-                                {"bar_completeness": qfq_validation["bar_completeness"]}
-                                if "bar_completeness" in qfq_validation else {}
+                                {"bar_completeness": qfq_check["bar_completeness"]}
+                                if "bar_completeness" in qfq_check else {}
                             ),
                         },
                     )

@@ -12,6 +12,8 @@ issue #434（ADR 0035 §5/§7）：只读 `stock_weekly_qfq`，不触发上游�
   拉取全市场约 275 万行原始行**（响应不含原始行）。缺周不插值。
 """
 
+from typing import cast
+
 from qstock_core.domain.errors import FetchError
 from qstock_core.domain.output import error as _error
 from qstock_core.read_model.repository import (
@@ -140,7 +142,7 @@ def query_weekly_qfq(
             )
         else:
             rows = select_weekly_qfq_rows(
-                conn, normalized_code, normalized_start, normalized_end, limit
+                conn, cast(str, normalized_code), normalized_start, normalized_end, limit
             )
     except Exception as exc:  # noqa: BLE001 - 工具层收敛为自描述错误
         return _error(tool, params, f"周线查询失败：{exc}", error_kind="query_failed")

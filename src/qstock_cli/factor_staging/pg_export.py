@@ -42,7 +42,9 @@ def connect_readonly(dsn: str, *, statement_timeout_ms: int = 120000) -> psycopg
             # 注意：PostgreSQL 的 SET LOCAL 不支持 %s 参数绑定，ms 已强转 int 并限界
             cur.execute(f"SET LOCAL statement_timeout = {ms}")
             cur.execute("SHOW transaction_read_only")
-            val = str(cur.fetchone()[0]).lower()
+            row = cur.fetchone()
+            assert row is not None
+            val = str(row[0]).lower()
             if val not in ("on", "true", "1"):
                 raise FactorStagingError(f"PG 连接未处于 transaction_read_only=on（实际 {val}）")
         return conn
