@@ -10,7 +10,7 @@
     "strategy_params": "strategy_params_v1"
   },
   "cli": {
-    "command_count": 2,
+    "command_count": 3,
     "commands": [
       {
         "name": "inspect",
@@ -125,6 +125,146 @@
             "dest": "unseal_id",
             "flag": "--unseal-id",
             "help": "Holdout 解封授权 ID（未授权禁越界）",
+            "required": false,
+            "type": "str"
+          }
+        ]
+      },
+      {
+        "name": "research",
+        "parameters": [
+          {
+            "choices": null,
+            "default": false,
+            "dest": "all_factors",
+            "flag": "--all-factors",
+            "help": "全部评估因子启用 quantile_html（与 --quantile-factors 互斥）",
+            "required": false,
+            "type": "bool"
+          },
+          {
+            "choices": null,
+            "default": 3600.0,
+            "dest": "ap_total_timeout_seconds",
+            "flag": "--ap-total-timeout-seconds",
+            "help": "AP quantile_html 总超时预算秒数（默认 3600）",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "ap_venv",
+            "flag": "--ap-venv",
+            "help": "AP 隔离 venv 根目录（默认 ~/.venvs/qstock-factor-research）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "emit_candidate_manifest",
+            "flag": "--emit-candidate-manifest",
+            "help": "在指定路径生成 draft 候选清单（须配 --run-selection-rule）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "end",
+            "flag": "--end",
+            "help": "请求结束日 YYYY-MM-DD",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_set_manifest",
+            "flag": "--factor-set-manifest",
+            "help": "Factor Set Manifest 路径（省略走 approved_default）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_snapshot",
+            "flag": "--factor-snapshot",
+            "help": "T3 因子值快照 ID 或目录路径",
+            "required": true,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "input_snapshot",
+            "flag": "--input-snapshot",
+            "help": "外部冻结输入快照目录或 manifest.json 路径",
+            "required": true,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": false,
+            "dest": "no_ap",
+            "flag": "--no-ap",
+            "help": "跳过全部 AP 辅助块（不产生 ap_aux_ic_daily.parquet）",
+            "required": false,
+            "type": "bool"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "quantile_factors",
+            "flag": "--quantile-factors",
+            "help": "启用 quantile_html 的因子列表（逗号分隔，与 --all-factors 互斥）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "residual_scale_mode",
+            "flag": "--residual-scale-mode",
+            "help": "残差尺度模式（非空须与 manifest 一致，否则 exit 2）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "run_selection_rule",
+            "flag": "--run-selection-rule",
+            "help": "本地筛选规则（仅 local_screen_abs_ir_v1）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "start",
+            "flag": "--start",
+            "help": "请求起始日 YYYY-MM-DD（Holdout 默认截断 <2022-01-04）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "store_dir",
+            "flag": "--store-dir",
+            "help": "因子工件库根（仓库 git 工作区外）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "unseal_id",
+            "flag": "--unseal-id",
+            "help": "T5 已授权 Holdout 解封 ID（一次性 unseal_once）",
             "required": false,
             "type": "str"
           }
