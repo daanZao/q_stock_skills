@@ -206,7 +206,7 @@ def test_contract_snapshot_script_verify_capture_and_three_scripts(tmp_path: Pat
     qf_bin = REPO_ROOT / ".venv" / "bin" / "qstock-factor"
     assert qf_bin.exists(), "qstock-factor console script 未安装（须先 editable 安装本分支）"
     hp = subprocess.run([str(qf_bin), "--help"], capture_output=True, text=True, check=False, timeout=30)
-    assert hp.returncode == 0 and "materialize" in hp.stdout and "inspect" in hp.stdout
+    assert hp.returncode == 0 and "materialize" in hp.stdout and "inspect" in hp.stdout and "research" in hp.stdout
 
     # 契约快照 verify 绿
     pv = subprocess.run(
@@ -227,8 +227,8 @@ def test_contract_snapshot_script_verify_capture_and_three_scripts(tmp_path: Pat
 
     contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
     assert contract["cli"]["entry_point"] == "qstock-factor"
-    assert contract["cli"]["command_count"] == 2
-    assert sorted(c["name"] for c in contract["cli"]["commands"]) == ["inspect", "materialize"]
+    assert contract["cli"]["command_count"] == 3
+    assert sorted(c["name"] for c in contract["cli"]["commands"]) == ["inspect", "materialize", "research"]
     assert contract["error_kinds"] == ERROR_KIND_TO_EXIT_CODE
     assert tuple(contract["degradation_kinds"]) == DEGRADATION_KINDS
     assert contract["exit_codes"] == EXIT_CODES

@@ -131,10 +131,10 @@ flowchart LR
         T6["collection_log（采集台账，append-only）"]
     end
 
-    subgraph factor["独立因子域（Spec #459；T1 骨架已落地，CLI 与算法未交付）"]
-        QFC["qstock-factor CLI<br/>已注册 script：materialize / inspect；research / apply 未交付"]
+    subgraph factor["独立因子域（Spec #459；T1/T2/T3/T4/T5/T6/T7 已交付）"]
+        QFC["qstock-factor CLI<br/>已交付 script：materialize / inspect / research；apply 未交付"]
         FDEF["qstock_factor.domain<br/>契约校验已交付；gtja191 AST / ops_v1 未交付"]
-        FRES["qstock_factor.research<br/>AP 隔离桥 ap_bridge.py 已交付（T4 #466）<br/>自研 f_k / IR / IC / ξ 筛选未交付（T7）"]
+        FRES["qstock_factor.research<br/>AP 隔离桥 ap_bridge.py（T4）与<br/>自研研究引擎/报告（T7 #469）已交付"]
         FAPP["qstock_factor.apply<br/>E(ε) / HiGHS LP / B_lex / 回测（未交付）"]
         FSTORE["因子工件库 <store_root>（仓库外）<br/>inputs / derived_inputs / factor_values /<br/>factor_sets / runs / reports / applications /<br/>registry / ledgers（布局规划，T3 起物化）"]
     end
@@ -176,7 +176,7 @@ flowchart LR
     FDEF -.-> FSTORE
     FRES -.-> FSTORE
     FAPP -.-> FSTORE
-    FRES -.->|"隔离 venv 子进程 Parquet/JSON（T4 已交付，禁主进程 import AP）"| APENV["AP 隔离 venv（~/.venvs/qstock-factor-research，polars 1.35.2 + pin SHA）"]
+    FRES -.->|"隔离 venv 子进程 Parquet/JSON（T4/T7 已交付，禁主进程 import AP）"| APENV["AP 隔离 venv（~/.venvs/qstock-factor-research，polars 1.35.2 + pin SHA）"]
     FSKILL -.->|"手动触发 inspect/CLI（T10 未交付；不直连 PG、不调 MCP 拼截面）"| QFC
 ```
 
@@ -299,14 +299,14 @@ zt_pool/strong_stocks 承载切换（issue #120，ADR 0012，仅生产路径—�
 
 ### 独立因子域（src/qstock_factor，Spec #459 / ADR 0040–0047）
 
-- **交付状态（诚实边界）**：**T1 骨架与契约底座已交付**；`qstock-factor` script 已注册且已交付 `materialize` 与基础 `inspect`（T3），因子计算核心已交付（T2）、T6 风险载荷、AP 隔离 IC 桥（T4 `research/ap_bridge.py`）；`research`/`apply` 子命令与研究/LP/回测算法**仍未交付**（由 T7–T9 交付），未实现部分不得读作已上线。
+- **交付状态（诚实边界）**：**T1 骨架与契约底座已交付**；`qstock-factor` script 已注册且已交付 `materialize`、基础 `inspect`（T3）与 `research`（T7），因子计算核心已交付（T2）、T6 风险载荷、AP 隔离 IC 桥（T4 `research/ap_bridge.py`）；`apply` 子命令与 LP/回测算法**仍未交付**（由 T8/T9 交付），未实现部分不得读作已上线。
 - **包与入口边界**：`qstock_factor` 不 import `qstock_cli`/`qstock_mcp`、`psycopg2`、`qstock_core.runtime`/`read_model` 或网络库，不写 SQL/DDL；入口包也不反向 import `qstock_factor`。静态门禁在 `tests/infra/test_core_import_boundaries.py`（四包边界与包数据；三 script 断言留 T3 注册 script 时同步）与 `tests/infra/test_test_suites.py`（`SUITES` 含第七套 `factor`）。
 - **包数据与纯契约真源（T1 已交付）**：`src/qstock_factor/data/` 平铺 4 份 JSON Schema（`factor-set-manifest-v1`、`factor-research-report-v2`、`strategy-params-v1`、`local-screen-abs-ir-gate-snapshot-v1`）与 3 份冻结 JSON（`gtja191_v1_canonical_formulas.json`、`gtja191_v1_formula_set_payload.json`、`gtja191_v1_frozen_config.json`），统一经 `qstock_factor/resources.py` 的 `importlib.resources.files("qstock_factor")` 读取；`qstock_factor/domain/contracts.py` 持纯 Schema/跨字段/双哈希校验与 C5 预览迁移函数（后续 T5 `store/manifests.py` 加载器复用其不变量）。`constants.py`（39 行业列、9 风格列、冻结哈希与窗口常量）、`types.py`（纯值对象类型）已落盘。
 - **规划模块落点（T1 仅子包 `__init__.py` 骨架）**：
   - `domain/`：冻结 AST/规范公式注册表与 `formula_set_hash` 校验（T2 `ast_parser.py`/`formula_registry.py`）、`ops_v1` 求值器（T2 `ops.py`/`engine.py`）、价格尺度与 Universe/39 行业列（T2 `price_scale.py`/`universe.py`）、`local_screen_abs_ir_v1` 规则与贪心去重（T5 `selection_rules.py`）。
   - `store/`：`materialization_key` 与 6 分片宽表快照、Run Manifest/`receipt.json`（T3）、Factor Set 注册表与 `approved_default.json` 原子锁、Holdout append-only 账本状态机与 `output_index.jsonl`（T5）。
   - `risk/`：参数化 CNE5 描述符与 `cne5_avail_report14_v1`/`cne5_full_official_v1` 两预设、`X_style` 物化索引（`x_style_payload_index/v1`）、FF3 `ff3_classic_bm_v1` 与 CH-3 门禁、中证500 `b` L1–L4（T6）。
-  - `research/`：自研 `lstsq` Step1/Step2（`X_industry` 39 列，ADR 0043）、`T+K_max` 共享窗口函数、IR_report/IR_std/HAC/非重叠/BH、Top-N、`factor_research_report/v2` 与 `recompute_check`（T7）；AP 隔离子进程桥客户端 `research/ap_bridge.py`（**T4 #466 已交付**）。
+  - `research/`：**T7（#469）已交付** `cross_section.py`/`windows.py`（唯一共享 `select_factor_return_window`，T8 直接 import）/`stats.py`/`auxiliary.py`/`ap_quantile.py`（`ic_only` 集成于引擎，quantile_html 分批断点与总超时降级，受限 multiOLS `_row_id` 回接）/`report.py`（`factor_research_report/v2` 报告、5 必 1 条件序列 Parquet、独立 `recompute_check` <1e-10 后才原子 rename 发布）/`engine.py`（sealed 硬截断 `<2022-01-04` 且先过 T5 门禁才允许 unseal 加载、`local_screen_abs_ir_v1` draft 候选不动 approved_default）；AP 隔离子进程桥客户端 `research/ap_bridge.py`（**T4 #466 已交付**，T4 `ic_only` worker 模板未改，quantile/multiOLS 各自独立 worker 脚本避免影响 T4 契约）。
 - **AP 隔离桥（T4 #466，ADR 0045）**：pin 真源 `requirements/alphapurify.lock.json`（commit `200da84...`、6 核心键 + `capabilities`）与 `requirements/factor-research.lock`（18 项精确 pin，其 sha256 写入 lock）；隔离环境安装脚本 `scripts/setup_factor_research_env.py`（默认 `~/.venvs/qstock-factor-research`，拒绝装在仓库内或覆盖主 venv，两步 `uv pip install`：先依赖 lock 再 `--no-deps` 装固定 commit 非 editable AP，自检 Python 3.11/commit/依赖/PG 驱动为零/E1/E2）。桥主进程只做 preflight（`direct_url.json` commit/非 editable、`requirements_lock_sha256`、E1/E2 能力核对）与完整网格准备，正式批次写磁盘 `ap_ic_worker.py` 与 `task.json` 用隔离解释器独立 session 执行（超时 `killpg` 整组）；只走 `calc_stats_for_horizons`（无 E2 时回退 `calc_stats_for_horizon` Arrow IPC 循环），禁 `run()`/HTML/主进程 import AP。`open` 标签映射回信号日 `grid[idx(L)-fac_shift]`（默认 lag=1 为 `t-1`），裁掉 pre-window 缓冲标签；pin 不符 exit 1 绝不降级，缺环境/超时/崩溃降级 `ap_ic_only_unavailable`/`ap_ic_only_timeout` 不动主判；`compare_rank_ic_series` 在共同非 NaN 信号日期比较并输出 `ap_consistency_status`。任务 manifest schema 内联在 `ap_bridge.py`（不占 `data/*.schema.json` 名额）。测试 `tests/factor/test_ap_bridge.py`（单测全离线用假 AP 包，另已用真实 pin 环境实跑验证）。真实 X1 环境对拍记录：`docs/research/2026-12-29-t4-alphapurify-bridge-verification.md`。
   - `apply/`：`E(ε)` 合成、`strategy_params_v1`、HiGHS LP/bounds/`B_lex` 与信号三层产物（T8）；`tradable_sim`/`report_sim` 账本回测、`recompute_check`/`main_acceptance_passed`/`severe_warnings` 与 17 情景（T9）。
   - `cli.py` 与独立契约：`qstock-factor` 四命令薄包装、stdout JSON/stderr 日志与 exit 0/1/2（T3 建基座并挂 `materialize`/`inspect`，T7/T8/T9 补齐后四命令齐并更新 `docs/contracts/qstock-factor-contract.json`）。
@@ -331,6 +331,7 @@ zt_pool/strong_stocks 承载切换（issue #120，ADR 0012，仅生产路径—�
 ## 入口指引（想改 X 先看哪里）
 
 - **改 Alpha191 公式/算子/勘误或价格尺度**：先读 ADR 0021（qfq 尺度）、ADR 0041/0043、`docs/factor-input-snapshot-contract.md` 与 `src/qstock_factor/data/` 冻结 JSON（包数据经 `qstock_factor.resources` 读取）。改规范式、算子配置、递推锚或首次物化后的 FF/基准规格必须递增 `formula_version`（并更新 `formula_set_hash` 注册与金标测试）；含 VWAP 公式严禁 raw VWAP 混 qfq 价；`DELTA` 绝对价差因子用 as-of-t qfq 视图。引擎落点（未交付）：T2 `src/qstock_factor/domain/`；测试 `tests/factor/`。
+- **改 `qstock-factor research` 研究引擎或报告契约**：先读 `src/qstock_factor/research/engine.py`（T7 主编排与 Holdout 截断/门禁）及同包 `cross_section.py`/`windows.py`（`select_factor_return_window` 唯一真源，T8 复用）/`stats.py`/`auxiliary.py`/`ap_quantile.py`/`report.py`，契约快照 `docs/contracts/qstock-factor-contract.json`（改动同提交经 `scripts/qstock_factor_contract.py capture` 更新并 `verify`）；AP 隔离子进程只允许脚本字符串导入 `alphapurify`，主进程禁 import，禁 `inv`/`solve`/`pinv`。
 - **改因子值快照布局/物化幂等**：看 ADR 0041 与 `qstock_factor/store/`（T3 已交付 `store/snapshots.py`/`store/runs.py`/`store/input_snapshot.py`）。改 `materialization_key` 9 键集合须升 `engine_version`/契约版本，禁跨快照拼列、禁原地覆盖封板快照；输入快照接口先读 `docs/factor-input-snapshot-contract.md`（外部 staging 归 D0 `src/qstock_cli/factor_staging_cli.py`，不进 `qstock-scheduler`）。
 - **改 Factor Set Manifest / 默认指针 / Holdout 账本**：包内 Schema `src/qstock_factor/data/factor-set-manifest-v1.schema.json` + `qstock_factor/domain/contracts.py`（T1 纯契约校验）+ T5 `store/manifests.py`/`registry.py`/`holdout.py`（未交付）+ ADR 0042/0047；改 `research_config_hash` 12 键集或哈希排除规则属破坏性契约变更，必须显式升版并核对 Holdout 状态机优先级 1–5 测试矩阵。
 - **改 `qstock-factor` 子命令/参数/错误码**：未来薄包装只放 `qstock_factor/cli.py`（T3 已注册 script 并交付 `materialize`/`inspect`，T7–T9 补齐 `research`/`apply`）与核心层，同步 `docs/contracts/qstock-factor-contract.json` 与黑盒契约测试；**不要**改 `docs/contracts/qstock-external-contract.json`（除非另行拍板动现役 `qstock-scheduler`/MCP）。

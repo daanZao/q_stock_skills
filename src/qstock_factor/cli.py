@@ -1,4 +1,4 @@
-"""`qstock-factor` CLI 基座（T3：仅挂真实 `materialize` 与 `inspect`；Spec #459 §6.2）。
+"""`qstock-factor` CLI 基座（T3 `materialize`/`inspect`，T7 #469 交付 `research`；Spec #459 §6.2）。
 
 铁律：stdout 恒为唯一 JSON（日志/traceback 只走 stderr）；exit 0/1/2；
 argparse 参数错误捕获转 `invalid_arguments` JSON（绝不输出非 JSON 到 stdout）。
@@ -34,7 +34,7 @@ class _JsonArgumentParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = _JsonArgumentParser(
         prog="qstock-factor",
-        description="独立因子域本地命令（零上游、零 PG；当前交付 materialize 与 inspect）",
+        description="独立因子域本地命令（零上游、零 PG；交付 materialize、inspect 与 research）",
     )
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_JsonArgumentParser)
 
@@ -53,6 +53,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_ins.add_argument("--factor-set-id", default=None, help="按因子集 ID 过滤清单摘要")
     p_ins.add_argument("--factor-set-version", default=None, help="按因子集版本过滤清单摘要")
     p_ins.add_argument("--run-id", default=None, help="查看指定 run 的 Run Manifest 与 receipt")
+
+    p_res = sub.add_parser("research", help="自研主口径因子研究并发布不可变 factor_research_report/v2")
+    p_res.add_argument("--store-dir", default=None, help="因子工件库根（仓库 git 工作区外）")
+    p_res.add_argument("--input-snapshot", required=True, help="外部冻结输入快照目录或 manifest.json 路径")
+    p_res.add_argument("--factor-snapshot", required=True, help="T3 因子值快照 ID 或目录路径")
+    p_res.add_argument("--factor-set-manifest", default=None, help="Factor Set Manifest 路径（省略走 approved_default）")
+    p_res.add_argument("--start", default=None, help="请求起始日 YYYY-MM-DD（Holdout 默认截断 <2022-01-04）")
+    p_res.add_argument("--end", default=None, help="请求结束日 YYYY-MM-DD")
+    p_res.add_argument("--unseal-id", default=None, help="T5 已授权 Holdout 解封 ID（一次性 unseal_once）")
+    p_res.add_argument("--residual-scale-mode", default=None, help="残差尺度模式（非空须与 manifest 一致，否则 exit 2）")
+    p_res.add_argument("--quantile-factors", default=None, help="启用 quantile_html 的因子列表（逗号分隔，与 --all-factors 互斥）")
+    p_res.add_argument("--all-factors", action="store_true", help="全部评估因子启用 quantile_html（与 --quantile-factors 互斥）")
+    p_res.add_argument("--no-ap", action="store_true", help="跳过全部 AP 辅助块（不产生 ap_aux_ic_daily.parquet）")
+    p_res.add_argument("--ap-venv", default=None, help="AP 隔离 venv 根目录（默认 ~/.venvs/qstock-factor-research）")
+    p_res.add_argument("--run-selection-rule", default=None, help="本地筛选规则（仅 local_screen_abs_ir_v1）")
+    p_res.add_argument("--emit-candidate-manifest", nargs="?", const=True, default=None, help="在指定路径生成 draft 候选清单（须配 --run-selection-rule）")
+    p_res.add_argument("--ap-total-timeout-seconds", type=float, default=3600.0, help="AP quantile_html 总超时预算秒数（默认 3600）")
     return parser
 
 
@@ -130,8 +147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return int(exc.code or 0)
 
         cmd = ns.command
-        if cmd not in ("materialize", "inspect"):
-            # 防御性：parser 只挂载这两个命令，不会走到这里
+        if cmd not in ("materialize", "inspect", "research"):
             raise FactorCliError("invalid_arguments", f"未交付的子命令 {cmd!r}")
 
         params_echo = _params_echo_from_namespace(ns)
@@ -145,6 +161,26 @@ def main(argv: Sequence[str] | None = None) -> int:
                     end_date=ns.end,
                     unseal_id=ns.unseal_id,
                     max_runtime_seconds=ns.max_runtime_seconds,
+                )
+            elif cmd == "research":
+                from .research.engine import run_factor_research
+
+                result = run_factor_research(
+                    input_snapshot=ns.input_snapshot,
+                    factor_snapshot=ns.factor_snapshot,
+                    factor_set_manifest=ns.factor_set_manifest,
+                    store_dir=ns.store_dir,
+                    start=ns.start,
+                    end=ns.end,
+                    unseal_id=ns.unseal_id,
+                    residual_scale_mode=ns.residual_scale_mode,
+                    quantile_factors=ns.quantile_factors,
+                    all_factors=bool(ns.all_factors),
+                    no_ap=bool(ns.no_ap),
+                    ap_venv=ns.ap_venv,
+                    run_selection_rule=ns.run_selection_rule,
+                    emit_candidate_manifest=ns.emit_candidate_manifest,
+                    ap_total_timeout_seconds=float(ns.ap_total_timeout_seconds),
                 )
             else:
                 result = inspect_store(
