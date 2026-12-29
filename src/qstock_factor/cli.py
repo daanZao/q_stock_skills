@@ -34,7 +34,7 @@ class _JsonArgumentParser(argparse.ArgumentParser):
 def build_parser() -> argparse.ArgumentParser:
     parser = _JsonArgumentParser(
         prog="qstock-factor",
-        description="独立因子域本地命令（零上游、零 PG；交付 materialize、inspect 与 research）",
+        description="独立因子域本地命令（零上游、零 PG；交付 materialize、inspect、research 与 apply signal）",
     )
     sub = parser.add_subparsers(dest="command", required=True, parser_class=_JsonArgumentParser)
 
@@ -70,6 +70,36 @@ def build_parser() -> argparse.ArgumentParser:
     p_res.add_argument("--run-selection-rule", default=None, help="本地筛选规则（仅 local_screen_abs_ir_v1）")
     p_res.add_argument("--emit-candidate-manifest", nargs="?", const=True, default=None, help="在指定路径生成 draft 候选清单（须配 --run-selection-rule）")
     p_res.add_argument("--ap-total-timeout-seconds", type=float, default=3600.0, help="AP quantile_html 总超时预算秒数（默认 3600）")
+
+    p_app = sub.add_parser("apply", help="LP 组合构建与应用（T8 交付 signal 目标权重信号）")
+    p_app.add_argument("--mode", required=True, choices=["signal"], help="应用模式（T8 仅 signal；backtest 由 T9 交付）")
+    p_app.add_argument("--store-dir", default=None, help="因子工件库根（仓库 git 工作区外）")
+    p_app.add_argument("--input-snapshot", required=True, help="外部冻结输入快照目录或 manifest.json 路径")
+    p_app.add_argument("--factor-snapshot", required=True, help="T3 因子值快照 ID 或目录路径")
+    p_app.add_argument("--factor-set-manifest", default=None, help="Factor Set Manifest 路径（省略走 approved_default）")
+    p_app.add_argument("--risk-model", default=None, help="风险模型版本（须与 X_style 快照一致）")
+    p_app.add_argument("--strategy-params-file", default=None, help="strategy_params_v1 JSON 文件（未知键拒绝）")
+    p_app.add_argument("--start", default=None, help="回测起始日（signal 模式禁用）")
+    p_app.add_argument("--end", default=None, help="回测结束日（signal 模式禁用）")
+    p_app.add_argument("--as-of-date", default=None, help="显式历史信号目标日 YYYY-MM-DD（打 historical_signal_as_of）")
+    p_app.add_argument("--as-of-open", action="store_true", help="开盘可执行信号（须与 --open-input-snapshot 成对）")
+    p_app.add_argument("--open-input-snapshot", default=None, help="开盘输入快照路径（仅与 --as-of-open 成对使用）")
+    p_app.add_argument("--portfolio-state", default=None, help="持仓/上期权重文件（默认使用基准权重代理）")
+    p_app.add_argument("--initial-capital", type=float, default=1.0, help="初始资金归一化基数（默认 1.0）")
+    p_app.add_argument("--delta-ind", type=float, default=None, help="行业偏离容忍 δ_ind")
+    p_app.add_argument("--delta-style", type=float, default=None, help="风格偏离容忍 δ_style")
+    p_app.add_argument("--lambda-opt", type=float, default=None, help="换手惩罚系数 λ_opt（未显式腿拆分时同步腿值）")
+    p_app.add_argument("--slippage-buy", type=float, default=None, help="买入滑点")
+    p_app.add_argument("--slippage-sell", type=float, default=None, help="卖出滑点")
+    p_app.add_argument("--limit-detection-mode", default=None, choices=["exact_raw_limit_price", "ratio_approx_degraded"], help="涨跌停判别模式")
+    p_app.add_argument("--held-missing-alpha-policy", default=None, choices=["zero_neutral_alpha", "lock_sell", "force_sell"], help="持仓缺 alpha 策略")
+    p_app.add_argument("--param", action="append", default=None, help="顶层或嵌套点路径参数覆盖 KEY=VALUE（可重复）")
+    p_app.add_argument("--tc", type=float, default=None, help="绑成本系数 TC（仅 report_sim）")
+    p_app.add_argument("--simulation-mode", default=None, choices=["tradable_sim", "report_sim"], help="模拟口径模式")
+    p_app.add_argument("--scenario-matrix", default=None, help="场景矩阵（仅 backtest）")
+    p_app.add_argument("--unseal-id", default=None, help="T5 已授权 Holdout 解封 ID")
+    p_app.add_argument("--require-main-acceptance", action="store_true", help="要求 main_acceptance_passed 否则 exit 1 main_acceptance_not_met")
+    p_app.add_argument("--benchmark-weights", default=None, help="中证500 基准权重 b 快照目录或 manifest 路径")
     return parser
 
 
@@ -147,8 +177,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             return int(exc.code or 0)
 
         cmd = ns.command
-        if cmd not in ("materialize", "inspect", "research"):
-            raise FactorCliError("invalid_arguments", f"未交付的子命令 {cmd!r}")
 
         params_echo = _params_echo_from_namespace(ns)
         try:
@@ -181,6 +209,39 @@ def main(argv: Sequence[str] | None = None) -> int:
                     run_selection_rule=ns.run_selection_rule,
                     emit_candidate_manifest=ns.emit_candidate_manifest,
                     ap_total_timeout_seconds=float(ns.ap_total_timeout_seconds),
+                )
+            elif cmd == "apply":
+                from .apply.engine import run_factor_apply
+
+                result = run_factor_apply(
+                    mode=ns.mode,
+                    input_snapshot=ns.input_snapshot,
+                    factor_snapshot=ns.factor_snapshot,
+                    store_dir=ns.store_dir,
+                    factor_set_manifest=ns.factor_set_manifest,
+                    risk_model=ns.risk_model,
+                    strategy_params_file=ns.strategy_params_file,
+                    start=ns.start,
+                    end=ns.end,
+                    as_of_date=ns.as_of_date,
+                    as_of_open=bool(ns.as_of_open),
+                    open_input_snapshot=ns.open_input_snapshot,
+                    portfolio_state=ns.portfolio_state,
+                    initial_capital=float(ns.initial_capital),
+                    delta_ind=ns.delta_ind,
+                    delta_style=ns.delta_style,
+                    lambda_opt=ns.lambda_opt,
+                    slippage_buy=ns.slippage_buy,
+                    slippage_sell=ns.slippage_sell,
+                    limit_detection_mode=ns.limit_detection_mode,
+                    held_missing_alpha_policy=ns.held_missing_alpha_policy,
+                    param=ns.param,
+                    tc=ns.tc,
+                    simulation_mode=ns.simulation_mode,
+                    scenario_matrix=ns.scenario_matrix,
+                    unseal_id=ns.unseal_id,
+                    require_main_acceptance=bool(ns.require_main_acceptance),
+                    benchmark_weights=ns.benchmark_weights,
                 )
             else:
                 result = inspect_store(
