@@ -89,6 +89,11 @@ TOP75_INSUFFICIENT_STATUS = "未满20日"
 TOP75_INSUFFICIENT_NOTE = "上市交易日未满 20 日，不计算"
 TOP75_MISSING_SERIES_STATUS = "序列缺失"
 TOP75_MISSING_SERIES_NOTE = "日线序列不可用（已从个股分析剔除）"
+TOP75_ATR_VIEW_BARS = 10
+BOARD_HOT_TOP_N = 5
+BOARD_LINKAGE_WINDOW_DAYS = 20
+BOARD_LINKAGE_MIN_COMMON = 10
+BOARD_LINKAGE_TOP_N = 10
 _TOP75_RANK_TITLES = (
     ("a1_diff_max", "榜 A1 · 差值最大前 10"),
     ("a2_diff_min", "榜 A2 · 差值最小前 10"),
@@ -622,6 +627,15 @@ class ReviewRunner:
         self.top75_52w: list[dict] = []
         self.top75_30d_rank: list[dict] = []
         self.top75_30d_meta: dict = {}
+        # 归因增强（v5.1）：前75上榜节奏/ATR风险、热门板块、历史对比与板块联动
+        self.top75_membership_by_day: dict[str, set[str]] = {}
+        self.top75_amount_by_day: dict[str, float] = {}
+        self.top75_flow: dict = {}
+        self.top75_atr_risk: dict = {}
+        self.hot_boards: dict = {}
+        self.board_history_compare: dict = {}
+        self.board_linkage: dict = {}
+        self.board_history_anchors: dict = {}
         # 相对强弱（RS，探索类，#317）：10 板块 × 9 指数 × 20 点 + 斜率 + 采样点
         self.board_rs: dict = {}
         # v4：board_series 复用板块窗口重排；technical 只存两个管道的结果，不在此计算公式。
@@ -1171,6 +1185,46 @@ class ReviewRunner:
         ]
         if bad_days:
             self.gap(f"boards 台账在窗口内采集失败：{', '.join(sorted(bad_days))}")
+        if self.mode == "close":
+            self._fetch_board_history_anchors()
+
+    def _fetch_board_history_anchors(self) -> None:
+        """查询去年同月/去年全年对比锚点日（仅 close；少量只读 MCP 请求）。
+
+        目标日无数据时向相邻自然日最多试探 5 天，缺失记 gap；任何失败不阻断复盘。
+        """
+        day = self.trade_date
+        year = int(day[:4])
+        month = day[4:6]
+        daypart = day[6:8]
+        specs = [
+            ("last_year_same_start", f"{year - 1}{month}01"),
+            ("last_year_same_end", f"{year - 1}{month}{daypart}"),
+            ("last_year_full_start", f"{year - 1}0102"),
+            ("last_year_full_end", f"{year - 1}1231"),
+        ]
+        anchors: dict[str, dict] = {}
+        for key, target in specs:
+            found: tuple[str, list[dict]] | None = None
+            for shift in (0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5):
+                candidate = shift_date(target, shift)
+                payload = self.call_ok(
+                    "query_board_data",
+                    {"table": "market_boards", "trade_date": candidate},
+                )
+                rows = [
+                    r
+                    for r in ((payload or {}).get("rows") or [])
+                    if r.get("board_type") in ("industry_l1", "industry_l2")
+                ]
+                if rows:
+                    found = (candidate, rows)
+                    break
+            if found:
+                anchors[key] = {"trade_date": found[0], "rows": found[1]}
+            else:
+                self.gap(f"历史板块对比：{key} 基准日 {target} 无可用数据")
+        self.board_history_anchors = anchors
 
 
     # ------------------------------------------------------------ 三池（#291）
@@ -1579,10 +1633,17 @@ class ReviewRunner:
             if not rows:
                 missing_days.append(wday)
                 continue
+            day_codes: set[str] = set()
+            day_amount = 0.0
             for item in rows:
                 code = str(item.get("stock_code") or "")
+                if code:
+                    day_codes.add(code)
+                    day_amount += _as_float(item.get("amount")) or 0.0
                 if code in counts:
                     counts[code] += 1
+            self.top75_membership_by_day[wday] = day_codes
+            self.top75_amount_by_day[wday] = day_amount
         if missing_days:
             self.gap(
                 f"query_amount_rank 在 30 日窗口缺 {len(missing_days)} 个交易日"
@@ -1626,6 +1687,7 @@ class ReviewRunner:
                 "data_gaps": [],
                 "reason": "midday 午市不做 60m 消费（ADR 0036；零 MCP 请求）",
                 "layers": {},
+                "timeline": {},
                 "note": MINUTE60_NOTE,
             }
             return
@@ -1644,6 +1706,7 @@ class ReviewRunner:
                 "gap_tags": tags,
                 "data_gaps": tags,
                 "layers": {},
+                "timeline": {},
                 "note": f"目标日 {target} 早于 60m 窗口下界 {MINUTE60_WINDOW_START}；" + MINUTE60_NOTE,
             }
             return
@@ -1865,6 +1928,9 @@ class ReviewRunner:
             "data_gaps": _ordered_tags(top_gaps),
         }
 
+        timeline = self._minute60_timeline(
+            index_layer, top_rows, top_codes, top_ready
+        )
         gaps = index_gaps | market_gaps | top_gaps
         all_ready = index_ready and market_ready and top_ready
         gap_tags = _ordered_tags(gaps)
@@ -1886,7 +1952,92 @@ class ReviewRunner:
                 "market": market_layer,
                 "top75": top_layer,
             },
+            "timeline": timeline,
             "note": MINUTE60_NOTE,
+        }
+
+    def _minute60_timeline(
+        self,
+        index_layer: dict,
+        top_rows: list[dict],
+        top_codes: list[str],
+        top_ready: bool,
+    ) -> dict:
+        """指数层 + 前75已就绪子集的 4 时段时序摘要（仅 close，partial 显式披露）。"""
+        index_items = [
+            item
+            for item in (index_layer.get("indices") or [])
+            if isinstance(item.get("metrics"), dict)
+        ]
+        top_items = [
+            item
+            for item in top_rows
+            if isinstance(item.get("metrics"), dict)
+        ]
+        period_defs = (
+            ("first_hour_return", "09:30-10:30"),
+            ("return_1030_1130", "10:30-11:30"),
+            ("return_1130_1400", "11:30-14:00"),
+            ("return_1400_1500", "14:00-15:00"),
+        )
+        periods: list[dict] = []
+        for key, label in period_defs:
+            i_vals = [
+                _as_float((item.get("metrics") or {}).get(key))
+                for item in index_items
+            ]
+            i_vals = [v for v in i_vals if v is not None]
+            t_vals = [
+                _as_float((item.get("metrics") or {}).get(key))
+                for item in top_items
+            ]
+            t_vals = [v for v in t_vals if v is not None]
+            periods.append(
+                {
+                    "period": label,
+                    "index_avg_pct": (
+                        round(statistics.mean(i_vals) * 100, 4) if i_vals else None
+                    ),
+                    "index_up_count": sum(1 for v in i_vals if v > 0),
+                    "index_covered": len(i_vals),
+                    "focus_avg_pct": (
+                        round(statistics.mean(t_vals) * 100, 4) if t_vals else None
+                    ),
+                    "focus_up_count": sum(1 for v in t_vals if v > 0),
+                    "focus_covered": len(t_vals),
+                }
+            )
+        tail_vals = [
+            _as_float((item.get("metrics") or {}).get("tail_volume_ratio"))
+            for item in top_items
+        ]
+        tail_vals = [v for v in tail_vals if v is not None]
+        expected = len(top_codes)
+        covered = len(top_items)
+        ratio = round(covered / expected, 4) if expected else 0.0
+        low_coverage = bool(expected and covered < expected * 0.5)
+        return {
+            "basis": (
+                "指数层为9大指数60m；焦点池为成交额前75中60m已就绪子集；"
+                "partial/low_coverage 时仅作方向参考，不代表全市场"
+            ),
+            "focus_pool": {
+                "expected": expected,
+                "covered": covered,
+                "coverage_ratio": ratio,
+                "partial": bool(covered < expected),
+                "all_ready": bool(top_ready),
+                "low_coverage": low_coverage,
+            },
+            "periods": periods,
+            "tail_volume_ratio_avg": (
+                round(statistics.mean(tail_vals), 6) if tail_vals else None
+            ),
+            "focus_covered_for_tail": len(tail_vals),
+            "note": (
+                "仅描述T日4时段路径；焦点池为覆盖子集，partial/low_coverage "
+                "不得称为全市场；不得用单根或尾盘60m预测次日涨跌或作买点"
+            ),
         }
 
     def step_indicators(self) -> None:
@@ -1903,6 +2054,12 @@ class ReviewRunner:
         self._drawdown_indicators()
         self._board_crash_probe()
         self._technical_states()
+        # v5.1 归因增强（全部复用已取数据，零新增 MCP 请求）
+        self._top75_flow()
+        self._top75_atr_risk()
+        self._hot_boards()
+        self._board_history_compare()
+        self._board_linkage()
 
     # ------------------------------------------------------------ 周线标签 / 财报（#439）
 
@@ -4159,6 +4316,658 @@ class ReviewRunner:
             return None
         return _point_last_value(out.get("series") or [])
 
+    # ------------------------------------------------------------ v5.1 归因增强
+
+    def _top75_flow(self) -> None:
+        """前75成交集中度序列、上榜节奏（新进/连续）与高成交方向强弱（描述性）。"""
+        day = self.trade_date
+        top_codes = [
+            str(r.get("stock_code"))
+            for r in self.top_rows
+            if r.get("stock_code")
+        ]
+        today_set = set(top_codes)
+        by_day = dict(self.top75_membership_by_day)
+        amt_by_day = dict(self.top75_amount_by_day)
+        by_day[day] = today_set
+        amt_by_day[day] = sum(
+            _as_float(r.get("amount")) or 0.0 for r in self.top_rows
+        )
+        window = self.top75_30d_meta.get("window") or []
+        days = sorted(set(window) | {day})
+        share_rows: list[dict] = []
+        missing_dates: list[str] = []
+        for d in days:
+            summary = self.market_daily_by_date.get(d)
+            market_amt = (
+                _as_float(summary.get("amount_total"))
+                if isinstance(summary, dict)
+                else None
+            )
+            top_amt = amt_by_day.get(d)
+            if market_amt and market_amt > 0 and top_amt is not None:
+                share_rows.append(
+                    {
+                        "trade_date": d,
+                        "top_amount": round(top_amt, 4),
+                        "market_amount": round(market_amt, 4),
+                        "share_pct": round(top_amt / market_amt * 100, 4),
+                    }
+                )
+            else:
+                missing_dates.append(d)
+        share_values = [row["share_pct"] for row in share_rows]
+        today_share = next(
+            (row["share_pct"] for row in share_rows if row["trade_date"] == day),
+            None,
+        )
+        share_stats = None
+        if share_values and today_share is not None:
+            share_stats = {
+                "latest": today_share,
+                "mean": round(statistics.mean(share_values), 4),
+                "median": round(statistics.median(share_values), 4),
+                "min": min(share_values),
+                "max": max(share_values),
+                "pct_rank": round(
+                    sum(1 for v in share_values if v <= today_share)
+                    / len(share_values)
+                    * 100,
+                    2,
+                ),
+                "sample_days": len(share_values),
+            }
+        prev_day = window[-1] if window else None
+        prev_set = by_day.get(prev_day, set()) if prev_day else set()
+        entrants = sorted(today_set - prev_set)
+        exits = sorted(prev_set - today_set)
+        ordered_prior = sorted(self.top75_membership_by_day)
+        streak_rows: list[dict] = []
+        row_by_code = {
+            str(r.get("stock_code")): r for r in self.top_rows
+        }
+        for code in top_codes:
+            streak = 1
+            for d in reversed(ordered_prior):
+                if code in self.top75_membership_by_day.get(d, set()):
+                    streak += 1
+                else:
+                    break
+            days30 = sum(
+                1 for d in window
+                if code in self.top75_membership_by_day.get(d, set())
+            )
+            row = row_by_code.get(code) or {}
+            streak_rows.append(
+                {
+                    "stock_code": code,
+                    "streak_days": streak,
+                    "days_in_30d": days30,
+                    "change_percent": row.get("change_percent"),
+                    "amount": row.get("amount"),
+                }
+            )
+        streak_rows.sort(key=lambda r: (-r["streak_days"], r["stock_code"]))
+        changes = [
+            _as_float(r.get("change_percent"))
+            for r in self.top_rows
+            if _as_float(r.get("change_percent")) is not None
+        ]
+        up = sum(1 for v in changes if v > 0)
+        down = sum(1 for v in changes if v < 0)
+        flat = len(changes) - up - down
+        equal_weight = (
+            round(statistics.mean(changes), 4) if changes else None
+        )
+        up_ratio = round(up / len(changes), 4) if changes else None
+        md = self.daily_market_block or {}
+        market_total = (
+            int(md.get("up") or 0)
+            + int(md.get("down") or 0)
+            + int(md.get("flat") or 0)
+        )
+        market_up_ratio = (
+            round(int(md.get("up") or 0) / market_total, 4)
+            if market_total
+            else None
+        )
+        high_conc = bool(share_stats and share_stats["pct_rank"] >= 75)
+        weak = bool(changes and up_ratio is not None and up_ratio < 0.5)
+        if high_conc and weak:
+            stage = (
+                "前75成交占比处于自身30日高位且高成交方向多数下跌，"
+                "呈拥挤/分歧阶段特征（描述性，未验证预测力）"
+            )
+        elif high_conc and not weak:
+            stage = (
+                "前75成交占比处于自身30日高位且高成交方向多数上涨，"
+                "呈集中进攻阶段特征（描述性，未验证预测力）"
+            )
+        else:
+            stage = (
+                "前75成交占比未处于自身30日高位，结合上涨占比与大盘广度"
+                "观察（描述性，未验证预测力）"
+            )
+        self.top75_flow = {
+            "basis": (
+                "前75来自 query_amount_rank 全市场成交额降序；占比分母为同日"
+                "stock_daily_qfq 全市场（剔北交所）成交额；30日窗口为 T-30..T-1加当日；"
+                "仅描述性，不构成预测"
+            ),
+            "window": {
+                "start": window[0] if window else None,
+                "end": window[-1] if window else None,
+                "includes_today": True,
+                "days": len(days),
+            },
+            "share_series": share_rows,
+            "share_stats": share_stats,
+            "missing_dates": missing_dates,
+            "new_entrants": entrants,
+            "new_entrants_count": len(entrants),
+            "exits": exits,
+            "exits_count": len(exits),
+            "prev_membership_trade_date": prev_day,
+            "streak_rows": streak_rows,
+            "membership_buckets": {
+                "persistent_20plus": sum(
+                    1 for r in streak_rows if r["days_in_30d"] >= 20
+                ),
+                "frequent_10_19": sum(
+                    1 for r in streak_rows if 10 <= r["days_in_30d"] < 20
+                ),
+                "new_or_streak1": sum(
+                    1 for r in streak_rows if r["streak_days"] <= 1
+                ),
+            },
+            "top75_breadth": {
+                "up": up,
+                "down": down,
+                "flat": flat,
+                "up_ratio": up_ratio,
+                "equal_weight_return_pct": equal_weight,
+                "market_up_ratio": market_up_ratio,
+            },
+            "stage_flags": {
+                "high_concentration_pctile_ge_75": high_conc,
+                "top75_up_ratio_below_50pct": weak,
+            },
+            "stage_note": stage,
+        }
+
+    def _top75_atr_risk(self) -> None:
+        """前75 ATR 回撤观察：以近10日最高价为参考入场点，比较当前价回撤的 ATR 倍数。
+
+        仅描述性（ATR14 来自 volatility_state 管道输出；不构成止损指令/买点）。
+        """
+        tech_top = {
+            str(item.get("code")): item
+            for item in (self.technical.get("top75") or [])
+        }
+        rows: list[dict] = []
+        for row in self.top_rows:
+            code = str(row.get("stock_code") or "")
+            item = tech_top.get(code) or {}
+            price_series = (item.get("price_action") or {}).get("series") or []
+            vol_latest = (item.get("volatility_state") or {}).get("latest") or {}
+            atr_obj = vol_latest.get("atr")
+            atr14 = (
+                _as_float(atr_obj.get("atr14"))
+                if isinstance(atr_obj, dict)
+                else _as_float(vol_latest.get("atr14"))
+            )
+            closes = [
+                _as_float(bar.get("close")) for bar in price_series
+            ]
+            closes = [v for v in closes if v is not None]
+            highs = [
+                _as_float(bar.get("high")) for bar in price_series
+            ]
+            highs = [v for v in highs if v is not None]
+            close = closes[-1] if closes else _as_float(row.get("latest_price"))
+            high5 = max(highs[-5:]) if highs else None
+            high10 = max(highs[-TOP75_ATR_VIEW_BARS:]) if highs else None
+            dist10 = None
+            dist5 = None
+            dd10_pct = None
+            if atr14 and atr14 > 0 and close is not None:
+                if high10 is not None and high10 > 0:
+                    dist10 = round((high10 - close) / atr14, 4)
+                    dd10_pct = round((high10 - close) / high10 * 100, 4)
+                if high5 is not None:
+                    dist5 = round((high5 - close) / atr14, 4)
+            rows.append(
+                {
+                    "stock_code": code,
+                    "status": item.get("status"),
+                    "close": close,
+                    "high5": high5,
+                    "high10": high10,
+                    "atr14": atr14,
+                    "drawdown_from_high5_atr": dist5,
+                    "drawdown_from_high10_atr": dist10,
+                    "drawdown_from_high10_pct": dd10_pct,
+                    "entered_1atr_zone": bool(
+                        dist10 is not None and dist10 >= 1.0
+                    ),
+                    "entered_2atr_zone": bool(
+                        dist10 is not None and dist10 >= 2.0
+                    ),
+                }
+            )
+        rows.sort(
+            key=lambda r: -(
+                r["drawdown_from_high10_atr"]
+                if r["drawdown_from_high10_atr"] is not None
+                else -999.0
+            )
+        )
+        self.top75_atr_risk = {
+            "basis": (
+                "ATR14 取自 volatility_state 管道输出；以近10个交易日最高价为参考入场点，"
+                "当前收盘较参考高点回撤 ≥1×ATR14 记入1ATR观察区、≥2×ATR14 记2ATR观察区；"
+                "仅描述性风险刻度，不构成止损指令、买卖建议或预测"
+            ),
+            "lookback_bars": TOP75_ATR_VIEW_BARS,
+            "thresholds": {"one_atr": 1.0, "two_atr": 2.0},
+            "covered": len(rows),
+            "entered_1atr_count": sum(
+                1 for r in rows if r["entered_1atr_zone"]
+            ),
+            "entered_2atr_count": sum(
+                1 for r in rows if r["entered_2atr_zone"]
+            ),
+            "rows": rows,
+        }
+
+    def _board_amount_ratio(
+        self, series: list[dict], today: str, today_amount: Any, lookback: int
+    ) -> float | None:
+        prior = [
+            point
+            for point in series
+            if str(point.get("trade_date")) < today
+        ][-lookback:]
+        if len(prior) < lookback:
+            return None
+        amounts = [_as_float(p.get("amount")) for p in prior]
+        if any(a is None or a <= 0 for a in amounts):
+            return None
+        today_value = _as_float(today_amount)
+        if today_value is None or today_value <= 0:
+            return None
+        avg = statistics.mean(amounts)  # type: ignore[arg-type]
+        return round(today_value / avg, 4) if avg > 0 else None
+
+    def _hot_boards(self) -> None:
+        """当日热门板块（今日涨幅前5）＋10日排名、量能环比、领涨/容量票（来自前75）。"""
+        levels: dict[str, dict] = {}
+        for bt in ("industry_l1", "industry_l2"):
+            rows = [
+                r for r in self.board_metrics if r.get("board_type") == bt
+            ]
+            if not rows:
+                levels[bt] = {"top_today": [], "top_10d": [], "board_count": 0}
+                continue
+
+            def _rank_map(metric: str) -> dict[str, int]:
+                ordered = sorted(
+                    [r for r in rows if r.get(metric) is not None],
+                    key=lambda r: (
+                        -(_as_float(r.get(metric)) or 0.0),
+                        str(r.get("board_code") or ""),
+                    ),
+                )
+                return {
+                    str(r.get("board_name")): index + 1
+                    for index, r in enumerate(ordered)
+                }
+
+            rank_today = _rank_map("change_percent")
+            rank_5 = _rank_map("chg5")
+            rank_10 = _rank_map("chg10")
+            enriched: list[dict] = []
+            for r in rows:
+                name = str(r.get("board_name"))
+                series = sorted(
+                    self.board_series.get((bt, name), []),
+                    key=lambda point: str(point.get("trade_date")),
+                )
+                ind_key = "level2_name" if bt == "industry_l2" else "level1_name"
+                related = []
+                for x in self.top_rows:
+                    code = str(x.get("stock_code") or "")
+                    industry = x.get("industry") or self.industry.get(code) or {}
+                    if industry.get(ind_key) == name:
+                        related.append({**x, "industry": industry})
+
+                def _stock_brief(x: dict) -> dict:
+                    return {
+                        "stock_code": x.get("stock_code"),
+                        "change_percent": x.get("change_percent"),
+                        "amount": x.get("amount"),
+                        "amount_chg": x.get("amount_chg"),
+                        "clv": x.get("clv"),
+                        "vol_price": x.get("vol_price"),
+                    }
+
+                leaders = [
+                    _stock_brief(x)
+                    for x in sorted(
+                        related,
+                        key=lambda x: -(
+                            _as_float(x.get("change_percent")) or -999.0
+                        ),
+                    )[:3]
+                ]
+                capacity = [
+                    _stock_brief(x)
+                    for x in sorted(
+                        related,
+                        key=lambda x: -(_as_float(x.get("amount")) or 0.0),
+                    )[:3]
+                ]
+                enriched.append(
+                    {
+                        "board_code": r.get("board_code"),
+                        "board_name": name,
+                        "change_percent": r.get("change_percent"),
+                        "chg5": r.get("chg5"),
+                        "chg10": r.get("chg10"),
+                        "clv": r.get("clv"),
+                        "rank_today": rank_today.get(name),
+                        "rank_5d": rank_5.get(name),
+                        "rank_10d": rank_10.get(name),
+                        "amount_today": r.get("amount"),
+                        "amount_ratio_5d": self._board_amount_ratio(
+                            series, self.trade_date, r.get("amount"), 5
+                        ),
+                        "amount_ratio_10d": self._board_amount_ratio(
+                            series, self.trade_date, r.get("amount"), 10
+                        ),
+                        "leaders": leaders,
+                        "capacity_stocks": capacity,
+                    }
+                )
+            top_today = sorted(
+                enriched,
+                key=lambda row: -(_as_float(row.get("change_percent")) or -999.0),
+            )[:BOARD_HOT_TOP_N]
+            top_10d = sorted(
+                [row for row in enriched if row.get("chg10") is not None],
+                key=lambda row: -(_as_float(row.get("chg10")) or 0.0),
+            )[:BOARD_HOT_TOP_N]
+            levels[bt] = {
+                "board_count": len(enriched),
+                "top_today": top_today,
+                "top_10d": top_10d,
+            }
+        self.hot_boards = {
+            "basis": (
+                "热门板块=当日涨跌幅前5（同时给出5/10日排名）；量能比=当日成交额/前5、"
+                "前10交易日均额；领涨票=前75内归属该板块当日涨幅前3，容量票=前75内"
+                "成交额前3；仅描述，不作买卖建议或预测"
+            ),
+            "levels": levels,
+        }
+
+    def _board_history_compare(self) -> None:
+        """本月 vs 上月（窗口内完整月）vs 去年同月/去年全年（少量只读锚点）。"""
+        day = self.trade_date
+        current_month = day[:6]
+        month_keys = sorted(
+            {str(d)[:6] for d in self.board_window if str(d)[:6] < current_month}
+        )
+        previous_month = month_keys[-1] if month_keys else None
+
+        def _month_return(series: list[dict], month_key: str | None) -> float | None:
+            if not month_key:
+                return None
+            points = sorted(
+                [
+                    p
+                    for p in series
+                    if str(p.get("trade_date", "")).startswith(month_key)
+                    and _as_float(p.get("close")) is not None
+                ],
+                key=lambda p: str(p.get("trade_date")),
+            )
+            if len(points) < 2:
+                return None
+            first = _as_float(points[0].get("close"))
+            last = _as_float(points[-1].get("close"))
+            if first is None or last is None or first <= 0:
+                return None
+            return round((last / first - 1) * 100, 4)
+
+        def _anchor_returns(
+            start_key: str, end_key: str
+        ) -> dict[tuple[str, str], float]:
+            start_anchor = self.board_history_anchors.get(start_key) or {}
+            end_anchor = self.board_history_anchors.get(end_key) or {}
+            start_map = {
+                (str(r.get("board_type")), str(r.get("board_name"))): _as_float(
+                    r.get("latest_price")
+                )
+                for r in (start_anchor.get("rows") or [])
+            }
+            end_map = {
+                (str(r.get("board_type")), str(r.get("board_name"))): _as_float(
+                    r.get("latest_price")
+                )
+                for r in (end_anchor.get("rows") or [])
+            }
+            out: dict[tuple[str, str], float] = {}
+            for key, start_value in start_map.items():
+                end_value = end_map.get(key)
+                if (
+                    start_value is not None
+                    and end_value is not None
+                    and start_value > 0
+                ):
+                    out[key] = round((end_value / start_value - 1) * 100, 4)
+            return out
+
+        last_year_same = _anchor_returns(
+            "last_year_same_start", "last_year_same_end"
+        )
+        last_year_full = _anchor_returns(
+            "last_year_full_start", "last_year_full_end"
+        )
+        result: dict[str, dict] = {}
+        for bt in ("industry_l1", "industry_l2"):
+            rows = [
+                r for r in self.board_metrics if r.get("board_type") == bt
+            ]
+            enriched: list[dict] = []
+            for r in rows:
+                key = (bt, str(r.get("board_name")))
+                series = sorted(
+                    self.board_series.get(key, []),
+                    key=lambda point: str(point.get("trade_date")),
+                )
+                enriched.append(
+                    {
+                        "board_code": r.get("board_code"),
+                        "board_name": r.get("board_name"),
+                        "current_month_return_pct": _month_return(
+                            series, current_month
+                        ),
+                        "previous_month_return_pct": _month_return(
+                            series, previous_month
+                        ),
+                        "last_year_same_month_return_pct": last_year_same.get(key),
+                        "last_year_full_return_pct": last_year_full.get(key),
+                    }
+                )
+            metric_keys = (
+                "current_month_return_pct",
+                "previous_month_return_pct",
+                "last_year_same_month_return_pct",
+                "last_year_full_return_pct",
+            )
+            rank_maps: dict[str, dict[str, int]] = {}
+            for metric in metric_keys:
+                ordered = sorted(
+                    [r for r in enriched if r.get(metric) is not None],
+                    key=lambda r: (
+                        -(_as_float(r.get(metric)) or 0.0),
+                        str(r.get("board_code") or ""),
+                    ),
+                )
+                rank_maps[metric] = {
+                    str(r.get("board_name")): index + 1
+                    for index, r in enumerate(ordered)
+                }
+            for row in enriched:
+                name = str(row.get("board_name"))
+                row["rank_current_month"] = rank_maps[
+                    "current_month_return_pct"
+                ].get(name)
+                row["rank_previous_month"] = rank_maps[
+                    "previous_month_return_pct"
+                ].get(name)
+                row["rank_last_year_same_month"] = rank_maps[
+                    "last_year_same_month_return_pct"
+                ].get(name)
+                row["rank_last_year_full"] = rank_maps[
+                    "last_year_full_return_pct"
+                ].get(name)
+                if (
+                    row["rank_current_month"] is not None
+                    and row["rank_previous_month"] is not None
+                ):
+                    row["rank_change_vs_previous_month"] = (
+                        row["rank_previous_month"] - row["rank_current_month"]
+                    )
+                else:
+                    row["rank_change_vs_previous_month"] = None
+
+            def _top(metric: str, n: int = BOARD_HOT_TOP_N) -> list[dict]:
+                return sorted(
+                    [r for r in enriched if r.get(metric) is not None],
+                    key=lambda r: -(_as_float(r.get(metric)) or 0.0),
+                )[:n]
+
+            improvements = sorted(
+                [
+                    r
+                    for r in enriched
+                    if r.get("rank_change_vs_previous_month") is not None
+                ],
+                key=lambda r: -(
+                    _as_float(r.get("rank_change_vs_previous_month")) or 0.0
+                ),
+            )[:BOARD_HOT_TOP_N]
+            result[bt] = {
+                "top_current_month": _top("current_month_return_pct"),
+                "top_previous_month": _top("previous_month_return_pct"),
+                "rank_improvements": improvements,
+            }
+        self.board_history_compare = {
+            "basis": (
+                "本月=当前自然月至今（窗口内首末收盘价）；上月=窗口内完整上一自然月；"
+                "去年同月/去年全年用只读历史锚点日收盘价对拍（锚点日见 history_anchors）；"
+                "仅描述性历史对比，不作预测"
+            ),
+            "months": {
+                "current": current_month,
+                "previous": previous_month,
+            },
+            "history_anchors": {
+                key: value.get("trade_date")
+                for key, value in self.board_history_anchors.items()
+            },
+            "industry_l1": result.get("industry_l1", {}),
+            "industry_l2": result.get("industry_l2", {}),
+        }
+
+    def _board_linkage(self) -> None:
+        """申万一级/二级板块联动：评窗内日涨跌幅相关系数与同向比例（描述性）。"""
+        date_window = sorted(self.board_window)[-BOARD_LINKAGE_WINDOW_DAYS:]
+        series_maps: dict[tuple[str, str], dict[str, float]] = {}
+        for key, points in self.board_series.items():
+            series_maps[key] = {
+                str(p.get("trade_date")): value
+                for p in points
+                if str(p.get("trade_date")) in date_window
+                and (value := _as_float(p.get("change_percent"))) is not None
+            }
+        l1_keys = sorted(
+            [k for k in series_maps if k[0] == "industry_l1"],
+            key=lambda k: k[1],
+        )
+        l2_keys = sorted(
+            [k for k in series_maps if k[0] == "industry_l2"],
+            key=lambda k: k[1],
+        )
+
+        def _pair_stats(
+            key_a: tuple[str, str], key_b: tuple[str, str]
+        ) -> dict | None:
+            map_a = series_maps.get(key_a) or {}
+            map_b = series_maps.get(key_b) or {}
+            common = [
+                d for d in date_window
+                if d in map_a and d in map_b
+            ]
+            if len(common) < BOARD_LINKAGE_MIN_COMMON:
+                return None
+            xs = [map_a[d] for d in common]
+            ys = [map_b[d] for d in common]
+            mx = statistics.mean(xs)
+            my = statistics.mean(ys)
+            sx = sum((x - mx) ** 2 for x in xs) ** 0.5
+            sy = sum((y - my) ** 2 for y in ys) ** 0.5
+            if sx == 0 or sy == 0:
+                return None
+            corr = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / (sx * sy)
+            same = sum(1 for x, y in zip(xs, ys) if x * y > 0) / len(common) * 100
+            return {
+                "left": key_a[1],
+                "right": key_b[1],
+                "corr": round(corr, 4),
+                "same_direction_pct": round(same, 2),
+                "common_days": len(common),
+            }
+
+        def _top_pairs(
+            left: list[tuple[str, str]],
+            right: list[tuple[str, str]],
+            exclude_same: bool = False,
+        ) -> list[dict]:
+            pairs: list[dict] = []
+            for i, key_a in enumerate(left):
+                for j, key_b in enumerate(right):
+                    if exclude_same and j <= i:
+                        continue
+                    if key_a == key_b:
+                        continue
+                    stats = _pair_stats(key_a, key_b)
+                    if stats is not None:
+                        pairs.append(stats)
+            pairs.sort(key=lambda row: (-row["corr"], row["left"], row["right"]))
+            return pairs[:BOARD_LINKAGE_TOP_N]
+
+        l1_pairs = _top_pairs(l1_keys, l1_keys, exclude_same=True)
+        l2_pairs = _top_pairs(l2_keys, l2_keys, exclude_same=True)
+        l1_l2_pairs = _top_pairs(l1_keys, l2_keys)
+        self.board_linkage = {
+            "basis": (
+                "最近20个交易日内申万官网日涨跌幅原值的皮尔逊相关与同向比例；"
+                "跨级配对按所有一级×二级两两计算；仅历史描述，不作领先预测或交易建议"
+            ),
+            "window_days": date_window,
+            "min_common_days": BOARD_LINKAGE_MIN_COMMON,
+            "l1_pairs_top": l1_pairs,
+            "l2_pairs_top": l2_pairs,
+            "l1_l2_pairs_top": l1_l2_pairs,
+            "counts": {
+                "l1_boards": len(l1_keys),
+                "l2_boards": len(l2_keys),
+            },
+        }
+
     # ------------------------------------------------------------ v4 技术状态（#338）
 
     def _technical_states(self) -> None:
@@ -4377,6 +5186,11 @@ class ReviewRunner:
             "market_daily_series": self.market_daily_series,
             "drawdown_indicators": self.drawdown_indicators,
             "board_crash_probe": self.board_crash_probe,
+            "top75_flow": self.top75_flow,
+            "top75_atr_risk": self.top75_atr_risk,
+            "hot_boards": self.hot_boards,
+            "board_history_compare": self.board_history_compare,
+            "board_linkage": self.board_linkage,
             "indices": [
                 {
                     "index_code": code,

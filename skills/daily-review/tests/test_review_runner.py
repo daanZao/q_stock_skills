@@ -1585,6 +1585,71 @@ def test_drawdown_missing_prior_day_is_null_with_gap(
     assert any("成交额相对常态" in gap and "null" in gap for gap in summary["data_gaps"])
 
 
+def test_attribution_blocks_v51_present_and_consistent(capsys, tmp_path):
+    """v5.1 归因增强：前75节奏/ATR、热门板块、历史对比、板块联动、盘中时序。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    summary = _summary(out_dir)
+
+    flow = summary["top75_flow"]
+    assert flow["share_stats"] is not None
+    assert flow["share_stats"]["sample_days"] >= 2
+    assert flow["window"]["includes_today"] is True
+    assert len(flow["share_series"]) >= 2
+    assert isinstance(flow["new_entrants"], list)
+    assert isinstance(flow["streak_rows"], list)
+    assert flow["membership_buckets"]["persistent_20plus"] + flow[
+        "membership_buckets"
+    ]["frequent_10_19"] + flow["membership_buckets"]["new_or_streak1"] == len(
+        flow["streak_rows"]
+    )
+    assert flow["stage_note"]
+    assert "未验证" in flow["stage_note"]
+
+    atr = summary["top75_atr_risk"]
+    assert atr["covered"] == len(summary["top75"])
+    assert len(atr["rows"]) == atr["covered"]
+    assert atr["entered_1atr_count"] == sum(
+        1 for row in atr["rows"] if row["entered_1atr_zone"]
+    )
+    assert atr["entered_2atr_count"] == sum(
+        1 for row in atr["rows"] if row["entered_2atr_zone"]
+    )
+    assert "不构成止损指令" in atr["basis"]
+
+    hot = summary["hot_boards"]["levels"]
+    for level in ("industry_l1", "industry_l2"):
+        assert hot[level]["board_count"] > 0
+        assert hot[level]["top_today"]
+        assert "rank_10d" in hot[level]["top_today"][0]
+        assert "amount_ratio_10d" in hot[level]["top_today"][0]
+        assert "leaders" in hot[level]["top_today"][0]
+        assert "capacity_stocks" in hot[level]["top_today"][0]
+
+    hist = summary["board_history_compare"]
+    assert hist["months"]["current"] == TRADE_DATE[:6]
+    assert hist["industry_l1"]["top_current_month"]
+    top_l1 = hist["industry_l1"]["top_current_month"][0]
+    for key in (
+        "current_month_return_pct",
+        "previous_month_return_pct",
+        "last_year_same_month_return_pct",
+        "last_year_full_return_pct",
+    ):
+        assert key in top_l1
+
+    linkage = summary["board_linkage"]
+    assert linkage["counts"]["l1_boards"] == 2  # fake 只有 2 个一级板块
+    assert isinstance(linkage["l1_pairs_top"], list)
+    assert isinstance(linkage["l1_l2_pairs_top"], list)
+
+    timeline = summary["minute60"]["timeline"]
+    assert len(timeline["periods"]) == 4
+    assert timeline["focus_pool"]["expected"] == 75
+    assert "partial" in timeline["focus_pool"]
+    assert "不代表全市场" in timeline["basis"]
+
+
 def test_market_daily_series_from_cached_summaries(capsys, tmp_path):
     """多日广度/等权/成交额序列从 30 日缓存导出：零新增请求、不缺日插值。"""
     rc, _, out_dir = _run(capsys, tmp_path)
