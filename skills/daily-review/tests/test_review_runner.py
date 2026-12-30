@@ -1585,6 +1585,49 @@ def test_drawdown_missing_prior_day_is_null_with_gap(
     assert any("成交额相对常态" in gap and "null" in gap for gap in summary["data_gaps"])
 
 
+def test_market_daily_series_from_cached_summaries(capsys, tmp_path):
+    """多日广度/等权/成交额序列从 30 日缓存导出：零新增请求、不缺日插值。"""
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    series = _summary(out_dir)["market_daily_series"]
+    assert series["excludes_bse"] is True
+    assert series["amount_unit"] == "万元"
+    assert series["missing_dates"] == []
+    assert len(series["window"]) == 31
+    assert series["window"][-1] == TRADE_DATE
+    rows = series["rows"]
+    assert [row["trade_date"] for row in rows] == series["window"]
+    assert rows[0]["amount_chg_pct"] is None
+    last, prev = rows[-1], rows[-2]
+    expected = round(
+        (last["amount_total"] / prev["amount_total"] - 1) * 100, 4
+    )
+    assert last["amount_chg_pct"] == pytest.approx(expected, abs=1e-4)
+    assert sum(
+        last[key] for key in ("up", "down", "flat", "no_change")
+    ) == last["total_rows"]
+    render = (out_dir / "render.md").read_text(encoding="utf-8")
+    assert "多日广度与成交额（主口径）" in render
+
+
+def test_market_daily_series_missing_day_not_interpolated(
+    monkeypatch, capsys, tmp_path
+):
+    """某交易日汇总缺失：不插值、不前向填充，相邻环比置 null。"""
+    monkeypatch.setenv("FAKE_MCP_MARKET_SUMMARY_ZERO_DAYS", "20261216")
+    rc, _, out_dir = _run(capsys, tmp_path)
+    assert rc == 0
+    rows = {
+        row["trade_date"]: row
+        for row in _summary(out_dir)["market_daily_series"]["rows"]
+    }
+    zero = rows["20261216"]
+    assert zero["equal_weight_return_pct"] is None
+    assert zero["amount_total"] == 0.0
+    assert zero["amount_chg_pct"] is None
+    assert rows[TRADE_DATE]["amount_chg_pct"] is None
+
+
 def test_clv_formula_high_equals_low_and_runner_wiring(capsys, tmp_path):
     """CLV=(close−low)/(high−low)；high==low → null 标「一字」，不写 0/1。"""
     assert review_runner._clv_values(10.0, 12.0, 8.0) == (0.5, None)

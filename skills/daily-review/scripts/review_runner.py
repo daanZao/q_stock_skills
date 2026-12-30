@@ -573,6 +573,7 @@ class ReviewRunner:
         # #433 本地消费：query_amount_rank 提供的当日/历史全市场日线聚合
         self.market_daily_by_date: dict[str, dict] = {}
         self.market_daily_missing_days: list[str] = []
+        self.market_daily_series: dict = {}
         self.snapshot_cross: dict | None = None
         self.daily_market_block: dict = {}
         self.drawdown_indicators: dict = {}
@@ -3125,6 +3126,69 @@ class ReviewRunner:
             )
         block["snapshot_cross"] = self.snapshot_cross
         self.daily_market_block = block
+        self.market_daily_series = self._build_market_daily_series(window, day)
+
+    def _build_market_daily_series(self, window: list[str], day: str) -> dict:
+        """导出多日广度/等权/成交额序列（零新增 MCP 请求）。
+
+        数据来自 30 日 amount_rank 同批缓存的 market_summary 与当日汇总；
+        缺失交易日不进 rows，逐日列入 missing_dates，不插值、不补 0。
+        """
+        ordered = sorted(set(window) | {day})
+        rows: list[dict] = []
+        missing_dates: list[str] = []
+        prev_present: dict | None = None
+        for item_day in ordered:
+            summary = self.market_daily_by_date.get(item_day)
+            if not isinstance(summary, dict):
+                missing_dates.append(item_day)
+                prev_present = None
+                continue
+            prev_amount = (
+                prev_present.get("amount_total") if prev_present else None
+            )
+            current_amount = summary.get("amount_total")
+            chg_pct = None
+            try:
+                if (
+                    prev_amount is not None
+                    and current_amount is not None
+                    and float(prev_amount) > 0
+                    and float(current_amount) > 0
+                ):
+                    chg_pct = round(
+                        (float(current_amount) / float(prev_amount) - 1) * 100, 4
+                    )
+            except (TypeError, ValueError):
+                chg_pct = None
+            row = {
+                "trade_date": item_day,
+                "total_rows": summary.get("total_rows"),
+                "up": summary.get("up"),
+                "down": summary.get("down"),
+                "flat": summary.get("flat"),
+                "no_change": summary.get("no_change"),
+                "equal_weight_return_pct": summary.get("equal_weight_return_pct"),
+                "amount_total": current_amount,
+                "amount_chg_pct": chg_pct,
+            }
+            rows.append(row)
+            prev_present = summary
+        return {
+            "basis": (
+                "stock_daily_qfq 全市场（排除北交所）market_summary，"
+                "30 日 amount_rank 同批缓存 + 当日汇总，零新增 MCP 请求"
+            ),
+            "excludes_bse": True,
+            "amount_unit": "万元",
+            "window": ordered,
+            "rows": rows,
+            "missing_dates": missing_dates,
+            "note": (
+                "缺失交易日不进 rows、不插值、不补 0；amount_chg_pct 仅在前一"
+                "窗口交易日有有效汇总时计算，否则 null"
+            ),
+        }
 
     def _drawdown_indicators(self) -> None:
         """断档三指标（ADR 0035 §2）：连续下跌天数、两日累计跌幅、成交额相对常态。"""
@@ -4310,6 +4374,7 @@ class ReviewRunner:
             ],
             "snapshot": snapshot_block,
             "market_daily": self.daily_market_block,
+            "market_daily_series": self.market_daily_series,
             "drawdown_indicators": self.drawdown_indicators,
             "board_crash_probe": self.board_crash_probe,
             "indices": [
@@ -6159,6 +6224,21 @@ def render_markdown(summary: dict) -> str:
             lines.append(
                 f"- 交叉披露（market_snapshot 快照口径）：缺失（{cross.get('note') or '仅记 data_gaps'}）"
             )
+        series = (summary.get("market_daily_series") or {}).get("rows") or []
+        if series:
+            lines.append("")
+            lines.append("### 多日广度与成交额（主口径）")
+            lines.append("")
+            lines.append("| 交易日 | 上涨 | 下跌 | 平盘 | 等权收益% | 成交额(万元) | 环比% |")
+            lines.append("|---|---|---|---|---|---|---|")
+            for row in series[-6:]:
+                lines.append(
+                    f"| {row.get('trade_date')} | {row.get('up', '—')} "
+                    f"| {row.get('down', '—')} | {row.get('flat', '—')} "
+                    f"| {_fmt(_as_float(row.get('equal_weight_return_pct')))} "
+                    f"| {_fmt(_as_float(row.get('amount_total')))} "
+                    f"| {_fmt(_as_float(row.get('amount_chg_pct')))} |"
+                )
         dd = summary.get("drawdown_indicators") or {}
         lines.append("")
         lines.append("### 断档指标")
