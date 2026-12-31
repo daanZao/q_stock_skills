@@ -669,7 +669,7 @@ class FakeSwBoardsAdapter:
             r["board_name"] = board["board_name"]
         return rows
 
-    def fetch_sw_board_analysis(self, start, end):
+    def fetch_sw_board_analysis(self, start, end, **kwargs):
         self._check("analysis")
         if self._analysis is not None:
             return [dict(r) for r in self._analysis]
