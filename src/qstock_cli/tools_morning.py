@@ -12,6 +12,7 @@
 """
 
 import logging
+import math
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Sequence
 
@@ -414,11 +415,14 @@ def fetch_sw_board_valuation_range(
     retry_backoff_s = (
         RANGE_RETRY_BACKOFF_S if retry_backoff_s is None else tuple(retry_backoff_s)
     )
-    if request_interval_s < MIN_RANGE_REQUEST_INTERVAL_S:
+    if (
+        not math.isfinite(request_interval_s)
+        or request_interval_s < MIN_RANGE_REQUEST_INTERVAL_S
+    ):
         return _error(
             tool,
             params,
-            f"区间回补请求间隔不得低于 {MIN_RANGE_REQUEST_INTERVAL_S}s"
+            f"区间回补请求间隔须为 ≥{MIN_RANGE_REQUEST_INTERVAL_S}s 的有限数"
             f"（收到 {request_interval_s}）",
         )
     if page_size < 1 or max_pages < 1:

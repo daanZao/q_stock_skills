@@ -126,11 +126,13 @@ def test_range_backfill_single_window_failure_continues_and_reports(pg_test):
 
 
 def test_range_backfill_rejects_interval_below_floor(pg_test):
-    result = fetch_sw_board_valuation_range(
-        "20240101", "20240131", sw_adapters=[_WindowFake()], request_interval_s=1.0
-    )
-    assert result["status"] == "error"
-    assert "1.5" in result["error"]
+    for bad in (1.0, float("nan"), float("inf")):
+        result = fetch_sw_board_valuation_range(
+            "20240101", "20240131",
+            sw_adapters=[_WindowFake()], request_interval_s=bad,
+        )
+        assert result["status"] == "error", bad
+        assert "1.5" in result["error"]
 
 
 def test_range_backfill_rejects_non_positive_paging(pg_test):
@@ -161,9 +163,14 @@ def test_range_backfill_stops_after_three_consecutive_failed_windows(pg_test):
 def test_cli_sw_boards_valuation_range_dispatch_and_validations(
     pg_test, capsys, monkeypatch
 ):
+    created_kwargs = []
+
+    def _make_adapter(**kwargs):
+        created_kwargs.append(kwargs)
+        return _WindowFake(fail_starts={"20240401"})
+
     monkeypatch.setattr(
-        "qstock_cli.adapters.sw_adapter.SwSResearchAdapter",
-        lambda **kwargs: _WindowFake(fail_starts={"20240401"}),
+        "qstock_cli.adapters.sw_adapter.SwSResearchAdapter", _make_adapter
     )
     rc = scheduler.main(
         [
@@ -176,6 +183,19 @@ def test_cli_sw_boards_valuation_range_dispatch_and_validations(
     assert rc == 1
     assert out["job"] == "sw-boards" and out["mode"] == "valuation_range"
     assert out["status"] == "error" and out["windows_failed"] == 1
+    assert created_kwargs[-1] == {"request_interval_s": 2.0}
+
+    rc = scheduler.main(
+        [
+            "sw-boards", "--valuation",
+            "--start", "20240101", "--end", "20240630",
+            "--interval", "3.0",
+        ],
+        adapters=[],
+    )
+    capsys.readouterr()
+    assert rc == 1
+    assert created_kwargs[-1] == {"request_interval_s": 3.0}
 
     bad_cases = [
         ["sw-boards", "--start", "20240101", "--end", "20240630"],
@@ -184,6 +204,10 @@ def test_cli_sw_boards_valuation_range_dispatch_and_validations(
          "--end", "20240630", "--interval", "1.0"],
         ["sw-boards", "--valuation", "--start", "20240101",
          "--end", "20240630", "--page-size", "0"],
+        ["sw-boards", "--valuation", "--start", "20240101",
+         "--end", "20240630", "--interval", "nan"],
+        ["sw-boards", "--valuation", "--start", "20240101",
+         "--end", "20240630", "--interval", "inf"],
         ["sw-boards", "--valuation", "--date", "20240102",
          "--start", "20240101", "--end", "20240630"],
     ]

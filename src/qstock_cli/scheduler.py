@@ -203,6 +203,7 @@ section/part 失败或输入非法（失败明细在 stdout JSON）；2 = 参数
 
 import argparse
 import logging
+import math
 import sys
 from contextvars import ContextVar
 from datetime import datetime, timezone
@@ -869,9 +870,12 @@ def cmd_sw_boards(
                 _emit({"status": "error", "job": tool,
                        "error": "--start 与 --end 需成对提供"})
                 return 2
-            if interval < MIN_RANGE_REQUEST_INTERVAL_S:
+            if (
+                not math.isfinite(interval)
+                or interval < MIN_RANGE_REQUEST_INTERVAL_S
+            ):
                 _emit({"status": "error", "job": tool,
-                       "error": f"--interval 不得低于 {MIN_RANGE_REQUEST_INTERVAL_S} 秒"})
+                       "error": f"--interval 须为不小于 {MIN_RANGE_REQUEST_INTERVAL_S} 秒的有限数"})
                 return 2
             if page_size < 1 or max_pages < 1:
                 _emit({"status": "error", "job": tool,
