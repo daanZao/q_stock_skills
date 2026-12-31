@@ -72,6 +72,10 @@
 - 上游不提供的字段保持 `NULL`。停牌、无事件、非交易日、未发布、未采集和采集失败是不同语义。
 - 业务键 upsert 只保证同键不重复，不保证整日集合完整，也不保证消失行被清理。
 
+### 2.4 外部只读消费契约（#498/#500）
+
+外部消费方（Vibe-Trading）经独立只读角色 `vibe_qstock_ro` 直读 `qstock_prod` 白名单表（14 张：日线/周线、60 分钟、指数与板块、主数据/台账；财务三表、新闻结论与非目标表不授）。授权脚本 `scripts/vibe_qstock_ro.sql` 仅由管理员手动执行、不在 `ensure_schema` 重放范围；执行手册、白名单、代码/日期格式、`amount` 万元与 `volume` 股单位、停牌双形态、qfq 重锚与分钟 qfq 因子滞后注意事项、新鲜度判定见 **[外部只读消费契约](vibe-qstock-read-contract.md)**。
+
 ## 3. 全表速查
 
 | 表 | 分类 | 日期轴 | 获取方式 | 一致性验证 |
@@ -643,4 +647,4 @@
 - [业务库只读核验](https://github.com/daanZao/q_stock_skills/blob/research/database-live-schema-20261118/docs/research/2026-11-18-database-live-schema.md)（issue #191）。
 - 分类决策：issue #192；词汇同步到根 `CONTEXT.md`。
 - 决策原因：ADR 0003（结论）、0006/0008（单位）、0007（错误语义）、0012（涨停与强势股）、0014–0017（龙虎榜）、0019（baostock 租约）、[0020](adr/0020-sw-boards-published-and-selfcalc.md)（申万官网发布、自算与 source 层级）、[0021](adr/0021-raw-qfq-event-reanchor.md)（对外 qfq、数据来源与前向事件）、[0024](adr/0024-zt-pool-fuyao-official-rest-and-unadjusted-price.md)/[0025](adr/0025-hot-pool-snapshot-at-collection-time.md)（zt_pool 换源 fuyao、hot_pool 热榜快照）、[0026](adr/0026-fuyao-source-grades-and-explicit-fallback-switch.md)（fuyao 分级结论与 B 级灾备显式开关）、[0030](adr/0030-minute-weekly-frequency-adjustment-split.md)（多频率 K 线：60 分钟上游 qfq 初始化与周线全本地自算）、[0037](adr/0037-mx-narrow-pool-normalized-storage.md)（妙想窄池一致预期/资金流规格化落库）——`auction_snapshot`（#328）沿用 0025 同族的「时点快照不可回补」语义与 0006/0008 单位规约，未另立新 ADR。ADR 0018 只作被取代决策的历史证据。
-- 操作手册：`docs/daily-source-cli.md`、`docs/qfq-cli-design.md`、`docs/minute-weekly-qfq-cli.md`、`docs/index-source-cli.md`、`docs/sw-boards-cli.md`、`docs/lhb-source-cli.md`、`docs/financial-statements-cli.md`、`docs/auction-snapshot-cli.md`、`docs/mx-forecast-flow-cli.md`。
+- 操作手册：`docs/daily-source-cli.md`、`docs/qfq-cli-design.md`、`docs/minute-weekly-qfq-cli.md`、`docs/index-source-cli.md`、`docs/sw-boards-cli.md`、`docs/lhb-source-cli.md`、`docs/financial-statements-cli.md`、`docs/auction-snapshot-cli.md`、`docs/mx-forecast-flow-cli.md`、[外部只读角色与读契约](vibe-qstock-read-contract.md)（`docs/vibe-qstock-read-contract.md`）。

@@ -1,0 +1,107 @@
+# 外部只读角色与读契约（Vibe-Trading，Spec #498 / 任务 #500）
+
+面向外部消费方（Vibe-Trading 回测 loader 与数据同步层）的 `qstock_prod` 只读接入工件与契约。角色只读、最小权限；SQL 工件不在 `src/qstock_cli/sql/` 下，`ensure_schema` 不会重放，仅由具备创建角色权限的管理员/超户手动执行。
+
+## 1. 工件与边界
+
+- `scripts/vibe_qstock_ro.sql`：幂等创建/规范化角色 `vibe_qstock_ro`，仅授予白名单 `public` 表的 `SELECT`（不授予 `ALL TABLES` 或写/DDL 权限）；对不存在的白名单表通过 `to_regclass` 守卫跳过并 `NOTICE`；不修改 PUBLIC 共享 ACL、默认权限或非 `public` schema（`vibe` schema 视图由 Vibe 侧自行授权）。
+- `scripts/vibe_qstock_ro_rollback.sql`：撤销 `vibe_qstock_ro` 在 `public` 的显式权限并设为 `NOLOGIN`；不执行 `DROP OWNED`/`DROP ROLE`，不改密码。
+- 固定角色属性：`LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT`。
+- 脚本不含明文密码。密码由操作者通过 `psql` 的 `\password vibe_qstock_ro` 或外部密钥管理注入；不写入仓库、脚本或 shell 历史。连接串形态 `postgresql://vibe_qstock_ro@host:5432/qstock_prod`，密码经 `~/.pgpass`/PG service/环境注入。
+- 目标库 guard：执行前须设置会话参数 `qstock.expected_database=<目标库名>`；未设置或与 `current_database()` 不符即整事务回滚。
+- 不做安全边界假设：不依赖 `default_transaction_read_only` 会话参数；写与 DDL 由 PostgreSQL ACL 拒绝（SQLSTATE `42501`），即使会话显式 `SET default_transaction_read_only = off` 仍拒绝。
+
+### 执行手册
+
+预检（只读）：
+
+```bash
+export ADMIN_DSN='postgresql://<admin>@localhost:5432/qstock_prod'
+export EXPECTED_DB='qstock_prod'
+psql "$ADMIN_DSN" --set=ON_ERROR_STOP=1 -c \
+  "SELECT current_database(), current_user, current_setting('is_superuser');"
+```
+
+授权（幂等，可重复执行）：
+
+```bash
+PGOPTIONS="-c qstock.expected_database=$EXPECTED_DB" \
+  psql "$ADMIN_DSN" --set=ON_ERROR_STOP=1 -f scripts/vibe_qstock_ro.sql
+```
+
+设置密码（不落盘）：
+
+```bash
+psql "$ADMIN_DSN"
+\password vibe_qstock_ro
+```
+
+非超户只读核验（不执行写探测）：
+
+```bash
+psql "postgresql://vibe_qstock_ro@localhost:5432/qstock_prod" --set=ON_ERROR_STOP=1 -c \
+  "BEGIN READ ONLY; SELECT current_user; SELECT count(*) FROM public.stock_daily_qfq; COMMIT;"
+```
+
+回滚（幂等）：
+
+```bash
+PGOPTIONS="-c qstock.expected_database=$EXPECTED_DB" \
+  psql "$ADMIN_DSN" --set=ON_ERROR_STOP=1 -f scripts/vibe_qstock_ro_rollback.sql
+```
+
+隔离库 ACL 自动化验收（临时非生产库，随机库名，不触碰 `qstock_prod`）：
+
+```bash
+pytest -q tests/integration/test_vibe_qstock_ro.py -rs
+```
+
+## 2. 授权范围
+
+`public` schema `USAGE` + 数据库 `CONNECT`，以及下列 **14 张白名单表**的 `SELECT`（表不存在则跳过）：
+
+| 分组 | 表 |
+| --- | --- |
+| 日线/周线 | `stock_daily_qfq`、`stock_daily_raw`、`stock_weekly_qfq` |
+| 60 分钟 | `stock_minute60_raw`、`stock_minute60_qfq` |
+| 指数与板块 | `index_daily`、`index_minute60`、`market_boards`、`sw_board_valuation` |
+| 主数据与运行状态 | `stock_list`、`sw_industry_class`、`sw_industry_meta`、`collection_log`、`qfq_backfill_commit` |
+
+明确不授：财务三表（`income_statement`/`balance_sheet`/`cash_flow_statement`）、`news_items`/`conclusions`、龙虎榜/资金流/涨停池/热榜/公告等非目标表，以及 `public` 下任何未列名的表；新迁移表默认不自动授权，需显式加入白名单后重跑脚本。
+
+允许只读消费 Vibe 在 `vibe` schema 下自建的零复制视图：该 schema 的 `USAGE` 与视图 `SELECT` 由 Vibe 侧迁移脚本自行授予，本角色脚本不越界处理。
+
+## 3. 外部读契约
+
+### 3.1 代码与日期格式
+
+- `stock_code` 在行情/行业类表为 **6 位裸码**（如 `'600519'`），`stock_list` 也是 6 位裸码；带交易所后缀的 `thscode`（如 `'600519.SH'`）只出现在财务三表等特定表，不要混用。
+- `trade_date` 为 **`'YYYYMMDD'` 文本**（如 `'20261230'`），不是 ISO `date`；按日过滤/索引下推必须传 `'YYYYMMDD'` 字符串。
+
+### 3.2 单位与类型
+
+- `amount` 统一为**万元**；`volume` 统一为**股**。前复权表的 `volume` 仍是未复权股数，不随价格复权放大或缩小。
+- `open`/`high`/`low`/`close`/`preclose` 在前复权表为 `numeric`，外部客户端需显式转 `float`。
+- 上游不提供的字段为 `NULL`，不等同于 0。
+
+### 3.3 停牌与零价 bar
+
+- 日线停牌有两种形态：`tradestatus=0` 且可能 `volume` 为空或 0（`open=high=low=close=preclose`），或长期停牌后段**直接没有日线行**。
+- 60 分钟停牌占位行可能出现 4 根 `volume=0, close=0` 的零价 bar，读取时需过滤零价占位 bar，不要当作跌破或真实成交。
+
+### 3.4 前复权（qfq）与分钟 qfq 因子滞后
+
+- `qfq_anchor_date` 可变：每次除权事件前复权历史会整体重锚。外部回测应避免把不同时点抓取的 qfq 片段跨时点持久化混拼。
+- 上游 `stock_minute60_qfq` 存在局部股票复权因子滞后实测（与同日日线口径偏差超过 0.5% 的票日约 772 个，样本见 Vibe-Trading 研究文档与 #498）。**推荐优先读取 `stock_minute60_raw`**，按同日 `stock_daily_qfq.close / raw 15:00 close` 换算，或至少过滤零价停牌占位 bar。
+
+### 3.5 新鲜度与批次时点
+
+- 分钟线当日上游约 20:00 到齐，`close` 批计划 20:30 执行（见 #496）。
+- 本机未启用调度时，新鲜度以 `collection_log` 与日线最大 `trade_date` 为准。
+- `qfq_backfill_commit` 仅在回填任务时更新，**不能**当作每日新鲜度水位。
+
+### 3.6 与非目标边界
+
+- 不改变 QS MCP 工具集、`MCP_PG_DSN` 行为或 `qstock_mcp` 角色。
+- 不修改 `public` 行情表 DDL 与 `ensure_schema` 机制；不创建/维护 `vibe` schema 的物理补表与视图。
+- 不修复 `stock_minute60_qfq` 上游抓取逻辑，不改 #496/#390 排期。
