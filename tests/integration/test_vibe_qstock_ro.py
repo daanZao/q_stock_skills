@@ -517,6 +517,72 @@ def test_apply_rejects_public_exposure_and_default_acl(isolated_db) -> None:
     _assert_role_absent()
 
 
+def test_apply_rejects_public_schema_db_and_sequence_exposure(isolated_db) -> None:
+    admin = isolated_db.admin_dsn
+    _admin_execute(admin, "GRANT CREATE ON SCHEMA public TO PUBLIC")
+    with pytest.raises(psycopg2.Error, match="public schema 具有 CREATE"):
+        _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+    _assert_role_absent()
+    _admin_execute(admin, "REVOKE CREATE ON SCHEMA public FROM PUBLIC")
+
+    _admin_execute(
+        admin, f"GRANT CREATE ON DATABASE {isolated_db.dbname} TO PUBLIC"
+    )
+    with pytest.raises(psycopg2.Error, match="数据库 CREATE"):
+        _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+    _assert_role_absent()
+    _admin_execute(
+        admin, f"REVOKE CREATE ON DATABASE {isolated_db.dbname} FROM PUBLIC"
+    )
+
+    _admin_execute(
+        admin, "GRANT USAGE ON SEQUENCE public.news_items_id_seq TO PUBLIC"
+    )
+    with pytest.raises(psycopg2.Error, match="序列权限"):
+        _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+    _assert_role_absent()
+    _admin_execute(
+        admin, "REVOKE USAGE ON SEQUENCE public.news_items_id_seq FROM PUBLIC"
+    )
+
+
+def test_apply_rejects_default_acl_for_existing_role(isolated_db) -> None:
+    _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+    admin = isolated_db.admin_dsn
+    _admin_execute(
+        admin,
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA public"
+        " GRANT SELECT ON TABLES TO vibe_qstock_ro",
+    )
+    try:
+        with pytest.raises(psycopg2.Error, match="默认权限"):
+            _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+        maint = psycopg2.connect(MAINT_DSN, connect_timeout=2)
+        try:
+            assert _role_snapshot(maint) is not None
+        finally:
+            maint.close()
+    finally:
+        _admin_execute(
+            admin,
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA public"
+            " REVOKE SELECT ON TABLES FROM vibe_qstock_ro",
+        )
+
+
+def test_apply_rejects_role_ownership(isolated_db) -> None:
+    _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+    admin = isolated_db.admin_dsn
+    try:
+        _admin_execute(
+            admin, "CREATE SCHEMA vibe_owned_probe AUTHORIZATION vibe_qstock_ro"
+        )
+        with pytest.raises(psycopg2.Error, match="拥有对象"):
+            _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+    finally:
+        _admin_execute(admin, "DROP SCHEMA IF EXISTS vibe_owned_probe CASCADE")
+
+
 def test_apply_requires_expected_database_guard(isolated_db) -> None:
     for script in (APPLY_SQL, ROLLBACK_SQL):
         with pytest.raises(psycopg2.Error, match="qstock.expected_database"):

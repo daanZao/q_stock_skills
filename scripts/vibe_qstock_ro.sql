@@ -4,12 +4,32 @@
 -- 幂等；不修改 PUBLIC 共享 ACL 或默认权限；不触碰非 public schema（vibe 视图由 Vibe 侧自行授权）。
 BEGIN;
 
+CREATE TEMP TABLE vibe_qstock_ro_whitelist (
+    table_name text PRIMARY KEY
+) ON COMMIT DROP;
+INSERT INTO vibe_qstock_ro_whitelist (table_name) VALUES
+    ('stock_daily_qfq'),
+    ('stock_daily_raw'),
+    ('stock_weekly_qfq'),
+    ('stock_minute60_raw'),
+    ('stock_minute60_qfq'),
+    ('index_daily'),
+    ('index_minute60'),
+    ('market_boards'),
+    ('sw_board_valuation'),
+    ('stock_list'),
+    ('sw_industry_class'),
+    ('sw_industry_meta'),
+    ('collection_log'),
+    ('qfq_backfill_commit');
+
 DO $$
 DECLARE
     expected_database text := current_setting('qstock.expected_database', true);
     target_role text := 'vibe_qstock_ro';
     target_oid oid;
     memberships text;
+    owned_objects text;
     default_acl_exposure text;
     rec record;
 BEGIN
@@ -32,6 +52,25 @@ BEGIN
             RAISE EXCEPTION
                 '目标角色 % 存在角色成员关系（%），须先由管理员撤销后再执行',
                 target_role, memberships;
+        END IF;
+
+        SELECT string_agg(item, ', ' ORDER BY item) INTO owned_objects
+        FROM (
+            SELECT format(
+                '%s:%s:%s:%s',
+                d.dbid, d.classid::regclass, d.objid, d.objsubid
+            ) AS item
+            FROM pg_shdepend d
+            WHERE d.refclassid = 'pg_authid'::regclass
+              AND d.refobjid = target_oid
+              AND d.deptype = 'o'
+            ORDER BY d.dbid, d.classid::regclass::text, d.objid, d.objsubid
+            LIMIT 20
+        ) owned;
+        IF owned_objects IS NOT NULL THEN
+            RAISE EXCEPTION
+                '目标角色 % 拥有对象（%），须先转移所有权后再执行',
+                target_role, owned_objects;
         END IF;
     END IF;
 
@@ -112,25 +151,9 @@ END $$;
 DO $$
 DECLARE
     target_role text := 'vibe_qstock_ro';
-    whitelist text[] := ARRAY[
-        'stock_daily_qfq',
-        'stock_daily_raw',
-        'stock_weekly_qfq',
-        'stock_minute60_raw',
-        'stock_minute60_qfq',
-        'index_daily',
-        'index_minute60',
-        'market_boards',
-        'sw_board_valuation',
-        'stock_list',
-        'sw_industry_class',
-        'sw_industry_meta',
-        'collection_log',
-        'qfq_backfill_commit'
-    ];
     t text;
 BEGIN
-    FOREACH t IN ARRAY whitelist LOOP
+    FOR t IN SELECT table_name FROM vibe_qstock_ro_whitelist ORDER BY table_name LOOP
         IF to_regclass(format('public.%I', t)) IS NULL THEN
             RAISE NOTICE '跳过不存在的白名单表 public.%', t;
         ELSE
@@ -145,24 +168,10 @@ END $$;
 DO $$
 DECLARE
     target_role text := 'vibe_qstock_ro';
-    whitelist text[] := ARRAY[
-        'stock_daily_qfq',
-        'stock_daily_raw',
-        'stock_weekly_qfq',
-        'stock_minute60_raw',
-        'stock_minute60_qfq',
-        'index_daily',
-        'index_minute60',
-        'market_boards',
-        'sw_board_valuation',
-        'stock_list',
-        'sw_industry_class',
-        'sw_industry_meta',
-        'collection_log',
-        'qfq_backfill_commit'
-    ];
+    whitelist text[];
     exposure text;
 BEGIN
+    SELECT array_agg(table_name) INTO whitelist FROM vibe_qstock_ro_whitelist;
     IF has_schema_privilege(target_role, 'public', 'CREATE') THEN
         RAISE EXCEPTION 'vibe_qstock_ro 对 public schema 具有 CREATE 权限，拒绝执行；PUBLIC ACL 需由管理员单独处理';
     END IF;
