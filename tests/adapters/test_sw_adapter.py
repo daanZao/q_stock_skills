@@ -170,3 +170,237 @@ def test_fetch_sw_board_trend_rows_keeps_unparseable_bargaindate(monkeypatch):
     hist = adapter.fetch_sw_board_history(board, "19990101", "20991231")
     assert all(r["trade_date"] is not None for r in hist)
     assert len(hist) == len(records)
+
+
+# ---------------------------------------------------------------- 分页参数化与区间回补（issue #501）
+
+class _FakeResponse:
+    def __init__(self, body: bytes):
+        self._body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self) -> bytes:
+        return self._body
+
+
+def test_paged_results_custom_page_size_multi_page_and_early_stop(monkeypatch):
+    """单季 >2000 行多页拼接完整；达到 count 即停止，不再拉空页。"""
+    adapter = SwSResearchAdapter(request_interval_s=0)
+    seen = []
+    records = [{"i": i} for i in range(4500)]
+
+    def fake_get_json(url, params, context, **kwargs):
+        seen.append((params["page"], params["page_size"]))
+        start = (params["page"] - 1) * params["page_size"]
+        return {
+            "code": "200",
+            "data": {
+                "count": len(records),
+                "results": records[start : start + params["page_size"]],
+            },
+        }
+
+    monkeypatch.setattr(adapter, "_get_json", fake_get_json)
+    results = adapter._get_paged_results(
+        "u", {}, "ctx", page_size=2000, max_pages=50
+    )
+    assert len(results) == 4500
+    assert seen == [(1, 2000), (2, 2000), (3, 2000)]
+
+
+def test_paged_results_stops_at_count_without_extra_page(monkeypatch):
+    adapter = SwSResearchAdapter(request_interval_s=0)
+    seen = []
+
+    def fake_get_json(url, params, context, **kwargs):
+        seen.append(params["page"])
+        return {"code": "200", "data": {"count": 2, "results": [{"a": 1}, {"a": 2}]}}
+
+    monkeypatch.setattr(adapter, "_get_json", fake_get_json)
+    results = adapter._get_paged_results(
+        "u", {}, "ctx", page_size=2000, max_pages=50
+    )
+    assert len(results) == 2
+    assert seen == [1]
+
+
+def test_paged_results_max_pages_custom_guard(monkeypatch):
+    adapter = SwSResearchAdapter(request_interval_s=0)
+    seen = []
+
+    def fake_get_json(url, params, context, **kwargs):
+        seen.append(params["page"])
+        return {"code": "200", "data": {"count": 999999, "results": [{"a": 1}]}}
+
+    monkeypatch.setattr(adapter, "_get_json", fake_get_json)
+    adapter._get_paged_results("u", {}, "ctx", page_size=7, max_pages=2)
+    assert seen == [1, 2]
+
+
+def test_analysis_default_paging_keeps_legacy_guard(monkeypatch):
+    """不传新区间参数：单日估值请求仍用 page_size=50、max_pages=20 原护栏。"""
+    adapter = SwSResearchAdapter(request_interval_s=0)
+    calls = []
+
+    def fake_get_json(url, params, context, **kwargs):
+        calls.append(dict(params))
+        return {"code": "200", "data": {"count": 999999, "results": [{"x": 1}]}}
+
+    monkeypatch.setattr(adapter, "_get_json", fake_get_json)
+    adapter.fetch_sw_board_analysis("20261023", "20261023")
+    # 双级 × 20 页护栏，page_size 固定 50
+    assert len(calls) == 40
+    assert all(c["page_size"] == 50 for c in calls)
+    assert {c["index_type"] for c in calls} == {"一级行业", "二级行业"}
+    for lvl in ("一级行业", "二级行业"):
+        assert [c["page"] for c in calls if c["index_type"] == lvl] == list(range(1, 21))
+    assert all(c["start_date"] == "2026-10-23" and c["end_date"] == "2026-10-23" for c in calls)
+    assert all(c["type"] == "DAY" and c["swindexcode"] == "all" for c in calls)
+
+
+def test_get_json_retries_timeout_with_exponential_backoff(monkeypatch):
+    from qstock_cli.adapters import sw_adapter as mod
+
+    adapter = SwSResearchAdapter(request_interval_s=0)
+    sleeps = []
+    attempts = {"n": 0}
+    payload = {"code": "200", "data": {"count": 0, "results": []}}
+
+    def fake_urlopen(req, timeout, context):
+        attempts["n"] += 1
+        if attempts["n"] <= 2:
+            raise TimeoutError("timed out")
+        return _FakeResponse(json.dumps(payload).encode())
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(mod, "sleep", sleeps.append)
+    out = adapter._get_json("https://example.test/x", {}, "ctx", retry_backoff_s=(5.0, 15.0))
+    assert out == payload
+    assert attempts["n"] == 3
+    assert sleeps == [5.0, 15.0]
+
+
+def test_get_json_retries_http_5xx(monkeypatch):
+    import urllib.error
+
+    from qstock_cli.adapters import sw_adapter as mod
+
+    adapter = SwSResearchAdapter(request_interval_s=0)
+    sleeps = []
+    attempts = {"n": 0}
+    payload = {"code": "200", "data": {"count": 0, "results": []}}
+
+    def fake_urlopen(req, timeout, context):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise urllib.error.HTTPError("u", 503, "busy", {}, None)
+        return _FakeResponse(json.dumps(payload).encode())
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(mod, "sleep", sleeps.append)
+    out = adapter._get_json("https://example.test/x", {}, "ctx", retry_backoff_s=(5.0, 15.0, 45.0))
+    assert out == payload
+    assert attempts["n"] == 2
+    assert sleeps == [5.0]
+
+
+def test_get_json_retry_exhausted_raises_after_max_attempts(monkeypatch):
+    from qstock_cli.adapters import sw_adapter as mod
+
+    adapter = SwSResearchAdapter(request_interval_s=0)
+    sleeps = []
+
+    def fake_urlopen(req, timeout, context):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(mod, "sleep", sleeps.append)
+    with pytest.raises(FetchError):
+        adapter._get_json("https://example.test/x", {}, "ctx", retry_backoff_s=(5.0, 15.0, 45.0))
+    assert sleeps == [5.0, 15.0, 45.0]
+
+
+def test_get_json_does_not_retry_4xx_or_business_error(monkeypatch):
+    import urllib.error
+
+    from qstock_cli.adapters import sw_adapter as mod
+
+    adapter = SwSResearchAdapter(request_interval_s=0)
+    sleeps = []
+    monkeypatch.setattr(mod, "sleep", sleeps.append)
+
+    def fake_4xx(req, timeout, context):
+        raise urllib.error.HTTPError("u", 400, "bad", {}, None)
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", fake_4xx)
+    with pytest.raises(FetchError):
+        adapter._get_json("https://example.test/x", {}, "ctx", retry_backoff_s=(5.0, 15.0))
+    assert sleeps == []
+
+    attempts = {"n": 0}
+
+    def fake_biz(req, timeout, context):
+        attempts["n"] += 1
+        return _FakeResponse(json.dumps({"code": "500", "message": "x", "data": {}}).encode())
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", fake_biz)
+    with pytest.raises(FetchError):
+        adapter._get_json("https://example.test/x", {}, "ctx", retry_backoff_s=(5.0, 15.0))
+    assert attempts["n"] == 1
+    assert sleeps == []
+
+
+def test_range_backfill_default_interval_floor_and_page_size():
+    from qstock_cli.adapters.sw_adapter import (
+        MIN_RANGE_REQUEST_INTERVAL_S,
+        RANGE_MAX_PAGES,
+        RANGE_PAGE_SIZE,
+        RANGE_REQUEST_INTERVAL_S,
+    )
+
+    assert RANGE_PAGE_SIZE == 2000
+    assert RANGE_MAX_PAGES >= 4
+    assert RANGE_REQUEST_INTERVAL_S >= 1.5 and MIN_RANGE_REQUEST_INTERVAL_S == 1.5
+
+
+def test_paged_results_require_complete_rejects_truncation(monkeypatch):
+    adapter = SwSResearchAdapter(request_interval_s=0)
+
+    def fake_get_json(url, params, context, **kwargs):
+        start = (params["page"] - 1) * params["page_size"]
+        return {
+            "code": "200",
+            "data": {"count": 4500, "results": [{"i": i} for i in range(start, min(start + params["page_size"], 4500))]},
+        }
+
+    monkeypatch.setattr(adapter, "_get_json", fake_get_json)
+    # 默认不严格要求完整性（兼容单日原行为）：只拿到护栏内两页
+    partial = adapter._get_paged_results("u", {}, "ctx", page_size=2000, max_pages=2)
+    assert len(partial) == 4000
+    # 区间回补严格要求：未拿满 count 抛 FetchError，绝不静默落部分行
+    with pytest.raises(FetchError, match="分页不完整"):
+        adapter._get_paged_results(
+            "u", {}, "ctx", page_size=2000, max_pages=2, require_complete=True
+        )
+
+
+def test_paged_results_require_complete_accepts_exact_count(monkeypatch):
+    adapter = SwSResearchAdapter(request_interval_s=0)
+
+    def fake_get_json(url, params, context, **kwargs):
+        start = (params["page"] - 1) * params["page_size"]
+        return {
+            "code": "200",
+            "data": {"count": 4500, "results": [{"i": i} for i in range(start, min(start + params["page_size"], 4500))]},
+        }
+
+    monkeypatch.setattr(adapter, "_get_json", fake_get_json)
+    rows = adapter._get_paged_results(
+        "u", {}, "ctx", page_size=2000, max_pages=50, require_complete=True
+    )
+    assert len(rows) == 4500
