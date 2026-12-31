@@ -19,6 +19,7 @@ issue #118（spec #111）：boards 行业维度迁移申万官网（swsresearch.
 | 行业名称表种子导入/修正 | `sw-meta`（无参数，内置 CSV 种子按 `industry_code` 幂等 upsert） |
 | 每日估值维度例行入库 | `morning`（申万分析报表 sw_board_valuation part，T+1） |
 | 单日估值维度补写（不碰 raw/qfq） | `sw-boards --valuation --date <日>`（只写 `sw_board_valuation` + 台账；缺省最近已收盘交易日，issue #274） |
+| 历史估值区间回补（季度窗口、大页） | `sw-boards --valuation --start <起> --end <止>`（只写 `sw_board_valuation` + 台账；issue #501） |
 
 ## 前置条件
 
@@ -70,6 +71,15 @@ qstock-scheduler sw-meta
 qstock-scheduler morning --date 20261023
 #    → sw_board_valuation part：申万每日分析报表（换手率/PE/PB/流通市值/
 #      股息率）按 (trade_date, board_code) 幂等落库
+
+# 7. 历史估值区间回补（issue #501）：按自然季度切窗、page_size=2000、
+#    默认 2.0s 间隔、超时/5xx 指数退避 5s/15s/45s 最多 3 次；单窗口失败
+#    不中断整轮，汇总 failures 并以 exit 1 提示重跑
+qstock-scheduler sw-boards --valuation --start 20240101 --end 20241231
+#    → 写入 public.sw_board_valuation（业务键幂等）；
+#      每窗口落一条 collection_log（trade_date=窗口尾日，detail='range_backfill: <起>-<止>'）；
+#      可自定义 --page-size（缺省 2000）、--max-pages（缺省 50）、
+#      --interval（缺省 2.0，不得低于 1.5）；输出含 windows_total/ok/failed 与 failures
 ```
 
 参数与口径说明：
@@ -100,10 +110,15 @@ qstock-scheduler morning --date 20261023
   `morning` 落 `sw_board_valuation` 后按 `(trade_date, board_code)` 互查。
 - `--valuation`：申万每日分析报表（T+1 估值维度）**单日**落 `sw_board_valuation`
   与台账，不碰 raw/qfq（与 `morning` 区分）；`--date` 为目标日、缺省最近已收盘
-  交易日（issue #274）。只能单日——跨日窗口会被适配器
-  `_MAX_PAGES=20 × _PAGE_SIZE=50 = 1000` 行防呆上限截断二级（22 天窗口实测只回
-  1000 行二级），逐日查询每天稳定 31 一级 + 131 二级；未发布日（如当日）上游返空
-  并按 empty 落账、退出码 0；与 `--check` 同用按参数错误 exit 2。
+  交易日（issue #274）。单日模式保持原护栏 `_MAX_PAGES=20 × _PAGE_SIZE=50 = 1000`
+  行不变（跨日会被截断，故不用于跨日）；逐日查询每天稳定 31 一级 + 131 二级；
+  未发布日（如当日）上游返空并按 empty 落账、退出码 0；与 `--check` 同用按参数
+  错误 exit 2。
+- `--valuation --start/--end`：有界日期区间回补（issue #501，spec #499）。按自然
+  季度切窗、`page_size=2000`（服务端无 1,000 行硬上限；按响应 `count` 提前止页）、
+  请求间隔缺省 2.0s（硬下限 1.5s）、超时/HTTP 5xx 指数退避重试（5s/15s/45s）。
+  单窗口最终失败不中断后续窗口，汇总 `failures` 并 exit 1，直接重跑同一区间幂等
+  续补；`--date`、`--check` 与区间参数互斥（exit 2）。
 - 板块 5/10 日涨跌：回补后 market_boards 申万行历史深度取决于上游 trend 当前能力
   （2026-12-18 实测 2014-02-21 起 3,096 条；#223 工件 2026-12-09 曾拿到 1999-12-30
   起全历史），不再受"自落库日起积累"限制（daily-review 按申万口径行计算），但上游

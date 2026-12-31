@@ -12,7 +12,7 @@
 """
 
 import logging
-from datetime import UTC, datetime, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Sequence
 
 from .adapters import (
@@ -350,6 +350,151 @@ def fetch_sw_board_valuation_day(
         "params": params,
         "trade_date": target,
         **part,
+    }
+
+
+def _quarter_windows(start: str, end: str) -> list[tuple[str, str]]:
+    """[start, end]（yyyymmdd）按自然季度切窗；首尾按边界裁剪。"""
+    s = date(int(start[:4]), int(start[4:6]), int(start[6:]))
+    e = date(int(end[:4]), int(end[4:6]), int(end[6:]))
+    windows: list[tuple[str, str]] = []
+    q_start = date(s.year, ((s.month - 1) // 3) * 3 + 1, 1)
+    while q_start <= e:
+        if q_start.month == 10:
+            next_q = date(q_start.year + 1, 1, 1)
+        else:
+            next_q = date(q_start.year, q_start.month + 3, 1)
+        w_start = max(s, q_start)
+        w_end = min(e, next_q - timedelta(days=1))
+        if w_start <= w_end:
+            windows.append((w_start.strftime("%Y%m%d"), w_end.strftime("%Y%m%d")))
+        q_start = next_q
+    return windows
+
+
+def fetch_sw_board_valuation_range(
+    start: str,
+    end: str,
+    *,
+    sw_adapters: Sequence[SwBoardsAdapter] | None = None,
+    page_size: int | None = None,
+    max_pages: int | None = None,
+    request_interval_s: float | None = None,
+    retry_backoff_s: tuple[float, ...] | None = None,
+) -> dict:
+    """申万每日分析报表有界区间回补（issue #501，spec #499）。
+
+    按自然季度切窗、page_size=2000 分页拿全、默认 2s 节流 + 超时/5xx 指数退避；
+    单窗口最终失败记入 failures 并继续后续窗口，返回 status=error 供 CLI exit 1；
+    写库走既有 upsert（业务键幂等），每窗口落一条 collection_log（区间尾日为
+    trade_date，detail 记窗口）。
+    """
+    from .adapters.sw_adapter import (
+        MIN_RANGE_REQUEST_INTERVAL_S,
+        RANGE_MAX_PAGES,
+        RANGE_PAGE_SIZE,
+        RANGE_REQUEST_INTERVAL_S,
+        RANGE_RETRY_BACKOFF_S,
+        SwSResearchAdapter,
+    )
+
+    tool = "fetch_sw_board_valuation_range"
+    params = {"start": start, "end": end}
+    page_size = RANGE_PAGE_SIZE if page_size is None else page_size
+    max_pages = RANGE_MAX_PAGES if max_pages is None else max_pages
+    request_interval_s = (
+        RANGE_REQUEST_INTERVAL_S if request_interval_s is None else request_interval_s
+    )
+    retry_backoff_s = (
+        RANGE_RETRY_BACKOFF_S if retry_backoff_s is None else tuple(retry_backoff_s)
+    )
+    if request_interval_s < MIN_RANGE_REQUEST_INTERVAL_S:
+        return _error(
+            tool,
+            params,
+            f"区间回补请求间隔不得低于 {MIN_RANGE_REQUEST_INTERVAL_S}s"
+            f"（收到 {request_interval_s}）",
+        )
+    try:
+        start_n = normalize_date(start)
+        end_n = normalize_date(end)
+    except ValueError as exc:
+        return _error(tool, params, str(exc))
+    if start_n > end_n:
+        return _error(tool, params, f"start={start_n} 晚于 end={end_n}")
+    windows = _quarter_windows(start_n, end_n)
+    if sw_adapters is None:
+        sw_adapters = [SwSResearchAdapter(request_interval_s=request_interval_s)]
+    adapter = sw_adapters[0]
+    conn, err = connect()
+    if err:
+        return _error(tool, params, err)
+    failures: list[dict] = []
+    total_rows = 0
+    try:
+        for w_start, w_end in windows:
+            started = datetime.now(UTC)
+            try:
+                rows = adapter.fetch_sw_board_analysis(
+                    w_start,
+                    w_end,
+                    page_size=page_size,
+                    max_pages=max_pages,
+                    retry_backoff_s=retry_backoff_s,
+                )
+            except FetchError as exc:
+                kind = fetch_failure_kind(exc)
+                if kind == "connection":
+                    kind = "upstream_unreachable"
+                elif kind != "unsupported":
+                    kind = "fetch_failed"
+                record_collection(
+                    conn,
+                    trade_date=w_end,
+                    section="sw_board_valuation",
+                    status="error",
+                    error_kind=kind,
+                    detail=f"range_backfill: {w_start}-{w_end}: {exc}",
+                    started_at=started,
+                )
+                failures.append(
+                    {
+                        "start": w_start,
+                        "end": w_end,
+                        "error": str(exc),
+                        "error_kind": kind,
+                    }
+                )
+                continue
+            written = upsert_sw_board_valuation(conn, rows)
+            total_rows += written
+            record_collection(
+                conn,
+                trade_date=w_end,
+                section="sw_board_valuation",
+                status="ok" if written > 0 else "empty",
+                source=adapter.name,
+                rows=written,
+                error_kind=None if written > 0 else "no_data_for_date",
+                detail=f"range_backfill: {w_start}-{w_end}",
+                started_at=started,
+            )
+    finally:
+        conn.close()
+    return {
+        "tool": tool,
+        "params": params,
+        "start": start_n,
+        "end": end_n,
+        "status": "ok" if not failures else "error",
+        "windows_total": len(windows),
+        "windows_ok": len(windows) - len(failures),
+        "windows_failed": len(failures),
+        "rows": total_rows,
+        "failures": failures,
+        "page_size": page_size,
+        "max_pages": max_pages,
+        "request_interval_s": request_interval_s,
     }
 
 

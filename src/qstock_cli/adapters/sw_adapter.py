@@ -27,6 +27,7 @@ akshare 申万系调用同款处理）。限速缺省 0.4s/请求（≤2 req/s�
 import json
 import logging
 import ssl
+import urllib.error
 import urllib.parse
 import urllib.request
 from time import monotonic, sleep
@@ -39,7 +40,7 @@ from ._sw_board import (
     map_sw_current_rows,
     map_sw_trend_rows,
 )
-from qstock_core.domain.errors import FetchError
+from qstock_core.domain.errors import FetchError, fetch_failure_kind
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +65,23 @@ _CLASS_FILE_HEADERS = {
 _PAGE_SIZE = 50
 _MAX_PAGES = 20  # 124 二级/50 = 3 页；20 页为异常防呆上限
 DEFAULT_REQUEST_INTERVAL_S = 0.4  # ≤2 req/s（调研建议，无 SLA web 接口限速纪律）
+
+# 有界区间回补（issue #499/#501）：实测服务端无 1,000 行硬上限（page_size=50000
+# 一次返回 31,680 行）；按季度窗口 + page_size=2000 压请求数。官网连续大页后
+# 约 18 次（间隔 ~2s）会出现 15s 读超时保护（2026-12-31 实测），故回补默认
+# 2.0s 间隔（硬下限 1.5s）、超时/5xx 指数退避 5s/15s/45s 最多 3 次重试。
+RANGE_PAGE_SIZE = 2000
+RANGE_MAX_PAGES = 50  # 单季二级约 8,000 行 ≈ 4 页；50 页为防呆上限
+RANGE_REQUEST_INTERVAL_S = 2.0
+MIN_RANGE_REQUEST_INTERVAL_S = 1.5
+RANGE_RETRY_BACKOFF_S = (5.0, 15.0, 45.0)
+
+
+def _retryable_error(exc: BaseException) -> bool:
+    """超时/连接级故障与 HTTP 5xx 可重试；业务码/解析/4xx 不重试。"""
+    if isinstance(exc, urllib.error.HTTPError):
+        return 500 <= exc.code < 600
+    return fetch_failure_kind(exc) == "connection"
 
 # 官网证书链问题（akshare 申万系同款），verify=False 显式关闭校验
 _SSL_CONTEXT = ssl.create_default_context()
@@ -94,21 +112,34 @@ class SwSResearchAdapter:
         if wait > 0:
             sleep(wait)
 
-    def _get_json(self, url: str, params: dict, context: str) -> dict:
+    def _get_json(
+        self,
+        url: str,
+        params: dict,
+        context: str,
+        *,
+        retry_backoff_s: tuple[float, ...] = (),
+    ) -> dict:
         qs = urllib.parse.urlencode(params)
-        req = urllib.request.Request(
-            f"{url}?{qs}", headers=_HEADERS
-        )
-        self._throttle()
-        try:
-            with urllib.request.urlopen(
-                req, timeout=60, context=_SSL_CONTEXT
-            ) as resp:
+        attempts = len(retry_backoff_s) + 1
+        for attempt in range(attempts):
+            req = urllib.request.Request(
+                f"{url}?{qs}", headers=_HEADERS
+            )
+            self._throttle()
+            try:
+                with urllib.request.urlopen(
+                    req, timeout=60, context=_SSL_CONTEXT
+                ) as resp:
+                    self._last_request_at = monotonic()
+                    text = resp.read().decode("utf-8")
+                break
+            except Exception as e:
                 self._last_request_at = monotonic()
-                text = resp.read().decode("utf-8")
-        except Exception as e:
-            self._last_request_at = monotonic()
-            raise FetchError(f"swsresearch {context} 抓取失败: {e}") from e
+                if attempt + 1 < attempts and _retryable_error(e):
+                    sleep(retry_backoff_s[attempt])
+                    continue
+                raise FetchError(f"swsresearch {context} 抓取失败: {e}") from e
         try:
             payload = json.loads(text)
         except ValueError as e:
@@ -119,12 +150,24 @@ class SwSResearchAdapter:
             raise FetchError(f"swsresearch {e}") from e
         return payload
 
-    def _get_paged_results(self, url: str, params: dict, context: str) -> list[dict]:
-        """分页收集 current/analysis 结果（page_size=50，按 count 翻页）。"""
+    def _get_paged_results(
+        self,
+        url: str,
+        params: dict,
+        context: str,
+        *,
+        page_size: int = _PAGE_SIZE,
+        max_pages: int = _MAX_PAGES,
+        retry_backoff_s: tuple[float, ...] = (),
+    ) -> list[dict]:
+        """分页收集 current/analysis 结果（缺省 page_size=50，按 count 提前止）。"""
         results: list[dict] = []
-        for page in range(1, _MAX_PAGES + 1):
+        for page in range(1, max_pages + 1):
             payload = self._get_json(
-                url, {**params, "page": page, "page_size": _PAGE_SIZE}, context
+                url,
+                {**params, "page": page, "page_size": page_size},
+                context,
+                retry_backoff_s=retry_backoff_s,
             )
             data = payload["data"]
             if isinstance(data, list):  # 兼容个别端点直出列表
@@ -206,8 +249,20 @@ class SwSResearchAdapter:
         rows = self.fetch_sw_board_trend_rows(board)
         return [r for r in rows if r["trade_date"] and start <= r["trade_date"] <= end]
 
-    def fetch_sw_board_analysis(self, start: str, end: str) -> list[dict]:
-        """每日分析报表（T+1）双级一把抓：start/end 为 yyyymmdd 闭区间。"""
+    def fetch_sw_board_analysis(
+        self,
+        start: str,
+        end: str,
+        *,
+        page_size: int = _PAGE_SIZE,
+        max_pages: int = _MAX_PAGES,
+        retry_backoff_s: tuple[float, ...] = (),
+    ) -> list[dict]:
+        """每日分析报表（T+1）双级一把抓：start/end 为 yyyymmdd 闭区间。
+
+        分页/重试参数缺省保持单日护栏（50×20、无重试）；区间回补由调用方
+        传入 page_size=2000、max_pages=50 与退避序列（issue #501）。
+        """
         rows = []
         for level, index_type in SW_LEVEL_INDEX_TYPES.items():
             records = self._get_paged_results(
@@ -220,6 +275,9 @@ class SwSResearchAdapter:
                     "swindexcode": "all",
                 },
                 f"analysis(L{level})",
+                page_size=page_size,
+                max_pages=max_pages,
+                retry_backoff_s=retry_backoff_s,
             )
             rows += map_sw_analysis_rows(records, level)
         return rows

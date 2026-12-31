@@ -826,6 +826,11 @@ def cmd_sw_boards(
     limit: int | None = None,
     adapters: Sequence[BoardAdapter] | None = None,
     valuation: bool = False,
+    start_arg: str | None = None,
+    end_arg: str | None = None,
+    page_size: int = 2000,
+    max_pages: int = 50,
+    interval: float = 2.0,
 ) -> int:
     """申万板块固定入口（issue #118）：快照落库 / 三方位对拍 / 报表估值维度。
 
@@ -834,15 +839,43 @@ def cmd_sw_boards(
     --check：申万官网 vs 库内落库行 vs 库内自算逐板块字段级对拍，不落库
     （差异列于报告非失败；official 抓取失败才 exit 1）；
     --valuation：申万每日分析报表（T+1，估值维度）**单日**落 sw_board_valuation
-    与台账（逐日切片规避跨日 1000 行防呆截断，issue #274）。
+    与台账（逐日切片规避跨日 1000 行防呆截断，issue #274）；
+    --valuation --start/--end：有界日期区间回补（季度窗口、page_size=2000、
+    默认 2s 节流、超时/5xx 指数退避，issue #501）。
     """
     tool = "sw-boards"
     lv: int | str = int(level) if str(level).isdigit() else level
+    if (start_arg or end_arg) and not valuation:
+        _emit({"status": "error", "job": tool,
+               "error": "--start/--end 仅与 --valuation 同用"})
+        return 2
     if valuation:
         if check:
             _emit({"status": "error", "job": tool,
                    "error": "--valuation 与 --check 不可同时使用"})
             return 2
+        if start_arg or end_arg:
+            if date_arg:
+                _emit({"status": "error", "job": tool,
+                       "error": "--valuation 区间模式与 --date 互斥"})
+                return 2
+            if not (start_arg and end_arg):
+                _emit({"status": "error", "job": tool,
+                       "error": "--start 与 --end 需成对提供"})
+                return 2
+            if interval < 1.5:
+                _emit({"status": "error", "job": tool,
+                       "error": "--interval 不得低于 1.5 秒"})
+                return 2
+            from .tools_morning import fetch_sw_board_valuation_range
+
+            result = fetch_sw_board_valuation_range(
+                start_arg, end_arg,
+                page_size=page_size, max_pages=max_pages,
+                request_interval_s=interval,
+            )
+            _emit({"job": tool, "mode": "valuation_range", **result})
+            return 0 if result.get("status") == "ok" else 1
         from .tools_morning import fetch_sw_board_valuation_day
 
         result = fetch_sw_board_valuation_day(date_arg)
@@ -2072,7 +2105,28 @@ def _main(argv: list[str] | None = None,
     p_sw_boards.add_argument(
         "--valuation", action="store_true",
         help="申万每日分析报表（估值维度）单日落库 sw_board_valuation；"
-             "--date 为目标日，缺省最近已收盘交易日（issue #274）",
+             "--date 为目标日，缺省最近已收盘交易日（issue #274）；"
+             "配 --start/--end 走有界区间回补（issue #501）",
+    )
+    p_sw_boards.add_argument(
+        "--start", default=None, dest="start",
+        help="估值区间回补起点 yyyymmdd（须与 --end 成对，配 --valuation）",
+    )
+    p_sw_boards.add_argument(
+        "--end", default=None, dest="end",
+        help="估值区间回补终点 yyyymmdd（须与 --start 成对，配 --valuation）",
+    )
+    p_sw_boards.add_argument(
+        "--page-size", type=int, default=2000,
+        help="区间回补分页大小（默认 2000，issue #501）",
+    )
+    p_sw_boards.add_argument(
+        "--max-pages", type=int, default=50,
+        help="区间回补最大页数护栏（默认 50，issue #501）",
+    )
+    p_sw_boards.add_argument(
+        "--interval", type=float, default=2.0,
+        help="区间回补请求间隔秒（默认 2.0，不得低于 1.5）",
     )
     p_sw_dict = sub.add_parser(
         "sw-dict", help="申万成分字典导入：本地文件或官网分类 xls 清空重载 'sw' 体系")
@@ -2490,6 +2544,11 @@ def _main(argv: list[str] | None = None,
                 limit=args.limit,
                 adapters=adapters,
                 valuation=args.valuation,
+                start_arg=args.start,
+                end_arg=args.end,
+                page_size=args.page_size,
+                max_pages=args.max_pages,
+                interval=args.interval,
             )
         if args.command == "sw-dict":
             return cmd_sw_dict(url=args.url, file_path=args.file_path)
