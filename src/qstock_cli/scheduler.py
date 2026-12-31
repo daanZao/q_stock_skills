@@ -209,6 +209,12 @@ from datetime import datetime, timezone
 from typing import Sequence
 
 from .adapters import BoardAdapter, SnapshotAdapter
+from .adapters.sw_adapter import (
+    MIN_RANGE_REQUEST_INTERVAL_S,
+    RANGE_MAX_PAGES,
+    RANGE_PAGE_SIZE,
+    RANGE_REQUEST_INTERVAL_S,
+)
 from qstock_core.runtime.baostock_api import BaostockApi
 from qstock_core.runtime.baostock_errors import BaostockError
 from qstock_core.runtime.baostock_lease import BaostockLease, LeaseContext, use_lease_context
@@ -828,9 +834,9 @@ def cmd_sw_boards(
     valuation: bool = False,
     start_arg: str | None = None,
     end_arg: str | None = None,
-    page_size: int = 2000,
-    max_pages: int = 50,
-    interval: float = 2.0,
+    page_size: int = RANGE_PAGE_SIZE,
+    max_pages: int = RANGE_MAX_PAGES,
+    interval: float = RANGE_REQUEST_INTERVAL_S,
 ) -> int:
     """申万板块固定入口（issue #118）：快照落库 / 三方位对拍 / 报表估值维度。
 
@@ -863,9 +869,13 @@ def cmd_sw_boards(
                 _emit({"status": "error", "job": tool,
                        "error": "--start 与 --end 需成对提供"})
                 return 2
-            if interval < 1.5:
+            if interval < MIN_RANGE_REQUEST_INTERVAL_S:
                 _emit({"status": "error", "job": tool,
-                       "error": "--interval 不得低于 1.5 秒"})
+                       "error": f"--interval 不得低于 {MIN_RANGE_REQUEST_INTERVAL_S} 秒"})
+                return 2
+            if page_size < 1 or max_pages < 1:
+                _emit({"status": "error", "job": tool,
+                       "error": "--page-size 与 --max-pages 必须 ≥1"})
                 return 2
             from .tools_morning import fetch_sw_board_valuation_range
 
@@ -2117,16 +2127,17 @@ def _main(argv: list[str] | None = None,
         help="估值区间回补终点 yyyymmdd（须与 --start 成对，配 --valuation）",
     )
     p_sw_boards.add_argument(
-        "--page-size", type=int, default=2000,
-        help="区间回补分页大小（默认 2000，issue #501）",
+        "--page-size", type=int, default=RANGE_PAGE_SIZE,
+        help=f"区间回补分页大小（默认 {RANGE_PAGE_SIZE}，issue #501）",
     )
     p_sw_boards.add_argument(
-        "--max-pages", type=int, default=50,
-        help="区间回补最大页数护栏（默认 50，issue #501）",
+        "--max-pages", type=int, default=RANGE_MAX_PAGES,
+        help=f"区间回补最大页数护栏（默认 {RANGE_MAX_PAGES}，issue #501）",
     )
     p_sw_boards.add_argument(
-        "--interval", type=float, default=2.0,
-        help="区间回补请求间隔秒（默认 2.0，不得低于 1.5）",
+        "--interval", type=float, default=RANGE_REQUEST_INTERVAL_S,
+        help=f"区间回补请求间隔秒（默认 {RANGE_REQUEST_INTERVAL_S}，"
+             f"不得低于 {MIN_RANGE_REQUEST_INTERVAL_S}）",
     )
     p_sw_dict = sub.add_parser(
         "sw-dict", help="申万成分字典导入：本地文件或官网分类 xls 清空重载 'sw' 体系")

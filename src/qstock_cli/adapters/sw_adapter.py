@@ -66,10 +66,14 @@ _PAGE_SIZE = 50
 _MAX_PAGES = 20  # 124 二级/50 = 3 页；20 页为异常防呆上限
 DEFAULT_REQUEST_INTERVAL_S = 0.4  # ≤2 req/s（调研建议，无 SLA web 接口限速纪律）
 
-# 有界区间回补（issue #499/#501）：实测服务端无 1,000 行硬上限（page_size=50000
-# 一次返回 31,680 行）；按季度窗口 + page_size=2000 压请求数。官网连续大页后
-# 约 18 次（间隔 ~2s）会出现 15s 读超时保护（2026-12-31 实测），故回补默认
-# 2.0s 间隔（硬下限 1.5s）、超时/5xx 指数退避 5s/15s/45s 最多 3 次重试。
+# 有界区间回补（issue #499/#501）：接口 GET ANALYSIS_URL（index_analysis_report/）。
+# 实测（2026-12-31，spec #499 引用的只读探针，串行单请求、无并发；样本：2024 年
+# 二级行业与单季 7,502 行窗口）：page_size=20000 返回 20,000 行；page_size=50000
+# 一次返回 2024 全年二级 31,680 行；page_size=5000 时 page=1+2 精确衔接
+# 5,000+2,502=7,502=count。连续约 18 次大页请求（含多次 ~10MB 下载、间隔 ~2s）
+# 后出现 15s 读超时保护。故回补按季度窗口 + page_size=2000 压请求数、默认 2.0s
+# 间隔（硬下限 1.5s）、超时/5xx 指数退避 5s/15s/45s 最多 3 次重试。
+# 待验证：上游 TPS/并发上限、长期稳定节奏、超时保护的精确触发阈值与恢复时间。
 RANGE_PAGE_SIZE = 2000
 RANGE_MAX_PAGES = 50  # 单季二级约 8,000 行 ≈ 4 页；50 页为防呆上限
 RANGE_REQUEST_INTERVAL_S = 2.0
@@ -159,9 +163,15 @@ class SwSResearchAdapter:
         page_size: int = _PAGE_SIZE,
         max_pages: int = _MAX_PAGES,
         retry_backoff_s: tuple[float, ...] = (),
+        require_complete: bool = False,
     ) -> list[dict]:
-        """分页收集 current/analysis 结果（缺省 page_size=50，按 count 提前止）。"""
+        """分页收集 current/analysis 结果（缺省 page_size=50，按 count 提前止）。
+
+        require_complete=True（区间回补用）时，若分页结束仍未拿满响应 count
+        （max_pages 护栏截断或中途空页）抛 FetchError，绝不静默落部分行。
+        """
         results: list[dict] = []
+        count = 0
         for page in range(1, max_pages + 1):
             payload = self._get_json(
                 url,
@@ -172,12 +182,17 @@ class SwSResearchAdapter:
             data = payload["data"]
             if isinstance(data, list):  # 兼容个别端点直出列表
                 results.extend(data)
-                break
+                return results
             batch = data.get("results") or []
             results.extend(batch)
             count = data.get("count") or 0
             if len(results) >= count or not batch:
                 break
+        if require_complete and len(results) < count:
+            raise FetchError(
+                f"swsresearch {context} 分页不完整: 取得 {len(results)}/{count}"
+                f"（page_size={page_size}, max_pages={max_pages}）"
+            )
         return results
 
     # ---------------------------------------------------------------- BoardAdapter 协议（boards 段）
@@ -257,11 +272,13 @@ class SwSResearchAdapter:
         page_size: int = _PAGE_SIZE,
         max_pages: int = _MAX_PAGES,
         retry_backoff_s: tuple[float, ...] = (),
+        require_complete: bool = False,
     ) -> list[dict]:
         """每日分析报表（T+1）双级一把抓：start/end 为 yyyymmdd 闭区间。
 
         分页/重试参数缺省保持单日护栏（50×20、无重试）；区间回补由调用方
-        传入 page_size=2000、max_pages=50 与退避序列（issue #501）。
+        传入 page_size=2000、max_pages=50、退避序列与 require_complete=True
+        （issue #501）。
         """
         rows = []
         for level, index_type in SW_LEVEL_INDEX_TYPES.items():
@@ -278,6 +295,7 @@ class SwSResearchAdapter:
                 page_size=page_size,
                 max_pages=max_pages,
                 retry_backoff_s=retry_backoff_s,
+                require_complete=require_complete,
             )
             rows += map_sw_analysis_rows(records, level)
         return rows

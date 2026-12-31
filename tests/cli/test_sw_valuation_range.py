@@ -67,6 +67,7 @@ def test_range_backfill_writes_idempotently_and_records_ledger(pg_test):
     assert fake.calls[0][2]["page_size"] == 2000
     assert fake.calls[0][2]["max_pages"] == 50
     assert fake.calls[0][2]["retry_backoff_s"] == (5.0, 15.0, 45.0)
+    assert fake.calls[0][2]["require_complete"] is True
     assert first["request_interval_s"] == 2.0
 
     second = fetch_sw_board_valuation_range(
@@ -132,6 +133,31 @@ def test_range_backfill_rejects_interval_below_floor(pg_test):
     assert "1.5" in result["error"]
 
 
+def test_range_backfill_rejects_non_positive_paging(pg_test):
+    for kwargs in ({"page_size": 0}, {"max_pages": 0}):
+        result = fetch_sw_board_valuation_range(
+            "20240101", "20240131", sw_adapters=[_WindowFake()], **kwargs
+        )
+        assert result["status"] == "error", kwargs
+
+
+def test_range_backfill_stops_after_three_consecutive_failed_windows(pg_test):
+    fake = _WindowFake(fail_starts={
+        "20230101", "20230401", "20230701", "20231001",
+    })
+    result = fetch_sw_board_valuation_range(
+        "20230101", "20241231", sw_adapters=[fake]
+    )
+    assert result["status"] == "error"
+    # 8 个季度窗口：前 3 个尝试并失败后熔断，剩余 5 个标记 skipped 且不再请求
+    assert len(fake.calls) == 3
+    assert result["windows_total"] == 8
+    assert result["windows_failed"] == 8
+    skipped = [f for f in result["failures"] if f.get("skipped")]
+    assert len(skipped) == 5
+    assert result["rows"] == 0
+
+
 def test_cli_sw_boards_valuation_range_dispatch_and_validations(
     pg_test, capsys, monkeypatch
 ):
@@ -156,6 +182,8 @@ def test_cli_sw_boards_valuation_range_dispatch_and_validations(
         ["sw-boards", "--valuation", "--start", "20240101"],
         ["sw-boards", "--valuation", "--start", "20240101",
          "--end", "20240630", "--interval", "1.0"],
+        ["sw-boards", "--valuation", "--start", "20240101",
+         "--end", "20240630", "--page-size", "0"],
         ["sw-boards", "--valuation", "--date", "20240102",
          "--start", "20240101", "--end", "20240630"],
     ]

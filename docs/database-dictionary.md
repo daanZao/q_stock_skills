@@ -380,9 +380,9 @@
 #### `sw_board_valuation`
 
 - **含义/键**：申万双级板块每日估值报表，键 `(trade_date, board_code)`，T+1 获取。
-- **何时写/来源**：morning 从申万 analysis report 写入；单日补写走 `sw-boards --valuation --date <日>`（只写本表 + 台账，issue #274）。query_board_data 和次日修订分析读取，当前收盘版不作为当晚必需输入。
+- **何时写/来源**：morning 从申万 analysis report 写入；单日补写走 `sw-boards --valuation --date <日>`（只写本表 + 台账，issue #274）；有界区间回补走 `sw-boards --valuation --start <起> --end <止>`（issue #501，`tools_morning.fetch_sw_board_valuation_range`：自然季度窗口、page_size=2000、默认 2s 节流（下限 1.5s）、超时/5xx 指数退避、按响应 count 严格完整不落部分行、连续 3 窗口失败熔断；每窗口落 `collection_log`，`trade_date`=窗口尾日、`detail='range_backfill: <起>-<止>'`；手册 `docs/sw-boards-cli.md`）。query_board_data 和次日修订分析读取，当前收盘版不作为当晚必需输入。
 - **字段来源**：收盘指数、换手、PE/PB、流通市值和股息率为 U/UD，金额换算为万元。
-- **获取边界**：可按日期区间重取，但属于 T+1 修订口径，不能与 current/trend 混作同字段版本。
+- **获取边界**：可按日期区间重取（issue #501 区间回补按季度窗口 upsert，重跑幂等；生产批量写前先按 `docs/sw-boards-cli.md` 备份目标区间可还原），但属于 T+1 修订口径，不能与 current/trend 混作同字段版本。
 - **fuyao 分级**：**C（无对应端点）**——无板块估值端点；fuyao 个股估值只有 `valuations/snapshot` 且仅最新，无历史估值序列（Spec #300）。
 
 #### `sw_industry_meta`
@@ -503,7 +503,7 @@
 #### `collection_log`
 
 - **含义/键**：采集、导入、自算、拒收和计划缺席的 append-only 台账，仅代理 id，无业务唯一键。
-- **何时写/读**：各写路径执行动作时记录；就绪归因、断点续跑和 `zt_pool` 每日一次守卫（section 级）读取。内部日线使用 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 和 qfq 初始化/追加；qfq 事务状态与事件防重分别由 `qfq_backfill_commit`、`stock_qfq_event` 承载，不用本表代替。#223 `direct-export` 冻结申万/zt_pool 对应台账，`direct-restore` 恢复该数据族的台账快照并另写本地恢复报告，不伪造一次新采集。
+- **何时写/读**：各写路径执行动作时记录；就绪归因、断点续跑和 `zt_pool` 每日一次守卫（section 级）读取。`sw_board_valuation` 区间回补（issue #501）按季度窗口落账（`trade_date`=窗口尾日、`detail='range_backfill: <起>-<止>'`，熔断跳过的窗口同样记 error 台账）。内部日线使用 `stock_daily_raw` 与 `stock_daily_qfq` sections 分别记录全市场 raw 和 qfq 初始化/追加；qfq 事务状态与事件防重分别由 `qfq_backfill_commit`、`stock_qfq_event` 承载，不用本表代替。#223 `direct-export` 冻结申万/zt_pool 对应台账，`direct-restore` 恢复该数据族的台账快照并另写本地恢复报告，不伪造一次新采集。
 - **字段来源**：section/status/source/rows/error_kind/detail 都是一次动作的 M 摘要，detail 不是原始响应。
 - **获取边界**：故意非幂等，每次动作新增行；历史行只描述当时动作，不等于当前 pending 或覆盖状态，精确运行史只能由本地备份恢复。
 - **fuyao 分级**：**C（本地系统记录）**——本地 append-only 台账，无对应上游端点；B 级降级动作的归因只能写在本表 `detail`（ADR 0026 §5.5）。

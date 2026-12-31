@@ -42,6 +42,8 @@ from qstock_core.domain.indices import MAJOR_INDICES
 
 log = logging.getLogger(__name__)
 
+RANGE_MAX_CONSECUTIVE_FAILURES = 3
+
 
 def stock_daily_day_guard(conn, day: str) -> dict:
     """共享当日守卫（ADR 0029 §5 / issue #356）：`stock_daily` 面跳过条件判定。
@@ -267,6 +269,14 @@ def _index_daily_part(conn, adapters: Sequence[IndexDailyAdapter], target: str) 
     return {"status": status, "filled": filled, "rows": total_rows}
 
 
+def _valuation_error_kind(exc: FetchError) -> str:
+    """申万估值抓取异常 → 台账 error_kind（单日/区间写路径共用）。"""
+    kind = fetch_failure_kind(exc)
+    if kind == "connection":
+        return "upstream_unreachable"
+    return kind if kind == "unsupported" else "fetch_failed"
+
+
 def _sw_board_valuation_part(
     conn, sw_adapters: Sequence[SwBoardsAdapter], target: str
 ) -> dict:
@@ -276,11 +286,7 @@ def _sw_board_valuation_part(
     try:
         rows = adapter.fetch_sw_board_analysis(target, target)
     except FetchError as exc:
-        kind = fetch_failure_kind(exc)
-        if kind == "connection":
-            kind = "upstream_unreachable"
-        elif kind != "unsupported":
-            kind = "fetch_failed"
+        kind = _valuation_error_kind(exc)
         record_collection(
             conn,
             trade_date=target,
@@ -415,6 +421,11 @@ def fetch_sw_board_valuation_range(
             f"区间回补请求间隔不得低于 {MIN_RANGE_REQUEST_INTERVAL_S}s"
             f"（收到 {request_interval_s}）",
         )
+    if page_size < 1 or max_pages < 1:
+        return _error(
+            tool, params,
+            f"page_size/max_pages 必须 ≥1（收到 {page_size}/{max_pages}）",
+        )
     try:
         start_n = normalize_date(start)
         end_n = normalize_date(end)
@@ -431,8 +442,9 @@ def fetch_sw_board_valuation_range(
         return _error(tool, params, err)
     failures: list[dict] = []
     total_rows = 0
+    consecutive_failures = 0
     try:
-        for w_start, w_end in windows:
+        for idx, (w_start, w_end) in enumerate(windows):
             started = datetime.now(UTC)
             try:
                 rows = adapter.fetch_sw_board_analysis(
@@ -441,13 +453,10 @@ def fetch_sw_board_valuation_range(
                     page_size=page_size,
                     max_pages=max_pages,
                     retry_backoff_s=retry_backoff_s,
+                    require_complete=True,
                 )
             except FetchError as exc:
-                kind = fetch_failure_kind(exc)
-                if kind == "connection":
-                    kind = "upstream_unreachable"
-                elif kind != "unsupported":
-                    kind = "fetch_failed"
+                kind = _valuation_error_kind(exc)
                 record_collection(
                     conn,
                     trade_date=w_end,
@@ -465,7 +474,34 @@ def fetch_sw_board_valuation_range(
                         "error_kind": kind,
                     }
                 )
+                consecutive_failures += 1
+                if consecutive_failures >= RANGE_MAX_CONSECUTIVE_FAILURES:
+                    for s_start, s_end in windows[idx + 1 :]:
+                        reason = (
+                            f"skipped after {RANGE_MAX_CONSECUTIVE_FAILURES}"
+                            " consecutive failed windows"
+                        )
+                        record_collection(
+                            conn,
+                            trade_date=s_end,
+                            section="sw_board_valuation",
+                            status="error",
+                            error_kind="fetch_failed",
+                            detail=f"range_backfill: {s_start}-{s_end}: {reason}",
+                            started_at=datetime.now(UTC),
+                        )
+                        failures.append(
+                            {
+                                "start": s_start,
+                                "end": s_end,
+                                "error": reason,
+                                "error_kind": "fetch_failed",
+                                "skipped": True,
+                            }
+                        )
+                    break
                 continue
+            consecutive_failures = 0
             written = upsert_sw_board_valuation(conn, rows)
             total_rows += written
             record_collection(

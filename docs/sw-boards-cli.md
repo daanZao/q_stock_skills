@@ -155,6 +155,22 @@ launchd/cron 安装样例见 `docs/scheduler-launchd.md`；出报时点与数据
   ```
 - **估值行（sw_board_valuation）**：
   `DELETE FROM sw_board_valuation WHERE trade_date = :day;`
+- **估值区间回补（sw_board_valuation，批量写）**（issue #501）：
+  - 生产执行前先备份目标区间（区间 run 会 upsert 覆盖既有行）：
+    ```bash
+    psql "$PG_DSN" -c "\copy (SELECT * FROM sw_board_valuation WHERE trade_date BETWEEN '20240101' AND '20241231') TO 'sw_valuation_backup.csv' CSV HEADER"
+    ```
+  - 回滚区间新增/覆盖行：
+    ```sql
+    DELETE FROM sw_board_valuation WHERE trade_date BETWEEN '20240101' AND '20241231';
+    ```
+  - 恢复备份（删除后整行还原，含 `created_at`）：
+    ```bash
+    psql "$PG_DSN" -c "\copy sw_board_valuation FROM 'sw_valuation_backup.csv' CSV HEADER"
+    ```
+  - 回补按季度窗口落 `collection_log`（`trade_date`=窗口尾日，
+    `detail='range_backfill: <起>-<止>'`），按窗口重跑幂等；剩余失败窗口见
+    命令输出 `failures`。
 - **成分字典（sw_industry_class 'sw' 体系）**：sw-dict 为"以文件为准清空
   重载"——回滚需保留旧本地 xls 备份，重导旧文件即恢复（固定 CLI 入口，
   写库前显式幂等 `ensure_schema`；原 MCP `import_board_classification` 已于

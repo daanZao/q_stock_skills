@@ -366,3 +366,41 @@ def test_range_backfill_default_interval_floor_and_page_size():
     assert RANGE_PAGE_SIZE == 2000
     assert RANGE_MAX_PAGES >= 4
     assert RANGE_REQUEST_INTERVAL_S >= 1.5 and MIN_RANGE_REQUEST_INTERVAL_S == 1.5
+
+
+def test_paged_results_require_complete_rejects_truncation(monkeypatch):
+    adapter = SwSResearchAdapter(request_interval_s=0)
+
+    def fake_get_json(url, params, context, **kwargs):
+        start = (params["page"] - 1) * params["page_size"]
+        return {
+            "code": "200",
+            "data": {"count": 4500, "results": [{"i": i} for i in range(start, min(start + params["page_size"], 4500))]},
+        }
+
+    monkeypatch.setattr(adapter, "_get_json", fake_get_json)
+    # 默认不严格要求完整性（兼容单日原行为）：只拿到护栏内两页
+    partial = adapter._get_paged_results("u", {}, "ctx", page_size=2000, max_pages=2)
+    assert len(partial) == 4000
+    # 区间回补严格要求：未拿满 count 抛 FetchError，绝不静默落部分行
+    with pytest.raises(FetchError, match="分页不完整"):
+        adapter._get_paged_results(
+            "u", {}, "ctx", page_size=2000, max_pages=2, require_complete=True
+        )
+
+
+def test_paged_results_require_complete_accepts_exact_count(monkeypatch):
+    adapter = SwSResearchAdapter(request_interval_s=0)
+
+    def fake_get_json(url, params, context, **kwargs):
+        start = (params["page"] - 1) * params["page_size"]
+        return {
+            "code": "200",
+            "data": {"count": 4500, "results": [{"i": i} for i in range(start, min(start + params["page_size"], 4500))]},
+        }
+
+    monkeypatch.setattr(adapter, "_get_json", fake_get_json)
+    rows = adapter._get_paged_results(
+        "u", {}, "ctx", page_size=2000, max_pages=50, require_complete=True
+    )
+    assert len(rows) == 4500
