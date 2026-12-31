@@ -461,8 +461,65 @@ def test_reapply_revokes_extra_grants_and_rollback(isolated_db) -> None:
     _assert_whitelist_matrix(isolated_db.admin_dsn)
 
 
+def _assert_role_absent() -> None:
+    maint = psycopg2.connect(MAINT_DSN, connect_timeout=2)
+    try:
+        assert _role_snapshot(maint) is None
+    finally:
+        maint.close()
+
+
+def test_apply_rejects_role_membership(isolated_db) -> None:
+    _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+    parent = f"vibe_ro_parent_{uuid.uuid4().hex[:8]}"
+    _admin_execute(isolated_db.admin_dsn, f"CREATE ROLE {parent} NOLOGIN")
+    try:
+        _admin_execute(
+            isolated_db.admin_dsn, f"GRANT {parent} TO {ROLE}"
+        )
+        with pytest.raises(psycopg2.Error, match="角色成员关系"):
+            _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+    finally:
+        _admin_execute(isolated_db.admin_dsn, f"REVOKE {parent} FROM {ROLE}")
+        _admin_execute(isolated_db.admin_dsn, f"DROP ROLE IF EXISTS {parent}")
+
+
+def test_apply_rejects_public_exposure_and_default_acl(isolated_db) -> None:
+    _admin_execute(
+        isolated_db.admin_dsn, "GRANT SELECT ON public.news_items TO PUBLIC"
+    )
+    with pytest.raises(psycopg2.Error, match="超出白名单"):
+        _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+    _assert_role_absent()
+
+    _admin_execute(
+        isolated_db.admin_dsn,
+        "REVOKE SELECT ON public.news_items FROM PUBLIC",
+    )
+    _admin_execute(
+        isolated_db.admin_dsn,
+        "GRANT SELECT (subject_code) ON public.news_items TO PUBLIC",
+    )
+    with pytest.raises(psycopg2.Error, match="列权限"):
+        _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+    _assert_role_absent()
+
+    _admin_execute(
+        isolated_db.admin_dsn,
+        "REVOKE SELECT (subject_code) ON public.news_items FROM PUBLIC",
+    )
+    _admin_execute(
+        isolated_db.admin_dsn,
+        "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO PUBLIC",
+    )
+    with pytest.raises(psycopg2.Error, match="默认权限"):
+        _run_script(isolated_db, APPLY_SQL, expected=isolated_db.dbname)
+    _assert_role_absent()
+
+
 def test_apply_requires_expected_database_guard(isolated_db) -> None:
-    with pytest.raises(psycopg2.Error, match="qstock.expected_database"):
-        _run_script(isolated_db, APPLY_SQL)
-    with pytest.raises(psycopg2.Error, match="qstock.expected_database"):
-        _run_script(isolated_db, APPLY_SQL, expected="not_the_target_db")
+    for script in (APPLY_SQL, ROLLBACK_SQL):
+        with pytest.raises(psycopg2.Error, match="qstock.expected_database"):
+            _run_script(isolated_db, script)
+        with pytest.raises(psycopg2.Error, match="qstock.expected_database"):
+            _run_script(isolated_db, script, expected="not_the_target_db")

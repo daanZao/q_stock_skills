@@ -9,6 +9,7 @@
 - 固定角色属性：`LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT`。
 - 脚本不含明文密码。密码由操作者通过 `psql` 的 `\password vibe_qstock_ro` 或外部密钥管理注入；不写入仓库、脚本或 shell 历史。连接串形态 `postgresql://vibe_qstock_ro@host:5432/qstock_prod`，密码经 `~/.pgpass`/PG service/环境注入。
 - 目标库 guard：执行前须设置会话参数 `qstock.expected_database=<目标库名>`；未设置或与 `current_database()` 不符即整事务回滚。
+- 授权前置校验：目标角色若存在角色成员关系，或 `pg_default_acl` 默认权限向 PUBLIC/该角色授予表或序列权限，脚本会拒绝并整事务回滚（管理员先单独撤销）；最终自检覆盖表级/列级/序列有效权限以及 schema/数据库 `CREATE`。
 - 不做安全边界假设：不依赖 `default_transaction_read_only` 会话参数；写与 DDL 由 PostgreSQL ACL 拒绝（SQLSTATE `42501`），即使会话显式 `SET default_transaction_read_only = off` 仍拒绝。
 
 ### 执行手册
