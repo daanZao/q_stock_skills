@@ -364,6 +364,9 @@ def test_apply_twice_and_role_acl_matrix(isolated_db) -> None:
                 cur.execute("SELECT count(*) FROM public.news_items")
             assert exc.value.pgcode == "42501"
 
+            cur.execute("CREATE TEMP TABLE vibe_temp_probe (id int)")
+            cur.execute("DROP TABLE vibe_temp_probe")
+
             cur.execute("SET default_transaction_read_only = off")
             for statement in (
                 "INSERT INTO public.stock_daily_qfq (stock_code) VALUES ('600519')",

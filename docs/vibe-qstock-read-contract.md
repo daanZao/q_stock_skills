@@ -10,7 +10,7 @@
 - 脚本不含明文密码。密码由操作者通过 `psql` 的 `\password vibe_qstock_ro` 或外部密钥管理注入；不写入仓库、脚本或 shell 历史。连接串形态 `postgresql://vibe_qstock_ro@host:5432/qstock_prod`，密码经 `~/.pgpass`/PG service/环境注入。
 - 目标库 guard：执行前须设置会话参数 `qstock.expected_database=<目标库名>`；未设置或与 `current_database()` 不符即整事务回滚。
 - 授权前置校验：目标角色若存在角色成员关系、拥有任何对象，或 `pg_default_acl` 默认权限向 PUBLIC/该角色授予表或序列权限，脚本会拒绝并整事务回滚（管理员先单独撤销/转移所有权）；最终自检覆盖表级/列级/序列有效权限以及 schema/数据库 `CREATE`。
-- 不做安全边界假设：不依赖 `default_transaction_read_only` 会话参数；写与 DDL 由 PostgreSQL ACL 拒绝（SQLSTATE `42501`），即使会话显式 `SET default_transaction_read_only = off` 仍拒绝。
+- 不做安全边界假设：不依赖 `default_transaction_read_only` 会话参数；对 `public` 持久表的写与持久 schema DDL 由 PostgreSQL ACL 拒绝（SQLSTATE `42501`），即使会话显式 `SET default_transaction_read_only = off` 仍拒绝。数据库级 `TEMP` 沿用 PUBLIC 默认授予（本脚本不修改 PUBLIC 共享 ACL）：角色可在会话临时 schema 建临时表，但临时对象仅存在于当前会话、结束即消失，不写入 `public`，也不能绕过白名单表权限。
 
 ### 执行手册
 
