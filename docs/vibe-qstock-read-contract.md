@@ -68,6 +68,8 @@ pytest -q tests/integration/test_vibe_qstock_ro.py -rs
 | 指数与板块 | `index_daily`、`index_minute60`、`market_boards`、`sw_board_valuation` |
 | 主数据与运行状态 | `stock_list`、`sw_industry_class`、`sw_industry_meta`、`collection_log`、`qfq_backfill_commit` |
 
+覆盖窗口注意：`stock_daily_raw` 只含生产重置后的近期窗口（当前 `qstock_prod` 起始 `20261207`），完整日线历史请读 `stock_daily_qfq`；`stock_minute60_raw`/`stock_minute60_qfq`/`index_minute60` 窗口从 `20260101` 起（当前 `qstock_prod` 首行 `20260105`），不要当作更早历史。
+
 明确不授：财务三表（`income_statement`/`balance_sheet`/`cash_flow_statement`）、`news_items`/`conclusions`、龙虎榜/资金流/涨停池/热榜/公告等非目标表，以及 `public` 下任何未列名的表；新迁移表默认不自动授权，需显式加入白名单后重跑脚本。
 
 允许只读消费 Vibe 在 `vibe` schema 下自建的零复制视图：该 schema 的 `USAGE` 与视图 `SELECT` 由 Vibe 侧迁移脚本自行授予，本角色脚本不越界处理。
@@ -78,6 +80,8 @@ pytest -q tests/integration/test_vibe_qstock_ro.py -rs
 
 - `stock_code` 在行情/行业类表为 **6 位裸码**（如 `'600519'`），`stock_list` 也是 6 位裸码；带交易所后缀的 `thscode`（如 `'600519.SH'`）只出现在财务三表等特定表，不要混用。
 - `trade_date` 为 **`'YYYYMMDD'` 文本**（如 `'20261230'`），不是 ISO `date`；按日过滤/索引下推必须传 `'YYYYMMDD'` 字符串。
+- 分钟表业务键为 `(stock_code, trade_date, bar_time)`；`bar_time` 是 **17 位文本 `YYYYMMDDHHMMSSsss`**（如 `20261230150000000`，表示 bar 收盘时刻，每交易日标准后缀 `103000000/113000000/140000000/150000000`），`trade_date` 取前 8 位。不要按 `HHMMSS` 或时间戳解析。
+- 指数表用 6 位裸码 **`index_code`**（`index_daily`/`index_minute60` 主键含 `index_code`），不是 `stock_code`。
 
 ### 3.2 单位与类型
 
@@ -88,12 +92,12 @@ pytest -q tests/integration/test_vibe_qstock_ro.py -rs
 ### 3.3 停牌与零价 bar
 
 - 日线停牌有两种形态：`tradestatus=0` 且可能 `volume` 为空或 0（`open=high=low=close=preclose`），或长期停牌后段**直接没有日线行**。
-- 60 分钟停牌占位行可能出现 4 根 `volume=0, close=0` 的零价 bar，读取时需过滤零价占位 bar，不要当作跌破或真实成交。
+- 60 分钟停牌占位行可能出现 `volume=0` 的占位 bar（4 根，`close=0`，也存在 `0.5` 价零量 bar），读取时需过滤零成交量占位 bar，不要当作跌破或真实成交。
 
 ### 3.4 前复权（qfq）与分钟 qfq 因子滞后
 
 - `qfq_anchor_date` 可变：每次除权事件前复权历史会整体重锚。外部回测应避免把不同时点抓取的 qfq 片段跨时点持久化混拼。
-- 上游 `stock_minute60_qfq` 存在局部股票复权因子滞后实测（与同日日线口径偏差超过 0.5% 的票日约 772 个，样本见 Vibe-Trading 研究文档与 #498）。**推荐优先读取 `stock_minute60_raw`**，按同日 `stock_daily_qfq.close / raw 15:00 close` 换算，或至少过滤零价停牌占位 bar。
+- 上游 `stock_minute60_qfq` 存在局部股票复权因子滞后实测（与同日日线口径偏差超过 0.5% 的票日约 772 个，样本见 Vibe-Trading 研究文档与 #498）。**推荐优先读取 `stock_minute60_raw`**，按同日 `stock_daily_qfq.close / raw 15:00 close` 换算，或至少过滤 `volume=0` 的停牌占位 bar（含 `0.5` 价零量 bar）。
 
 ### 3.5 新鲜度与批次时点
 
