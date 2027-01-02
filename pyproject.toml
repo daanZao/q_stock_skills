@@ -16,11 +16,23 @@ dev = ["pytest", "mypy", "types-psycopg2", "types-xlrd", "pandas-stubs", "build"
 sources = ["akshare", "baostock", "curl_cffi"]
 # 成分字典文件导入（issue #73）：解析层懒加载，未安装时报明确错误
 classify = ["xlrd>=2"]
+# 独立因子域（Spec #459，ADR 0040）：不污染默认 MCP/CLI 安装。
+# 下限与本地已验证环境对齐（polars>=1.35.2 与 AP 锁定线一致；pyarrow 27.0.0 / scipy 1.18.1 /
+# numpy 2.5.x / jsonschema 4.26 已验证），上限锁主版本防止跨大版本算子/Parquet 语义漂移。
+factor = [
+    "numpy>=2.2,<3",
+    "scipy>=1.15,<2",
+    "polars>=1.35.2,<2",
+    "pyarrow>=20,<29",
+    "jsonschema>=4.23,<5",
+    "openpyxl>=3.1,<4",
+]
 
 [project.scripts]
-# 两个 console script 是外部兼容边界；Python 内部模块路径不是（issue #242）。
+# 前两个是原有外部兼容边界（issue #242）；qstock-factor 为独立第四包入口（Spec #459 T3）。
 qstock-mcp = "qstock_mcp.server:main"
 qstock-scheduler = "qstock_cli.scheduler:main"
+qstock-factor = "qstock_factor.cli:main"
 
 [build-system]
 requires = ["setuptools==84.2.1"]
@@ -33,6 +45,7 @@ where = ["src"]
 # DDL 与种子 CSV 随 CLI 包发布：MCP 不执行 DDL、不带种子数据。
 qstock_cli = ["sql/*.sql", "data/*.csv"]
 qstock_core = ["data/*.csv"]
+qstock_factor = ["data/*.json"]
 
 [tool.pytest.ini_options]
 # 测试文件按套件分包（tests/<suite>/，带 __init__.py），一律用 `tests.support.*`

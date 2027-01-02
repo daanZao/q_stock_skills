@@ -208,7 +208,7 @@ def fetch_index_backfill(
                 + degrade_detail,
                 started_at=started,
             )
-            entry = {
+            ok_entry: dict = {
                 "index_code": code,
                 "status": "ok" if n > 0 else "empty",
                 "rows": n,
@@ -216,16 +216,16 @@ def fetch_index_backfill(
             }
             if degrade is not None:
                 # 降级披露（ADR 0026 §5.4/§5.6）：降级面、窗口判定结果、缺失字段
-                entry["fallback"] = degrade["source"]
-                entry["degraded"] = True
-                entry["disclosure"] = degrade["disclosure"]
-                entry["missing_fields"] = degrade["missing_fields"]
-                entry["attempted_sources"] = r["attempted_sources"]
+                ok_entry["fallback"] = degrade["source"]
+                ok_entry["degraded"] = True
+                ok_entry["disclosure"] = degrade["disclosure"]
+                ok_entry["missing_fields"] = degrade["missing_fields"]
+                ok_entry["attempted_sources"] = r["attempted_sources"]
             if deferred:
-                entry["deferred"] = deferred
+                ok_entry["deferred"] = deferred
             if n == 0:
-                entry["empty_kind"] = "no_data_for_date"
-            indices.append(entry)
+                ok_entry["empty_kind"] = "no_data_for_date"
+            indices.append(ok_entry)
     except BaostockError as exc:
         return baostock_error(tool, params, exc)
     finally:

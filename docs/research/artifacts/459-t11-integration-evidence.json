@@ -1,0 +1,161 @@
+{
+  "schema_version": "factor_spec_459_t11_integration_evidence/v1",
+  "issue": 476,
+  "spec_issue": 459,
+  "date": "2026-12-29",
+  "branch": "test/476-factor-spec-integration",
+  "spec_branch": "spec/459-factor-system",
+  "verified_code_commit": "f3e6d031bc466a59bf9183a46bf706c7897ed896",
+  "commits": {
+    "main_adr_fix_483_commit": "517fb779722ba7906313a65350f3d4c5e1c378f6",
+    "main_adr_fix_484_merge": "36c6990c9a6338bb52b2f88e7d19603da47108f9",
+    "spec_merge_after_483": "0db1e7b1e4ef63846838581e4b793b3e61d43ad6",
+    "main_test_debt_fix_485_commit": "0a9aaacc5119e6cd4e638bc8a734f5e9ff5f1c61",
+    "main_test_debt_fix_486_merge": "5edc030e66b7fdf4b7aa33d93e4e19d80a4cb85e",
+    "spec_merge_after_485": "8e6685da1b5a850be274055b85a9c74127b47da1",
+    "t11_mypy_only_commit": "a7b7e30935fc2030019230b7d63f02f77070ee89",
+    "t11_merge_spec_into_task": "55081911ab952e3625aa7320a1cd2d4489e5599b",
+    "t11_research_fixes_smoke_docs_commit": "f3e6d031bc466a59bf9183a46bf706c7897ed896"
+  },
+  "regression": {
+    "command": "QSTOCK_TEST_PG_DSN=postgresql://localhost/qstock_test_459 QSTOCK_TEST_MAINT_DSN=postgresql://localhost/postgres .venv/bin/pytest tests/ -q",
+    "result_line": "2655 passed in 430.50s (0:07:10)",
+    "passed": 2655,
+    "failed": 0,
+    "skipped": 0,
+    "duration_seconds": 430.5,
+    "spec_db_preserved": "qstock_test_459"
+  },
+  "skill_tests": {
+    "command": ".venv/bin/pytest skills/factor-selection/tests/ -q",
+    "result": "36 passed in 3.66s",
+    "passed": 36,
+    "failed": 0
+  },
+  "mypy": {
+    "fresh_cache": true,
+    "core_command": ".venv/bin/mypy src/qstock_cli src/qstock_core src/qstock_mcp",
+    "core_result": "Success: no issues found in 145 source files",
+    "core_source_files": 145,
+    "factor_command": ".venv/bin/mypy src/qstock_factor",
+    "factor_result": "Success: no issues found in 52 source files",
+    "factor_source_files": 52,
+    "total_errors": 0,
+    "baseline_errors_before_fix": 109
+  },
+  "contracts": {
+    "external_verify_command": ".venv/bin/python scripts/qstock_external_contract.py verify --baseline docs/contracts/qstock-external-contract.json",
+    "external_verify_ok": true,
+    "external_cli_commands_count": 39,
+    "external_mcp_tools_count": 21,
+    "external_baseline_git_diff_vs_origin_main": "",
+    "external_env_note": "本机 .venv 已将 mcp 从 2.0.0 升级到 2.4.1（pyproject.toml 未改动仍为 mcp>=2）；mcp==2.0.0 下本地多出的 title 字段会导致快照不匹配",
+    "factor_verify_command": ".venv/bin/python scripts/qstock_factor_contract.py verify",
+    "factor_verify_ok": true,
+    "factor_command_count": 4,
+    "factor_error_kind_count": 32,
+    "factor_blackbox_contract_tests": {
+      "file": "tests/factor/test_factor_cli_contract.py",
+      "passed": 5
+    },
+    "unchanged_vs_pre_t11_spec_baseline_8e6685d": [
+      "src/qstock_factor/data/",
+      "pyproject.toml",
+      "docs/contracts/qstock-factor-contract.json",
+      "docs/contracts/qstock-external-contract.json"
+    ]
+  },
+  "smokes": {
+    "smoke_a_artifact": "docs/research/artifacts/459-t11-offline-smoke-a-evidence.json",
+    "smoke_b_artifact": "docs/research/artifacts/459-t11-offline-smoke-b-evidence.json",
+    "upstream_requests_total": 0,
+    "pg_connections_in_smoke_subprocesses_total": 0,
+    "pg_writes_total": 0,
+    "unauthorized_holdout_reads_total": 0,
+    "smoke_a_local_screen": "real materialize + causal price feedback -> Alpha2/Alpha6/Alpha54 selected, selection_source=local_screened",
+    "smoke_b_local_screen": "real #413 prices (150 stocks, 2012-01-04..2021-12-31, 12-factor pool) -> Alpha1/Alpha61/Alpha83/Alpha114/Alpha163 naturally selected without feedback, selection_source=local_screened",
+    "main_acceptance_passed_in_smokes": false,
+    "main_acceptance_note": "冒烟显式使用 draft/候选清单与非默认对照臂，main_acceptance_passed=false 为预期，证明管线闭环而非正式主验收通过"
+  },
+  "research_defects_fixed_in_t11": [
+    {
+      "file": "src/qstock_factor/research/engine.py",
+      "symptom": "AssertionError: N=m insample Top-N 与全集合 IC 不自洽（非恒定 IC 且就绪 t0 > 80 时）",
+      "root_cause": "topn_grid_for(m) 恒含 N=m；report_insample_topn 在 len(w_t0_ready)>80 时对 t0_eval 按 holding_bars 子采样，其 N=m 均值与 Alpha Model 全 t0 均值差异超过 1e-12 触发硬断言",
+      "fix": "ck=='report_insample_topn' and n_sel==m_cnt 时改用完整 w_t0_ready 与 t0_info 中对应 ic/n_ic，使 tn_rows、summary 与重算一致",
+      "regression_test": "tests/factor/test_research_engine_cli.py::test_research_topn_nm_consistency_long_selection_nonconstant_ic"
+    },
+    {
+      "file": "src/qstock_factor/research/engine.py",
+      "symptom": "窄窗口（如仅覆盖 dev_repro）导致 exit 1 recompute_check_failed，而 max_abs_diff 均为 0",
+      "root_cause": "selection split 无加载行时 topn_ic_daily.parquet 无该 split 行，但 topn_summary 仍追加了 t_obs=0 分组，report.py 重算不一致",
+      "fix": "if not t0_iter: continue 跳过无行 split，与 single_factor 非空输出模式一致",
+      "regression_test": "tests/factor/test_research_engine_cli.py::test_research_narrow_window_empty_selection_split_recompute_check_ok"
+    }
+  ],
+  "mypy_cleanup": {
+    "files_changed": 26,
+    "approach": "仅类型标注/局部变量名避冲突/cast/map(int, np.flatnonzero(...))/# type: ignore[import-untyped]（scipy、jsonschema 第三方存根缺失处），不改运行时逻辑、不改冻结契约、不改 data/ 或 pyproject.toml"
+  },
+  "database_protection_and_cleanup": {
+    "pg_stat_database_dml_and_tx_deltas": {
+      "qstock_prod": {
+        "xact_commit": 34,
+        "xact_rollback": 0,
+        "tup_returned": 25296,
+        "tup_fetched": 255,
+        "tup_inserted": 0,
+        "tup_updated": 0,
+        "tup_deleted": 0
+      },
+      "qstock_test_qfq": {
+        "xact_commit": 34,
+        "xact_rollback": 0,
+        "tup_returned": 21556,
+        "tup_fetched": 255,
+        "tup_inserted": 0,
+        "tup_updated": 0,
+        "tup_deleted": 0
+      }
+    },
+    "exact_table_and_row_check": {
+      "qstock_prod": {
+        "pre_table_count": 41,
+        "post_table_count": 41,
+        "same_tables": true,
+        "exact_row_counts_identical": true,
+        "pre_total_rows": 17675843,
+        "post_total_rows": 17675843
+      },
+      "qstock_test_qfq": {
+        "pre_table_count": 27,
+        "post_table_count": 27,
+        "same_tables": true,
+        "exact_row_counts_identical": true,
+        "pre_total_rows": 13713230,
+        "post_total_rows": 13713230
+      }
+    },
+    "dropped_databases": [
+      "qstock_test_459_462",
+      "qstock_maint_459_462",
+      "qstock_test_459_476",
+      "qstock_maint_459_476",
+      "qstock_test_459_476w",
+      "qstock_maint_459_476w",
+      "qstock_test_main_base",
+      "qstock_maint_main_base"
+    ],
+    "post_cleanup_sql": "SELECT datname FROM pg_database WHERE datname LIKE 'qstock%_459_%'",
+    "post_cleanup_matching_rows": [],
+    "qstock_test_459_present": true
+  },
+  "unexecuted_and_blockers": [
+    "未执行 D1-b 财报大回补与外部生产 staging 采集（#473–#475 仍待 HITL/探针）",
+    "未执行 P1 生产默认物化与默认指针审批（#477）",
+    "未执行正式 17 情景生产主验收与 Holdout 授权解封（#478）；main_acceptance_passed=true 未达成",
+    "未执行印花税/ST 与限价官方文号核验（#460/#461 仍 ready-for-human），STAMP_TAX_OFFICIAL_TEXT_VERIFIED / LIMIT_RULE_OFFICIAL_DOC_VERIFIED 仍为 False",
+    "未自动合入 main：spec/459-factor-system 回 main 的最终 PR 由用户审核",
+    "mcp>=2 未锁下限（pyproject.toml 未改）：mcp 2.0.0 会产生工具 schema title 差异，本机已升 2.4.1，后续环境需 >=2.4 或由用户决定是否收紧 pyproject 约束"
+  ]
+}

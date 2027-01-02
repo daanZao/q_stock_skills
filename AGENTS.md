@@ -1,6 +1,6 @@
 # q_stock_skills
 
-证券数据 MCP 服务 + agent skill 家族。代码分三个顶层包：`src/qstock_mcp` 是 stdio MCP server（`server.py` 只做 14 个工具的薄包装，逻辑在 `tools_*` 核心层与共享只读模型；MCP 实例显式租约入口 `baostock_lock` 见 ADR 0019），`src/qstock_cli` 是市场数据与 schema 的全部写入侧（console script `qstock-scheduler`），`src/qstock_core` 是两者共享的 domain/read_model/runtime/utils。依赖方向只有 CLI→core、MCP→core；入口之间、core 与入口之间的静态门禁见 `tests/infra/test_core_import_boundaries.py`。数据落 PostgreSQL 独立库，`skills/` 下是交付给外部 agent 的 skill（indicator-tools / sepa / daily-review / limit-up-analysis）。
+证券数据 MCP 服务 + agent skill 家族。代码现有四个顶层包：`src/qstock_mcp` 是 stdio MCP server（`server.py` 只做薄包装，逻辑在 `tools_*` 核心层与共享只读模型；MCP 实例显式租约入口 `baostock_lock` 见 ADR 0019），`src/qstock_cli` 是市场数据与 schema 的全部写入侧（console script `qstock-scheduler`），`src/qstock_core` 是 CLI/MCP 共享的 domain/read_model/runtime/utils；`src/qstock_factor` 是独立因子域第四包（Spec #459，零 PG/零上游/不 import 入口包；T1 骨架/契约、T2 因子计算核心与 T3 不可变因子值库已落地，`qstock-factor` script 已注册（当前仅 `materialize` 与基础 `inspect`，`research`/`apply` 由后续 task 交付））。依赖方向只有 CLI→core、MCP→core；`qstock_factor` 与入口互不依赖；四包静态门禁见 `tests/infra/test_core_import_boundaries.py`。数据落 PostgreSQL 独立库，`skills/` 下是交付给外部 agent 的 skill（indicator-tools / sepa / daily-review / limit-up-analysis）。
 
 ## Commands
 
@@ -96,6 +96,7 @@ PG_DSN=postgresql://localhost/qstock_test qstock-scheduler daily --codes 600519 
   - spec 的全部 task 关闭后，spec 分支一次 PR 回 `main`，正文列已关闭 task 与验收证据；spec 分支存活期间把 `main` 合回它。
   - 测试库：每张 task 用自己的 `qstock_test_{specId}_{taskId}` 隔离，PR 前在 `qstock_test_{specId}` 跑最终集成测试、通过后删 task 级库（规则见「数据库纪律」）。
   - `<type>` 取 `feat` / `fix` / `docs` / `refactor` / `test` / `chore`（先例 `feat/241-core-split`、`spec/158_new-price-adj`、`docs/release-tags`）。
+- **派发 agent/bot**：以 GitHub Issue 为唯一规格指南（接收方自行 `gh issue view` 读本票及其父/同级票与评论）；交接文案只写目标 issue ID/链接和 git commit SHA（基线或蓝本），仅补充 issue 未记录的现场事实（如共享工作区当前分支/占用），本票、父票与同级票已写明的需求、验收与规则由接收方到 issue 自取，不在文案中复述。
 - **完成评论**：Issue 开发提交代码后、关闭或交付前，必须在该 Issue 发布完成摘要，列明提交哈希、实际交付与范围差异、验证命令及结果、未执行项与剩余阻断，并链接证据；评论发布后才算完成交付。
 
 ### Triage labels

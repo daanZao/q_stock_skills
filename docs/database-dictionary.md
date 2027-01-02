@@ -4,6 +4,8 @@
 
 > **职责与配置时点（2026-12-16 #238/#239）**：CLI 是唯一市场数据写方；当前 MCP 恰好 21 工具（#294 票 A 新增 `query_amount_rank` 全市场按日成交额排行；#434 新增 `query_financials`/`query_weekly_qfq`；#440 新增只读 `query_overseas_daily`；#443/T9 新增只读 `query_consensus_forecast`/`query_stock_fund_flow`；#446/T12 新增只读 `query_index_minute60`/`query_minute60_qfq` 指数与个股 60 分钟线），只做市场查询、资讯/结论指定读写与无 PostgreSQL 写入透传，已退出四个旧写工具（核心 `tools_*` 保留供 CLI 调用）。CLI 当前仍为 39 个命令（`index --frequency 60` 是既有命令参数）；`sw-dict`/`sw-meta` 写路径显式执行 `ensure_schema`。轻量初始化固定为 `qstock-scheduler init`，其他现役 CLI 固定入口保留自身幂等 schema 保障，存量库迁移只经 CLI；MCP 工具不隐式执行 `ensure_schema`。市场采集与派生只经 CLI。MCP 的 18 个 DB 工具只读受限账号 `MCP_PG_DSN`（缺失返回统一配置错误，不回退 `PG_DSN`），CLI/核心默认 `PG_DSN`；受限角色与验证见 `docs/mcp-pg-role.md`，生产授权未执行。空库 schema 初始化使用生成型 `scripts/qstock_schema.sql`，存量库迁移仍只经 CLI。
 
+> **因子域零 PG 存储边界（Spec #459，ADR 0040；T1–T11 代码已交付，外部生产 staging 采集与正式生产主验收未执行）**：独立因子域（`qstock_factor` / `qstock-factor`）的因子值、风格载荷快照、Factor Set 清单、研究报告与组合回测明细全部落仓库工作区外的本地 Parquet/JSON 工件库（`<store_root>`），**不写入 PG 业务表**，也不写 `conclusions` 或 `collection_log`（含方法论 skill `factor-selection`）。外部 raw/财报/市值/指数权重等事实先由外部数据获取侧经只读导出与 staging 冻结为带 `manifest.json` 和逐文件 SHA256 的「因子输入快照」（契约见 [factor-input-snapshot-contract.md](factor-input-snapshot-contract.md)），因子域运行期只读该快照、零 PG 连接。因子域首版不新增、不修改任何 PostgreSQL 表或 DDL，因此本字典不收录因子值大表。
+
 ## 1. 阅读约定
 
 ### 1.1 现役表与历史证据分开

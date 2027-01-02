@@ -1,5 +1,8 @@
-"""三包（CLI / 共享核心 / MCP）的静态依赖门禁（issue #241/#242）。
+"""四包（CLI / 共享核心 / MCP / 因子域）的静态依赖门禁（issue #241/#242、Spec #459 T1）。
 
+- 因子域 `qstock_factor` 独立于入口与 PG：不 import `qstock_cli`/`qstock_mcp`、
+  `psycopg2`、DB 运行时/读写模型、网络库或 AlphaPurify 主包，不写 SQL/DDL；
+  `qstock_cli` 与 `qstock_mcp` 也不反向 import `qstock_factor`。
 - 依赖方向只有 CLI→core 与 MCP→core：`qstock_core` 不 import 任一入口，
   `qstock_cli` 与 `qstock_mcp` 互不 import（核心不反向依赖入口）。
 - `domain` / `utils`：无数据库、无 MCP 依赖，也不得 import `read_model` / `runtime`。
@@ -26,6 +29,24 @@ SRC = REPO_ROOT / "src"
 CORE = SRC / "qstock_core"
 CLI = SRC / "qstock_cli"
 MCP = SRC / "qstock_mcp"
+FACTOR = SRC / "qstock_factor"
+FACTOR_SUBPACKAGES = ("domain", "store", "risk", "research", "apply")
+
+# 因子域运行期零 PG / 零上游网络 / 不内嵌入口或归因依赖。
+FACTOR_FORBIDDEN_IMPORTS = (
+    "qstock_cli",
+    "qstock_mcp",
+    "psycopg2",
+    "mcp",
+    "qstock_core.runtime",
+    "qstock_core.read_model",
+    "requests",
+    "httpx",
+    "urllib.request",
+    "socket",
+    "baostock",
+    "alphapurify",
+)
 
 # MCP 包允许存在的顶层模块（#242 收敛后）：薄包装 server + 4 个 MCP 工具核心
 # + 指定写例外 news/conclusions 的落库实现。
@@ -167,14 +188,49 @@ def test_cli_and_mcp_never_import_each_other() -> None:
     offenders = []
     for path in _package_modules(CLI):
         for name in _imported_names(path):
-            if _touches(name, "qstock_mcp"):
+            if _touches(name, "qstock_mcp") or _touches(name, "qstock_factor"):
                 offenders.append(f"{path.relative_to(SRC)} → {name}")
     for path in _package_modules(MCP):
         for name in _imported_names(path):
-            if _touches(name, "qstock_cli"):
+            if _touches(name, "qstock_cli") or _touches(name, "qstock_factor"):
                 offenders.append(f"{path.relative_to(SRC)} → {name}")
 
-    assert not offenders, f"CLI 与 MCP 不得互相 import：{offenders}"
+    assert not offenders, f"CLI 与 MCP 不得互相 import，也不反向依赖 qstock_factor：{offenders}"
+
+
+def test_factor_package_never_imports_entries_pg_or_network() -> None:
+    offenders = []
+    for path in _package_modules(FACTOR):
+        for name in _imported_names(path):
+            if any(_touches(name, prefix) for prefix in FACTOR_FORBIDDEN_IMPORTS):
+                offenders.append(f"{path.relative_to(SRC)} → {name}")
+        text = path.read_text(encoding="utf-8")
+        if WRITE_SQL.search(text) or DDL_STATEMENT.search(text) or COMMIT_CALL.search(text):
+            offenders.append(f"{path.relative_to(SRC)} 出现写 SQL/DDL/commit")
+
+    assert not offenders, f"qstock_factor 必须保持零入口反向依赖、零 PG、零网络写：{offenders}"
+
+
+def test_factor_package_subpackages_and_data_layout_exist() -> None:
+    assert (FACTOR / "__init__.py").is_file(), "缺 src/qstock_factor/__init__.py"
+    for sub in FACTOR_SUBPACKAGES:
+        assert (FACTOR / sub / "__init__.py").is_file(), f"缺子包 {sub}/__init__.py"
+    data_dir = FACTOR / "data"
+    assert data_dir.is_dir(), "缺包数据目录 src/qstock_factor/data"
+    assert not (data_dir / "__init__.py").exists(), "data 目录只放 JSON 包数据"
+    schemas = sorted(p.name for p in data_dir.glob("*.schema.json"))
+    assert schemas == sorted([
+        "factor-set-manifest-v1.schema.json",
+        "factor-research-report-v2.schema.json",
+        "strategy-params-v1.schema.json",
+        "local-screen-abs-ir-gate-snapshot-v1.schema.json",
+    ])
+    frozen = sorted(p.name for p in data_dir.glob("gtja191_v1_*.json"))
+    assert frozen == sorted([
+        "gtja191_v1_canonical_formulas.json",
+        "gtja191_v1_formula_set_payload.json",
+        "gtja191_v1_frozen_config.json",
+    ])
 
 
 def test_domain_and_utils_have_no_db_or_stateful_dependency() -> None:
@@ -244,8 +300,8 @@ def test_schema_ddl_and_seed_data_stay_on_cli_side() -> None:
     assert 'resources.files("qstock_cli")' in ddl_text, "DDL 资源必须从 qstock_cli 包加载"
 
 
-def test_console_scripts_and_package_data_follow_the_three_packages() -> None:
-    """console script 是唯一外部兼容边界；包数据随 CLI/core 归属同步。"""
+def test_console_scripts_and_package_data_follow_the_packages() -> None:
+    """console script 是外部兼容边界（T3 起恰 3 项）；包数据随各包归属同步。"""
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     scripts = project["project"]["scripts"]
     package_data = project["tool"]["setuptools"]["package-data"]
@@ -253,9 +309,11 @@ def test_console_scripts_and_package_data_follow_the_three_packages() -> None:
     assert scripts == {
         "qstock-mcp": "qstock_mcp.server:main",
         "qstock-scheduler": "qstock_cli.scheduler:main",
+        "qstock-factor": "qstock_factor.cli:main",
     }
     assert package_data.get("qstock_cli") == ["sql/*.sql", "data/*.csv"]
     assert package_data.get("qstock_core") == ["data/*.csv"]
+    assert package_data.get("qstock_factor") == ["data/*.json"]
     assert "qstock_mcp" not in package_data, "MCP 不再携带 SQL/种子数据"
 
 
@@ -318,3 +376,13 @@ def test_cli_import_graph_excludes_mcp_modules() -> None:
 
     mcp_packages = {name for name in loaded if name.startswith("qstock_mcp")}
     assert not mcp_packages, f"import qstock_cli.scheduler 加载了 MCP 模块：{sorted(mcp_packages)}"
+
+
+def test_factor_import_graph_excludes_entries_pg_and_alphapurify() -> None:
+    loaded = _loaded_modules_after("qstock_factor")
+    forbidden = {
+        name
+        for name in loaded
+        if name.split(".")[0] in {"qstock_cli", "qstock_mcp", "psycopg2", "mcp", "alphapurify"}
+    }
+    assert not forbidden, f"import qstock_factor 加载了入口/PG/AP 模块：{sorted(forbidden)}"

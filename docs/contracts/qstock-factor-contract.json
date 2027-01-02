@@ -1,0 +1,593 @@
+{
+  "artifact_schema_versions": {
+    "factor_input_snapshot_manifest": "factor_input_snapshot_manifest/v1",
+    "factor_research_report": "factor_research_report/v2",
+    "factor_run_manifest": "factor_run_manifest/v1",
+    "factor_set_manifest": "factor_set_manifest/v1",
+    "factor_value_snapshot_manifest": "factor_value_snapshot_manifest/v1",
+    "local_screen_abs_ir_gate_snapshot": "local_screen_abs_ir_gate_snapshot/v1",
+    "qstock_factor_contract": "qstock-factor-contract/v1",
+    "strategy_params": "strategy_params_v1"
+  },
+  "cli": {
+    "command_count": 4,
+    "commands": [
+      {
+        "name": "apply",
+        "parameters": [
+          {
+            "choices": null,
+            "default": null,
+            "dest": "as_of_date",
+            "flag": "--as-of-date",
+            "help": "显式历史信号目标日 YYYY-MM-DD（打 historical_signal_as_of）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": false,
+            "dest": "as_of_open",
+            "flag": "--as-of-open",
+            "help": "开盘可执行信号（须与 --open-input-snapshot 成对）",
+            "required": false,
+            "type": "bool"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "benchmark_weights",
+            "flag": "--benchmark-weights",
+            "help": "中证500 基准权重 b 快照目录或 manifest 路径",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "delta_ind",
+            "flag": "--delta-ind",
+            "help": "行业偏离容忍 δ_ind",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "delta_style",
+            "flag": "--delta-style",
+            "help": "风格偏离容忍 δ_style",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "end",
+            "flag": "--end",
+            "help": "回测结束日（signal 模式禁用）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_set_manifest",
+            "flag": "--factor-set-manifest",
+            "help": "Factor Set Manifest 路径（省略走 approved_default）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_snapshot",
+            "flag": "--factor-snapshot",
+            "help": "T3 因子值快照 ID 或目录路径",
+            "required": true,
+            "type": "str"
+          },
+          {
+            "choices": [
+              "zero_neutral_alpha",
+              "lock_sell",
+              "force_sell"
+            ],
+            "default": null,
+            "dest": "held_missing_alpha_policy",
+            "flag": "--held-missing-alpha-policy",
+            "help": "持仓缺 alpha 策略",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": 1.0,
+            "dest": "initial_capital",
+            "flag": "--initial-capital",
+            "help": "初始资金归一化基数（默认 1.0）",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "input_snapshot",
+            "flag": "--input-snapshot",
+            "help": "外部冻结输入快照目录或 manifest.json 路径",
+            "required": true,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "lambda_opt",
+            "flag": "--lambda-opt",
+            "help": "换手惩罚系数 λ_opt（未显式腿拆分时同步腿值）",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": [
+              "exact_raw_limit_price",
+              "ratio_approx_degraded"
+            ],
+            "default": null,
+            "dest": "limit_detection_mode",
+            "flag": "--limit-detection-mode",
+            "help": "涨跌停判别模式",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": [
+              "signal",
+              "backtest"
+            ],
+            "default": null,
+            "dest": "mode",
+            "flag": "--mode",
+            "help": "应用模式（signal 或 backtest）",
+            "required": true,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "open_input_snapshot",
+            "flag": "--open-input-snapshot",
+            "help": "开盘输入快照路径（仅与 --as-of-open 成对使用）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "param",
+            "flag": "--param",
+            "help": "顶层或嵌套点路径参数覆盖 KEY=VALUE（可重复）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "portfolio_state",
+            "flag": "--portfolio-state",
+            "help": "持仓/上期权重文件（默认使用基准权重代理）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": false,
+            "dest": "require_main_acceptance",
+            "flag": "--require-main-acceptance",
+            "help": "要求 main_acceptance_passed 否则 exit 1 main_acceptance_not_met",
+            "required": false,
+            "type": "bool"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "risk_model",
+            "flag": "--risk-model",
+            "help": "风险模型版本（须与 X_style 快照一致）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "scenario_matrix",
+            "flag": "--scenario-matrix",
+            "help": "场景矩阵（仅 backtest）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": [
+              "tradable_sim",
+              "report_sim"
+            ],
+            "default": null,
+            "dest": "simulation_mode",
+            "flag": "--simulation-mode",
+            "help": "模拟口径模式",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "slippage_buy",
+            "flag": "--slippage-buy",
+            "help": "买入滑点",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "slippage_sell",
+            "flag": "--slippage-sell",
+            "help": "卖出滑点",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "start",
+            "flag": "--start",
+            "help": "回测起始日（signal 模式禁用）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "store_dir",
+            "flag": "--store-dir",
+            "help": "因子工件库根（仓库 git 工作区外）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "strategy_params_file",
+            "flag": "--strategy-params-file",
+            "help": "strategy_params_v1 JSON 文件（未知键拒绝）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "tc",
+            "flag": "--tc",
+            "help": "绑成本系数 TC（仅 report_sim）",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "unseal_id",
+            "flag": "--unseal-id",
+            "help": "T5 已授权 Holdout 解封 ID",
+            "required": false,
+            "type": "str"
+          }
+        ]
+      },
+      {
+        "name": "inspect",
+        "parameters": [
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_set_id",
+            "flag": "--factor-set-id",
+            "help": "按因子集 ID 过滤清单摘要",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_set_version",
+            "flag": "--factor-set-version",
+            "help": "按因子集版本过滤清单摘要",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "run_id",
+            "flag": "--run-id",
+            "help": "查看指定 run 的 Run Manifest 与 receipt",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "snapshot_id",
+            "flag": "--snapshot-id",
+            "help": "单个因子值快照 ID",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "store_dir",
+            "flag": "--store-dir",
+            "help": "因子工件库根（省略按环境变量/默认路径）",
+            "required": false,
+            "type": "str"
+          }
+        ]
+      },
+      {
+        "name": "materialize",
+        "parameters": [
+          {
+            "choices": null,
+            "default": null,
+            "dest": "end",
+            "flag": "--end",
+            "help": "结束交易日 YYYY-MM-DD（默认快照非 Holdout 最大日）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_set_manifest",
+            "flag": "--factor-set-manifest",
+            "help": "Factor Set Manifest 路径（省略走 approved_default）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "input_snapshot",
+            "flag": "--input-snapshot",
+            "help": "外部冻结输入快照目录或 manifest.json 路径",
+            "required": true,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": 3600,
+            "dest": "max_runtime_seconds",
+            "flag": "--max-runtime-seconds",
+            "help": "运行预算秒数上限（默认 3600）",
+            "required": false,
+            "type": "int"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "start",
+            "flag": "--start",
+            "help": "起始交易日 YYYY-MM-DD（默认 2012-01-04）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "store_dir",
+            "flag": "--store-dir",
+            "help": "因子工件库根（仓库 git 工作区外）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "unseal_id",
+            "flag": "--unseal-id",
+            "help": "Holdout 解封授权 ID（未授权禁越界）",
+            "required": false,
+            "type": "str"
+          }
+        ]
+      },
+      {
+        "name": "research",
+        "parameters": [
+          {
+            "choices": null,
+            "default": false,
+            "dest": "all_factors",
+            "flag": "--all-factors",
+            "help": "全部评估因子启用 quantile_html（与 --quantile-factors 互斥）",
+            "required": false,
+            "type": "bool"
+          },
+          {
+            "choices": null,
+            "default": 3600.0,
+            "dest": "ap_total_timeout_seconds",
+            "flag": "--ap-total-timeout-seconds",
+            "help": "AP quantile_html 总超时预算秒数（默认 3600）",
+            "required": false,
+            "type": "float"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "ap_venv",
+            "flag": "--ap-venv",
+            "help": "AP 隔离 venv 根目录（默认 ~/.venvs/qstock-factor-research）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "emit_candidate_manifest",
+            "flag": "--emit-candidate-manifest",
+            "help": "在指定路径生成 draft 候选清单（须配 --run-selection-rule）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "end",
+            "flag": "--end",
+            "help": "请求结束日 YYYY-MM-DD",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_set_manifest",
+            "flag": "--factor-set-manifest",
+            "help": "Factor Set Manifest 路径（省略走 approved_default）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "factor_snapshot",
+            "flag": "--factor-snapshot",
+            "help": "T3 因子值快照 ID 或目录路径",
+            "required": true,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "input_snapshot",
+            "flag": "--input-snapshot",
+            "help": "外部冻结输入快照目录或 manifest.json 路径",
+            "required": true,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": false,
+            "dest": "no_ap",
+            "flag": "--no-ap",
+            "help": "跳过全部 AP 辅助块（不产生 ap_aux_ic_daily.parquet）",
+            "required": false,
+            "type": "bool"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "quantile_factors",
+            "flag": "--quantile-factors",
+            "help": "启用 quantile_html 的因子列表（逗号分隔，与 --all-factors 互斥）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "residual_scale_mode",
+            "flag": "--residual-scale-mode",
+            "help": "残差尺度模式（非空须与 manifest 一致，否则 exit 2）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "run_selection_rule",
+            "flag": "--run-selection-rule",
+            "help": "本地筛选规则（仅 local_screen_abs_ir_v1）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "start",
+            "flag": "--start",
+            "help": "请求起始日 YYYY-MM-DD（Holdout 默认截断 <2022-01-04）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "store_dir",
+            "flag": "--store-dir",
+            "help": "因子工件库根（仓库 git 工作区外）",
+            "required": false,
+            "type": "str"
+          },
+          {
+            "choices": null,
+            "default": null,
+            "dest": "unseal_id",
+            "flag": "--unseal-id",
+            "help": "T5 已授权 Holdout 解封 ID（一次性 unseal_once）",
+            "required": false,
+            "type": "str"
+          }
+        ]
+      }
+    ],
+    "entry_point": "qstock-factor"
+  },
+  "degradation_kinds": [
+    "ap_ic_only_unavailable",
+    "ap_ic_only_timeout",
+    "ap_quantile_html_partial_timeout",
+    "preprocess_x_style_missing"
+  ],
+  "error_kinds": {
+    "ap_commit_mismatch": 1,
+    "ap_lock_invalid": 1,
+    "approved_default_gate_failed": 1,
+    "benchmark_constraints_unavailable": 1,
+    "external_input_blocked": 1,
+    "factor_not_in_snapshot": 1,
+    "factor_set_version_conflict": 1,
+    "future_function_time_config": 2,
+    "holdout_already_unsealed": 1,
+    "holdout_broken": 1,
+    "holdout_sealed": 1,
+    "input_data_version_mismatch": 1,
+    "input_snapshot_integrity_error": 1,
+    "input_snapshot_not_ready": 1,
+    "invalid_arguments": 2,
+    "ledger_integrity_error": 1,
+    "main_acceptance_not_met": 1,
+    "manifest_hash_mismatch": 1,
+    "manifest_schema_invalid": 1,
+    "no_approved_default": 1,
+    "partial_snapshot_forbidden": 1,
+    "recompute_check_failed": 1,
+    "recursion_anchor_violation": 1,
+    "research_config_mismatch": 2,
+    "risk_model_mismatch": 1,
+    "signal_target_not_closed": 1,
+    "snapshot_integrity_mismatch": 1,
+    "snapshot_not_found": 1,
+    "store_root_invalid": 1,
+    "strategy_params_invalid": 2,
+    "style_snapshot_not_materialized": 1,
+    "unseal_grant_invalid": 1
+  },
+  "exit_codes": {
+    "gate_or_business_error": 1,
+    "invalid_arguments": 2,
+    "ok": 0
+  },
+  "issue": 465,
+  "schema_version": "qstock-factor-contract/v1"
+}
